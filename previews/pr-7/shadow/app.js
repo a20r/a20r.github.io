@@ -18,14 +18,19 @@ const CROP = 48;
 const SPOT_RADIUS = 0.47;
 const RES_STEPS = [480, 384, 320];
 const SLOW_MS = 22;
-const SLOW_FRAMES = 45;
+const SLOW_HOLD_MS = 3000;
+const FAST_MS = 12;
+const FAST_HOLD_MS = 10000;
 const SIM_FRAME_MS = 29;
+const CAM_FRAME_MS = 29;
 const WARMUP_FRAMES = 12;
 const THUMB = 96;
 const THUMB_COLS = 8;
 const THUMB_ROWS = 5;
 
-const ST = { BOOT: 0, NO_LIGHT: 1, CLEAR: 2, UNKNOWN: 3, HAND: 4, OVERLOAD: 5, FAULT: 7, LINK: 8, PAUSED: 9 };
+const ST = { BOOT: 0, NO_LIGHT: 1, CLEAR: 2, UNKNOWN: 3, HAND: 4, OVERLOAD: 5, FAULT: 7, LINK: 8, PAUSED: 9, TAP: 10 };
+// Engine stats slot 12: why no hand is reported, when the engine can tell.
+const HINT = { NONE: 0, SMALL_LIGHT: 1, BUSY: 2 };
 
 const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 const DISPLAY = '"Barlow Condensed", "DIN Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif';
@@ -56,16 +61,24 @@ const PALETTES = {
   },
 };
 
+// Every message stays on two lines down to a 320 px screen, a third line would move the controls under the thumb.
 const STATUS_COPY = {
   [ST.BOOT]: ['Standby', 'Calibrating the light field.'],
-  [ST.NO_LIGHT]: ['No light', 'Too dark to cast a shadow. Find a light source: a lamp, a window, a bright wall.'],
-  [ST.CLEAR]: ['Field clear', 'Light is good. Hold a hand between the lens and the light.'],
-  [ST.UNKNOWN]: ['Unknown shadow', 'A shadow, but not a hand on record. Spread your fingers and keep the wrist in view.'],
+  [ST.NO_LIGHT]: ['No light', 'Too dark for a shadow. Aim at a lit wall, a window or a screen.'],
+  [ST.CLEAR]: ['Field clear', 'Light is good. Show a hand. Faint shadow? Raise Sensitivity.'],
+  [ST.UNKNOWN]: ['Unknown shadow', 'Not a hand on record. Spread your fingers, show the wrist.'],
   [ST.HAND]: ['Hand confirmed', 'Hand shadow recognised. Hold still and take a hard copy.'],
-  [ST.OVERLOAD]: ['Overload', 'Too much shadow. Pull back until light shows all around your hand.'],
-  [ST.FAULT]: ['Unit fault', 'The picture loop stopped. Press Restart on the screen.'],
-  [ST.LINK]: ['Linking', 'Waiting for the first picture from the camera.'],
-  [ST.PAUSED]: ['Feed paused', 'The system paused the camera. It resumes when this page is in front again.'],
+  [ST.OVERLOAD]: ['Overload', 'Too much shadow. Pull back until light shows around the hand.'],
+  [ST.FAULT]: ['Unit fault', 'The picture loop stopped. Press Restart on the picture.'],
+  [ST.LINK]: ['Linking', 'Waiting for a picture from the camera.'],
+  [ST.PAUSED]: ['Feed paused', 'The system paused the camera. Waiting for it to come back.'],
+  [ST.TAP]: ['Tap to resume', 'Tap Resume camera on the picture.'],
+};
+
+// A hint from the engine replaces the copy of the status it comes with.
+const HINT_COPY = {
+  [HINT.SMALL_LIGHT]: ['Low light', 'Too little light in view. Centre the light and move closer.'],
+  [HINT.BUSY]: ['Busy view', 'Not a plain backdrop. Aim at a lit wall, a window or a screen.'],
 };
 
 const SIM_HINT = 'Simulated shadows. Start the camera to try your own hand.';
@@ -73,7 +86,8 @@ const SIM_HINT = 'Simulated shadows. Start the camera to try your own hand.';
 const CAMERA_COPY = {
   insecure: 'The camera needs a secure (https) page. The simulation is running instead.',
   nomedia: 'This browser gives pages no camera. Open the page in Safari. The simulation is running instead.',
-  NotAllowedError: 'Camera access was refused. Allow it in the browser settings, then retry. The simulation is running.',
+  NotAllowedError: 'Camera access was refused. Press Retry camera and choose Allow, or allow the camera for this site in the browser settings. The simulation is running.',
+  blocked: 'The camera is blocked and no prompt appeared. Allow the camera for this browser or app in Settings. In an in-app browser, open the page in Safari. The simulation is running.',
   SecurityError: 'Camera access is blocked for this page. The simulation is running instead.',
   NotFoundError: 'No camera was found on this device. The simulation is running instead.',
   OverconstrainedError: 'No camera on this device fits the request. The simulation is running instead.',
@@ -105,6 +119,7 @@ const el = {
   btnResume: $('btnResume'),
   fault: $('fault'),
   faultText: $('faultText'),
+  faultDetail: $('faultDetail'),
   btnRestart: $('btnRestart'),
   tray: $('tray'),
   trayImg: $('trayImg'),
@@ -115,6 +130,7 @@ const el = {
   notice: $('notice'),
   noticeText: $('noticeText'),
   btnNotice: $('btnNotice'),
+  say: $('say'),
   status: $('status'),
   statusGlyph: $('statusGlyph'),
   statusSrc: $('statusSrc'),
@@ -172,17 +188,18 @@ const S = {
   workFails: 0,
   hud: { cssW: 0, cssH: 0, dpr: 1 },
   layoutQueued: false,
+  vis: { stage: true, status: true, crop: true },
   simRaf: 0,
   simLast: 0,
   simT: 0,
   seen: new Map(),
-  shown: { fps: 0, ms: 0, at: 0 },
-  status: { shown: -1, hint: '', pending: -1, since: 0 },
+  shown: { fps: 0, ms: 0, at: 0, score: '' },
+  status: { shown: -1, hint: 0, pending: -1, since: 0 },
   lastHandAt: 0,
   lastChimeAt: 0,
 };
 
-const perf = { frames: 0, counted: 0, ema: 0, total: 0, fps: 0, winStart: 0, winFrames: 0, slow: 0 };
+const perf = { frames: 0, counted: 0, ema: 0, total: 0, fps: 0, winStart: 0, winFrames: 0, at: 0, slow: 0, fast: 0, quietUntil: 0, upAt: -1e9, upWait: FAST_HOLD_MS, bounces: 0 };
 
 // Test hook, mutated in place every frame.
 const pub = {
@@ -328,6 +345,8 @@ function setWorkSize(w, h) {
   S.x.umbra_input_ptr(w, h);
   adoptBuffer();
   S.outImage = null;
+  // The first frames at a new size pay for allocation and say nothing about steady cost.
+  perf.quietUntil = performance.now() + 2000;
   pub.size[0] = pub.size.w = w;
   pub.size[1] = pub.size.h = h;
 }
@@ -363,17 +382,31 @@ function requestLayout() {
   requestAnimationFrame(layoutStage);
 }
 
+// Boxes and labels of a picture that is no longer coming must not stay on the stage or in the test hook.
+function clearHud() {
+  pub.dets.length = 0;
+  pub.labels.length = 0;
+  if (!S.hudCtx) return;
+  S.hudCtx.setTransform(1, 0, 0, 1, 0, 0);
+  S.hudCtx.clearRect(0, 0, el.hud.width, el.hud.height);
+}
+
 function clearStage() {
   if (!S.viewCtx) return;
   S.viewCtx.fillStyle = `rgb(${PALETTES[S.palette].shadow.join(',')})`;
   S.viewCtx.fillRect(0, 0, el.view.width, el.view.height);
-  if (S.hudCtx) {
-    S.hudCtx.setTransform(1, 0, 0, 1, 0, 0);
-    S.hudCtx.clearRect(0, 0, el.hud.width, el.hud.height);
+  // The reflection under the stage is a copy of the old picture too.
+  if (S.spillCtx) {
+    S.spillCtx.setTransform(1, 0, 0, 1, 0, 0);
+    S.spillCtx.clearRect(0, 0, el.spill.width, el.spill.height);
   }
+  clearHud();
 }
 
 // ---------------------------------------------------------------- HUD renderer
+
+// One frame of box and label geometry, reused so the frame loop does not allocate for it.
+const hudBoxes = Array.from({ length: MAX_DETS }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0, a: 0, label: '', tw: 0, lx: 0, ly: 0 }));
 
 function drawHud(now, count, dets, stats) {
   const g = S.hudCtx;
@@ -423,52 +456,21 @@ function drawHud(now, count, dets, stats) {
   }
   g.stroke();
 
-  // Corner readouts, all from live engine values.
   const small = clamp(Math.round(m / 50), 11, 13);
   const lh = small + 3;
   const tx = inset + 7;
   const ty = inset + 6;
-  g.font = `${small}px ${MONO}`;
-  g.textBaseline = 'alphabetic';
-  g.fillStyle = ink(0.82);
-
-  const live = S.mode === 'camera';
-  const dotOn = !live || S.reducedMotion || Math.floor(now / 600) % 2 === 0;
-  g.beginPath();
-  g.arc(tx + 3, ty + small - 4.5, 3, 0, Math.PI * 2);
-  if (live) {
-    g.fillStyle = `rgba(${pal.sign}, ${dotOn ? 1 : 0.25})`;
-    g.fill();
-  } else {
-    g.strokeStyle = ink(0.8);
-    g.stroke();
-  }
-  g.fillStyle = ink(0.82);
-  g.textAlign = 'left';
-  g.fillText(live ? (cam.facing === 'user' ? 'CAM FRONT' : 'CAM REAR') : W < 360 ? 'SIM' : 'SIMULATION', tx + 11, ty + small - 1);
-  g.fillText(`${S.w}×${S.h}`, tx, ty + small - 1 + lh);
-
-  g.textAlign = 'right';
-  g.fillText(`${S.shown.fps ? S.shown.fps.toFixed(0) : '--'} FPS`, W - tx, ty + small - 1);
-  g.fillText(`${S.shown.ms.toFixed(1)} MS`, W - tx, ty + small - 1 + lh);
-
-  g.textAlign = 'left';
-  g.fillText(`THR ${stats[1].toFixed(2)}`, tx, H - ty - lh - 1);
-  g.fillText(`CON ${stats[2].toFixed(2)}`, tx, H - ty - 1);
-
-  g.textAlign = 'right';
-  g.fillText(`SHADOW ${(stats[3] * 100).toFixed(0)}%`, W - tx, H - ty - lh - 1);
-  g.fillText(`BLOBS ${stats[5] | 0}`, W - tx, H - ty - 1);
-  g.textAlign = 'left';
-
-  // Detections.
   const fs = clamp(Math.round(m / 29), 13, 17);
+  // Behind the boot card the disc and the shadow stay, text would ghost through it.
+  const text = !S.booting;
+
+  // Detections, geometry first: labels, size tags and corner readouts must keep out of each other's way.
   pub.labels.length = 0;
+  g.font = `${fs}px ${MONO}`;
   for (let i = 0; i < count; i++) {
     const o = i * DET_STRIDE;
+    const b = hudBoxes[i];
     const id = dets[o] | 0;
-    const score = dets[o + 1];
-    const coasting = ((dets[o + 11] | 0) & 2) !== 0;
     let rec = S.seen.get(id);
     if (!rec) {
       rec = { first: now, last: now };
@@ -480,75 +482,142 @@ function drawHud(now, count, dets, stats) {
     const k = S.reducedMotion ? 1 : clamp((now - rec.first) / 260, 0, 1);
     const ease = 1 - (1 - k) * (1 - k) * (1 - k);
     const grow = (1 - ease) * 18;
-    const alpha = (score >= 0.8 ? 1 : 0.5) * (0.3 + 0.7 * ease);
+    b.a = 0.3 + 0.7 * ease;
+    b.x0 = Math.round(dets[o + 2] * W - grow) + 0.5;
+    b.y0 = Math.round(dets[o + 3] * H - grow) + 0.5;
+    b.x1 = Math.round(dets[o + 4] * W + grow) + 0.5;
+    b.y1 = Math.round(dets[o + 5] * H + grow) + 0.5;
 
-    const x0 = Math.round(dets[o + 2] * W - grow) + 0.5;
-    const y0 = Math.round(dets[o + 3] * H - grow) + 0.5;
-    const x1 = Math.round(dets[o + 4] * W + grow) + 0.5;
-    const y1 = Math.round(dets[o + 5] * H + grow) + 0.5;
-    const bw = x1 - x0;
-    const bh = y1 - y0;
+    // The exhibit label, above the top-left corner.
+    b.label = `hand (${fmtScore(dets[o + 1])})`;
+    pub.labels.push(b.label);
+    b.tw = g.measureText(b.label).width;
+    b.lx = clamp(b.x0 - 0.5, 3, Math.max(3, W - b.tw - 12));
+    b.ly = b.y0 - 8;
+    if (b.ly < fs + 3) b.ly = b.y0 + fs + 5;
+  }
+  // True when the rectangle meets the label plate of any detection other than skip.
+  const onLabel = (x, y, w, h, skip) => {
+    for (let i = 0; i < count; i++) {
+      const b = hudBoxes[i];
+      if (i !== skip && x < b.lx + b.tw + 8 && b.lx - 1 < x + w && y < b.ly + 5 && b.ly - fs - 1 < y + h) return true;
+    }
+    return false;
+  };
+
+  for (let i = 0; i < count; i++) {
+    const o = i * DET_STRIDE;
+    const b = hudBoxes[i];
+    const coasting = ((dets[o + 11] | 0) & 2) !== 0;
+    // An unsure box (under 0.8) is drawn lighter: thinner line, no corner ticks. Its text stays readable.
+    const weak = dets[o + 1] < 0.8;
+    const line = b.a * (weak ? 0.8 : 1);
+    const bw = b.x1 - b.x0;
+    const bh = b.y1 - b.y0;
 
     // Dark underlay keeps the line readable on the lit disc, amber on amber needs a stronger one.
     if (coasting) g.setLineDash([6, 4]);
-    g.lineWidth = 3;
-    g.strokeStyle = `rgba(3, 8, 12, ${pal.under * alpha})`;
-    g.strokeRect(x0, y0, bw, bh);
-    g.lineWidth = 1.25;
-    g.strokeStyle = ink(alpha);
-    g.strokeRect(x0, y0, bw, bh);
+    g.lineWidth = weak ? 2.5 : 3;
+    g.strokeStyle = `rgba(3, 8, 12, ${pal.under * b.a})`;
+    g.strokeRect(b.x0, b.y0, bw, bh);
+    g.lineWidth = weak ? 1 : 1.25;
+    g.strokeStyle = ink(line);
+    g.strokeRect(b.x0, b.y0, bw, bh);
     g.setLineDash([]);
 
-    const tick = Math.min(12, bw / 4, bh / 4);
-    g.lineWidth = 2.5;
-    g.beginPath();
-    g.moveTo(x0, y0 + tick); g.lineTo(x0, y0); g.lineTo(x0 + tick, y0);
-    g.moveTo(x1 - tick, y0); g.lineTo(x1, y0); g.lineTo(x1, y0 + tick);
-    g.moveTo(x1, y1 - tick); g.lineTo(x1, y1); g.lineTo(x1 - tick, y1);
-    g.moveTo(x0 + tick, y1); g.lineTo(x0, y1); g.lineTo(x0, y1 - tick);
-    g.stroke();
+    if (!weak) {
+      const tick = Math.min(12, bw / 4, bh / 4);
+      g.lineWidth = 2.5;
+      g.beginPath();
+      g.moveTo(b.x0, b.y0 + tick); g.lineTo(b.x0, b.y0); g.lineTo(b.x0 + tick, b.y0);
+      g.moveTo(b.x1 - tick, b.y0); g.lineTo(b.x1, b.y0); g.lineTo(b.x1, b.y0 + tick);
+      g.moveTo(b.x1, b.y1 - tick); g.lineTo(b.x1, b.y1); g.lineTo(b.x1 - tick, b.y1);
+      g.moveTo(b.x0 + tick, b.y1); g.lineTo(b.x0, b.y1); g.lineTo(b.x0, b.y1 - tick);
+      g.stroke();
+    }
 
     // Palm centre from the engine.
     const px = dets[o + 8] * W;
     const py = dets[o + 9] * H;
     g.lineWidth = 1;
-    g.strokeStyle = ink(0.75 * alpha);
+    g.strokeStyle = ink(0.75 * line);
     g.beginPath();
     g.moveTo(px - 5, py); g.lineTo(px + 5, py);
     g.moveTo(px, py - 5); g.lineTo(px, py + 5);
     g.stroke();
 
-    // The exhibit label, above the top-left corner.
-    const label = `hand (${fmtScore(score)})`;
-    pub.labels.push(label);
+    if (!text) continue;
     g.font = `${fs}px ${MONO}`;
-    const tw = g.measureText(label).width;
-    const lx = clamp(x0 - 0.5, 3, Math.max(3, W - tw - 12));
-    let ly = y0 - 8;
-    if (ly < fs + 3) ly = y0 + fs + 5;
-    g.fillStyle = `rgba(3, 8, 12, ${0.66 * alpha})`;
-    g.fillRect(lx - 1, ly - fs - 1, tw + 9, fs + 6);
-    g.fillStyle = ink(alpha);
-    g.fillText(label, lx + 3.5, ly);
+    g.fillStyle = `rgba(3, 8, 12, ${0.78 * b.a})`;
+    g.fillRect(b.lx - 1, b.ly - fs - 1, b.tw + 9, fs + 6);
+    g.fillStyle = ink(b.a * (weak ? 0.85 : 1));
+    g.fillText(b.label, b.lx + 3.5, b.ly);
 
-    // Track id and box size in working pixels, under the box when there is room.
-    if (bw > 96 && y1 + small + 12 < H) {
-      const meta = `T${String(id).padStart(2, '0')} ${Math.round((dets[o + 4] - dets[o + 2]) * S.w)}×${Math.round((dets[o + 5] - dets[o + 3]) * S.h)}`;
+    // Track id and box size in working pixels, under the box when there is room and no other label sits there.
+    if (bw > 96 && b.y1 + small + 12 < H) {
+      const meta = `T${String(dets[o] | 0).padStart(2, '0')} ${Math.round((dets[o + 4] - dets[o + 2]) * S.w)}×${Math.round((dets[o + 5] - dets[o + 3]) * S.h)}`;
       g.font = `${small}px ${MONO}`;
       const mw = g.measureText(meta).width;
-      g.fillStyle = `rgba(3, 8, 12, ${0.6 * alpha})`;
-      g.fillRect(x0 - 1, y1 + 4, mw + 8, small + 6);
-      g.fillStyle = ink(0.85 * alpha);
-      g.fillText(meta, x0 + 3, y1 + small + 6);
+      if (!onLabel(b.x0 - 1, b.y1 + 4, mw + 8, small + 6, i)) {
+        g.fillStyle = `rgba(3, 8, 12, ${0.72 * b.a})`;
+        g.fillRect(b.x0 - 1, b.y1 + 4, mw + 8, small + 6);
+        g.fillStyle = ink(0.85 * b.a);
+        g.fillText(meta, b.x0 + 3, b.y1 + small + 6);
+      }
     }
   }
 
   if (S.seen.size > count) {
     for (const [id, rec] of S.seen) if (now - rec.last > 1200) S.seen.delete(id);
   }
+  if (!text) return;
+
+  // Corner readouts, all from live engine values. A line gives way when a detection label lands on it.
+  g.font = `${small}px ${MONO}`;
+  g.textBaseline = 'alphabetic';
+  const readout = (str, right, y, pad) => {
+    const w = g.measureText(str).width + pad;
+    if (onLabel(right ? W - tx - w : tx, y - small, w, small + 3, -1)) return false;
+    g.fillStyle = ink(0.82);
+    g.textAlign = right ? 'right' : 'left';
+    g.fillText(str, right ? W - tx : tx + pad, y);
+    return true;
+  };
+  const top = ty + small - 1;
+  const live = S.mode === 'camera';
+  if (readout(live ? (cam.facing === 'user' ? 'CAM FRONT' : 'CAM REAR') : W < 360 ? 'SIM' : 'SIMULATION', false, top, 11)) {
+    const dotOn = !live || S.reducedMotion || Math.floor(now / 600) % 2 === 0;
+    g.beginPath();
+    g.arc(tx + 3, ty + small - 4.5, 3, 0, Math.PI * 2);
+    if (live) {
+      g.fillStyle = `rgba(${pal.sign}, ${dotOn ? 1 : 0.25})`;
+      g.fill();
+    } else {
+      g.strokeStyle = ink(0.8);
+      g.lineWidth = 1;
+      g.stroke();
+    }
+  }
+  readout(`${S.w}×${S.h}`, false, top + lh, 0);
+  readout(`${S.shown.fps ? S.shown.fps.toFixed(0) : '--'} FPS`, true, top, 0);
+  readout(`${S.shown.ms.toFixed(1)} MS`, true, top + lh, 0);
+  readout(`THR ${stats[1].toFixed(2)}`, false, H - ty - lh - 1, 0);
+  readout(`CON ${stats[2].toFixed(2)}`, false, H - ty - 1, 0);
+  readout(`SHADOW ${(stats[3] * 100).toFixed(0)}%`, true, H - ty - lh - 1, 0);
+  readout(`BLOBS ${stats[5] | 0}`, true, H - ty - 1, 0);
+  g.textAlign = 'left';
 }
 
 // ---------------------------------------------------------------- frame loop
+
+// Focus moves for keyboard and screen reader users, the page must not scroll under everyone else.
+function focusQuiet(node) {
+  try {
+    node.focus({ preventScroll: true });
+  } catch (err) {
+    // focus is a courtesy
+  }
+}
 
 function fault(err) {
   if (S.fault) return;
@@ -557,8 +626,12 @@ function fault(err) {
   cam.loopGen++;
   const text = err && err.message ? err.message : String(err);
   pub.error = text;
-  el.faultText.textContent = `The frame loop stopped: ${text}`;
+  // Plain words first. The raw message stays on screen under them: a phone has no console to read it from.
+  el.faultText.textContent = 'The picture loop stopped. Press Restart.';
+  el.faultDetail.textContent = text;
   el.fault.hidden = false;
+  el.btnCopy.disabled = true;
+  if (!S.booting) focusQuiet(el.btnRestart);
   forceStatus();
   console.error('UMBRA fault', err);
 }
@@ -574,11 +647,13 @@ function guard(fn) {
 }
 
 function restartUnit() {
+  const held = document.activeElement === el.btnRestart;
   el.fault.hidden = true;
   pub.error = null;
   try {
     acquireContexts(true);
     S.fault = false;
+    el.btnCopy.disabled = false;
     S.w = 0;
     S.h = 0;
     S.workFails = 0;
@@ -586,6 +661,8 @@ function restartUnit() {
     layoutStage();
     if (cam.wanted) startCamera(cam.facing, 'resume');
     else enterSim();
+    // The button that held the focus is hidden again.
+    if (held) focusQuiet(el.btnCopy);
   } catch (err) {
     S.fault = false;
     fault(err);
@@ -610,8 +687,10 @@ function present() {
   }
 }
 
-function trackPerf(now, ms) {
+function trackPerf(now, ms, busy) {
   perf.frames++;
+  const dt = Math.min(now - perf.at, 500);
+  perf.at = now;
   // The first frames pay for compilation and say nothing about steady cost.
   if (perf.frames > WARMUP_FRAMES) {
     perf.total += ms;
@@ -630,9 +709,22 @@ function trackPerf(now, ms) {
     perf.winFrames = 1;
   }
   // Step down on measured cost, never on fps: Low Power Mode caps fps by design.
-  if (perf.ema > SLOW_MS) {
-    if (++perf.slow >= SLOW_FRAMES && S.resStep < RES_STEPS.length - 1) {
-      S.resStep++;
+  const cost = perf.ema || ms;
+  if (now < perf.quietUntil) {
+    // The first two seconds after a size change, a camera start or a return to the page pay one-off costs and are not judged.
+  } else if (cost > SLOW_MS) {
+    // A crawl (no JIT, about 2 fps) cannot wait three seconds per step, it goes straight to the smallest size.
+    const crawl = cost > 100;
+    perf.fast = 0;
+    // Three or more scored shapes cost the same at every size, a smaller picture would not win that time back.
+    if (!busy || crawl) perf.slow += dt;
+    if (perf.slow >= (crawl ? 1500 : SLOW_HOLD_MS) && S.resStep < RES_STEPS.length - 1) {
+      S.resStep = crawl ? RES_STEPS.length - 1 : S.resStep + 1;
+      // Slow again right after a step up: wait twice as long before the next try, and stop after three.
+      if (now - perf.upAt < 20000) {
+        perf.upWait *= 2;
+        perf.bounces++;
+      }
       perf.slow = 0;
       perf.ema = 0;
       requestLayout();
@@ -640,12 +732,21 @@ function trackPerf(now, ms) {
     }
   } else {
     perf.slow = 0;
+    // The way back up: a long calm spell well under the limit, one size at a time and without a toast.
+    if (S.resStep > 0 && perf.ema > 0 && perf.ema < FAST_MS && perf.bounces < 3) perf.fast += dt;
+    else perf.fast = 0;
+    if (perf.fast >= perf.upWait) {
+      S.resStep--;
+      perf.fast = 0;
+      perf.ema = 0;
+      perf.upAt = now;
+      requestLayout();
+    }
   }
   if (now - S.shown.at > 250) {
     S.shown.at = now;
     S.shown.fps = perf.fps;
     S.shown.ms = perf.ema || ms;
-    renderScore();
     if (S.debug) renderDebug();
   }
 }
@@ -687,9 +788,11 @@ function runFrame(t, t0, now) {
   drawHud(now, n, dets, stats);
   const ms = performance.now() - t0;
   publish(n, dets, stats, ms);
-  trackPerf(now, ms);
+  trackPerf(now, ms, stats[6] >= 3);
   const status = stats[0] | 0;
-  tickStatus(now, status);
+  tickStatus(now, status, stats[12] | 0);
+  // Every frame, so the large number never disagrees with the label drawn in the same frame.
+  renderScore();
   tickPanel(now, stats);
   if (status === ST.HAND) {
     if (now - S.lastHandAt > 700 && now - S.lastChimeAt > 1500) {
@@ -700,11 +803,17 @@ function runFrame(t, t0, now) {
   }
 }
 
+// Scrolled out of view, the engine only keeps its tracks warm: the gap between frames in ms, 0 for full rate.
+function idleGap() {
+  if (S.vis.stage) return 0;
+  return S.vis.status || S.vis.crop ? 110 : 480;
+}
+
 function simTick(now) {
   if (S.mode !== 'sim' || S.fault) return;
   S.simRaf = requestAnimationFrame(simTick);
   const dt = now - S.simLast;
-  if (dt < SIM_FRAME_MS) return;
+  if (dt < Math.max(SIM_FRAME_MS, idleGap())) return;
   S.simLast = now;
   // The clock only advances while frames are drawn, so a hidden tab resumes where it stopped.
   S.simT += Math.min(dt, 100);
@@ -733,13 +842,29 @@ function enterSim() {
   forceStatus();
 }
 
-function cameraFrame(now) {
+// A fingerprint of about 2000 pixels spread over the frame, enough to tell a new picture from a repeat.
+function frameSum(data) {
+  const step = (Math.floor(data.length / 4 / 2039) || 1) * 4;
+  let h = 2166136261;
+  for (let i = 0; i < data.length; i += step) {
+    h = Math.imul(h ^ ((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]), 16777619);
+  }
+  return h;
+}
+
+function cameraFrame(now, viaRvfc) {
   const video = el.video;
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   // Size comes from the element at draw time, track settings lag behind rotation on iOS.
   if (!vw || !vh || !S.w) return;
   const t0 = performance.now();
+  const gap = idleGap();
+  if (gap && cam.firstFrame && t0 - cam.ranAt < gap) {
+    if (viaRvfc || !cam.recover) cam.lastFrameAt = t0;
+    return;
+  }
+  cam.ranAt = t0;
   const w = S.w;
   const h = S.h;
   const scale = Math.max(w / vw, h / vh);
@@ -763,12 +888,21 @@ function cameraFrame(now) {
   const inPtr = x.umbra_input_ptr(w, h);
   if (x.memory.buffer !== S.buf) adoptBuffer();
   S.u8.set(img.data, inPtr);
-  cam.lastFrameAt = t0;
-  cam.recover = 0;
+  const sum = frameSum(img.data);
+  const changed = sum !== cam.sum;
+  cam.sum = sum;
+  if (changed) cam.changedAt = t0;
+  // A video frame callback is proof of a new frame. A display tick is not, there only a changed picture counts.
+  const fresh = viaRvfc || changed;
+  if (fresh || !cam.recover) cam.lastFrameAt = t0;
+  // One frame after a recovery step proves little: the ladder starts over only once frames flow again.
+  if (fresh && ++cam.fresh >= 30) cam.recover = 0;
   if (!cam.firstFrame) {
     cam.firstFrame = true;
     forceStatus();
   }
+  // Frames from a playing, unmuted feed mean the cover has nothing left to ask for.
+  if (!el.resume.hidden && !video.paused && cam.track && !cam.track.muted) hideResume();
   runFrame(t0, t0, now);
 }
 
@@ -776,25 +910,59 @@ function cameraFrame(now) {
 function armCameraLoop() {
   const video = el.video;
   const gen = ++cam.loopGen;
-  let lastTick = -1;
-  if (!cam.useRaf && typeof video.requestVideoFrameCallback === 'function') {
+  const alive = () => gen === cam.loopGen && S.mode === 'camera';
+  const hasRvfc = typeof video.requestVideoFrameCallback === 'function';
+  if (!hasRvfc) cam.useRaf = true;
+  if (hasRvfc) {
+    let lastTick = -1;
+    let heard = false;
+    let run = 0;
+    let runStart = 0;
     const onFrame = (now, meta) => {
-      if (gen !== cam.loopGen || S.mode !== 'camera') return;
+      if (!alive()) return;
       video.requestVideoFrameCallback(onFrame);
+      heard = true;
       const tick = meta && typeof meta.presentedFrames === 'number' ? meta.presentedFrames : null;
       if (tick !== null && tick === lastTick) return;
       lastTick = tick;
-      guard(() => cameraFrame(now));
+      if (!cam.useRaf) {
+        guard(() => cameraFrame(now, true));
+        return;
+      }
+      // On the fallback this callback only listens: 20 callbacks inside two seconds hand the loop back to it.
+      if (now - runStart > 2000) {
+        run = 0;
+        runStart = now;
+      }
+      if (++run >= 20) cam.useRaf = false;
     };
     video.requestVideoFrameCallback(onFrame);
-  } else {
+    // Some builds have the callback and never call it. A ready, playing video that stays silent goes to the fallback at once.
+    let hits = 0;
+    const probe = () => {
+      if (!alive() || cam.useRaf || cam.firstFrame || heard) return;
+      const ready = !document.hidden && !video.paused && video.readyState >= 2 && video.videoWidth > 0 && cam.track && !cam.track.muted;
+      hits = ready ? hits + 1 : 0;
+      if (hits >= 2) {
+        cam.useRaf = true;
+        armCameraLoop();
+        return;
+      }
+      setTimeout(probe, 400);
+    };
+    if (!cam.useRaf) setTimeout(probe, 400);
+  }
+  if (cam.useRaf) {
+    let last = -1e9;
     const onRaf = (now) => {
-      if (gen !== cam.loopGen || S.mode !== 'camera') return;
+      if (!alive() || !cam.useRaf) return;
       requestAnimationFrame(onRaf);
-      const tick = video.currentTime;
-      if (tick === lastTick) return;
-      lastTick = tick;
-      guard(() => cameraFrame(now));
+      // A paused or muted feed has no new picture, staying quiet lets the watchdog and the covers act.
+      if (video.paused || (cam.track && cam.track.muted)) return;
+      // Display ticks are not camera frames (currentTime follows the clock in WebKit), so hold the camera rate.
+      if (now - last < CAM_FRAME_MS) return;
+      last = now;
+      guard(() => cameraFrame(now, false));
     };
     requestAnimationFrame(onRaf);
   }
@@ -813,6 +981,12 @@ const cam = {
   firstFrame: false,
   attachedAt: 0,
   lastFrameAt: 0,
+  ranAt: 0,
+  fresh: 0,
+  sum: -1,
+  changedAt: 0,
+  stillAt: -1e9,
+  mutedAt: 0,
   recover: 0,
   loopGen: 0,
   useRaf: false,
@@ -822,6 +996,7 @@ const cam = {
   wake: null,
   wakeWanted: false,
   wakeRetry: false,
+  wakeBusy: false,
 };
 
 function cameraConstraints(facing) {
@@ -830,8 +1005,9 @@ function cameraConstraints(facing) {
     audio: false,
     video: {
       facingMode: { ideal: facing },
-      width: { ideal: 1280 },
-      height: { ideal: 720 },
+      // The engine works on 480 pixels at most, a larger preset only makes every frame dearer to draw.
+      width: { ideal: 640 },
+      height: { ideal: 480 },
       frameRate: { ideal: 30 },
     },
   };
@@ -908,11 +1084,18 @@ function attachStream(stream, facing) {
   cam.firstFrame = false;
   cam.attachedAt = performance.now();
   cam.lastFrameAt = 0;
+  cam.fresh = 0;
+  cam.sum = -1;
+  cam.changedAt = cam.attachedAt;
+  cam.mutedAt = 0;
+  perf.quietUntil = cam.attachedAt + 2000;
   cancelAnimationFrame(S.simRaf);
   S.mode = 'camera';
   pub.mode = 'camera';
   pub.facing = facing;
   resetEngine();
+  // Until the first camera frame nothing has been read: the last reading of the old picture must not stand in.
+  pub.status = ST.BOOT;
   clearStage();
   playVideo();
   armCameraLoop();
@@ -927,6 +1110,8 @@ function attachStream(stream, facing) {
 async function startCamera(facing, why) {
   const seq = ++cam.seq;
   cam.wanted = true;
+  // A start the person asked for begins a fresh recovery ladder, the watchdog's own restart continues its climb.
+  if (why !== 'stall') cam.recover = 0;
   hideNotice();
   hideResume();
   const md = navigator.mediaDevices;
@@ -947,11 +1132,13 @@ async function startCamera(facing, why) {
   }, 10000);
   let stream = null;
   let error = null;
+  let askedAt = performance.now();
   try {
     stream = await md.getUserMedia(cameraConstraints(facing));
   } catch (err) {
     error = err;
     if (err && err.name === 'OverconstrainedError') {
+      askedAt = performance.now();
       try {
         stream = await md.getUserMedia({ audio: false, video: { facingMode: { ideal: facing } } });
       } catch (err2) {
@@ -960,6 +1147,19 @@ async function startCamera(facing, why) {
     }
   }
   clearTimeout(slow);
+  // err.name, not instanceof: OverconstrainedError was not a DOMException before Safari 27.
+  let reason = (error && error.name) || 'unknown';
+  // Nobody answers a prompt this fast: the refusal came from a setting, so Retry and Allow would be the wrong advice.
+  if (reason === 'NotAllowedError' && performance.now() - askedAt < 800) reason = 'blocked';
+  if (!stream && reason === 'OverconstrainedError' && seq === cam.seq) {
+    // WebKit answers a request on a device with no camera at all with this error.
+    try {
+      const devices = await md.enumerateDevices();
+      if (!devices.some((d) => d.kind === 'videoinput')) reason = 'NotFoundError';
+    } catch (err) {
+      // keep the reason the browser gave
+    }
+  }
   if (seq !== cam.seq) {
     if (stream) stopTracks(stream);
     return false;
@@ -967,8 +1167,7 @@ async function startCamera(facing, why) {
   cam.pending = false;
   if (!stream || !stream.getVideoTracks().length) {
     if (stream) stopTracks(stream);
-    // err.name, not instanceof: OverconstrainedError was not a DOMException before Safari 27.
-    cameraFailed((error && error.name) || 'unknown', why);
+    cameraFailed(reason, why);
     return false;
   }
   attachStream(stream, facing);
@@ -982,9 +1181,10 @@ function cameraFailed(reason, why) {
   releaseWake();
   let text = CAMERA_COPY[reason] || CAMERA_COPY.unknown;
   const standalone = navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-  if (standalone && reason !== 'insecure') text += ' Home Screen apps can fail here, try the page in Safari.';
+  // The blocked text names Safari already.
+  if (standalone && reason !== 'insecure' && reason !== 'blocked') text += ' Home Screen apps can fail here, try the page in Safari.';
   enterSim();
-  showNotice(text, why === 'resume' ? 'Resume camera' : 'Retry camera', () => startCamera(cam.facing, 'retry'));
+  showNotice(text, why === 'resume' || why === 'stall' ? 'Resume camera' : 'Retry camera', () => startCamera(cam.facing, 'retry'));
   leaveBoot();
 }
 
@@ -1010,7 +1210,7 @@ function restartCamera() {
     return;
   }
   cam.restarts.push(now);
-  startCamera(cam.facing, 'resume');
+  startCamera(cam.facing, 'stall');
 }
 
 async function flipCamera() {
@@ -1023,11 +1223,14 @@ async function flipCamera() {
 
 function onTrackMute() {
   if (this !== cam.track) return;
+  cam.mutedAt = performance.now();
+  clearHud();
   forceStatus();
 }
 
 function onTrackUnmute() {
   if (this !== cam.track) return;
+  hideResume();
   cam.attachedAt = performance.now();
   if (el.video.paused) playVideo();
   armCameraLoop();
@@ -1056,6 +1259,7 @@ function reattachVideo(forceRaf) {
 
 function recoverFeed() {
   const step = cam.recover++;
+  cam.fresh = 0;
   cam.attachedAt = performance.now();
   if (step === 0 && !cam.firstFrame) {
     playVideo();
@@ -1080,17 +1284,35 @@ function watchdog() {
     restartCamera();
     return;
   }
-  if (track.muted) return;
+  const now = performance.now();
+  if (track.muted) {
+    // The pause may be the person's own choice in Safari, so no restart: after a while the way back is one tap.
+    if (el.resume.hidden && now - Math.max(cam.mutedAt, cam.attachedAt) > 4000) showResume('The camera is paused. Tap to resume.');
+    return;
+  }
   if (el.video.paused) playVideo();
   // While the resume cover is up the feed waits for a tap, escalating would only throw the stream away.
   if (!el.resume.hidden) return;
-  const idle = performance.now() - Math.max(cam.lastFrameAt, cam.attachedAt);
-  if (idle > (cam.firstFrame ? 2000 : 3000)) recoverFeed();
+  // On display ticks a frozen feed still draws: an unchanging picture gets one fresh attach a minute, which only a live feed survives.
+  if (cam.useRaf && cam.firstFrame && !cam.recover && now - Math.max(cam.changedAt, cam.attachedAt) > 4000 && now - cam.stillAt > 60000) {
+    cam.stillAt = now;
+    cam.attachedAt = now;
+    reattachVideo(false);
+    return;
+  }
+  if (now - Math.max(cam.lastFrameAt, cam.attachedAt) <= (cam.firstFrame ? 2000 : 3000)) return;
+  // The boxes of the last picture are not a reading of this moment.
+  if (cam.firstFrame && S.status.shown !== ST.LINK) {
+    clearHud();
+    forceStatus();
+  }
+  recoverFeed();
 }
 
 function requestWake() {
   cam.wakeWanted = true;
-  if (!('wakeLock' in navigator) || cam.wake || document.hidden) return;
+  // One request at a time: a second sentinel would replace the first, which then could never be released.
+  if (!('wakeLock' in navigator) || cam.wake || cam.wakeBusy || document.hidden) return;
   let p;
   try {
     p = navigator.wakeLock.request('screen');
@@ -1098,8 +1320,10 @@ function requestWake() {
     cam.wakeRetry = true;
     return;
   }
+  cam.wakeBusy = true;
   p.then((sentinel) => {
-    if (!cam.wakeWanted) {
+    cam.wakeBusy = false;
+    if (!cam.wakeWanted || cam.wake) {
       sentinel.release().catch(() => {});
       return;
     }
@@ -1109,6 +1333,7 @@ function requestWake() {
       if (cam.wake === sentinel) cam.wake = null;
     });
   }, () => {
+    cam.wakeBusy = false;
     // Safari 16.4 to 16.6 rejects the re-request after a return, the next tap retries.
     cam.wakeRetry = true;
   });
@@ -1127,17 +1352,21 @@ function releaseWake() {
 function currentStatus(engineStatus) {
   if (S.fault) return ST.FAULT;
   if (S.mode === 'camera') {
+    // The cover asks for a tap, the line under the picture has to ask for the same thing.
+    if (!el.resume.hidden) return ST.TAP;
     if (cam.track && cam.track.muted) return ST.PAUSED;
-    if (!cam.firstFrame) return ST.LINK;
+    // Two seconds without a picture is not a reading, and a recovery is over only when frames flow again.
+    if (!cam.firstFrame || cam.recover || performance.now() - cam.lastFrameAt > 2000) return ST.LINK;
   }
   return engineStatus;
 }
 
-function renderStatus(code) {
-  const copy = STATUS_COPY[code] || STATUS_COPY[ST.BOOT];
+function renderStatus(code, engineHint = 0) {
+  const copy = HINT_COPY[engineHint] || STATUS_COPY[code] || STATUS_COPY[ST.BOOT];
   const sim = S.mode === 'sim';
   const hint = sim && code >= ST.NO_LIGHT && code <= ST.OVERLOAD ? SIM_HINT : copy[1];
   S.status.shown = code;
+  S.status.hint = engineHint;
   el.status.dataset.state = String(code);
   el.statusSrc.textContent = sim ? 'SIM' : 'CAM';
   el.statusCode.textContent = copy[0];
@@ -1147,18 +1376,22 @@ function renderStatus(code) {
 }
 
 // A change must hold for a moment before it is shown, except a hand, which shows at once.
-function tickStatus(now, engineStatus) {
+function tickStatus(now, engineStatus, engineHint = 0) {
   const code = currentStatus(engineStatus);
+  // A hint only goes with the camera status it explains.
+  const hinted = S.mode === 'camera' && code === engineStatus && (code === ST.CLEAR || code === ST.UNKNOWN || code === ST.OVERLOAD);
+  const hint = hinted && HINT_COPY[engineHint] ? engineHint : 0;
+  const key = code + 16 * hint;
   const st = S.status;
-  if (code === st.shown) {
+  if (code === st.shown && hint === st.hint) {
     st.pending = -1;
     return;
   }
-  if (code !== st.pending) {
-    st.pending = code;
+  if (key !== st.pending) {
+    st.pending = key;
     st.since = now;
   }
-  if (code === ST.HAND || st.shown < 0 || now - st.since > 280) renderStatus(code);
+  if (code === ST.HAND || st.shown < 0 || now - st.since > 280) renderStatus(code, hint);
 }
 
 // The large number beside the status: the best reported track, or the best candidate when none is reported.
@@ -1173,12 +1406,20 @@ function renderScore() {
     // No hand reported: show how close the best candidate came.
     text = fmtScore(pub.stats[10]);
   }
+  // Called every frame, the page is only touched when the digits change.
+  if (text === S.shown.score) return;
+  S.shown.score = text;
   el.statusScore.textContent = text;
 }
 
 function forceStatus() {
   S.status.pending = -1;
-  renderStatus(currentStatus(S.mode === 'sim' ? Math.max(pub.status, 0) : ST.BOOT));
+  renderStatus(currentStatus(Math.max(pub.status, 0)));
+}
+
+// One live region that is always rendered: text put into a node that is hidden at that moment is not spoken.
+function say(text) {
+  el.say.textContent = text;
 }
 
 let noticeAction = null;
@@ -1188,20 +1429,28 @@ function showNotice(text, label, action) {
   el.btnNotice.textContent = label;
   noticeAction = action;
   el.notice.hidden = false;
+  say(text);
 }
 
 function hideNotice() {
   el.notice.hidden = true;
   noticeAction = null;
+  say('');
 }
 
 function showResume(text) {
   el.resumeText.textContent = text;
+  if (!el.resume.hidden) return;
   el.resume.hidden = false;
+  // The cover hides the picture, so its boxes go, and the status line has to agree with the cover.
+  clearHud();
+  forceStatus();
 }
 
 function hideResume() {
+  if (el.resume.hidden) return;
   el.resume.hidden = true;
+  if (S.mode === 'camera') forceStatus();
 }
 
 let toastTimer = 0;
@@ -1305,7 +1554,7 @@ function fillModelInfo() {
   const info = new Float32Array(S.buf, S.x.umbra_model_info_ptr(), INFO_LEN);
   const int = (v) => Math.round(v).toLocaleString('en-US');
   const pct = (v) => `${(v * 100).toFixed(1)}%`;
-  const [, params, hands, others, synth, real, acc, recall, fpr] = info;
+  const [, params, hands, others, synth, real, , recall, fpr] = info;
 
   el.standIn.hidden = params > 0;
 
@@ -1318,14 +1567,14 @@ function fillModelInfo() {
   }
   if (others > 0) counts.push(`${int(others)} shapes that are not hands`);
   el.capCounts.hidden = counts.length === 0;
-  el.capCounts.textContent = counts.length ? `Training set: ${counts.join(' and ')}.` : '';
+  el.capCounts.textContent = counts.length ? `The training set holds ${counts.join(' and ')}.` : '';
 
+  // Two plain rates. The balanced score in slot 6 is their mean, printing it beside them read as a third result.
   const scores = [];
-  if (acc > 0) scores.push(`${pct(acc)} right on pictures it had never seen`);
-  if (recall > 0) scores.push(`found ${pct(recall)} of the hands ${acc > 0 ? 'in them' : 'it had never seen'}`);
+  if (recall > 0) scores.push(`found ${pct(recall)} of the hands`);
   if (fpr > 0) scores.push(`called ${pct(fpr)} of other shapes a hand`);
   el.capScores.hidden = scores.length === 0;
-  el.capScores.textContent = scores.length ? `Test results: ${scores.join(', ')}.` : '';
+  el.capScores.textContent = scores.length ? `In tests on pictures it had never seen, it ${scores.join(' and ')}.` : '';
 
   el.capParams.hidden = !(params > 0);
   el.capParams.textContent = params > 0 ? `The network is ${int(params)} numbers, adjusted during training.` : '';
@@ -1441,7 +1690,11 @@ function buildAudio(ctx) {
 
   audio.ctx = ctx;
   audio.master = master;
-  ctx.addEventListener('statechange', reflectSound);
+  ctx.addEventListener('statechange', () => {
+    reflectSound();
+    // A resume() that completes after the page was hidden must not leave sound playing in the background.
+    if (document.hidden && ctx.state === 'running') ctx.suspend().catch(() => {});
+  });
 }
 
 function chime() {
@@ -1504,7 +1757,7 @@ function reviveAudio() {
   const ctx = audio.ctx;
   if (!audio.on || !ctx || ctx.state === 'running' || document.hidden) return;
   const again = () => {
-    if (audio.on && ctx.state !== 'running') ctx.suspend().then(() => ctx.resume()).catch(() => {});
+    if (audio.on && !document.hidden && ctx.state !== 'running') ctx.suspend().then(() => ctx.resume()).catch(() => {});
   };
   try {
     ctx.resume().then(again, again);
@@ -1515,7 +1768,7 @@ function reviveAudio() {
 
 // ---------------------------------------------------------------- hard copy
 
-const copy = { canvas: null, url: '', file: null, name: '', busy: false };
+const copy = { canvas: null, url: '', file: null, name: '', busy: false, since: 0, token: 0 };
 
 function stamp(d) {
   const p = (n) => String(n).padStart(2, '0');
@@ -1527,7 +1780,8 @@ function stamp(d) {
 
 function composeCopy(when) {
   const pal = PALETTES[S.palette];
-  const k = Math.min(1, 1600 / Math.max(el.hud.width, el.hud.height));
+  // Two device pixels per CSS pixel is all a phone screen shows, a larger PNG only freezes the page longer.
+  const k = Math.min(1, (2 * S.hud.cssW) / el.hud.width, 1600 / Math.max(el.hud.width, el.hud.height));
   const W = Math.round(el.hud.width * k);
   const H = Math.round(el.hud.height * k);
   const band = Math.max(40, Math.round(Math.min(W, H) * 0.075));
@@ -1577,13 +1831,31 @@ function canShareFile(file) {
   }
 }
 
+// A share that never settles (iOS 15) must not lock hard copy for good: a tap this long after it began proves the sheet is gone.
+function shareLocked() {
+  if (copy.busy && performance.now() - copy.since < 1500) return true;
+  copy.busy = false;
+  return false;
+}
+
 function shareCopy(fromTray) {
-  if (copy.busy || !copy.file) return;
+  if (shareLocked() || !copy.file) return;
   copy.busy = true;
-  navigator.share({ files: [copy.file] }).then(() => {
+  copy.since = performance.now();
+  // A late answer from an older share must not touch the state of a newer one.
+  const token = ++copy.token;
+  let p;
+  try {
+    p = navigator.share({ files: [copy.file] });
+  } catch (err) {
+    p = Promise.reject(err);
+  }
+  p.then(() => {
+    if (token !== copy.token) return;
     copy.busy = false;
     if (fromTray) closeTray();
   }, (err) => {
+    if (token !== copy.token) return;
     copy.busy = false;
     // AbortError is the person closing the sheet. Anything else leaves the tray as the way out.
     if (err && err.name === 'AbortError') return;
@@ -1598,10 +1870,12 @@ function showTray(text) {
   el.btnShare.hidden = !canShareFile(copy.file);
   el.trayText.textContent = text;
   el.tray.hidden = false;
+  say(text);
 }
 
 function closeTray() {
   el.tray.hidden = true;
+  say('');
   el.trayImg.removeAttribute('src');
   el.trayLink.setAttribute('href', '#');
   if (copy.url) URL.revokeObjectURL(copy.url);
@@ -1610,7 +1884,7 @@ function closeTray() {
 }
 
 function hardCopy() {
-  if (copy.busy || !S.x || S.fault) return;
+  if (shareLocked() || !S.x || S.fault) return;
   const when = stamp(new Date());
   let blob;
   try {
@@ -1704,7 +1978,8 @@ function bindControls() {
   el.btnResume.addEventListener('click', () => {
     hideResume();
     const track = cam.track;
-    if (!track || track.readyState === 'ended') {
+    // A paused (muted) track comes back with a new request made inside this tap.
+    if (!track || track.readyState === 'ended' || track.muted) {
       startCamera(cam.facing, 'resume');
       return;
     }
@@ -1738,7 +2013,10 @@ function bindControls() {
 function onVisible() {
   startRain();
   if (audio.on && audio.ctx) reviveAudio();
+  // Coming back from another app is the one sure sign that a share sheet is closed.
+  copy.busy = false;
   if (S.fault || !S.x) return;
+  perf.quietUntil = performance.now() + 2000;
   if (S.mode === 'sim') {
     cancelAnimationFrame(S.simRaf);
     S.simLast = 0;
@@ -1793,7 +2071,20 @@ function bindLifecycle() {
     window.screen.orientation.addEventListener('change', requestLayout);
   }
   el.video.addEventListener('resize', requestLayout);
+  // A feed that plays again on its own leaves the resume cover with nothing to ask for.
+  el.video.addEventListener('playing', () => {
+    if (cam.track && cam.track.readyState === 'live' && !cam.track.muted) hideResume();
+  });
   if ('ResizeObserver' in window) new ResizeObserver(requestLayout).observe(el.stage);
+  if ('IntersectionObserver' in window) {
+    // What is scrolled out of view sets the frame rate, see idleGap.
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) S.vis[entry.target.id] = entry.isIntersecting;
+    });
+    io.observe(el.stage);
+    io.observe(el.status);
+    io.observe(el.crop);
+  }
   if (motionQuery) {
     const onMotion = () => {
       S.reducedMotion = motionQuery.matches;
@@ -1829,7 +2120,7 @@ function resizeRain() {
   rain.h = h;
   el.rain.width = w;
   el.rain.height = h;
-  const count = clamp(Math.round((w * h) / 12000), 30, 130);
+  const count = clamp(Math.round((w * h) / 12000), 60, 130);
   rain.drops = [];
   for (let i = 0; i < count; i++) rain.drops.push(newDrop(true));
   if (!rain.on) drawRain(0);
@@ -1840,9 +2131,9 @@ function drawRain(step) {
   if (!g) return;
   const color = PALETTES[S.palette].rain;
   g.clearRect(0, 0, rain.w, rain.h);
-  g.lineWidth = 1;
+  g.lineWidth = 1.2;
   for (let layer = 0; layer < 3; layer++) {
-    g.strokeStyle = `rgba(${color}, ${[0.07, 0.12, 0.2][layer]})`;
+    g.strokeStyle = `rgba(${color}, ${[0.14, 0.24, 0.4][layer]})`;
     g.beginPath();
     for (const d of rain.drops) {
       if (d.layer !== layer) continue;
@@ -1889,10 +2180,13 @@ function leaveBoot() {
   S.booting = false;
   pub.boot = false;
   el.app.inert = false;
+  el.root.classList.remove('is-booting');
   el.boot.classList.add('is-leaving');
   setTimeout(() => {
     el.boot.hidden = true;
   }, S.reducedMotion ? 0 : 340);
+  // The button that was pressed is about to disappear, the focus goes to the next thing to do.
+  focusQuiet(el.notice.hidden ? el.btnCopy : el.btnNotice);
 }
 
 function fillDateline() {
@@ -1906,10 +2200,16 @@ async function main() {
   setPalette(S.palette);
   el.debug.hidden = !S.debug;
   const skipBoot = flag('sim') || flag('cam');
+  // The module is running, so the card goes back to its normal state if the inline fallback already spoke.
+  setBootState('Loading the engine.', false);
+  el.btnBootCam.hidden = false;
+  el.btnBootSim.disabled = true;
+  el.btnBootSim.textContent = 'Run simulation';
   if (skipBoot) {
     S.booting = false;
     pub.boot = false;
     el.boot.hidden = true;
+    el.root.classList.remove('is-booting');
   } else {
     el.app.inert = true;
   }
@@ -1934,6 +2234,8 @@ async function main() {
     el.app.inert = false;
     el.boot.hidden = false;
     el.boot.classList.remove('is-leaving');
+    // With ?sim=1 or ?cam=1 the page text was already let through, so hide it again behind the card.
+    el.root.classList.add('is-booting');
     setBootState(text, true);
     el.btnBootCam.hidden = true;
     el.btnBootSim.disabled = false;

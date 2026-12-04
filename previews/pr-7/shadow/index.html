@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-palette="2019">
+<html lang="en" data-palette="2019" class="is-booting">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -50,7 +50,8 @@
         </div>
         <div class="stage__cover stage__cover--fault" id="fault" role="alert" hidden>
           <p class="stage__cover-code">Unit fault</p>
-          <p class="stage__cover-text" id="faultText">The frame loop stopped.</p>
+          <p class="stage__cover-text" id="faultText">The picture loop stopped. Press Restart.</p>
+          <p class="stage__cover-detail" id="faultDetail"></p>
           <button class="btn btn--primary" id="btnRestart" type="button">Restart</button>
         </div>
       </div>
@@ -70,7 +71,7 @@
 
       <div class="notice" id="notice" hidden>
         <p class="notice__text" id="noticeText"></p>
-        <button class="btn btn--small" id="btnNotice" type="button">Retry camera</button>
+        <button class="btn btn--small" id="btnNotice" type="button" aria-describedby="noticeText">Retry camera</button>
       </div>
 
       <div class="status" id="status" data-state="0">
@@ -194,6 +195,8 @@
   </footer>
 </div>
 
+<p class="sr-only" id="say" role="status" aria-live="polite"></p>
+
 <div class="boot" id="boot" role="dialog" aria-modal="true" aria-labelledby="bootTitle">
   <div class="boot__card">
     <p class="boot__eyebrow"><span>Los Angeles</span><span data-dateline>2026</span></p>
@@ -203,7 +206,7 @@
     </div>
     <p class="boot__sub">Shadow Recognition Unit</p>
     <p class="boot__fiction">Light table calibrated. Optics standing by.<br>This unit was taught one shape. Show it a shadow and it will say how sure it is.</p>
-    <p class="boot__how">Aim the camera at a lamp, a window or a bright wall. Hold your hand between the lens and the light, 20 cm or more from the lens.</p>
+    <p class="boot__how">Aim the camera at one bright, plain surface: a lit wall, a window, a screen. Hold your hand in front of it, 40 cm or more from the lens, so light shows all around it.</p>
     <div class="boot__actions">
       <button class="btn btn--primary btn--big" id="btnBootCam" type="button" disabled>Start camera</button>
       <button class="btn btn--big" id="btnBootSim" type="button" disabled>Run simulation</button>
@@ -214,5 +217,37 @@
 </div>
 
 <noscript><p class="noscript">UMBRA needs JavaScript and WebAssembly to run.</p></noscript>
+
+<script>
+// Plain ES5 on purpose: this speaks for the page when app.js cannot load or cannot be read by an old browser.
+(function () {
+  var state = document.getElementById('bootState');
+  var sim = document.getElementById('btnBootSim');
+  function tell(text, isError) {
+    // Once app.js runs it owns the card and puts it back in order.
+    if (window.__umbra) return;
+    state.textContent = text;
+    if (isError) state.classList.add('is-error');
+    document.getElementById('btnBootCam').hidden = true;
+    sim.disabled = false;
+    sim.textContent = 'Reload';
+  }
+  sim.addEventListener('click', function () {
+    if (!window.__umbra) location.reload();
+  });
+  if (!('noModule' in document.createElement('script'))) {
+    tell('This browser cannot run UMBRA. It needs iOS 15 or later, or a current desktop browser.', true);
+    return;
+  }
+  window.addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t.tagName === 'SCRIPT') tell('The page code did not load. Check the connection and reload.', true);
+    else if (!t || t === window) tell('This browser cannot run the page code. UMBRA needs iOS 15 or later, or a current desktop browser.', true);
+  }, true);
+  setTimeout(function () {
+    tell('Still loading. Check the connection and reload.', false);
+  }, 8000);
+})();
+</script>
 </body>
 </html>

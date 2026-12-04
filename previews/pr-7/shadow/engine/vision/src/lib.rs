@@ -58,6 +58,17 @@ pub mod stat {
     pub const FRAMES: usize = 9;
     pub const BEST_SCORE: usize = 10;
     pub const CROP_VALID: usize = 11;
+    /// Why no hand is reported, when the engine can tell: one of the `hint` values.
+    pub const HINT: usize = 12;
+}
+
+/// Values of `stats()[stat::HINT]`.
+pub mod hint {
+    pub const NONE: u32 = 0;
+    /// Overload with little light in view: the light is small, runs off the edge, or a hand covers most of it.
+    pub const SMALL_LIGHT: u32 = 1;
+    /// The view is not a plain lit backdrop: a room, a desk, a street.
+    pub const BUSY: u32 = 2;
 }
 
 /// Indices into one detection record.

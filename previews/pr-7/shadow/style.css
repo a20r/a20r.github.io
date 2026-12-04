@@ -95,8 +95,14 @@ ol { padding: 0; list-style: none; }
 
 /* ---------- fixed layers (direct children of body) ---------- */
 
+/* inset needs iOS 14.5: the four sides before it keep the layers, and the boot card's "needs iOS 15" message, in place on older phones */
+
 .rain {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 0;
   width: 100%;
@@ -222,6 +228,10 @@ ol { padding: 0; list-style: none; }
 
 .stage canvas {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   display: block;
   width: 100%;
@@ -234,6 +244,10 @@ ol { padding: 0; list-style: none; }
 /* static scanlines and tube vignette, plain alpha so the canvas below stays cheap to composite */
 .stage__crt {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   pointer-events: none;
   background:
@@ -244,6 +258,10 @@ ol { padding: 0; list-style: none; }
 
 .stage__flash {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   background: rgb(var(--lit-rgb));
   opacity: 0;
@@ -269,6 +287,10 @@ ol { padding: 0; list-style: none; }
 
 .stage__cover {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   display: flex;
   flex-direction: column;
@@ -289,6 +311,8 @@ ol { padding: 0; list-style: none; }
 }
 
 .stage__cover-text { max-width: 30em; font-size: 16px; color: var(--ink); }
+.stage__cover-detail { max-width: 100%; font: 11px/1.4 var(--font-mono); color: var(--ink-dim); overflow-wrap: anywhere; }
+.stage__cover-detail:empty { display: none; }
 
 /* the lower half of the screen mirrored onto a wet surface below it */
 .spill { position: relative; height: 0; }
@@ -443,12 +467,14 @@ ol { padding: 0; list-style: none; }
 .status[data-state="1"] .status__glyph,
 .status[data-state="5"] .status__glyph,
 .status[data-state="7"] .status__glyph,
-.status[data-state="9"] .status__glyph { border-color: rgba(var(--sign-rgb), 0.7); color: var(--sign); }
+.status[data-state="9"] .status__glyph,
+.status[data-state="10"] .status__glyph { border-color: rgba(var(--sign-rgb), 0.7); color: var(--sign); }
 
 .status[data-state="1"] .status__code,
 .status[data-state="5"] .status__code,
 .status[data-state="7"] .status__code,
-.status[data-state="9"] .status__code { color: var(--sign); }
+.status[data-state="9"] .status__code,
+.status[data-state="10"] .status__code { color: var(--sign); }
 
 /* ---------- controls ---------- */
 
@@ -503,6 +529,8 @@ ol { padding: 0; list-style: none; }
 }
 
 .btn--primary:active { background: var(--ink); border-color: var(--ink); }
+/* the cut corner clips an outline away, an inset ring survives it */
+.btn--primary:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 5px var(--accent-ink); }
 .btn--primary:disabled { box-shadow: none; }
 .btn--small { min-height: 44px; font-size: 14px; }
 .btn--quiet { border-color: transparent; background: transparent; color: var(--ink-dim); }
@@ -599,32 +627,37 @@ ol { padding: 0; list-style: none; }
 
 .slider input[type="range"]::-webkit-slider-runnable-track {
   height: 2px;
-  background: linear-gradient(to right, rgba(var(--accent-rgb), 0.25), rgba(var(--accent-rgb), 0.75) 50%, rgba(var(--accent-rgb), 0.25));
+  /* the bar sits in the middle of a 44 px thumb box, so it stops 15 px short of each end and the line is drawn to match */
+  background: linear-gradient(to right, rgba(var(--accent-rgb), 0.25), rgba(var(--accent-rgb), 0.75) 50%, rgba(var(--accent-rgb), 0.25)) 15px 0 / calc(100% - 30px) 100% no-repeat;
 }
 
+/* iOS starts a drag only when the touch lands inside the thumb box: the box is a full 44 px target, the 14 by 26 bar and its glow are painted inside it */
 .slider input[type="range"]::-webkit-slider-thumb {
-  width: 14px;
-  height: 26px;
-  margin-top: -12px;
+  width: 44px;
+  height: 44px;
+  margin-top: -21px;
   border: 0;
   border-radius: 0;
-  background: var(--accent);
-  box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.7);
+  background:
+    linear-gradient(var(--accent), var(--accent)) center / 14px 26px no-repeat,
+    radial-gradient(closest-side, rgba(var(--accent-rgb), 0.38), rgba(var(--accent-rgb), 0)) center / 40px 44px no-repeat;
   -webkit-appearance: none;
   appearance: none;
 }
 
 .slider input[type="range"]::-moz-range-track {
   height: 2px;
-  background: rgba(var(--accent-rgb), 0.5);
+  background: linear-gradient(rgba(var(--accent-rgb), 0.5), rgba(var(--accent-rgb), 0.5)) 15px 0 / calc(100% - 30px) 100% no-repeat;
 }
 
 .slider input[type="range"]::-moz-range-thumb {
-  width: 14px;
-  height: 26px;
+  width: 44px;
+  height: 44px;
   border: 0;
   border-radius: 0;
-  background: var(--accent);
+  background:
+    linear-gradient(var(--accent), var(--accent)) center / 14px 26px no-repeat,
+    radial-gradient(closest-side, rgba(var(--accent-rgb), 0.38), rgba(var(--accent-rgb), 0)) center / 40px 44px no-repeat;
 }
 
 .debug {
@@ -869,8 +902,29 @@ ol { padding: 0; list-style: none; }
 
 /* ---------- boot overlay ---------- */
 
+/* behind the card the lit stage stays, live text would ghost through it and collide with the card's own text */
+html.is-booting .top,
+html.is-booting .status,
+html.is-booting .controls,
+html.is-booting .panel,
+html.is-booting .foot { visibility: hidden; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .boot {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 40;
   display: flex;
@@ -961,6 +1015,11 @@ ol { padding: 0; list-style: none; }
   color: var(--ink-dim);
 }
 
+/* A very short upright screen (a 4 inch phone with the browser bars showing): the scene-setting lines give way so both buttons stay on the first screen. */
+@media (max-height: 500px) and (orientation: portrait) {
+  .boot__fiction { display: none; }
+}
+
 .noscript { position: relative; z-index: 50; padding: 20px; color: var(--ink); background: var(--bg); }
 
 /* ---------- motion ---------- */
@@ -1009,6 +1068,12 @@ ol { padding: 0; list-style: none; }
 }
 
 /* ---------- tablets and small windows ---------- */
+
+/* short phones: the square stage gives up height so Hard copy stays on the first screen (217 = header, status, the Hard copy row and gaps) */
+@media (max-width: 699px) and (orientation: portrait) {
+  .stage,
+  .spill { width: min(100%, max(240px, calc(var(--vh-stable) - 217px))); margin-left: auto; margin-right: auto; }
+}
 
 @media (min-width: 700px) {
   .scope { width: 100%; max-width: min(100%, calc(var(--vh-stable) - 380px)); margin-inline: auto; }
