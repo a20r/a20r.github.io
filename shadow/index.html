@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en" data-palette="2019">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>UMBRA / Shadow Recognition Unit</title>
+<meta name="description" content="Hold a hand in front of a light. A small neural network, running in Rust and WebAssembly on your device, finds the shadow and labels it.">
+<meta name="theme-color" content="#05090b">
+<meta name="color-scheme" content="dark">
+<meta name="format-detection" content="telephone=no">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2305090b'/%3E%3Ccircle cx='16' cy='16' r='11' fill='%23cfe0f2'/%3E%3Ccircle cx='21' cy='12.5' r='8.5' fill='%2305090b'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/barlow-condensed-500.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+
+<canvas id="rain" class="rain" aria-hidden="true"></canvas>
+<video id="cam" class="cam" playsinline muted autoplay aria-hidden="true" tabindex="-1"></video>
+
+<div class="app" id="app">
+
+  <header class="top">
+    <div class="brand">
+      <span class="brand__sign" lang="ja" aria-hidden="true">影</span>
+      <div class="brand__text">
+        <h1 class="brand__name">UMBRA</h1>
+        <p class="brand__sub">Shadow Recognition Unit</p>
+      </div>
+    </div>
+    <p class="dateline">
+      <span class="dateline__city">Los Angeles</span>
+      <span class="dateline__date" data-dateline>2026</span>
+    </p>
+  </header>
+
+  <main class="deck">
+
+    <section class="scope" aria-label="Shadow stage">
+      <div class="stage" id="stage">
+        <canvas id="view" class="stage__view" width="480" height="480" role="img" aria-label="A round spotlight with shadows. Detected hand shadows are boxed and labelled."></canvas>
+        <canvas id="hud" class="stage__hud" width="16" height="16" aria-hidden="true"></canvas>
+        <div class="stage__crt" aria-hidden="true"></div>
+        <div class="stage__flash" id="flash" aria-hidden="true"></div>
+        <p class="stage__toast" id="toast" role="status" hidden></p>
+        <div class="stage__cover" id="resume" hidden>
+          <p class="stage__cover-text" id="resumeText">The camera feed is paused.</p>
+          <button class="btn btn--primary" id="btnResume" type="button">Resume camera</button>
+        </div>
+        <div class="stage__cover stage__cover--fault" id="fault" role="alert" hidden>
+          <p class="stage__cover-code">Unit fault</p>
+          <p class="stage__cover-text" id="faultText">The frame loop stopped.</p>
+          <button class="btn btn--primary" id="btnRestart" type="button">Restart</button>
+        </div>
+      </div>
+      <div class="spill" aria-hidden="true"><canvas id="spill" width="96" height="28"></canvas></div>
+
+      <div class="tray" id="tray" hidden>
+        <img class="tray__img" id="trayImg" alt="Hard copy of the stage" width="72" height="72">
+        <div class="tray__body">
+          <p class="tray__text" id="trayText">Hard copy ready. Press and hold the picture to save it.</p>
+          <div class="tray__actions">
+            <button class="btn btn--small" id="btnShare" type="button" hidden>Share</button>
+            <a class="btn btn--small" id="trayLink" download="umbra.png" href="#">Save file</a>
+            <button class="btn btn--small btn--quiet" id="btnTrayClose" type="button">Dismiss</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="notice" id="notice" hidden>
+        <p class="notice__text" id="noticeText"></p>
+        <button class="btn btn--small" id="btnNotice" type="button">Retry camera</button>
+      </div>
+
+      <div class="status" id="status" data-state="0">
+        <span class="status__glyph" id="statusGlyph" lang="ja" aria-hidden="true">影</span>
+        <p class="status__main" role="status" aria-live="polite">
+          <span class="status__code"><span class="status__src" id="statusSrc">SIM</span><span id="statusCode">Standby</span></span>
+          <span class="status__msg" id="statusMsg">Calibrating the light field.</span>
+        </p>
+        <p class="status__score" aria-hidden="true">
+          <span class="status__score-label">Score</span>
+          <span class="status__score-num" id="statusScore">-.--</span>
+        </p>
+      </div>
+
+      <div class="controls" id="controls">
+        <button class="btn btn--primary ctl-copy" id="btnCopy" type="button">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          <span>Hard copy</span>
+        </button>
+        <button class="btn ctl-flip" id="btnFlip" type="button" disabled aria-label="Flip camera">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9a7 7 0 0 1 12.5-3M19 15a7 7 0 0 1-12.5 3"/><path d="M18 2v4.5h-4.5M6 22v-4.5h4.5"/></svg>
+          <span>Flip</span>
+        </button>
+        <button class="btn ctl-sound" id="btnSound" type="button" aria-pressed="false">
+          <span class="lamp" aria-hidden="true"></span>
+          <span>Sound</span>
+        </button>
+        <div class="seg ctl-source" role="group" aria-label="Picture source">
+          <button class="seg__btn" id="btnCam" type="button" aria-pressed="false">Camera</button>
+          <button class="seg__btn" id="btnSim" type="button" aria-pressed="true">Sim</button>
+        </div>
+        <div class="seg ctl-palette" role="group" aria-label="Palette">
+          <button class="seg__btn" id="btnP2019" type="button" aria-pressed="true">2019</button>
+          <button class="seg__btn" id="btnP2049" type="button" aria-pressed="false">2049</button>
+        </div>
+        <label class="slider ctl-sens" for="sens">
+          <span class="slider__label">Sensitivity</span>
+          <input type="range" id="sens" min="-1" max="1" step="0.05" value="0" aria-describedby="sensOut">
+          <output class="slider__out" id="sensOut" for="sens">AUTO</output>
+        </label>
+      </div>
+
+      <pre class="debug" id="debug" hidden></pre>
+    </section>
+
+    <aside class="panel" id="panel" aria-labelledby="panelTitle">
+      <header class="panel__head">
+        <p class="eyebrow">Training record <span class="eyebrow__sep" aria-hidden="true">/</span> <span lang="ja">手</span></p>
+        <h2 class="panel__title" id="panelTitle">How We Trained this AI</h2>
+        <p class="lede">This unit runs a small neural network. It was trained to recognise one thing, the shadow of a human hand.</p>
+        <p class="flag" id="standIn" hidden>This build carries no trained weights yet. A geometric stand-in scores the shadows until the network is installed.</p>
+      </header>
+
+      <section class="psec">
+        <h3 class="psec__title"><span class="psec__n">01</span>Training shadows</h3>
+        <canvas class="thumbs" id="thumbs" width="768" height="480" role="img" aria-label="Forty synthetic hand shadows, each a different pose in a round spotlight"></canvas>
+        <p class="cap">These are drawn on your device right now by the hand model that made the training set: a jointed hand in code, posed at random and lit from behind.</p>
+        <p class="cap cap--data" id="capCounts" hidden></p>
+      </section>
+
+      <section class="psec">
+        <h3 class="psec__title"><span class="psec__n">02</span>Labelled examples</h3>
+        <div class="examples">
+          <figure class="ex ex--hand"><figcaption>hand</figcaption><canvas width="96" height="96" data-kind="0" data-seed="7"></canvas></figure>
+          <figure class="ex ex--hand"><figcaption>hand</figcaption><canvas width="96" height="96" data-kind="0" data-seed="12"></canvas></figure>
+          <figure class="ex ex--not"><figcaption>not hand</figcaption><canvas width="96" height="96" data-kind="1" data-seed="39"></canvas></figure>
+          <figure class="ex ex--not"><figcaption>not hand</figcaption><canvas width="96" height="96" data-kind="1" data-seed="41"></canvas></figure>
+        </div>
+        <p class="cap">Every training picture carries a label, hand or not hand. The network guesses, checks the label, and is nudged toward the right answer, over and over.</p>
+        <p class="cap cap--data" id="capScores" hidden></p>
+      </section>
+
+      <section class="psec">
+        <h3 class="psec__title"><span class="psec__n">03</span>What the network sees</h3>
+        <div class="sees">
+          <canvas class="sees__crop" id="crop" width="48" height="48" role="img" aria-label="The 48 by 48 cut-out the network is looking at"></canvas>
+          <div class="sees__read">
+            <span class="sees__label">Score</span>
+            <output class="sees__score" id="cropScore">-.--</output>
+            <span class="meter" aria-hidden="true"><i id="cropBar"></i></span>
+            <span class="sees__verdict" id="cropVerdict">no shadow</span>
+          </div>
+        </div>
+        <p class="cap">It never sees the camera image, only a 48 by 48 cut-out of each shadow.</p>
+        <p class="cap cap--data" id="capParams" hidden></p>
+      </section>
+
+      <section class="psec">
+        <h3 class="psec__title"><span class="psec__n">04</span>From light to label</h3>
+        <ol class="pipe" aria-label="Pipeline: camera, threshold, shadows, network, label">
+          <li class="pipe__step">
+            <svg class="pipe__ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 10h5l2-3h10l2 3h5v15H4z"/><circle cx="16" cy="17" r="5"/></svg>
+            <span>camera</span>
+          </li>
+          <li class="pipe__step">
+            <svg class="pipe__ico" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11"/><path class="fill" d="M16 5a11 11 0 0 1 0 22z"/></svg>
+            <span>threshold</span>
+          </li>
+          <li class="pipe__step">
+            <svg class="pipe__ico" viewBox="0 0 32 32" aria-hidden="true"><path class="fill" d="M12 27v-8l-3-5 1.6-1.2L13 15V6.5h2.2V13h1V5h2.2v8h1V6.5h2.2V14h1V9h2v10l-2 4v4z"/></svg>
+            <span>shadows</span>
+          </li>
+          <li class="pipe__step">
+            <svg class="pipe__ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 8l9 4M7 8l9 8M7 16l9-4M7 16l9 4M7 24l9-8M7 24l9-4M16 12l9 4M16 16h9M16 20l9-4"/><circle class="fill" cx="7" cy="8" r="2"/><circle class="fill" cx="7" cy="16" r="2"/><circle class="fill" cx="7" cy="24" r="2"/><circle class="fill" cx="16" cy="12" r="2"/><circle class="fill" cx="16" cy="16" r="2"/><circle class="fill" cx="16" cy="20" r="2"/><circle class="fill" cx="25" cy="16" r="2.4"/></svg>
+            <span>network</span>
+          </li>
+          <li class="pipe__step pipe__step--out">
+            <svg class="pipe__ico" viewBox="0 0 32 32" aria-hidden="true"><path class="fill" d="M5 4h14v4H5z"/><path d="M5 16v-5h5M22 11h5v5M27 22v5h-5M10 27H5v-5"/><path class="fill" d="M13.5 24v-3.6l-1.6-2.6.9-.7 1.2 1.3v-4.2h1.2v3.4h.5v-4.2h1.2v4.2h.5v-3.4h1.2v3.9h.5v-2.6h1.1v5.2l-1 2.1V24z"/></svg>
+            <span>hand (0.93)</span>
+          </li>
+        </ol>
+        <p class="cap">The number is how sure it is. Everything runs on this device, in Rust compiled to WebAssembly. No image leaves it.</p>
+      </section>
+    </aside>
+
+  </main>
+
+  <footer class="foot">
+    <svg class="foot__unicorn" viewBox="0 0 56 44" aria-hidden="true"><path d="M47 1l-3.5 9 8.5 6-7 3-3 4 1.5 20h-4L37 28l-15-1-5 16h-4l2-17-4-4-9-9 6 12 3-7 12-2 12-2 6-6z"/><path d="M43.5 10L39 16l6 3M27 16l10 12M15 26l7-8"/></svg>
+    <p>UMBRA, Shadow Recognition Unit. Camera pictures are analysed on this device and are never uploaded.</p>
+  </footer>
+</div>
+
+<div class="boot" id="boot" role="dialog" aria-modal="true" aria-labelledby="bootTitle">
+  <div class="boot__card">
+    <p class="boot__eyebrow"><span>Los Angeles</span><span data-dateline>2026</span></p>
+    <div class="boot__mark">
+      <span class="boot__sign" lang="ja" aria-hidden="true">影</span>
+      <h2 class="boot__title" id="bootTitle">UMBRA</h2>
+    </div>
+    <p class="boot__sub">Shadow Recognition Unit</p>
+    <p class="boot__fiction">Light table calibrated. Optics standing by.<br>This unit was taught one shape. Show it a shadow and it will say how sure it is.</p>
+    <p class="boot__how">Aim the camera at a lamp, a window or a bright wall. Hold your hand between the lens and the light, 20 cm or more from the lens.</p>
+    <div class="boot__actions">
+      <button class="btn btn--primary btn--big" id="btnBootCam" type="button" disabled>Start camera</button>
+      <button class="btn btn--big" id="btnBootSim" type="button" disabled>Run simulation</button>
+    </div>
+    <p class="boot__state" id="bootState" role="status">Loading the engine.</p>
+    <p class="boot__privacy">Everything runs on this device. No image leaves it.</p>
+  </div>
+</div>
+
+<noscript><p class="noscript">UMBRA needs JavaScript and WebAssembly to run.</p></noscript>
+</body>
+</html>
