@@ -1,0 +1,33 @@
+[package]
+name = "umbra-tools"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "umbra-run"
+path = "src/bin/umbra_run.rs"
+
+[[bin]]
+name = "umbra-sim"
+path = "src/bin/umbra_sim.rs"
+
+[[bin]]
+name = "umbra-region-eval"
+path = "src/bin/umbra_region_eval.rs"
+
+[[bin]]
+name = "umbra-harden"
+path = "src/bin/umbra_harden.rs"
+
+[[bin]]
+name = "umbra-dataset"
+path = "src/bin/umbra_dataset.rs"
+
+[[bin]]
+name = "umbra-accept"
+path = "src/bin/umbra_accept.rs"
+
+[dependencies]
+umbra_synth = { path = "../synth" }
+umbra_vision = { path = "../vision" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }

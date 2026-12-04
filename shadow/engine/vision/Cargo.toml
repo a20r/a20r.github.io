@@ -1,0 +1,9 @@
+[package]
+name = "umbra_vision"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+
+[dev-dependencies]
+umbra_synth = { path = "../synth" }
