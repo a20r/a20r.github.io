@@ -9,7 +9,7 @@ use crate::nn::Net;
 use crate::render::Renderer;
 use crate::tracker::{Obs, Tracker};
 use crate::region::{HandRegion, RegionFinder};
-use crate::{crop, luma, morph, param, region, stat, status, threshold};
+use crate::{crop, hint, luma, morph, param, region, stat, status, threshold};
 use crate::{CROP, DET_STRIDE, MAX_DETS, MODEL_INFO_LEN, STATS_LEN};
 
 /// Frame sides outside this range are clamped.
@@ -19,8 +19,22 @@ pub const MAX_SIDE: usize = 1280;
 const STABLE_PIXELS: usize = 720 * 720;
 /// Global lit level (luma units) under which there is nothing to cast a shadow.
 const NO_LIGHT_LEVEL: f32 = 40.0;
-/// Shadow fraction of the disc above which the view is blocked.
+/// Shadow fraction, of the lit area or of the disc, above which the view is blocked.
 const OVERLOAD_FRAC: f32 = 0.70;
+/// Lit area as a fraction of the disc under which no hand fits in it.
+const MIN_LIT_FRAC: f32 = 0.04;
+/// Lit area as a fraction of the disc under which an overload is put down to too little light in view.
+const SMALL_LIGHT_FRAC: f32 = 0.30;
+/// Shadow fraction of the lit area from which a mostly dark disc with no hand made out counts as blocked.
+const CROWDED_FRAC: f32 = 0.45;
+/// Normalised luma from which a lit pixel counts as sitting at the lit level.
+const PLAIN_LEVEL: u8 = 224;
+/// Share of the lit pixels that must sit at the lit level for a plain backdrop (a lit wall measures 0.9 and up, a room about 0.6).
+const PLAIN_FRAC: f32 = 0.80;
+/// Score a blob needs in a view that is not a plain backdrop.
+const BUSY_MIN_SCORE: f32 = 0.9;
+/// Blobs scored per frame in a view that is not a plain backdrop, largest first. A room throws up six and each costs a classifier pass.
+const BUSY_MAX_SCORED: usize = 3;
 /// Blobs smaller than this fraction of the disc are dropped.
 const MIN_BLOB_FRAC: f32 = 0.004;
 /// Temporal smoothing of the automatic threshold.
@@ -334,6 +348,36 @@ impl Engine {
         self.render_on = on;
     }
 
+    /// Share of the lit pixels inside the lit area that sit at the lit level.
+    fn plain_frac(&self, t: u8) -> f32 {
+        let (gw, gh) = (self.gw, self.gh);
+        let (mut lit, mut plain) = (0u32, 0u32);
+        for y in 0..gh {
+            let s = self.lit.region.span(y);
+            let (x0, x1) = ((s.x0 as usize).min(gw), (s.x1 as usize).min(gw));
+            if x0 < x1 {
+                for &v in &self.norm[y * gw + x0..y * gw + x1] {
+                    lit += (v >= t) as u32;
+                    plain += (v >= t.max(PLAIN_LEVEL)) as u32;
+                }
+            }
+        }
+        plain as f32 / lit.max(1) as f32
+    }
+
+    /// True when most rows of the lit area run into the rim of the disc.
+    fn lit_on_rim(&self) -> bool {
+        let (mut rows, mut rim) = (0u32, 0u32);
+        for y in 0..self.gh {
+            let (o, d) = (self.lit.region.span(y), self.disc.span(y));
+            if o.x0 < o.x1 {
+                rows += 1;
+                rim += (o.x0 == d.x0 || o.x1 == d.x1) as u32;
+            }
+        }
+        rim * 2 > rows
+    }
+
     /// Runs the pipeline on the input buffer. Returns the number of reported detections.
     pub fn process(&mut self, t_ms: f64) -> usize {
         let _ = t_ms;
@@ -387,14 +431,17 @@ impl Engine {
             }
         }
         let disc_area = self.disc.area.max(1) as f32;
-        let shadow_frac = shadow as f32 / disc_area;
-        let overload = !no_light && shadow_frac > OVERLOAD_FRAC;
+        let mut shadow_frac = shadow as f32 / disc_area;
+        let mut overload = false;
+        let mut small_light = false;
+        let mut crowded = false;
+        let mut busy = false;
 
         self.cands.clear();
         let mut obs = [Obs::default(); MAX_BLOBS];
         let mut nobs = 0usize;
         let mut blob_count = 0usize;
-        if !no_light && !overload && shadow > 0 {
+        if !no_light && shadow > 0 {
             morph::close(&mut self.mask, &mut self.tmp, gw, gh, CLOSE_RADIUS);
             // Closing can spill one pixel past the rim.
             for y in 0..gh {
@@ -405,7 +452,26 @@ impl Engine {
                 row[x1.max(x0)..].fill(0);
             }
             // Darkness beyond the lit area is surround. Its edge acts as the rim from here on.
-            self.lit.update(&mut self.mask, &self.disc);
+            let in_lit = self.lit.update(&mut self.mask, &self.disc);
+            let lit_area = self.lit.region.area as f32;
+            let lit_frac = in_lit as f32 / lit_area.max(1.0);
+            let on_rim = self.lit_on_rim();
+            // A little light that runs into the rim is a view covered from one side, not a lamp in a dark room.
+            let covered = on_rim && lit_area < SMALL_LIGHT_FRAC * disc_area;
+            let tiny = lit_area < MIN_LIT_FRAC * disc_area;
+            overload = covered || tiny || lit_frac > OVERLOAD_FRAC;
+            small_light = overload && lit_area < SMALL_LIGHT_FRAC * disc_area;
+            // A hand far too close leaves light on several sides. Unless it is made out as a hand, that still reads as blocked.
+            crowded = !overload && on_rim && shadow_frac > OVERLOAD_FRAC && lit_frac > CROWDED_FRAC;
+            // The dark room around a lamp or a window is no shadow, so the readout counts shadow inside the lit area.
+            if !covered && !tiny {
+                shadow_frac = lit_frac;
+            }
+            // The sensitivity setting must not move this measure, so it uses the automatic threshold.
+            let t_auto = (self.t_smooth.clamp(0.12, 0.88) * 255.0).round() as u8;
+            busy = !overload && self.plain_frac(t_auto) < PLAIN_FRAC;
+        }
+        if !no_light && !overload && shadow > 0 {
             let min_area = ((MIN_BLOB_FRAC * disc_area) as u32).max(4);
             self.labeler.run(&self.mask, &self.lit.region, min_area);
             blob_count = self.labeler.blobs.len();
@@ -414,8 +480,9 @@ impl Engine {
                 let net = Net::embedded();
                 let (kx, ky) = (f as f32 / w as f32, f as f32 / h as f32);
                 let kr = f as f32 / w.min(h) as f32;
+                let max_scored = if busy { BUSY_MAX_SCORED } else { MAX_BLOBS };
                 for bi in 0..blob_count {
-                    if self.cands.len() >= MAX_BLOBS {
+                    if self.cands.len() >= max_scored {
                         break;
                     }
                     let blob = self.labeler.blobs[bi];
@@ -445,14 +512,23 @@ impl Engine {
             }
         }
 
+        // Ordinary scenes throw up hand-like blobs all the time. Away from a plain backdrop only a sure hand is shown.
+        let min_score = if busy { self.min_score.max(BUSY_MIN_SCORE) } else { self.min_score };
         self.tracker.update(&obs[..nobs]);
-        self.ndets = if no_light || overload { 0 } else { self.tracker.report(self.min_score, &mut self.dets) };
+        self.ndets = if no_light || overload { 0 } else { self.tracker.report(min_score, &mut self.dets) };
         for v in self.dets[self.ndets * DET_STRIDE..].iter_mut() {
             *v = 0.0;
         }
 
         // A coasting box stays on screen for a few frames but does not count as a hand in view.
         let live_hand = self.dets[..self.ndets * DET_STRIDE].chunks_exact(DET_STRIDE).any(|d| d[crate::det::FLAGS] as u32 & crate::det::FLAG_COAST == 0);
+        if crowded && !live_hand {
+            overload = true;
+            // The readout goes with the status: blocked is judged on the whole disc here.
+            shadow_frac = shadow as f32 / disc_area;
+            self.ndets = 0;
+            self.dets = [0.0; MAX_DETS * DET_STRIDE];
+        }
 
         let mut best = (-1.0f32, usize::MAX);
         for (i, c) in self.cands.iter().enumerate() {
@@ -501,6 +577,13 @@ impl Engine {
         self.stats[stat::FRAMES] = self.frames as f32;
         self.stats[stat::BEST_SCORE] = best.0.max(0.0);
         self.stats[stat::CROP_VALID] = if best.1 != usize::MAX { 1.0 } else { 0.0 };
+        self.stats[stat::HINT] = if small_light {
+            hint::SMALL_LIGHT
+        } else if busy && !live_hand && !overload {
+            hint::BUSY
+        } else {
+            hint::NONE
+        } as f32;
         self.ndets
     }
 }
@@ -604,6 +687,7 @@ mod tests {
         }
         assert!(e.stats()[stat::SHADOW_FRAC] > 0.7);
         assert!(e.stats()[stat::LIGHT_LEVEL] > 0.7);
+        assert_eq!(e.stats()[stat::HINT] as u32, hint::SMALL_LIGHT, "the light that is left is small and runs off the edge");
     }
 
     #[test]
@@ -681,7 +765,8 @@ mod tests {
         assert_eq!(s[stat::FRAMES], 5.0);
         assert!((s[stat::BEST_SCORE] - d[det::RAW]).abs() < 1e-6);
         assert_eq!(s[stat::CROP_VALID], 1.0);
-        assert!(s[12..].iter().all(|&v| v == 0.0));
+        assert_eq!(s[stat::HINT] as u32, hint::NONE);
+        assert!(s[13..].iter().all(|&v| v == 0.0));
 
         let crop = e.top_crop();
         assert_eq!(crop.len(), CROP * CROP);
@@ -853,6 +938,113 @@ mod tests {
         assert_eq!(e.detections().len(), 2 * DET_STRIDE);
         let d = e.detections();
         assert_ne!(d[det::ID], d[DET_STRIDE + det::ID]);
+    }
+
+    /// A lamp of radius `r` in the middle of a darker room.
+    fn lamp(r: f32, room: u8) -> impl Fn(usize, usize) -> u8 {
+        move |x, y| {
+            let (dx, dy) = (x as f32 - W as f32 * 0.5, y as f32 - H as f32 * 0.5);
+            if dx * dx + dy * dy < r * r {
+                230
+            } else {
+                room
+            }
+        }
+    }
+
+    #[test]
+    fn lamp_in_a_dark_room_holds_a_hand() {
+        // The lamp covers a fifth of the disc. The room around it is surround, not shadow.
+        let mut e = Engine::new();
+        let empty = vec![0f32; W * H];
+        for _ in 0..3 {
+            fill(&mut e, W, H, &empty, 22, lamp(100.0, 45));
+            assert_eq!(e.process(0.0), 0);
+            assert_eq!(status_of(&e), status::CLEAR);
+        }
+        assert!(e.stats()[stat::SHADOW_FRAC] < 0.05, "shadow fraction {}", e.stats()[stat::SHADOW_FRAC]);
+        assert_eq!(e.stats()[stat::HINT] as u32, hint::NONE);
+        let mut cov = vec![0f32; W * H];
+        shapes::hand(&mut cov, W, H, 240.0, 240.0, 40.0, core::f32::consts::PI, 10.0, [1.0; 5]);
+        for _ in 0..4 {
+            fill(&mut e, W, H, &cov, 22, lamp(100.0, 45));
+            e.process(0.0);
+        }
+        assert_eq!(status_of(&e), status::HAND);
+        assert_eq!(e.detections().len(), DET_STRIDE);
+        assert!(e.stats()[stat::SHADOW_FRAC] < 0.4, "the readout counts shadow inside the lamp: {}", e.stats()[stat::SHADOW_FRAC]);
+    }
+
+    #[test]
+    fn dark_view_with_no_hand_made_out_is_overload() {
+        // Dark over the right 60% and a slab across the lit rest: light on two sides, no hand to be seen.
+        let mut cov = vec![0f32; W * H];
+        for y in 0..H {
+            for x in 0..W {
+                if x > 192 || (160..320).contains(&y) {
+                    cov[y * W + x] = 1.0;
+                }
+            }
+        }
+        let mut e = Engine::new();
+        for _ in 0..3 {
+            fill(&mut e, W, H, &cov, 18, |_, _| 220);
+            assert_eq!(e.process(0.0), 0);
+            assert_eq!(status_of(&e), status::OVERLOAD);
+        }
+        assert!(e.stats()[stat::SHADOW_FRAC] > OVERLOAD_FRAC, "shadow fraction {}", e.stats()[stat::SHADOW_FRAC]);
+        assert_eq!(e.stats()[stat::HINT] as u32, hint::NONE, "the light is not small, the shadow is too large");
+    }
+
+    #[test]
+    fn busy_backdrop_shows_only_sure_hands() {
+        let busy = |x: usize, y: usize| if (x / 24 + y / 24) % 2 == 0 { 230 } else { 195 };
+        let run = |cov: &[f32], light: &dyn Fn(usize, usize) -> u8| {
+            let mut e = Engine::new();
+            for _ in 0..4 {
+                fill(&mut e, W, H, cov, 22, light);
+                e.process(0.0);
+            }
+            (status_of(&e), e.stats()[stat::HINT] as u32, e.stats()[stat::BEST_SCORE])
+        };
+        // A hand with only the thumb out is a weak hand: shown on a plain wall, held back on a patterned one.
+        let mut weak = vec![0f32; W * H];
+        shapes::hand(&mut weak, W, H, 240.0, 240.0, 81.0, 0.0, 10.0, [1.0, 0.0, 0.0, 0.0, 0.0]);
+        let (st, hi, score) = run(&weak, &|_, _| 222);
+        assert!(score > 0.5 && score < BUSY_MIN_SCORE, "score {score}");
+        assert_eq!((st, hi), (status::HAND, hint::NONE));
+        let (st, hi, score) = run(&weak, &busy);
+        assert!(score > 0.5 && score < BUSY_MIN_SCORE, "score {score}");
+        assert_eq!((st, hi), (status::UNKNOWN_SHADOW, hint::BUSY));
+        // An open hand is sure enough for any backdrop.
+        let (open, _) = hand_cov(W, H, 0.0);
+        let (st, hi, score) = run(&open, &busy);
+        assert!(score > BUSY_MIN_SCORE, "score {score}");
+        assert_eq!((st, hi), (status::HAND, hint::NONE));
+    }
+
+    #[test]
+    fn busy_backdrop_scores_only_the_largest_blobs() {
+        // Six bars, the widest on the left. On a plain wall all six are scored, on a patterned one the three largest.
+        let mut cov = vec![0f32; W * H];
+        for i in 0..6 {
+            let x = 110.0 + i as f32 * 52.0;
+            shapes::capsule(&mut cov, W, H, x, 170.0, x, 310.0, 16.0 - i as f32);
+        }
+        let run = |light: &dyn Fn(usize, usize) -> u8| {
+            let mut e = Engine::new();
+            for _ in 0..3 {
+                fill(&mut e, W, H, &cov, 22, light);
+                e.process(0.0);
+            }
+            let s = e.stats();
+            (s[stat::BLOBS], s[stat::CANDIDATES], e.candidates().iter().map(|c| c.area).fold(f32::MAX, f32::min))
+        };
+        let (blobs, scored, smallest_plain) = run(&|_, _| 222);
+        assert_eq!((blobs, scored), (6.0, 6.0));
+        let (blobs, scored, smallest_busy) = run(&|x, y| if (x / 24 + y / 24) % 2 == 0 { 230 } else { 195 });
+        assert_eq!((blobs, scored), (6.0, BUSY_MAX_SCORED as f32));
+        assert!(smallest_busy > smallest_plain, "the largest blobs are the ones kept");
     }
 
     #[test]
