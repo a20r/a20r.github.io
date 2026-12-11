@@ -55,9 +55,11 @@ export const PARAMS = {
   // spinStart..spinEnd: crank speed band (rad/s) over which the rider's torque fades to zero
   crank: { viscous: 0.02, maxTorque: 400, spinStart: 20, spinEnd: 26 },
   pedal: { viscous: 1.5e-4, coulomb: 0.003, coulombSpeed: 1 },
+  // feet: hold the pedals level in the frame while someone is on them
+  foot: { k: 6, c: 0.25, maxTorque: 4 },
   freewheel: { pawls: 36, k: 2e4, c: 8, drag: 0.04, dragSpeed: 1 },
   dropper: { gas: 250, gasRise: 0.2, c: 600 },
-  dropperStop: { k: 2e6, c: 2000 },
+  dropperStop: { k: 1e7, c: 4000 },
   tyre: {
     k20: 110e3, c: 250, rimPen: 0.75, kRim: 1.5e6,
     kt: 1.3e5, ct: 250, mu: 0.9, crr: 0.006, crrSpeed: 0.05,
@@ -182,6 +184,16 @@ export function createBikeSim(opts = {}) {
   }
   const steerMin = BODIES[STEER].joint.min;
   const steerMax = BODIES[STEER].joint.max;
+  // mechanical range of every joint that has one; the swingarm's comes from the shock stroke
+  const jointMin = new Float64Array(NB).fill(-Infinity);
+  const jointMax = new Float64Array(NB).fill(Infinity);
+  for (let i = 1; i < NB; i++) {
+    const j = BODIES[i].joint;
+    if (j.min !== undefined) jointMin[i] = j.min;
+    if (j.max !== undefined) jointMax[i] = j.max;
+  }
+  jointMin[SWINGARM] = qTop;
+  jointMax[SWINGARM] = swingarmAngleForStroke(SHOCK.stroke);
 
   // ---- public state objects
   const qOut = {};
@@ -526,6 +538,32 @@ export function createBikeSim(opts = {}) {
     A[dRW * ND + dSW] += wg;
   }
 
+  // The rider's feet (or a hand turning the cranks) keep both pedals level in
+  // the frame: a capped spring-damper on the platform angle q_crank + q_pedal,
+  // which reacts on the frame. The platform is the same either way up.
+  function feet() {
+    if (!(ctl[C_CRANK] !== 0 || (ctl[C_RIDER] > 0 && mode !== 'stand'))) return;
+    const p = prm.foot;
+    for (let side = 0; side < 2; side++) {
+      const body = side === 0 ? PEDALR : PEDALL, d = 5 + body;
+      let a = q[CRANK] + q[body];
+      a -= Math.PI * Math.round(a / Math.PI);
+      const v = u[dCR] + u[d];
+      let t = -p.k * (a + H * v) - p.c * v;
+      if (t > p.maxTorque) t = p.maxTorque;
+      else if (t < -p.maxTorque) t = -p.maxTorque;
+      else {
+        const w = H * (H * p.k + p.c);
+        A[dCR * ND + dCR] += w;
+        A[d * ND + d] += w;
+        A[dCR * ND + d] += w;
+        A[d * ND + dCR] += w;
+      }
+      tau[dCR] += t;
+      tau[d] += t;
+    }
+  }
+
   function dropper() {
     const p = prm.dropper;
     const x = q[SADDLE], v = u[dSD];
@@ -824,6 +862,7 @@ export function createBikeSim(opts = {}) {
       suspension();
       steering();
       drivetrain();
+      feet();
       if (!dropperLocked) dropper();
       tio[0] = pos[0] - 1.5; tio[1] = pos[0] + 1.5;
       terrain.ceilingIO();
@@ -1056,6 +1095,7 @@ export function createBikeSim(opts = {}) {
 
   function reset({ mode: m = mode, x = 0 } = {}) {
     if (!MODES.includes(m)) throw new Error(`unknown mode "${m}"`);
+    if (!(x - x === 0)) x = 0;
     mode = m;
     const dq = designQ();
     for (let i = 1; i < NB; i++) q[i] = dq[BODY_NAMES[i]];
@@ -1069,6 +1109,11 @@ export function createBikeSim(opts = {}) {
     clearElementState();
     dropperWasLocked = true;
     refresh();
+    // the energy of the new pose, so a paused display does not keep the old one
+    tree.par[0] = ctl[C_G];
+    tree.energy();
+    telemetry.energy.kinetic = tree.out[0];
+    telemetry.energy.potential = tree.out[1];
   }
 
   // ------------------------------------------------------------------- step
@@ -1152,7 +1197,8 @@ export function createBikeSim(opts = {}) {
     const i = bodyIndex(name);
     if (i === 0) throw new Error('the frame has no joint; use reset() or setMode()');
     if (!(value - value === 0) || !(rate - rate === 0)) return;
-    q[i] = value;
+    // a teleport past a stop would load its spring and fling the bike
+    q[i] = value < jointMin[i] ? jointMin[i] : value > jointMax[i] ? jointMax[i] : value;
     u[5 + i] = rate;
     // a teleport must not wind up the ratchet or the friction bristles
     const phi = DRIVE.ratio * (q[CRANK] - q[SWINGARM]) - q[REARWHEEL];
@@ -1196,6 +1242,7 @@ export function createBikeSim(opts = {}) {
   function applyImpulse(body, point, impulse) {
     const i = bodyIndex(body);
     if (!(impulse[0] - impulse[0] === 0 && impulse[1] - impulse[1] === 0 && impulse[2] - impulse[2] === 0)) return;
+    if (!(point[0] - point[0] === 0 && point[1] - point[1] === 0 && point[2] - point[2] === 0)) return;
     readControls(sim.controls);
     applyRiderMass();
     buildActive(!(sim.controls.dropperLever > 0.5));

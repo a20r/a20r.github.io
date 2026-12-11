@@ -17,14 +17,55 @@ const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _v = new V3();
 
-// Solid of revolution about +Y from [radius, y, smooth?] rows. Corners stay sharp unless flagged smooth.
-function lathe(profile, seg = 40) {
-  const pts = [];
-  profile.forEach(([r, y, soft], i) => {
-    pts.push(new THREE.Vector2(r, y));
-    if (!soft && i > 0 && i < profile.length - 1) pts.push(new THREE.Vector2(r, y));
-  });
-  return new THREE.LatheGeometry(pts, seg);
+// Solid of revolution about +Y from [radius, y, soft?] rows, listed bottom to top up the outside.
+// Each band has its own vertices, so corners are sharp unless a row is flagged soft.
+function lathe(profile, seg = 32) {
+  const n = profile.length;
+  const bandN = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dr = profile[i + 1][0] - profile[i][0];
+    const dy = profile[i + 1][1] - profile[i][1];
+    const l = Math.hypot(dr, dy) || 1;
+    bandN.push([dy / l, -dr / l]);
+  }
+  const rowN = (row, band) => {
+    if (!profile[row][2] || row === 0 || row === n - 1) return bandN[band];
+    const a = bandN[row - 1];
+    const b = bandN[row];
+    const l = Math.hypot(a[0] + b[0], a[1] + b[1]) || 1;
+    return [(a[0] + b[0]) / l, (a[1] + b[1]) / l];
+  };
+  const pos = [];
+  const nor = [];
+  const uv = [];
+  const idx = [];
+  for (let b = 0; b < n - 1; b++) {
+    const base = pos.length / 3;
+    for (const row of [b, b + 1]) {
+      const [r, y] = profile[row];
+      const [nr, ny] = rowN(row, b);
+      for (let i = 0; i <= seg; i++) {
+        const phi = (i / seg) * TAU;
+        const s = Math.sin(phi);
+        const c = Math.cos(phi);
+        pos.push(r * s, y, r * c);
+        nor.push(nr * s, ny, nr * c);
+        uv.push(i / seg, row / (n - 1));
+      }
+    }
+    for (let i = 0; i < seg; i++) {
+      const a = base + i;
+      const d = a + seg + 1;
+      if (profile[b][0] > 0) idx.push(a, a + 1, d);
+      if (profile[b + 1][0] > 0) idx.push(d + 1, d, a + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
 }
 
 const cyl = (r, h, seg = 20, rTop = r) => new THREE.CylinderGeometry(rTop, r, h, seg);
@@ -43,10 +84,10 @@ function rod(a, b, r, seg = 16, rEnd = r) {
 }
 
 // Socket-head cap screw along +Y with the head top at y = 0.
-function capScrew(R, h) {
+function capScrew(R, h, seg = 12) {
   const c = R * 0.14;
   const rs = R * 0.55;
-  return lathe([[0, -h], [R, -h], [R, -c], [R - c, 0], [rs, 0], [rs, -h * 0.6], [0, -h * 0.6]], 20);
+  return lathe([[R, -h], [R, -c], [R - c, 0], [rs, 0], [rs, -h * 0.6], [0, -h * 0.6]], seg);
 }
 
 function roundRect(cx, cy, w, h, r, n = 4) {
@@ -129,6 +170,42 @@ function sectionSweep(pts, ref, sec, radial = 24) {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setIndex(idx);
   return g;
+}
+
+// Decal strip. at(u, t) returns [point, normal] for texture u in {0, 1} and t in 0..1 across it.
+// The artwork reads along u with its top at t = 1 and faces along du x dt.
+function decalStrip(at, cols = 1) {
+  const pos = [];
+  const nor = [];
+  const uv = [];
+  const idx = [];
+  for (let i = 0; i <= 1; i++) {
+    for (let j = 0; j <= cols; j++) {
+      const [p, n] = at(i, j / cols);
+      pos.push(p.x, p.y, p.z);
+      nor.push(n.x, n.y, n.z);
+      uv.push(i, j / cols);
+    }
+  }
+  for (let j = 0; j < cols; j++) idx.push(j, cols + 1 + j, j + 1, j + 1, cols + 1 + j, cols + 2 + j);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
+// Decal wrapped part way round a tube from a to b, centred on the side that faces `facing`.
+function arcDecal(a, b, radius, arc, facing, cols = 12) {
+  const axis = new V3().subVectors(b, a).normalize();
+  const f = facing.clone().addScaledVector(axis, -facing.dot(axis)).normalize();
+  const up = new V3().crossVectors(f, axis);
+  return decalStrip((u, t) => {
+    const ang = (t - 0.5) * arc;
+    const n = f.clone().multiplyScalar(Math.cos(ang)).addScaledVector(up, Math.sin(ang));
+    return [(u ? b : a).clone().addScaledVector(n, radius), n];
+  }, cols);
 }
 
 // Cubic Hermite point and derivative with end tangents t0 * k and t1 * k.
@@ -342,7 +419,7 @@ export function build(ctx) {
   const hoseMat = mats.custom('cockpit.hose', (T) => new T.MeshStandardMaterial({ color: 0x0c0c0e, metalness: 0, roughness: 0.4 }));
   const dark = mats.custom('cockpit.dark', (T) => new T.MeshStandardMaterial({ color: 0x040404, metalness: 0, roughness: 0.95 }));
   const decalMat = (key, map, extra = {}) => mats.custom(key, (T) => new T.MeshStandardMaterial({
-    map, transparent: true, roughness: 0.5, metalness: 0.3, depthWrite: false, side: T.DoubleSide,
+    map, transparent: true, roughness: 0.5, metalness: 0.3, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...extra,
   }));
 
@@ -350,10 +427,15 @@ export function build(ctx) {
     group.add(new THREE.Mesh(geo, mat));
     return geo;
   };
-  // Merges a group to one mesh per material and tags it.
-  const finish = (group, parent, part, label) => {
-    const merged = U.tag(U.mergeByMaterial(group), part, label);
-    for (const m of merged.children) if (m.material.transparent) noShadow.push(m);
+  // Merges a group to one mesh per material. Only the materials listed in `casts` throw
+  // shadows: small hardware would double its draw calls for shadows nobody can see.
+  const merge = (group, casts = []) => {
+    const merged = U.mergeByMaterial(group);
+    for (const m of merged.children) if (!casts.includes(m.material)) noShadow.push(m);
+    return merged;
+  };
+  const finish = (group, parent, part, label, casts) => {
+    const merged = U.tag(merge(group, casts), part, label);
     parent.add(merged);
     return merged;
   };
@@ -367,23 +449,24 @@ export function build(ctx) {
   {
     const g = new THREE.Group();
     const y0 = H + 0.0026;
-    put(g, lathe([[0.015, y0], [0.0241, y0], [0.0247, y0 + 0.0006], [0.0247, y0 + 0.0019], [0.0235, y0 + 0.0032], [0.015, y0 + 0.0032]], 64), mats.steel);
+    put(g, lathe([[0.0241, y0], [0.0247, y0 + 0.0006], [0.0247, y0 + 0.0019], [0.0235, y0 + 0.0032], [0.016, y0 + 0.0032]], 48), mats.steel);
     finish(g, bodies.steer, 'headset', 'Headset bearing cover');
   }
 
   // =========================================================== brass spacers
-  const ring = (y, h, r = 0.0172) => lathe([[0.015, y], [r - 0.0004, y], [r, y + 0.0004], [r, y + h - 0.0004], [r - 0.0004, y + h], [0.015, y + h]], 56);
+  // Only the outside and the exposed top of each ring: the stack hides the other faces.
+  const ring = (y, h, r = 0.0172) => lathe([[r - 0.0004, y], [r, y + 0.0004], [r, y + h - 0.0004], [r - 0.0004, y + h], [0.0143, y + h]], 40);
   {
     const g = new THREE.Group();
     const b0 = H + 0.0058;
     const b1 = H + 0.0146;
-    const cone = [[0.015, b0], [0.0227, b0], [0.0232, b0 + 0.0005], [0.0232, b0 + 0.0017]];
-    for (let i = 0; i <= 8; i++) {
-      const t = i / 8;
-      cone.push([0.0174 + 0.0052 * (1 - t) ** 2.2, lerp(b0 + 0.0022, b1 - 0.0006, t), i > 0 && i < 8]);
+    const cone = [[0.0227, b0], [0.0232, b0 + 0.0005], [0.0232, b0 + 0.0017]];
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6;
+      cone.push([0.0174 + 0.0052 * (1 - t) ** 2.2, lerp(b0 + 0.0022, b1 - 0.0006, t), i > 0 && i < 6]);
     }
-    cone.push([0.017, b1], [0.015, b1]);
-    put(g, lathe(cone, 64), mats.brass);
+    cone.push([0.017, b1]);
+    put(g, lathe(cone, 48), mats.brass);
     put(g, ring(b1, 0.0027), mats.brass);
     put(g, ring(b1 + 0.0027, stemBottom - b1 - 0.0027), mats.brass);
     put(g, ring(stemTop, 0.005), mats.brass);
@@ -393,10 +476,10 @@ export function build(ctx) {
     const g = new THREE.Group();
     const t0 = stemTop + 0.005;
     put(g, lathe([
-      [0.0035, t0], [0.0168, t0], [0.0173, t0 + 0.0005], [0.0173, t0 + 0.0022], [0.0163, t0 + 0.0034],
+      [0.0168, t0], [0.0173, t0 + 0.0005], [0.0173, t0 + 0.0022], [0.0163, t0 + 0.0034],
       [0.0086, t0 + 0.0044, true], [0.0064, t0 + 0.0044], [0.0064, t0 + 0.0018], [0.0035, t0 + 0.0018],
-    ], 56), mats.brass);
-    put(g, capScrew(0.005, 0.003).translate(0, t0 + 0.0048, 0), mats.steel);
+    ], 40), mats.brass);
+    put(g, capScrew(0.005, 0.003, 16).translate(0, t0 + 0.0048, 0), mats.steel);
     put(g, new THREE.CircleGeometry(0.0027, 6).rotateX(-Math.PI / 2).translate(0, t0 + 0.0031, 0), dark);
     finish(g, bodies.steer, 'brass', 'Top cap');
   }
@@ -409,16 +492,16 @@ export function build(ctx) {
     const g = new THREE.Group();
     const steel = mats.frameSteel;
     const brass = mats.brassBraze;
-    put(g, lathe([[0.0147, stemBottom], [clampR - 0.0006, stemBottom], [clampR, stemBottom + 0.0006], [clampR, stemTop - 0.0006], [clampR - 0.0006, stemTop], [0.0147, stemTop]], 64), steel);
+    put(g, lathe([[clampR - 0.0006, stemBottom], [clampR, stemBottom + 0.0006], [clampR, stemTop - 0.0006], [clampR - 0.0006, stemTop]], 48), steel);
 
     // Split binder behind the steerer with two cross bolts, heads on the drive side.
     const bx = -0.0222;
     for (const sy of [-1, 1]) {
       const y = yc + sy * 0.0105;
-      for (const sz of [-1, 1]) put(g, zCyl(0.0062, sz * 0.0009, sz * 0.0135, 24).translate(bx, y, 0), steel);
+      for (const sz of [-1, 1]) put(g, zCyl(0.0062, sz * 0.0009, sz * 0.0135, 16).translate(bx, y, 0), steel);
       put(g, aim(capScrew(0.0043, 0.0048), new V3(bx, y, 0.0191), new V3(0, 0, 1)), mats.steel);
-      put(g, zCyl(0.0053, 0.0135, 0.0143, 20).translate(bx, y, 0), mats.steel);
-      put(g, zCyl(0.0026, -0.0152, -0.0135, 12).translate(bx, y, 0), mats.steel);
+      put(g, zCyl(0.0053, 0.0135, 0.0143, 12).translate(bx, y, 0), mats.steel);
+      put(g, zCyl(0.0026, -0.0152, -0.0135, 8).translate(bx, y, 0), mats.steel);
       put(g, new THREE.CircleGeometry(0.0023, 6).translate(bx, y, 0.0191 - 0.0027), dark);
     }
     for (const sz of [-1, 1]) {
@@ -430,19 +513,19 @@ export function build(ctx) {
 
     // Bar clamp sleeve, split on the vertical plane through the bar for a four-bolt faceplate.
     const sl = 0.022;
-    put(g, lathe([[rClamp + 0.0001, -sl], [sleeveR - 0.0006, -sl], [sleeveR, -sl + 0.0006], [sleeveR, sl - 0.0006], [sleeveR - 0.0006, sl], [rClamp + 0.0001, sl]], 64)
+    put(g, lathe([[rClamp + 0.0001, -sl], [sleeveR - 0.0006, -sl], [sleeveR, -sl + 0.0006], [sleeveR, sl - 0.0006], [sleeveR - 0.0006, sl], [rClamp + 0.0001, sl]], 48)
       .rotateX(Math.PI / 2).translate(C.x, C.y, 0), steel);
     for (const sy of [-1, 1]) {
       put(g, box(C.x - 0.0006, C.x + 0.0006, C.y + sy * sleeveR - 0.0004, C.y + sy * sleeveR + 0.0004, -sl + 0.0002, sl - 0.0002), dark);
       for (const sz of [-1, 1]) {
         const y = C.y + sy * 0.0241;
         const z = sz * 0.0135;
-        put(g, xCyl(0.0057, C.x - 0.0105, C.x - 0.0006, 20).translate(0, y, z), steel);
-        put(g, xCyl(0.0057, C.x + 0.0006, C.x + 0.0098, 20).translate(0, y, z), steel);
+        put(g, xCyl(0.0057, C.x - 0.0105, C.x - 0.0006, 14).translate(0, y, z), steel);
+        put(g, xCyl(0.0057, C.x + 0.0006, C.x + 0.0098, 14).translate(0, y, z), steel);
         put(g, aim(capScrew(0.0042, 0.0046), new V3(C.x + 0.0144, y, z), new V3(1, 0, 0)), mats.steel);
         put(g, new THREE.CircleGeometry(0.0022, 6).rotateY(Math.PI / 2).translate(C.x + 0.0144 - 0.0026, y, z), dark);
         for (const sx of [-1, 1]) {
-          put(g, new THREE.SphereGeometry(1, 12, 8).scale(0.0046, 0.003, 0.0068).translate(C.x + sx * 0.0057, C.y + sy * 0.0187, z), brass);
+          put(g, new THREE.SphereGeometry(1, 8, 6).scale(0.0046, 0.003, 0.0068).translate(C.x + sx * 0.0057, C.y + sy * 0.0187, z), brass);
         }
       }
     }
@@ -462,7 +545,7 @@ export function build(ctx) {
       }
       for (let i = n - 1; i > 0; i--) loop.push(new V3(loop[i].x, loop[i].y, -loop[i].z));
       const curve = new THREE.CatmullRomCurve3(loop, true, 'centripetal');
-      const bead = U.sweep(curve, 0.0047, 72, 10, true);
+      const bead = U.sweep(curve, 0.0047, 48, 8, true);
       const reps = Math.round(curve.getLength() / 0.0042);
       const uv = bead.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * reps);
@@ -482,11 +565,9 @@ export function build(ctx) {
     });
     const stampMat = decalMat('cockpit.stemStamp', stamp, { metalness: 0.6, roughness: 0.45 });
     for (const sz of [-1, 1]) {
-      const d = U.tubeDecal([0, yc + 0.014, 0], [0, yc - 0.014, 0], clampR, stamp, { arc: 0.5, facing: [0.1, 0, sz], flipU: true, lift: 0.0003 });
-      put(g, d.geometry, stampMat);
-      d.material.dispose();
+      put(g, arcDecal(new V3(0, yc - 0.014, 0), new V3(0, yc + 0.014, 0), clampR + 0.0003, 0.5, new V3(0.1, 0, sz), 6), stampMat);
     }
-    finish(g, bodies.steer, 'stem');
+    finish(g, bodies.steer, 'stem', null, [steel]);
   }
 
   // ==================================================================== bar
@@ -508,10 +589,14 @@ export function build(ctx) {
   const boxE = 3;
   {
     const g = new THREE.Group();
-    const half = filletPath([C.clone(), lower, upper, barAt(barEnd.z)], 0.028, 10);
-    const s = [0];
-    for (let i = 1; i < half.length; i++) s.push(s[i - 1] + half[i].distanceTo(half[i - 1]));
-    const bendEnd = s[half.findIndex((p) => p.z > bendZ + 0.011)];
+    const path = filletPath([C.clone(), lower, upper, barAt(barEnd.z)], 0.028, 10);
+    const along = [0];
+    for (let i = 1; i < path.length; i++) along.push(along[i - 1] + path[i].distanceTo(path[i - 1]));
+    const bendEnd = along[path.findIndex((p) => p.z > bendZ + 0.011)];
+    // past the bends the tube is straight and round, so its two ends are enough
+    const keep = (i) => along[i] < bendEnd + 0.034 || i === path.length - 1;
+    const half = path.filter((p, i) => keep(i));
+    const s = along.filter((d, i) => keep(i));
     const pts = [];
     const arc = [];
     for (let i = half.length - 1; i > 0; i--) {
@@ -529,71 +614,59 @@ export function build(ctx) {
       const round = d < 0.05 ? rClamp : rBar;
       return { a: lerp(round, boxA, t), b: lerp(round, boxB, t), e: lerp(2, boxE, t) };
     };
-    put(g, sectionSweep(pts, faceN, sec, 28), satin);
+    put(g, sectionSweep(pts, faceN, sec, 24), satin);
 
-    // Cross brace moulded between the risers, flared into them.
+    // Cross brace moulded between the risers. It only flares in the plane of the risers,
+    // so it stays inside their fore-and-aft depth where it runs into them.
     const braceAt = lower.clone().addScaledVector(riser, riserLen * 0.8);
     const bz = braceAt.z;
-    const brace = new THREE.LineCurve3(new V3(braceAt.x, braceAt.y, -bz), braceAt);
-    put(g, U.sweep(brace, (t) => 0.0083 + 0.0042 * Math.exp(-((((0.5 - Math.abs(t - 0.5)) * 2 * bz) / 0.011) ** 2)), 40, 20), satin);
+    const braceR = 0.0083;
+    const inset = [0, 0.005, 0.01, 0.016, 0.024, 0.034, 0.048];
+    const braceZ = [...inset.map((e) => -bz + e), ...inset.map((e) => bz - e).reverse()];
+    put(g, sectionSweep(braceZ.map((z) => new V3(braceAt.x, braceAt.y, z)), faceN, (i) => {
+      const e = bz - Math.abs(braceZ[i]);
+      return { a: braceR + 0.0045 * Math.exp(-((e / 0.02) ** 2)), b: braceR, e: 2 };
+    }, 16), satin);
 
-    // Gold light-bar logo down the front of the right riser and on the brace.
-    const gold = '#cda455';
-    const bars = (c, x, y, w, h, n) => {
-      const pitch = w / n;
-      for (let i = 0; i < n; i++) c.fillRect(x + i * pitch, y, pitch * 0.62, h);
-    };
-    const logo = U.artTexture(512, 96, (c, w, h) => {
-      c.fillStyle = gold;
-      bars(c, w * 0.03, h * 0.2, w * 0.2, h * 0.6, 5);
-      c.font = `900 ${Math.round(h * 0.7)}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+    // Gold light-bar logo down the front of the right riser, stripe block on the brace.
+    // Both sit in one texture: the logo in the top half, the stripes in the bottom left.
+    const art = U.artTexture(512, 192, (c, w, h) => {
+      c.fillStyle = '#cda455';
+      const bars = (x, y, bw, bh, n) => {
+        for (let i = 0; i < n; i++) c.fillRect(x + (i * bw) / n, y, (bw / n) * 0.6, bh);
+      };
+      bars(w * 0.03, h * 0.1, w * 0.2, h * 0.3, 5);
+      c.font = `900 ${Math.round(h * 0.35)}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
       c.textBaseline = 'middle';
       c.textAlign = 'left';
-      c.fillText('MONE', w * 0.27, h * 0.54);
+      c.fillText('MONE', w * 0.27, h * 0.27);
       const m = c.measureText('MON').width;
       const eW = c.measureText('E').width;
-      c.fillRect(w * 0.27 + m + eW * 0.1, h * 0.06, eW * 0.8, h * 0.08);
+      c.fillRect(w * 0.27 + m + eW * 0.1, h * 0.03, eW * 0.8, h * 0.04);
+      bars(w * 0.02, h * 0.62, w * 0.46, h * 0.28, 12);
     });
-    const logoMat = decalMat('cockpit.barLogo', logo, { metalness: 0.7, roughness: 0.38 });
+    const artMat = decalMat('cockpit.barLogo', art, { metalness: 0.7, roughness: 0.38 });
+    const crop = (geo, u1, v0, v1) => {
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * u1, lerp(v0, v1, uv.getY(i)));
+      return geo;
+    };
     {
       const mid = lower.clone().addScaledVector(riser, riserLen * 0.44);
       const uDir = riser.clone().negate();
       const vDir = new V3().crossVectors(faceN, uDir);
       const hu = 0.031;
       const hv = 0.0058;
-      const pos = [];
-      const nor = [];
-      const uv = [];
-      const idx = [];
-      const cols = 8;
-      for (let i = 0; i <= 1; i++) {
-        for (let j = 0; j <= cols; j++) {
-          const v = lerp(-hv, hv, j / cols);
-          const lift = boxB * (1 - Math.abs(v / boxA) ** boxE) ** (1 / boxE) + 0.0003;
-          const p = mid.clone().addScaledVector(uDir, lerp(-hu, hu, i)).addScaledVector(vDir, v).addScaledVector(faceN, lift);
-          pos.push(p.x, p.y, p.z);
-          nor.push(faceN.x, faceN.y, faceN.z);
-          uv.push(i, j / cols);
-        }
-      }
-      for (let j = 0; j < cols; j++) idx.push(j, cols + 1 + j, j + 1, j + 1, cols + 1 + j, cols + 2 + j);
-      const quad = new THREE.BufferGeometry();
-      quad.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      quad.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-      quad.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      quad.setIndex(idx);
-      put(g, quad, logoMat);
+      const logo = decalStrip((u, t) => {
+        const v = lerp(-hv, hv, t);
+        const lift = boxB * (1 - Math.abs(v / boxA) ** boxE) ** (1 / boxE) + 0.0003;
+        return [mid.clone().addScaledVector(uDir, lerp(-hu, hu, u)).addScaledVector(vDir, v).addScaledVector(faceN, lift), faceN];
+      }, 8);
+      put(g, crop(logo, 1, 0.5, 1), artMat);
+      const badge = arcDecal(new V3(braceAt.x, braceAt.y, -0.047), new V3(braceAt.x, braceAt.y, -0.083), braceR + 0.0003, 1.2, faceN, 8);
+      put(g, crop(badge, 0.5, 0.05, 0.45), artMat);
     }
-    const badge = U.artTexture(128, 48, (c, w, h) => {
-      c.fillStyle = gold;
-      bars(c, w * 0.06, h * 0.16, w * 0.9, h * 0.68, 6);
-    });
-    {
-      const d = U.tubeDecal([braceAt.x, braceAt.y, -0.05], [braceAt.x, braceAt.y, -0.076], 0.0083, badge, { arc: 1.3, facing: faceN.toArray(), flipU: true, lift: 0.0003 });
-      put(g, d.geometry, decalMat('cockpit.barBadge', badge, { metalness: 0.7, roughness: 0.38 }));
-      d.material.dispose();
-    }
-    finish(g, bodies.steer, 'bar');
+    finish(g, bodies.steer, 'bar', null, [satin]);
   }
 
   // ========================================================= grips and plugs
@@ -643,15 +716,15 @@ export function build(ctx) {
   });
   {
     const collarW = 0.0105;
-    const rubber = [[0.0118, collarW + 0.0002], [0.02, collarW + 0.0002], [0.0212, collarW + 0.0008, true], [0.0215, collarW + 0.0018, true], [0.0212, collarW + 0.0029, true], [0.02, collarW + 0.0035], [0.0141, collarW + 0.0041]];
+    const rubber = [[0.015, collarW + 0.0002], [0.02, collarW + 0.0002], [0.0212, collarW + 0.0008, true], [0.0215, collarW + 0.0018, true], [0.0212, collarW + 0.0029, true], [0.02, collarW + 0.0035], [0.0141, collarW + 0.0041]];
     // mushroom ribs under the thumb
-    const ribs0 = collarW + 0.0045;
-    for (let i = 0; i < 12; i++) {
-      const y = ribs0 + i * 0.0028;
-      rubber.push([0.0139, y], [0.0139, y + 0.0009], [0.0154, y + 0.0012], [0.0154, y + 0.002], [0.0139, y + 0.0023]);
+    const ribs0 = collarW + 0.0049;
+    for (let i = 0; i < 11; i++) {
+      const y = ribs0 + i * 0.0031;
+      rubber.push([0.0139, y], [0.0154, y + 0.0004], [0.0154, y + 0.0013], [0.0139, y + 0.0017]);
     }
     rubber.push([0.0146, 0.0495], [0.0153, 0.062, true], [0.0156, 0.09, true], [0.0155, 0.118, true], [0.0158, 0.1265, true], [0.0157, 0.1302, true], [0.0147, 0.1324, true], [0.0128, 0.133], [0.0102, 0.133]);
-    const rubberGeo = lathe(rubber, 48);
+    const rubberGeo = lathe(rubber, 40);
     const uv = rubberGeo.attributes.uv;
     const rp = rubberGeo.attributes.position;
     for (let i = 0; i < uv.count; i++) uv.setY(i, rp.getY(i) / gripLen);
@@ -671,14 +744,14 @@ export function build(ctx) {
       const at = (geo) => geo.applyMatrix4(basis);
       put(grips, at(rubberGeo.clone()), gum);
       // single lock collar with its pinch bolt underneath
-      put(grips, at(lathe([[0.0112, 0], [0.015, 0], [0.0156, 0.0006], [0.0156, collarW - 0.0006], [0.015, collarW], [0.0112, collarW]], 48)), mats.blackAno);
-      put(grips, at(zCyl(0.0036, -0.0062, 0.0062, 16).translate(-0.0158, collarW / 2, 0)), mats.blackAno);
-      put(grips, at(aim(capScrew(0.0027, 0.003), new V3(-0.0158, collarW / 2, 0.0078), new V3(0, 0, 1))), mats.steel);
-      put(grips, at(box(-0.0199, -0.0154, 0.0003, collarW - 0.0003, -0.0005, 0.0005)), dark);
+      put(grips, at(lathe([[0.0112, 0], [0.015, 0], [0.0156, 0.0006], [0.0156, collarW - 0.0006], [0.015, collarW]], 32)), mats.blackAno);
+      put(grips, at(zCyl(0.0036, -0.0062, 0.0062, 12).translate(-0.0158, collarW / 2, 0)), mats.blackAno);
+      put(grips, at(aim(capScrew(0.0027, 0.003, 10), new V3(-0.0158, collarW / 2, 0.0078), new V3(0, 0, 1))), mats.steel);
 
-      put(plugs, at(lathe([[0, 0.1322], [0.0126, 0.1322], [0.0132, 0.1329], [0.0132, 0.135], [0.0124, 0.136], [0.0048, 0.1365, true], [0.0036, 0.1365], [0.0036, 0.1349], [0, 0.1349]], 40)), mats.brass);
+      put(plugs, at(lathe([[0.0126, 0.1322], [0.0132, 0.1329], [0.0132, 0.135], [0.0124, 0.136], [0.0048, 0.1365, true], [0.0036, 0.1365], [0.0036, 0.1349], [0, 0.1349]], 28)), mats.brass);
       put(plugs, at(new THREE.CircleGeometry(0.0027, 6).rotateX(-Math.PI / 2).translate(0, 0.13495, 0)), dark);
     }
+    // The bar runs to the end under the rubber and throws the shadow for both.
     finish(grips, bodies.steer, 'grips');
     finish(plugs, bodies.steer, 'brass', 'Bar plugs');
   }
@@ -707,7 +780,7 @@ export function build(ctx) {
     obj.matrix.copy(frame.m);
     return obj;
   };
-  const clampBand = (rOut, halfW) => lathe([[rBar + 0.0001, -halfW], [rOut - 0.0006, -halfW], [rOut, -halfW + 0.0006], [rOut, halfW - 0.0006], [rOut - 0.0006, halfW], [rBar + 0.0001, halfW]], 40).rotateX(Math.PI / 2);
+  const clampBand = (rOut, halfW) => lathe([[rBar + 0.0001, -halfW], [rOut - 0.0006, -halfW], [rOut, -halfW + 0.0006], [rOut, halfW - 0.0006], [rOut - 0.0006, halfW], [rBar + 0.0001, halfW]], 28).rotateX(Math.PI / 2);
 
   // ------------------------------------------------------------ brake levers
   const leverZ = 0.2165;
@@ -717,6 +790,11 @@ export function build(ctx) {
   const pivot = new V3(0.0335, 0, 0.0115);
   const portAt = new V3(mcX, mcY, -0.05);
   const portDir = new V3(Math.sin(0.42), 0, -Math.cos(0.42));
+  // reservoir on top of the cylinder: centre in the lever frame and its edge bevel
+  const poolX = 0.0282;
+  const poolY = 0.0098;
+  const poolZ = -0.0235;
+  const poolBevel = 0.0016;
   const slateTex = U.artTexture(256, 64, (c, w, h) => {
     c.fillStyle = '#e8e8e6';
     c.textBaseline = 'middle';
@@ -738,47 +816,51 @@ export function build(ctx) {
     put(g, zCyl(0.003, -0.0058, 0.0058, 12).translate(-0.0128, -0.0105, 0), black);
     put(g, U.plate([[0.0085, -0.0064], [0.03, -0.0072], [0.03, 0.0062], [0.0085, 0.0064]], 0.0122, black, [], 0.0014).geometry, black);
     put(g, capScrew(0.003, 0.003).translate(0.0185, 0.0078, 0), mats.steel);
-    put(g, lathe([[0, -0.05], [0.0056, -0.05], [0.0082, -0.0465, true], [mcR, -0.04, true], [mcR, 0], [0.008, 0.0042, true], [0.0055, 0.0055], [0, 0.0055]], 32)
+    put(g, lathe([[0, -0.05], [0.0056, -0.05], [0.0082, -0.0465, true], [mcR, -0.04, true], [mcR, 0], [0.008, 0.0042, true], [0.0055, 0.0055], [0, 0.0055]], 20)
       .rotateX(Math.PI / 2).translate(mcX, mcY, 0), black);
-    const pool = U.plate(roundRect(0.0282, -0.0235, 0.019, 0.035, 0.0045), 0.0105, black, [], 0.0016).geometry.rotateX(Math.PI / 2);
-    put(g, pool.translate(0, 0.0098, 0), black);
-    const lid = U.plate(roundRect(0.0282, -0.0235, 0.0162, 0.0322, 0.0036), 0.0012, black, [], 0.0003).geometry.rotateX(Math.PI / 2);
-    put(g, lid.translate(0, 0.0155, 0), mats.plasticBlack);
-    for (const z of [-0.0355, -0.0115]) put(g, capScrew(0.0015, 0.0012).translate(0.0282, 0.0166, z), mats.steel);
-    put(g, capScrew(0.0024, 0.002).translate(0.0345, 0.0092, -0.043), mats.steel);
+    const pool = U.plate(roundRect(poolX, poolZ, 0.019, 0.035, 0.0045, 3), 0.0105, black, [], poolBevel).geometry.rotateX(Math.PI / 2);
+    put(g, pool.translate(0, poolY, 0), black);
+    const lid = U.plate(roundRect(poolX, poolZ, 0.0162, 0.0322, 0.0036, 3), 0.0012, black, [], 0.0003).geometry.rotateX(Math.PI / 2);
+    put(g, lid.translate(0, poolY + 0.0057, 0), black);
+    for (const z of [-0.0355, -0.0115]) put(g, capScrew(0.0015, 0.0012, 8).translate(poolX, poolY + 0.0068, z), mats.steel);
+    put(g, capScrew(0.0024, 0.002, 8).translate(0.0345, 0.0092, -0.043), mats.steel);
     // pivot ears and pin, boot over the pushrod
     for (const sy of [-1, 1]) {
-      put(g, cyl(0.0062, 0.0034, 24).translate(pivot.x, sy * 0.0069, pivot.z), black);
+      put(g, cyl(0.0062, 0.0034, 16).translate(pivot.x, sy * 0.0069, pivot.z), black);
       put(g, box(mcX - 0.006, pivot.x + 0.001, sy * 0.0069 - 0.0017, sy * 0.0069 + 0.0017, 0.001, pivot.z), black);
     }
-    put(g, cyl(0.0022, 0.0186, 12).translate(pivot.x, 0, pivot.z), mats.steel);
-    put(g, zCyl(0.0052, 0.0048, 0.0092, 16).translate(mcX - 0.0005, mcY, 0), mats.rubber);
+    put(g, cyl(0.0022, 0.0186, 10).translate(pivot.x, 0, pivot.z), mats.steel);
+    put(g, zCyl(0.0052, 0.0048, 0.0092, 12).translate(mcX - 0.0005, mcY, 0), black);
     // hose fitting: compression nut and strain relief
     put(g, aim(cyl(0.0052, 0.007, 6), portAt.clone().addScaledVector(portDir, 0.0025), portDir), mats.steel);
-    put(g, aim(cyl(0.0041, 0.012, 14, 0.0031), portAt.clone().addScaledVector(portDir, 0.012), portDir), mats.rubber);
-    // "SLATE EVO" along the front of the master cylinder, readable from ahead on either side
+    put(g, aim(cyl(0.0041, 0.012, 10, 0.0031), portAt.clone().addScaledVector(portDir, 0.012), portDir), black);
+    // "SLATE EVO" across the front of the reservoir. The left lever is a mirror image, so
+    // its strip takes the artwork backwards and the text still reads left to right.
     {
-      const d = U.tubeDecal([mcX, mcY, -0.041], [mcX, mcY, -0.005], mcR, slateTex, { arc: 1.25, facing: [0.82, 0.57, 0], flipU: side > 0, lift: 0.0003 });
-      put(g, d.geometry, slateMat);
-      d.material.dispose();
+      const x = poolX + 0.0095 + poolBevel + 0.0002;
+      const n = new V3(1, 0, 0);
+      const strip = decalStrip((u, t) => [new V3(x, poolY + lerp(-0.0031, 0.0031, t), poolZ + (u ? -0.0145 : 0.0145)), n]);
+      const uv = strip.attributes.uv;
+      if (side < 0) for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+      put(g, strip, slateMat);
     }
-    const body = mount(finish(g, bodies.steer, 'brakes', label), frame);
+    const body = mount(finish(g, bodies.steer, 'brakes', label, [black]), frame);
 
     // Lever blade on its pivot.
     const b = new THREE.Group();
     const path = new THREE.CatmullRomCurve3([
       new V3(0.002, 0, -0.0005), new V3(0.011, 0, 0.0025), new V3(0.0182, 0, 0.012), new V3(0.0206, 0, 0.028),
       new V3(0.0197, 0, 0.044), new V3(0.0186, 0, 0.056), new V3(0.0204, 0, 0.0636), new V3(0.0246, 0, 0.0668),
-    ], false, 'centripetal').getSpacedPoints(34);
+    ], false, 'centripetal').getSpacedPoints(26);
     const n = path.length - 1;
     put(b, sectionSweep(path, Y_AXIS, (i) => {
       const t = i / n;
       return { a: lerp(0.0037, 0.0029, smooth(t * 2.2)) + 0.0006 * smooth((t - 0.8) / 0.2), b: lerp(0.0052, 0.0061, smooth(t * 3)) - 0.0014 * smooth((t - 0.45) / 0.55), e: 2.6 };
-    }, 16), black);
-    put(b, new THREE.SphereGeometry(1, 14, 10).scale(0.0036, 0.0047, 0.0036).translate(path[n].x, 0, path[n].z), black);
-    put(b, cyl(0.0056, 0.0104, 24), black);
-    put(b, xCyl(0.0028, 0.0085, 0.0125, 10).translate(0, 0, -0.0035), mats.steel);
-    const blade = U.mergeByMaterial(b);
+    }, 12), black);
+    put(b, new THREE.SphereGeometry(1, 10, 8).scale(0.0036, 0.0047, 0.0036).translate(path[n].x, 0, path[n].z), black);
+    put(b, cyl(0.0056, 0.0104, 16), black);
+    put(b, xCyl(0.0028, 0.0085, 0.0125, 8).translate(0, 0, -0.0035), black);
+    const blade = merge(b);
     blade.position.copy(pivot);
     body.add(blade);
     return { frame, blade };
@@ -797,9 +879,9 @@ export function build(ctx) {
     const g = new THREE.Group();
     const black = mats.blackAno;
     put(g, clampBand(0.0143, 0.0045), black);
-    put(g, capScrew(0.0026, 0.0028).translate(0.0125, -0.0085, 0).rotateZ(0.5), mats.steel);
+    put(g, capScrew(0.0026, 0.0028, 10).translate(0.0125, -0.0085, 0).rotateZ(0.5), black);
     put(g, U.plate([[-0.007, -0.0105], [0.0105, -0.0105], [0.0138, -0.021], [0.0125, -0.0325], [-0.001, -0.0345], [-0.0075, -0.026]], 0.0086, black, [], 0.0013).geometry.translate(0, 0, -0.0008), black);
-    put(g, cyl(0.0064, 0.0034, 20).translate(paddlePivot.x, paddlePivot.y + 0.0052, paddlePivot.z), mats.goldAno);
+    put(g, cyl(0.0064, 0.0034, 16).translate(paddlePivot.x, paddlePivot.y + 0.0052, paddlePivot.z), mats.goldAno);
     // barrel adjuster and ferrule where the cable housing leaves
     put(g, aim(cyl(0.0037, 0.011, 12), barrelAt.clone().addScaledVector(barrelDir, 0.0055), barrelDir), mats.goldAno);
     put(g, aim(cyl(0.0029, 0.006, 12), barrelAt.clone().addScaledVector(barrelDir, 0.0135), barrelDir), black);
@@ -808,12 +890,12 @@ export function build(ctx) {
     // Thumb paddle: hub under the body, arm reaching back toward the grip, dished pad.
     const pg = new THREE.Group();
     const gold = mats.goldAno;
-    put(pg, cyl(0.0058, 0.0066, 20).translate(0, -0.0002, 0), gold);
+    put(pg, cyl(0.0058, 0.0066, 16).translate(0, -0.0002, 0), gold);
     const arm = U.plate([[0.004, -0.004], [0.006, 0.004], [-0.006, 0.027], [-0.0125, 0.0325], [-0.0165, 0.028], [-0.0085, 0.012], [-0.005, -0.004]], 0.0052, gold, [], 0.001).geometry;
     put(pg, arm.rotateX(Math.PI / 2).translate(0, -0.0002, 0), gold);
     const pad = U.plate(roundRect(0, 0, 0.021, 0.0135, 0.004), 0.0034, gold, [], 0.001).geometry;
     put(pg, pad.rotateY(Math.PI / 2 - 0.42).translate(-0.0152, -0.0015, 0.0325), gold);
-    paddle = U.mergeByMaterial(pg);
+    paddle = merge(pg);
     paddle.position.copy(paddlePivot);
     body.add(paddle);
   }
@@ -844,6 +926,8 @@ export function build(ctx) {
   const sw = PT.swingarm;
   const fl = PT.forkLower;
   const node = (body, p, t, n, extra = {}) => ({ body, p, t: t ? t.clone().normalize() : null, n, ...extra });
+  // The caliper's hose neck points straight out from the axle, so the hose runs in toward it.
+  const intoCaliper = (caliper, axle) => new V3(axle[0] - caliper[0], axle[1] - caliper[1], 0);
 
   // Rear brake: right lever, round the front of the head tube to its left side, under the
   // down tube through the left-hand guides, under the shell and the non-drive chainstay.
@@ -867,7 +951,7 @@ export function build(ctx) {
     node('swingarm', new V3(-0.284, 0.045, -0.0748), null, 8),
     node('swingarm', new V3(-0.3, 0.106, -0.0768), null, 8),
     node('swingarm', new V3(-0.322, 0.129, -0.0735), null, 8),
-    node('swingarm', new V3(...sw.caliperPort), new V3(sw.caliper[0] - sw.caliperPort[0], sw.caliper[1] - sw.caliperPort[1], sw.caliper[2] - sw.caliperPort[2]), 0),
+    node('swingarm', new V3(...sw.caliperPort), intoCaliper(sw.caliper, sw.rearAxle), 0),
   ];
 
   // Front brake: left lever, a loop ahead of the bars, down behind the non-drive crown boss
@@ -877,9 +961,8 @@ export function build(ctx) {
     node('steer', frontPort, leverL.frame.dir(...portDir.toArray()), 14),
     node('steer', new V3(0.12, 0.128, -0.085), new V3(0.82, -0.45, 0.33), 44, { slack: 0.4 }),
     node('steer', new V3(0.012, -0.03, -0.094), new V3(-0.42, -0.9, 0), 14),
-    node('forkLower', new V3(-0.0411, 0.262, -FORK.stanchionSpacing / 2), new V3(0, -1, 0), 10),
-    node('forkLower', new V3(-0.047, 0.165, -0.0655), null, 10),
-    node('forkLower', new V3(...fl.caliperPort), new V3(fl.caliper[0] - fl.caliperPort[0], fl.caliper[1] - fl.caliperPort[1], fl.caliper[2] - fl.caliperPort[2]), 0),
+    node('forkLower', new V3(-0.0411, 0.262, -FORK.stanchionSpacing / 2), new V3(0, -1, 0), 16),
+    node('forkLower', new V3(...fl.caliperPort), intoCaliper(fl.caliper, fl.axle), 0),
   ];
 
   // Dropper cable: remote, round the left of the head tube, into a port on the down tube.
@@ -912,19 +995,12 @@ export function build(ctx) {
   rel.forkLower.multiplyMatrices(steerRest, new THREE.Matrix4().makeTranslation(FORK.offset, -FORK.axleToCrownExtended, 0));
   for (const h of hoses) h.hose.setReference(rel);
 
-  // Port stub brazed into the left of the down tube, and sleeves where the hoses end.
+  // Port stub brazed into the left of the down tube.
   {
     const g = new THREE.Group();
-    put(g, aim(cyl(0.0042, 0.016, 16), portPos.clone().addScaledVector(portIn, -0.004), portIn), mats.frameSteel);
-    put(g, aim(new THREE.TorusGeometry(0.0052, 0.0017, 8, 20).rotateX(Math.PI / 2).scale(1.9, 1, 1), portPos.clone().addScaledVector(portOut, 0.0002).addScaledVector(dtDir, 0.002), portOut), mats.brassBraze);
-    put(g, aim(cyl(0.0034, 0.005, 12), portPos.clone().addScaledVector(portIn, -0.0135), portIn), mats.rubber);
+    put(g, aim(cyl(0.0042, 0.016, 12), portPos.clone().addScaledVector(portIn, -0.004), portIn), mats.frameSteel);
+    put(g, aim(new THREE.TorusGeometry(0.0052, 0.0017, 6, 16).rotateX(Math.PI / 2).scale(1.9, 1, 1), portPos.clone().addScaledVector(portOut, 0.0002).addScaledVector(dtDir, 0.002), portOut), mats.brassBraze);
     finish(g, bodies.frame, 'dropper', 'Dropper cable port');
-  }
-  for (const [body, nodes, label] of [['forkLower', frontNodes, 'Front brake hose'], ['swingarm', rearNodes, 'Rear brake hose']]) {
-    const end = nodes[nodes.length - 1];
-    const g = new THREE.Group();
-    put(g, aim(cyl(0.0036, 0.011, 12, 0.0042), end.p.clone().addScaledVector(end.t, -0.006), end.t), mats.rubber);
-    finish(g, bodies[body], 'brakes', label);
   }
 
   // ================================================================= update

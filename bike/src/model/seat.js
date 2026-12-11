@@ -256,7 +256,7 @@ export function build(ctx) {
         [0.0046, -0.0008], [0.0056, -0.0008], [0.0056, 0], [0.003, 0],
       ], 20).translate(x, yb, 0);
       g.add(mesh(head, mats.steel));
-      const socket = mesh(new THREE.CircleGeometry(0.0023, 6).rotateX(Math.PI / 2), mats.blackMatte);
+      const socket = mesh(new THREE.CircleGeometry(0.0023, 6).rotateX(Math.PI / 2), mats.blackAno);
       socket.position.set(x, yb - 0.004, 0);
       g.add(socket);
       // where the bolt axis meets the top plate, in the level frame
@@ -654,7 +654,7 @@ export function build(ctx) {
       c.fillText('B R O O K S', w * 0.36, 34, w * 0.56);
       c.font = '700 22px Georgia, "Times New Roman", serif';
       c.fillText('ENGLAND', w * 0.82, 35, w * 0.26);
-      c.fillStyle = 'rgba(128,128,132,0.8)';
+      c.fillStyle = 'rgba(104,104,108,0.7)';
       c.font = '700 74px Georgia, "Times New Roman", serif';
       c.fillText('BROOKS', w / 2, 118, w - 24);
     });

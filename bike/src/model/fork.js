@@ -289,7 +289,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
       }
       const yTop = -0.001 - 0.0185 * smooth(0.010, 0.046, az);
       // underside arches up over the tyre: it sits 9 mm above the tread at full travel
-      const yBot = -0.026 - 0.0447 * sat((az - 0.012) / 0.0315) ** 2.2;
+      const yBot = -0.026 - 0.0447 * sat((az - 0.012) / 0.0315) ** 2.8;
       const n = lerp(3, 4.5, smooth(0.02, 0.05, az));
       rings.push(superRing((xf + xr) / 2, (yTop + yBot) / 2, (xf - xr) / 2, (yTop - yBot) / 2, n, z, 40));
     }
@@ -378,10 +378,23 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
       shift: 0.0018 * slim + 0.0037 * foot,
     };
   }
+  // The brake-side leg has a 45 degree flat on its inner rear, where the outboard
+  // half of the caliper body tucks in beside it. The flat passes through RELIEF.
+  const RELIEF = [-0.0193, -0.0622];
   const legPoint = (side, y, j, k = 1, lift = 0) => {
     const s = legSection(y);
     const a = (j / LEG_SEGMENTS) * TAU;
-    return [lx + (s.rx * k + lift) * Math.cos(a), y, side * (legZ + s.shift) + (s.rz * k + lift) * Math.sin(a)];
+    let x = lx + (s.rx * k + lift) * Math.cos(a);
+    let z = side * (legZ + s.shift) + (s.rz * k + lift) * Math.sin(a);
+    if (side < 0) {
+      const fade = 1 - smooth(0.044, 0.060, y) * smooth(0.108, 0.090, y);
+      const over = (z - RELIEF[1] - (x - RELIEF[0])) * Math.SQRT1_2 - 0.0105 * fade;
+      if (over > 0) {
+        x += over * Math.SQRT1_2;
+        z -= over * Math.SQRT1_2;
+      }
+    }
+    return [x, y, z];
   };
   function legSkin(side) {
     const stations = [[LEG_BOTTOM, 0.80], [LEG_BOTTOM + 0.0015, 0.90], [LEG_BOTTOM + 0.004, 0.965], [LEG_BOTTOM + 0.008, 1]];
@@ -482,14 +495,17 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
       hole.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
       lowers.add(hole);
     }
-    const strutZ = -0.0555;
+    // 10 mm webs, outboard of the rotor bolt heads
+    const strutZ = -0.057;
+    // the lower post stands on a brace from the foot of the leg; the upper one sits against the leg
     const lowerStrut = chaikin([
-      calXY(-postT + 0.0065, faceR), calXY(-postT - 0.0065, faceR), [-0.088, 0.040], [-0.070, 0.018], [-0.045, -0.002], [-0.026, -0.010],
-      [-0.012, -0.010], [-0.012, 0.040], [-0.030, 0.036], [-0.052, 0.034], [-0.072, 0.040], calXY(-postT + 0.0065, faceR - 0.011),
+      calXY(-postT + 0.0065, faceR), calXY(-postT - 0.0065, faceR), [-0.088, 0.040], [-0.070, 0.018], [-0.045, -0.002], [-0.028, -0.010],
+      [-0.020, -0.010], [-0.020, 0.040], [-0.030, 0.036], [-0.052, 0.034], [-0.072, 0.040], calXY(-postT + 0.0065, faceR - 0.011),
     ]);
-    const upperWeb = chaikin([calXY(postT - 0.0065, faceR), calXY(postT + 0.0065, faceR), [-0.014, 0.112], [-0.012, 0.080], calXY(postT - 0.0065, faceR - 0.011)], 1);
-    for (const outline of [lowerStrut, upperWeb]) {
-      const strut = U.plate(outline, 0.012, gloss, [], 0.001);
+    const window = chaikin([[-0.034, 0.004], [-0.034, 0.027], [-0.052, 0.025], [-0.064, 0.027], [-0.052, 0.009]], 2);
+    const upperWeb = chaikin([calXY(postT - 0.0065, faceR), calXY(postT + 0.0065, faceR), [-0.014, 0.112], [-0.014, 0.080], calXY(postT - 0.0065, faceR - 0.011)], 1);
+    for (const [outline, holes] of [[lowerStrut, [window]], [upperWeb, []]]) {
+      const strut = U.plate(outline, 0.010, gloss, holes, 0.001);
       strut.position.z = strutZ;
       lowers.add(strut);
     }
@@ -542,21 +558,21 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   axle.add(mesh(mirrorZ(latheZ([[0.0072, DROP_OUT - 0.0005], [0.0115, DROP_OUT - 0.0005], [0.0115, 0.0832], [0.0072, 0.0832]])), mats.brass));
   axle.add(mesh(mirrorZ(latheZ([[0, 0.0832], [0.0080, 0.0832], [0.0080, 0.0885], [0, 0.0885]], 24)), black));
   {
-    const L = new THREE.Vector3(0.25, 0.97, 0).normalize();
+    const L = new THREE.Vector3(0.1, 0.995, 0).normalize();
     const Bx = new THREE.Vector3(-L.y, L.x, 0);
     const pivotZ = -0.0905;
-    const barrel = mesh(new THREE.CylinderGeometry(0.0062, 0.0062, 0.0135, 24), black, 0, 0, pivotZ);
+    const barrel = mesh(new THREE.CylinderGeometry(0.0062, 0.0062, 0.0145, 24), black, 0, 0, pivotZ);
     barrel.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), Bx);
     axle.add(barrel);
+    // closed lever, lying up the front of the leg and curving in toward it
     const rings = [];
-    for (let i = 0; i <= 14; i++) {
-      const u = i / 14;
-      const d = 0.002 + 0.056 * u;
-      const tip = smooth(0.85, 1, u);
-      const hw = lerp(0.0062, 0.0046, u) * lerp(1, 0.7, tip);
-      const ht = lerp(0.0030, 0.0018, u);
-      const z = pivotZ - 0.0012 - 0.0035 * u * u;
-      rings.push(superRing(0, 0, hw, ht, 3, 0, 16).map(([a, b]) => [L.x * d + Bx.x * a, L.y * d + Bx.y * a, z + b]));
+    for (let i = 0; i <= 16; i++) {
+      const u = i / 16;
+      const d = 0.001 + 0.058 * u;
+      const hw = lerp(0.0068, 0.0052, u) * lerp(1, 0.72, smooth(0.86, 1, u));
+      const ht = lerp(0.0032, 0.0017, u);
+      const z = pivotZ - 0.0014 + 0.0055 * u * u;
+      rings.push(superRing(0, 0, hw, ht, 3.5, 0, 16).map(([a, b]) => [L.x * d + Bx.x * a, L.y * d + Bx.y * a, z + b]));
     }
     axle.add(mesh(loft(rings), black));
   }
