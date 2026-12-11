@@ -3,10 +3,10 @@
 import * as THREE from 'three';
 import { identify } from '../model/bike.js';
 
-// Emissive tints; a selection flashes at `flash` and settles at `strength`, which keeps the material readable.
+// Tints: `glow` (emissive) shows on dark parts, `mix` (base colour) on chrome; a selection starts at `flash`.
 const TINT = {
-  select: { color: 0x1f7bff, strength: 0.14, flash: 0.6 },
-  hover: { color: 0x1f7bff, strength: 0.07 },
+  select: { color: 0x1f7bff, glow: 0.14, mix: 0.5, flash: 0.6 },
+  hover: { color: 0x1f7bff, glow: 0.07, mix: 0.25 },
 };
 const FLASH_MS = 700;
 
@@ -105,12 +105,12 @@ export function createParts(bike) {
       for (const hook of ['onBeforeCompile', 'customProgramCacheKey']) {
         if (Object.hasOwn(material, hook)) v[hook] = material[hook];
       }
+      // scaled by brightness: mixing a dark paint toward the tint would light it up far more than the glow does
+      if (v.color) v.color.lerp(new THREE.Color(t.color), t.mix * Math.min(1, 2.5 * (0.2126 * v.color.r + 0.7152 * v.color.g + 0.0722 * v.color.b)));
       if (v.emissive) {
         v.emissive.setHex(t.color);
-        v.emissiveIntensity = t.strength;
+        v.emissiveIntensity = t.glow;
         v.emissiveMap = null;
-      } else if (v.color) {
-        v.color.lerp(new THREE.Color(t.color), t.strength);
       }
       cache.set(material, v);
     }
@@ -158,7 +158,7 @@ export function createParts(bike) {
     if (!flashing) return;
     const t = TINT.select;
     const left = Math.max(0, (flashEnd - now) / FLASH_MS);
-    const k = t.strength + (t.flash - t.strength) * left * left;
+    const k = t.glow + (t.flash - t.glow) * left * left;
     for (const v of variants.select.values()) if (v.emissive) v.emissiveIntensity = k;
     if (left === 0) flashing = false;
   }
