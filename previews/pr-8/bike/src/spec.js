@@ -48,6 +48,8 @@ export const DRIVE = {
   crankLength: 0.165,
   pedalSpindleZ: 0.083, // |z| of the crank-arm outer face where the pedal threads in
   bbShellWidth: 0.073,
+  // Crankbrothers Mallet E; qFactor is the platform centre's distance outboard of the crank face.
+  pedal: { qFactor: 0.057, bodyLength: 0.094, bodyWidth: 0.0765, bodyThickness: 0.0184, pinsPerSide: 6 },
 };
 DRIVE.ratio = DRIVE.chainringTeeth / DRIVE.cogTeeth;
 
@@ -70,6 +72,16 @@ export const SHOCK = {
 };
 
 export const DROPPER = { travel: 0.150, postDia: 0.0316 };
+
+// External lines: rear brake hose and dropper cable run under the down tube in open double guides.
+export const ROUTING = {
+  hoseDia: 0.005,
+  cableDia: 0.004,
+  downTubeGuides: [0.545, 0.325, 0.150], // along the down tube axis from the BB
+  guideSlotZ: 0.0035, // hose at +z, cable at -z
+  hoseStandOff: 0.0050, // line centre below the tube surface at a guide
+  cableStandOff: 0.0045,
+};
 
 // ------------------------------------------------------------- frame points
 const ha = CAD.headAngle;
@@ -105,6 +117,10 @@ export const PT = {
     shockGussetTop: [0.180, 0.425, 0], // where the gusset plates meet the top tube
     bottleBossLower: [0.150, 0.150, 0],
     bottleBossUpper: [0.197, 0.200, 0],
+    // Dropper cable enters the front of the seat tube here (estimated; hidden in every photo).
+    dropperPort: [-0.0181, 0.1583, 0],
+    dropperPortDir: [-0.686, 0.728, 0],
+    dropperCableGap: [0.020, 0.121, -0.004], // where the cable passes between the uprights under the truss brace
   },
   swingarm: {
     pivot: [0, 0, 0],
@@ -145,9 +161,12 @@ export const PT = {
     sealHeadTop: [0, 0.057, 0], // top of the fixed lower post (frame side) at q = 0
     railClamp: [0, 0.092, 0],
     // nominal saddle extents in the saddle frame (before levelling), for contact points
-    saddleLength: 0.283,
-    saddleWidth: 0.158,
+    saddleLength: 0.260,
+    saddleWidth: 0.140,
     levelAngle: -(90 * deg - sa), // rotate about Z by this to make the saddle level
+    railTilt: 6 * deg, // rails sit nose-up of level by this much on the owner's bike
+    clampToNose: 0.135, // rail clamp centre forward to the nose tip
+    stack: 0.042, // rail axis up to the top surface above the clamp
   },
 };
 
@@ -213,8 +232,8 @@ export const MASS = {
   forkLower: { m: 0.95, com: [-0.005, 0.20, 0], I: [0.016, 0.004, 0.013] },
   frontWheel: { m: 2.45, com: [0, 0, 0], I: [0.112, 0.112, 0.215] },
   crank: { m: 0.9, com: [0, 0, 0.012], I: [0.0035, 0.0075, 0.0080] },
-  pedalR: { m: 0.18, com: [0, 0, 0.055], I: [0.00018, 0.00030, 0.00016] },
-  pedalL: { m: 0.18, com: [0, 0, -0.055], I: [0.00018, 0.00030, 0.00016] },
+  pedalR: { m: 0.212, com: [0, 0, 0.051], I: [0.00018, 0.00033, 0.00016] },
+  pedalL: { m: 0.212, com: [0, 0, -0.051], I: [0.00018, 0.00033, 0.00016] },
   saddle: { m: 0.5, com: [-0.01, 0.10, 0], I: [0.0030, 0.0025, 0.0012] },
 };
 
@@ -230,12 +249,12 @@ export const PARTS = [
   { id: 'crank', name: 'Cranks', desc: 'Profile Race crankset, black, 165 mm', price: 331 },
   { id: 'chainring', name: 'Chainring', desc: 'Profile Imperial, gold, 30t', price: 58 },
   { id: 'fork', name: 'Fork', desc: 'Cane Creek Helm 150 mm, purple', price: 770 },
-  { id: 'brakes', name: 'Brakes', desc: 'TRP Slate Evo', price: 210 },
+  { id: 'brakes', name: 'Brakes', desc: 'TRP Slate EVO', price: 210 },
   { id: 'rotors', name: 'Rotors', desc: 'TRP Evo 2.3 mm', price: 90 },
   { id: 'brakeAdapter', name: 'Brake adapter', desc: 'ISO to post, 180 rear', price: 12 },
   { id: 'wheels', name: 'Wheels', desc: 'Custom build per quote, 29 front and 27.5 rear, freewheel included', price: 901 },
-  { id: 'dropper', name: 'Dropper post', desc: 'Thomson Covert 150 mm', price: 150 },
-  { id: 'saddle', name: 'Saddle', desc: 'SDG Bel-Air V3, Terra Firma, Lux-Alloy rails', price: 195 },
+  { id: 'dropper', name: 'Dropper post', desc: 'Thomson Covert 150 mm, gold Paul Dropper Trigger', price: 150 },
+  { id: 'saddle', name: 'Saddle', desc: 'SDG Bel-Air V3 Terra Firma, Lux-Alloy rails, 260 x 140 mm', price: 195 },
   { id: 'chain', name: 'Chain', desc: 'The Shadow Conspiracy Interlock V2 half link, 3/32" Race, grey-black', price: 49 },
   { id: 'tires', name: 'Tires', desc: 'Maxxis Assegai 29 x 2.5 front, Schwalbe Nobby Nic 27.5 x 2.4 rear', price: 170 },
   { id: 'brass', name: 'Brass', desc: 'Monē Party Pack', price: 135 },
@@ -246,5 +265,5 @@ export const EXTRAS = [{ id: 'extras', name: 'Bottle cage', desc: 'Purple cage o
 
 export const AXES = { steerUp, steerFwd, seatUp, seatFwd };
 
-export const SPEC = { CAD, WHEEL, DRIVE, FORK, SHOCK, DROPPER, PT, TUBE, BODIES, JOINT_NAMES, MASS, PARTS, EXTRAS, AXES };
+export const SPEC = { CAD, WHEEL, DRIVE, FORK, SHOCK, DROPPER, ROUTING, PT, TUBE, BODIES, JOINT_NAMES, MASS, PARTS, EXTRAS, AXES };
 export default SPEC;
