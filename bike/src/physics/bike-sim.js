@@ -1,0 +1,1219 @@
+// Real-time rigid multibody simulation of the bike.
+//
+// Formulation: the ten bodies of spec.BODIES in reduced coordinates (floating
+// base with a quaternion plus nine one-DOF joints), so joints cannot drift.
+// Each fixed substep builds the joint-space inertia matrix (composite rigid
+// body) and the bias forces (recursive Newton-Euler), adds the force elements,
+// and solves for the velocity change with a dense Cholesky factorization over
+// the unlocked DOF only. Stiff elements (contacts, bumpers, dampers, friction
+// bristles, drag springs) are linearised implicitly: their stiffness and
+// damping are added to the system matrix, which keeps them stable at any
+// stiffness. Velocities live at half steps (leapfrog) and the bias forces are
+// re-evaluated once at the mid-step velocity, which makes the smooth dynamics
+// second order.
+
+import { BODIES, JOINT_NAMES, WHEEL, DRIVE, FORK, SHOCK, DROPPER, PT, MASS } from '../spec.js';
+import { designQ, restBase, swingarmAngleForStroke } from '../kinematics.js';
+import { createTree, NB, ND, BODY_NAMES, BODY_INDEX } from './dynamics.js';
+import { createTerrain } from './terrain.js';
+import { createTyreProbe, PATCH } from './tyre.js';
+import { airSpring, knob, damperForce } from './suspension.js';
+import { contactSpheres } from './contact-points.js';
+
+// Rider centre of mass in frame coordinates.
+export const RIDER_COM = [0.0, 0.62, 0];
+// Squared radii of gyration of a crouched rider about x (roll), y (yaw), z (pitch), m^2.
+const RIDER_K2 = [0.075, 0.035, 0.085];
+
+export const MODES = ['stand', 'upright', 'free'];
+
+export const PARAMS = {
+  substep: 1 / 1800,
+  standLift: 0.25,
+  fork: {
+    F0: 330, Lp: 0.19, Ln: 0.045, gamma: 1.2,
+    cComp: 220, cReb: 330, knee: 0.5, hi: 0.45, knobRange: 3,
+    friction: 10, frictionSpeed: 0.02,
+    lockC: 5e4, lockBlowoff: 1500,
+  },
+  forkStop: { k: 2e7, c: 3e4 },
+  shock: {
+    F0: 1356, Lp: 0.058, Ln: 0.02, gamma: 1.2,
+    cComp: 1300, cReb: 2500, knee: 0.2, hi: 0.45, knobRange: 3,
+    friction: 15, frictionSpeed: 0.01,
+    lockC: 3e5, lockBlowoff: 4000,
+  },
+  shockStop: { k: 4e7, c: 8e4 },
+  headset: { cap: 0.2, k: 100, c: 2 },
+  steer: {
+    viscous: 0.05,
+    softZone: (5 * Math.PI) / 180, kSoft: 30, cSoft: 3, kHard: 1.5e5, cHard: 150,
+    kp: 60, kd: 5, maxTorque: 30,
+  },
+  wheel: { viscous: 0.003, coulomb: 0.015, coulombSpeed: 0.5 },
+  brake: { maxTorque: 350, k: 2e4, c: 60 },
+  crankBearing: { cap: 0.25, k: 300, c: 0.5 },
+  // spinStart..spinEnd: crank speed band (rad/s) over which the rider's torque fades to zero
+  crank: { viscous: 0.02, maxTorque: 400, spinStart: 20, spinEnd: 26 },
+  pedal: { viscous: 1.5e-4, coulomb: 0.003, coulombSpeed: 1 },
+  freewheel: { pawls: 36, k: 2e4, c: 8, drag: 0.04, dragSpeed: 1 },
+  dropper: { gas: 250, gasRise: 0.2, c: 600 },
+  dropperStop: { k: 2e6, c: 2000 },
+  tyre: {
+    k20: 110e3, c: 250, rimPen: 0.75, kRim: 1.5e6,
+    kt: 1.3e5, ct: 250, mu: 0.9, crr: 0.006, crrSpeed: 0.05,
+  },
+  contact: { k: 1.5e5, c: 600, kt: 1e5, ct: 300 },
+  aero: { cdaBike: 0.15, cdaRider: 0.4, rho: 1.2, point: [0.1, 0.5, 0] },
+  // last-resort speed limits; nothing sensible reaches them
+  limits: { v: 60, w: 60, wheel: 250, crank: 80, pedal: 300, steer: 60, swingarm: 60, prismatic: 30 },
+};
+
+const FRAME = BODY_INDEX.frame;
+const SWINGARM = BODY_INDEX.swingarm;
+const REARWHEEL = BODY_INDEX.rearWheel;
+const STEER = BODY_INDEX.steer;
+const FORKLOWER = BODY_INDEX.forkLower;
+const FRONTWHEEL = BODY_INDEX.frontWheel;
+const CRANK = BODY_INDEX.crank;
+const PEDALR = BODY_INDEX.pedalR;
+const PEDALL = BODY_INDEX.pedalL;
+const SADDLE = BODY_INDEX.saddle;
+const dSW = 5 + SWINGARM, dRW = 5 + REARWHEEL, dST = 5 + STEER, dFK = 5 + FORKLOWER, dFW = 5 + FRONTWHEEL;
+const dCR = 5 + CRANK, dPR = 5 + PEDALR, dPL = 5 + PEDALL, dSD = 5 + SADDLE;
+
+const MAX_CONTACTS = 96;
+const MAX_SUBSTEPS = 320;
+
+const clampRange = (x, lo, hi, def) => (x >= lo ? (x <= hi ? x : hi) : x < lo ? lo : def);
+
+function mergeParams(over) {
+  const out = {};
+  for (const k in PARAMS) {
+    const v = PARAMS[k];
+    out[k] = typeof v === 'object' ? { ...v, ...(over && over[k]) } : over && k in over ? over[k] : v;
+  }
+  return out;
+}
+
+// Shock length and its derivative for a swingarm angle (same geometry as kinematics.shockState).
+function shockGeometry(qs, out) {
+  const c = Math.cos(qs), s = Math.sin(qs);
+  const ex = SHOCK.swingarmEye[0], ey = SHOCK.swingarmEye[1];
+  const X = ex * c + ey * s, Y = -ex * s + ey * c;
+  const dx = X - SHOCK.frameMount[0], dy = Y - SHOCK.frameMount[1];
+  const len = Math.sqrt(dx * dx + dy * dy);
+  out[0] = len;
+  out[1] = (dx * Y - dy * X) / len;
+}
+
+export function createBikeSim(opts = {}) {
+  const terrain = opts.terrain || createTerrain();
+  const prm = mergeParams(opts.params);
+  const H = prm.substep;
+  const tree = createTree();
+  const { pos, quat, q, u, R, P, V, W } = tree;
+  const TX = tree.X, TF = tree.F;
+  tree.par[1] = H;
+  const tyreProbe = createTyreProbe(terrain);
+  const pin = tyreProbe.pin, patches = tyreProbe.out;
+  const tio = terrain.io;
+
+  // ---- solver storage
+  const A = new Float64Array(ND * ND);
+  const tau = new Float64Array(ND);
+  const bias = new Float64Array(ND);
+  const rhs = new Float64Array(ND);
+  const du = new Float64Array(ND);
+  const umid = new Float64Array(ND);
+  const act = new Int32Array(ND);
+  let nact = 0;
+  const tmp2 = new Float64Array(2);
+  const snapshot = new Float64Array(3 + 4 + NB);
+  const momentum = new Float64Array(6); // linear, then angular about the world origin
+  // Doubles handed between the functions of a substep go through these arrays
+  // instead of arguments and return values, which V8 would box on the heap.
+  const ctl = new Float64Array(20); // sanitised controls, see C_* below
+  const reg = new Float64Array(8); // joint helpers, see jointFriction and jointStop
+  const cin = new Float64Array(16); // pointContact input, see K_* below
+  const cout = new Float64Array(4); // pointContact output: normal force, total force
+  const clock = new Float64Array(2); // simulated time, unsimulated remainder
+
+  // ---- element state
+  const frictionZ = new Float64Array(4); // bristle angles: front brake, rear brake, crank, headset
+  const tyreS = new Float64Array(6); // tyre bristle deflection, front then rear
+  const fwState = new Float64Array(1); // freewheel: cog angle at which the pawls engage
+  const spheres = contactSpheres();
+  const NS = spheres.length;
+  const sphBody = new Int32Array(NS);
+  const sphP = new Float64Array(NS * 3);
+  const sphR = new Float64Array(NS);
+  const sphMu = new Float64Array(NS);
+  const sphRing = new Uint8Array(NS);
+  const sphS = new Float64Array(NS * 3);
+  const sphOn = new Uint8Array(NS);
+  spheres.forEach((s, i) => {
+    sphBody[i] = BODY_INDEX[s.body];
+    sphP.set(s.p, i * 3);
+    sphR[i] = s.r;
+    sphMu[i] = s.mu;
+    sphRing[i] = s.ring ? 1 : 0;
+  });
+  const userForces = [];
+  const frameI6 = new Float64Array(6);
+  const frameCom = [0, 0, 0];
+  let riderMassApplied = -1;
+  let elementsOn = true;
+  let mode = 'upright';
+  let faults = 0;
+  let dropperWasLocked = true;
+
+  const qTop = swingarmAngleForStroke(0);
+  const axleYTop = -PT.swingarm.rearAxle[0] * Math.sin(qTop) + PT.swingarm.rearAxle[1] * Math.cos(qTop);
+  const cogRadius = (DRIVE.cogTeeth * DRIVE.chainPitch) / (2 * Math.PI);
+  const pawlPitch = (2 * Math.PI) / prm.freewheel.pawls;
+  const rateLimit = new Float64Array(NB);
+  {
+    const l = prm.limits;
+    rateLimit[SWINGARM] = l.swingarm; rateLimit[STEER] = l.steer; rateLimit[CRANK] = l.crank;
+    rateLimit[REARWHEEL] = l.wheel; rateLimit[FRONTWHEEL] = l.wheel;
+    rateLimit[PEDALR] = l.pedal; rateLimit[PEDALL] = l.pedal;
+    rateLimit[FORKLOWER] = l.prismatic; rateLimit[SADDLE] = l.prismatic;
+  }
+  const steerMin = BODIES[STEER].joint.min;
+  const steerMax = BODIES[STEER].joint.max;
+
+  // ---- public state objects
+  const qOut = {};
+  const qdOut = {};
+  for (const n of JOINT_NAMES) {
+    qOut[n] = 0;
+    qdOut[n] = 0;
+  }
+  const base = { p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0] };
+  const poses = {};
+  for (const n of BODY_NAMES) poses[n] = { p: [0, 0, 0], q: [0, 0, 0, 1] };
+  const telemetry = {
+    forkTravel: 0, shockStroke: 0, shockLength: SHOCK.eyeToEye, rearWheelTravel: 0,
+    forkForce: 0, shockForce: 0,
+    speed: 0,
+    wheelSpeed: { front: 0, rear: 0 }, cadence: 0,
+    wheelLoad: { front: 0, rear: 0 },
+    tyre: {
+      front: { active: false, point: [0, 0, 0], force: [0, 0, 0] },
+      rear: { active: false, point: [0, 0, 0], force: [0, 0, 0] },
+    },
+    contacts: Array.from({ length: MAX_CONTACTS }, () => ({ body: '', point: [0, 0, 0], force: [0, 0, 0] })),
+    contactCount: 0,
+    brakeTorque: { front: 0, rear: 0 }, chainTension: 0,
+    freewheel: { engaged: false, clicks: 0 },
+    energy: { kinetic: 0, potential: 0 },
+  };
+  const controls = {
+    brakeFront: 0, brakeRear: 0,
+    crankTorque: 0,
+    steerTarget: null,
+    dropperLever: 0,
+    riderMass: 0,
+    forkPressure: 1, shockPressure: 1,
+    forkRebound: 0.5, forkCompression: 0.5, shockRebound: 0.5, shockCompression: 0.5,
+    forkLockout: false, shockLockout: false,
+    tirePressure: 22,
+    gravity: 9.81,
+    timeScale: 1,
+  };
+
+  // ------------------------------------------------------------- mass, modes
+  function applyRiderMass(mr) {
+    if (mr === riderMassApplied) return;
+    riderMassApplied = mr;
+    const f = MASS.frame;
+    const m = f.m + mr;
+    for (let k = 0; k < 3; k++) frameCom[k] = (f.m * f.com[k] + mr * RIDER_COM[k]) / m;
+    const ax = f.com[0] - frameCom[0], ay = f.com[1] - frameCom[1], az = f.com[2] - frameCom[2];
+    const bx = RIDER_COM[0] - frameCom[0], by = RIDER_COM[1] - frameCom[1], bz = RIDER_COM[2] - frameCom[2];
+    frameI6[0] = f.I[0] + f.m * (ay * ay + az * az) + mr * (RIDER_K2[0] + by * by + bz * bz);
+    frameI6[1] = -f.m * ax * ay - mr * bx * by;
+    frameI6[2] = -f.m * ax * az - mr * bx * bz;
+    frameI6[3] = f.I[1] + f.m * (ax * ax + az * az) + mr * (RIDER_K2[1] + bx * bx + bz * bz);
+    frameI6[4] = -f.m * ay * az - mr * by * bz;
+    frameI6[5] = f.I[2] + f.m * (ax * ax + ay * ay) + mr * (RIDER_K2[2] + bx * bx + by * by);
+    tree.setBodyMass(FRAME, m, frameCom, frameI6);
+  }
+
+  function buildActive(dropperLocked) {
+    nact = 0;
+    if (mode === 'free') {
+      for (let k = 0; k < 6; k++) act[nact++] = k;
+    } else if (mode === 'upright') {
+      act[nact++] = 0;
+      act[nact++] = 1;
+      act[nact++] = 5;
+      u[2] = 0; u[3] = 0; u[4] = 0;
+    } else {
+      for (let k = 0; k < 6; k++) u[k] = 0;
+    }
+    for (let i = 1; i < NB; i++) {
+      if (i === SADDLE && dropperLocked) {
+        u[dSD] = 0;
+        continue;
+      }
+      act[nact++] = 5 + i;
+    }
+  }
+
+  // ---------------------------------------------------------------- controls
+  const C_BF = 0, C_BR = 1, C_CRANK = 2, C_STEER = 3, C_RIDER = 4, C_FP = 5, C_SP = 6;
+  const C_FR = 7, C_FC = 8, C_SR = 9, C_SC = 10, C_FLOCK = 11, C_SLOCK = 12, C_KTYRE = 13, C_G = 14, C_CEIL = 15;
+
+  // Copy the controls into ctl with every value made finite and in range.
+  function readControls(c) {
+    const pf = prm.fork, ps = prm.shock;
+    ctl[C_BF] = clampRange(c.brakeFront, 0, 1, 0);
+    ctl[C_BR] = clampRange(c.brakeRear, 0, 1, 0);
+    ctl[C_CRANK] = clampRange(c.crankTorque, -prm.crank.maxTorque, prm.crank.maxTorque, 0);
+    const st = c.steerTarget;
+    ctl[C_STEER] = typeof st === 'number' ? clampRange(st, steerMin, steerMax, NaN) : NaN;
+    ctl[C_RIDER] = clampRange(c.riderMass, 0, 250, 0);
+    ctl[C_FP] = clampRange(c.forkPressure, 0.3, 2, 1);
+    ctl[C_SP] = clampRange(c.shockPressure, 0.3, 2, 1);
+    ctl[C_FR] = knob(pf.cReb, clampRange(c.forkRebound, 0, 1, 0.5), pf.knobRange);
+    ctl[C_FC] = knob(pf.cComp, clampRange(c.forkCompression, 0, 1, 0.5), pf.knobRange);
+    ctl[C_SR] = knob(ps.cReb, clampRange(c.shockRebound, 0, 1, 0.5), ps.knobRange);
+    ctl[C_SC] = knob(ps.cComp, clampRange(c.shockCompression, 0, 1, 0.5), ps.knobRange);
+    ctl[C_FLOCK] = c.forkLockout ? 1 : 0;
+    ctl[C_SLOCK] = c.shockLockout ? 1 : 0;
+    ctl[C_KTYRE] = prm.tyre.k20 * (0.3 + 0.035 * clampRange(c.tirePressure, 5, 60, 22));
+    ctl[C_G] = clampRange(c.gravity, -50, 50, 9.81);
+  }
+
+  // ---------------------------------------------------------- joint elements
+  // Elastic stick-slip friction on one joint: a bristle spring that saturates
+  // at the capacity reg[0], so a held joint does not creep. Torque in reg[1].
+  function jointFriction(slot, dof, p) {
+    const cap = reg[0];
+    if (!(cap > 0)) {
+      frictionZ[slot] = 0;
+      reg[1] = 0;
+      return;
+    }
+    const v = u[dof], k = p.k;
+    let z = frictionZ[slot] + H * v;
+    let t = -k * (z + H * v) - p.c * v;
+    if (t > cap || t < -cap) {
+      t = t > 0 ? cap : -cap;
+      z = -t / k;
+    } else {
+      A[dof * ND + dof] += H * (H * k + p.c);
+    }
+    frictionZ[slot] = z;
+    tau[dof] += t;
+    reg[1] = t;
+  }
+
+  // Unilateral spring-damper stop on one joint coordinate. reg[0] and reg[1]
+  // are the penetration past the stop and its rate, reg[2] the squared
+  // Jacobian from the stop coordinate to the joint. The force (dir = +1 pushes
+  // the coordinate up) is added to reg[3]. Evaluated at the predicted
+  // position so the stop engages in time.
+  function jointStop(dof, dir, p) {
+    const rate = reg[1];
+    const pred = reg[0] + H * rate;
+    if (pred <= 0) return;
+    const f = p.k * pred + p.c * rate;
+    if (f <= 0) return;
+    A[dof * ND + dof] += H * (H * p.k + p.c) * reg[2];
+    reg[3] += dir * f;
+  }
+
+  function viscousCoulomb(dof, p) {
+    const v = u[dof];
+    const cc = p.coulomb / Math.sqrt(v * v + p.coulombSpeed * p.coulombSpeed);
+    tau[dof] -= (p.viscous + cc) * v;
+    A[dof * ND + dof] += H * (p.viscous + cc);
+  }
+
+  // Spring, damper and seal friction of the fork or the shock for travel
+  // reg[4] and rate reg[5]. Resisting force in reg[6], its slope with respect
+  // to the rate in reg[7].
+  function strut(p, isFork) {
+    const x = reg[4], v = reg[5];
+    const fs = airSpring(x, p) * ctl[isFork ? C_FP : C_SP];
+    const cr = ctl[isFork ? C_FR : C_SR];
+    let fd, slope;
+    if (v < 0) {
+      fd = damperForce(v, cr, p.knee, p.hi);
+      slope = v < -p.knee ? p.hi * cr : cr;
+    } else if (ctl[isFork ? C_FLOCK : C_SLOCK] > 0) {
+      const kneeL = p.lockBlowoff / p.lockC;
+      fd = damperForce(v, p.lockC, kneeL, p.cComp / p.lockC);
+      slope = v > kneeL ? p.cComp : p.lockC;
+    } else {
+      const cc = ctl[isFork ? C_FC : C_SC];
+      fd = damperForce(v, cc, p.knee, p.hi);
+      slope = v > p.knee ? p.hi * cc : cc;
+      // near zero speed the stiffer side governs the implicit term
+      if (v < p.frictionSpeed && slope < cr) slope = cr;
+    }
+    const fr = p.friction / Math.sqrt(v * v + p.frictionSpeed * p.frictionSpeed);
+    reg[6] = fs + fd + fr * v;
+    reg[7] = slope + fr;
+    if (isFork) telemetry.forkForce = fs + fd;
+    else telemetry.shockForce = fs + fd;
+  }
+
+  function suspension() {
+    // fork
+    let x = q[FORKLOWER], v = u[dFK];
+    reg[4] = x; reg[5] = v;
+    strut(prm.fork, true);
+    reg[3] = -reg[6];
+    A[dFK * ND + dFK] += H * reg[7];
+    reg[2] = 1;
+    reg[0] = -x; reg[1] = -v;
+    jointStop(dFK, 1, prm.forkStop);
+    reg[0] = x - FORK.travel; reg[1] = v;
+    jointStop(dFK, -1, prm.forkStop);
+    tau[dFK] += reg[3];
+
+    // shock, through the swingarm angle
+    shockGeometry(q[SWINGARM], tmp2);
+    const j = -tmp2[1]; // d(stroke)/d(angle)
+    x = SHOCK.eyeToEye - tmp2[0];
+    v = j * u[dSW];
+    reg[4] = x; reg[5] = v;
+    strut(prm.shock, false);
+    reg[3] = -reg[6];
+    A[dSW * ND + dSW] += H * reg[7] * j * j;
+    reg[2] = j * j;
+    reg[0] = -x; reg[1] = -v;
+    jointStop(dSW, 1, prm.shockStop);
+    reg[0] = x - SHOCK.stroke; reg[1] = v;
+    jointStop(dSW, -1, prm.shockStop);
+    tau[dSW] += reg[3] * j;
+  }
+
+  function steering() {
+    const p = prm.steer;
+    const x = q[STEER], v = u[dST];
+    let t = -p.viscous * v;
+    let w = H * p.viscous;
+    // end stops: a soft zone before each limit, then a hard stop
+    const over = x > 0 ? x - steerMax : steerMin - x;
+    const out = x > 0 ? v : -v;
+    if (over > -p.softZone) {
+      const dir = x > 0 ? -1 : 1;
+      const f = p.kSoft * (over + p.softZone + H * out) + p.cSoft * out;
+      if (f > 0) {
+        t += dir * f;
+        w += H * (H * p.kSoft + p.cSoft);
+      }
+      if (over + H * out > 0) {
+        const g = p.kHard * (over + H * out) + p.cHard * out;
+        if (g > 0) {
+          t += dir * g;
+          w += H * (H * p.kHard + p.cHard);
+        }
+      }
+    }
+    const goal = ctl[C_STEER];
+    if (goal === goal) {
+      const s = p.kp * (goal - x - H * v) - p.kd * v;
+      if (s > p.maxTorque) t += p.maxTorque;
+      else if (s < -p.maxTorque) t -= p.maxTorque;
+      else {
+        t += s;
+        w += H * (H * p.kp + p.kd);
+      }
+    }
+    tau[dST] += t;
+    A[dST * ND + dST] += w;
+    reg[0] = prm.headset.cap;
+    jointFriction(3, dST, prm.headset);
+  }
+
+  function drivetrain() {
+    const pb = prm.brake, pc = prm.crank, pf = prm.freewheel;
+    viscousCoulomb(dFW, prm.wheel);
+    viscousCoulomb(dRW, prm.wheel);
+    viscousCoulomb(dPR, prm.pedal);
+    viscousCoulomb(dPL, prm.pedal);
+    reg[0] = pb.maxTorque * ctl[C_BF];
+    jointFriction(0, dFW, pb);
+    telemetry.brakeTorque.front = reg[1];
+    reg[0] = pb.maxTorque * ctl[C_BR];
+    jointFriction(1, dRW, pb);
+    telemetry.brakeTorque.rear = reg[1];
+
+    // crank: bearing friction and the rider's torque, which fades out as the
+    // cranks spin faster than legs can follow
+    let drive = ctl[C_CRANK];
+    const along = drive > 0 ? u[dCR] : -u[dCR];
+    if (along > pc.spinStart) {
+      if (along < pc.spinEnd) {
+        const band = pc.spinEnd - pc.spinStart;
+        A[dCR * ND + dCR] += (H * (drive > 0 ? drive : -drive)) / band;
+        drive *= (pc.spinEnd - along) / band;
+      } else {
+        drive = 0;
+      }
+    }
+    tau[dCR] += drive - pc.viscous * u[dCR];
+    A[dCR * ND + dCR] += H * pc.viscous;
+    reg[0] = prm.crankBearing.cap;
+    jointFriction(2, dCR, prm.crankBearing);
+
+    // chain and freewheel: phi is how far the cog has turned ahead of the hub
+    const gr = DRIVE.ratio;
+    const phi = gr * (q[CRANK] - q[SWINGARM]) - q[REARWHEEL];
+    const phid = gr * (u[dCR] - u[dSW]) - u[dRW];
+    const slack = fwState[0] - phi;
+    if (slack > pawlPitch) {
+      const n = Math.floor(slack / pawlPitch);
+      fwState[0] -= n * pawlPitch;
+      telemetry.freewheel.clicks += n;
+    }
+    const pred = phi - fwState[0] + H * phid;
+    let torque = pred > 0 ? pf.k * pred + pf.c * phid : 0;
+    let w;
+    if (torque > 0) {
+      w = H * (H * pf.k + pf.c);
+      telemetry.freewheel.engaged = true;
+      telemetry.chainTension = torque / cogRadius;
+    } else {
+      const cd = pf.drag / Math.sqrt(phid * phid + pf.dragSpeed * pf.dragSpeed);
+      torque = cd * phid;
+      w = H * cd;
+      telemetry.freewheel.engaged = false;
+      telemetry.chainTension = 0;
+    }
+    tau[dCR] -= torque * gr;
+    tau[dSW] += torque * gr;
+    tau[dRW] += torque;
+    const wg = w * gr, wgg = wg * gr;
+    A[dCR * ND + dCR] += wgg;
+    A[dSW * ND + dSW] += wgg;
+    A[dRW * ND + dRW] += w;
+    A[dCR * ND + dSW] -= wgg;
+    A[dSW * ND + dCR] -= wgg;
+    A[dCR * ND + dRW] -= wg;
+    A[dRW * ND + dCR] -= wg;
+    A[dSW * ND + dRW] += wg;
+    A[dRW * ND + dSW] += wg;
+  }
+
+  function dropper() {
+    const p = prm.dropper;
+    const x = q[SADDLE], v = u[dSD];
+    reg[3] = p.gas * (1 + p.gasRise * (1 - x / DROPPER.travel)) - p.c * v;
+    A[dSD * ND + dSD] += H * p.c;
+    reg[2] = 1;
+    reg[0] = -x; reg[1] = -v;
+    jointStop(dSD, 1, prm.dropperStop);
+    reg[0] = x - DROPPER.travel; reg[1] = v;
+    jointStop(dSD, -1, prm.dropperStop);
+    tau[dSD] += reg[3];
+  }
+
+  // ---------------------------------------------------------------- contact
+  const K_X = 0, K_N = 3, K_PEN = 6, K_KN = 7, K_CN = 8, K_KEXTRA = 9, K_PENEXTRA = 10, K_SCALE = 11, K_KT = 12, K_CT = 13, K_MU = 14;
+
+  // Normal and friction force at one contact point of a body, described in
+  // cin. s holds the bristle deflection (3 numbers at offset so). Writes the
+  // normal force to cout[0] (0 if the contact is open) and the total force to
+  // cout[1..3].
+  function pointContact(body, s, so, friction) {
+    const b3 = body * 3;
+    const x = cin[K_X], y = cin[K_X + 1], z = cin[K_X + 2];
+    const nx = cin[K_N], ny = cin[K_N + 1], nz = cin[K_N + 2];
+    const rx = x - P[b3], ry = y - P[b3 + 1], rz = z - P[b3 + 2];
+    const vx = V[b3] + W[b3 + 1] * rz - W[b3 + 2] * ry;
+    const vy = V[b3 + 1] + W[b3 + 2] * rx - W[b3] * rz;
+    const vz = V[b3 + 2] + W[b3] * ry - W[b3 + 1] * rx;
+    const vn = vx * nx + vy * ny + vz * nz;
+    const pred = cin[K_PEN] - H * vn;
+    cout[0] = 0;
+    if (pred <= 0) return;
+    const cn = cin[K_CN], scale = cin[K_SCALE];
+    let k = cin[K_KN];
+    let N = k * pred - cn * vn;
+    if (pred > cin[K_PENEXTRA]) {
+      N += cin[K_KEXTRA] * (pred - cin[K_PENEXTRA]);
+      k += cin[K_KEXTRA];
+    }
+    N *= scale;
+    if (N <= 0) return;
+    let fx = N * nx, fy = N * ny, fz = N * nz;
+    let wt = 0;
+    if (friction) {
+      const kt = cin[K_KT], ct = cin[K_CT];
+      const tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz;
+      let sx = s[so] + H * tx, sy = s[so + 1] + H * ty, sz = s[so + 2] + H * tz;
+      const sn = sx * nx + sy * ny + sz * nz;
+      sx -= sn * nx; sy -= sn * ny; sz -= sn * nz;
+      let gx = -kt * (sx + H * tx) - ct * tx;
+      let gy = -kt * (sy + H * ty) - ct * ty;
+      let gz = -kt * (sz + H * tz) - ct * tz;
+      const g = Math.sqrt(gx * gx + gy * gy + gz * gz);
+      const cap = cin[K_MU] * N;
+      if (g > cap) {
+        const r = cap / g;
+        gx *= r; gy *= r; gz *= r;
+        sx = -gx / kt; sy = -gy / kt; sz = -gz / kt;
+      } else {
+        wt = H * (H * kt + ct);
+      }
+      s[so] = sx; s[so + 1] = sy; s[so + 2] = sz;
+      fx += gx; fy += gy; fz += gz;
+    }
+    TX[0] = x; TX[1] = y; TX[2] = z;
+    tree.pointJac(body);
+    TF[0] = fx; TF[1] = fy; TF[2] = fz;
+    tree.applyJ(tau);
+    TF[3] = wt; TF[4] = H * (H * k + cn) * scale;
+    TF[5] = nx; TF[6] = ny; TF[7] = nz;
+    tree.addJWJ(A);
+    cout[0] = N; cout[1] = fx; cout[2] = fy; cout[3] = fz;
+  }
+
+  function tyreContact(body, dims, slot, tel, isFront) {
+    const pt = prm.tyre;
+    const b3 = body * 3, b9 = body * 9;
+    const rt = dims.tyreSection / 2;
+    const ax = R[b9 + 2], ay = R[b9 + 5], az = R[b9 + 8];
+    let load = 0, fx = 0, fy = 0, fz = 0;
+    let gripped = false;
+    tel.active = false;
+    if (P[b3 + 1] - dims.tyreRadius - 0.02 < ctl[C_CEIL]) {
+      pin[0] = P[b3]; pin[1] = P[b3 + 1]; pin[2] = P[b3 + 2];
+      pin[3] = ax; pin[4] = ay; pin[5] = az;
+      pin[6] = dims.tyreRadius - rt; pin[7] = rt;
+      const n = tyreProbe.probe();
+      // hand over to the sidewall spheres as the wheel lies down
+      const fade = (Math.sqrt(1 - ay * ay) - 0.1) / 0.15;
+      cin[K_KN] = ctl[C_KTYRE]; cin[K_CN] = pt.c;
+      cin[K_KEXTRA] = pt.kRim; cin[K_PENEXTRA] = pt.rimPen * dims.tyreSection;
+      cin[K_SCALE] = fade > 0 ? (fade < 1 ? fade : 1) : 0;
+      cin[K_KT] = pt.kt; cin[K_CT] = pt.ct; cin[K_MU] = pt.mu;
+      for (let k = 0; k < n; k++) {
+        const o = k * PATCH;
+        cin[K_PEN] = patches[o];
+        cin[K_X] = patches[o + 1]; cin[K_X + 1] = patches[o + 2]; cin[K_X + 2] = patches[o + 3];
+        cin[K_N] = patches[o + 4]; cin[K_N + 1] = patches[o + 5]; cin[K_N + 2] = patches[o + 6];
+        pointContact(body, tyreS, slot * 3, k === 0);
+        if (cout[0] > 0) {
+          if (!tel.active) {
+            tel.active = true;
+            tel.point[0] = patches[o + 1]; tel.point[1] = patches[o + 2]; tel.point[2] = patches[o + 3];
+          }
+          if (k === 0) gripped = true;
+          load += cout[0];
+          fx += cout[1]; fy += cout[2]; fz += cout[3];
+        }
+      }
+    }
+    if (!gripped) {
+      tyreS[slot * 3] = 0; tyreS[slot * 3 + 1] = 0; tyreS[slot * 3 + 2] = 0;
+    }
+    if (load > 0) {
+      // rolling resistance: a moment about the axle opposing the spin
+      const spin = W[b3] * ax + W[b3 + 1] * ay + W[b3 + 2] * az;
+      const m = (-pt.crr * load * dims.tyreRadius * spin) / Math.sqrt(spin * spin + pt.crrSpeed * pt.crrSpeed);
+      TF[0] = m * ax; TF[1] = m * ay; TF[2] = m * az;
+      tree.applyTorque(tau, body);
+    }
+    tel.force[0] = fx; tel.force[1] = fy; tel.force[2] = fz;
+    if (isFront) telemetry.wheelLoad.front = load;
+    else telemetry.wheelLoad.rear = load;
+  }
+
+  function sphereContacts() {
+    const pc = prm.contact;
+    const ceil = ctl[C_CEIL];
+    let count = 0;
+    // sidewall rings only matter once a wheel leans well over
+    const leanF = R[FRONTWHEEL * 9 + 5], leanR = R[REARWHEEL * 9 + 5];
+    const ringF = leanF > 0.5 || leanF < -0.5, ringR = leanR > 0.5 || leanR < -0.5;
+    cin[K_KN] = pc.k; cin[K_CN] = pc.c;
+    cin[K_KEXTRA] = 0; cin[K_PENEXTRA] = Infinity; cin[K_SCALE] = 1;
+    cin[K_KT] = pc.kt; cin[K_CT] = pc.ct;
+    for (let i = 0; i < NS; i++) {
+      const body = sphBody[i];
+      const i3 = i * 3, b3 = body * 3, b9 = body * 9;
+      const r = sphR[i];
+      let hit = false;
+      if (!sphRing[i] || (body === FRONTWHEEL ? ringF : ringR)) {
+        const lx = sphP[i3], ly = sphP[i3 + 1], lz = sphP[i3 + 2];
+        const y = P[b3 + 1] + R[b9 + 3] * lx + R[b9 + 4] * ly + R[b9 + 5] * lz;
+        if (y - r - 0.004 < ceil) {
+          const x = P[b3] + R[b9] * lx + R[b9 + 1] * ly + R[b9 + 2] * lz;
+          const z = P[b3 + 2] + R[b9 + 6] * lx + R[b9 + 7] * ly + R[b9 + 8] * lz;
+          tio[0] = x; tio[1] = y; tio[2] = r + 0.004;
+          terrain.sdfIO();
+          const sd = tio[3];
+          if (sd < r + 0.004) {
+            const nx = tio[4], ny = tio[5];
+            const px = x - sd * nx, py = y - sd * ny;
+            cin[K_X] = px; cin[K_X + 1] = py; cin[K_X + 2] = z;
+            cin[K_N] = nx; cin[K_N + 1] = ny; cin[K_N + 2] = 0;
+            cin[K_PEN] = r - sd;
+            cin[K_MU] = sphMu[i];
+            pointContact(body, sphS, i3, true);
+            if (cout[0] > 0) {
+              hit = true;
+              if (count < MAX_CONTACTS) {
+                const e = telemetry.contacts[count++];
+                e.body = BODY_NAMES[body];
+                e.point[0] = px; e.point[1] = py; e.point[2] = z;
+                e.force[0] = cout[1]; e.force[1] = cout[2]; e.force[2] = cout[3];
+              }
+            }
+          }
+        }
+      }
+      if (!hit && sphOn[i]) {
+        sphS[i3] = 0; sphS[i3 + 1] = 0; sphS[i3 + 2] = 0;
+      }
+      sphOn[i] = hit ? 1 : 0;
+    }
+    telemetry.contactCount = count;
+  }
+
+  function userForceElements() {
+    for (let i = 0; i < userForces.length; i++) {
+      const f = userForces[i];
+      const body = f.index, b3 = body * 3, b9 = body * 9;
+      const lx = +f.point[0], ly = +f.point[1], lz = +f.point[2];
+      const x = P[b3] + R[b9] * lx + R[b9 + 1] * ly + R[b9 + 2] * lz;
+      const y = P[b3 + 1] + R[b9 + 3] * lx + R[b9 + 4] * ly + R[b9 + 5] * lz;
+      const z = P[b3 + 2] + R[b9 + 6] * lx + R[b9 + 7] * ly + R[b9 + 8] * lz;
+      if (!(x - x === 0 && y - y === 0 && z - z === 0)) continue;
+      TX[0] = x; TX[1] = y; TX[2] = z;
+      if (f.kind === 'force') {
+        const fx = +f.force[0], fy = +f.force[1], fz = +f.force[2];
+        if (!(fx - fx === 0 && fy - fy === 0 && fz - fz === 0)) continue;
+        tree.pointJac(body);
+        TF[0] = fx; TF[1] = fy; TF[2] = fz;
+        tree.applyJ(tau);
+        continue;
+      }
+      const k = f.stiffness > 0 ? +f.stiffness : 0;
+      const c = f.damping > 0 ? +f.damping : 0;
+      const rx = x - P[b3], ry = y - P[b3 + 1], rz = z - P[b3 + 2];
+      const vx = V[b3] + W[b3 + 1] * rz - W[b3 + 2] * ry;
+      const vy = V[b3 + 1] + W[b3 + 2] * rx - W[b3] * rz;
+      const vz = V[b3 + 2] + W[b3] * ry - W[b3 + 1] * rx;
+      let fx = k * (f.target[0] - x - H * vx) - c * vx;
+      let fy = k * (f.target[1] - y - H * vy) - c * vy;
+      let fz = k * (f.target[2] - z - H * vz) - c * vz;
+      let mag = Math.sqrt(fx * fx + fy * fy + fz * fz);
+      if (!(mag - mag === 0)) {
+        f.force[0] = 0; f.force[1] = 0; f.force[2] = 0;
+        f.magnitude = 0;
+        continue;
+      }
+      let w = H * (H * k + c);
+      const cap = f.maxForce >= 0 ? +f.maxForce : Infinity;
+      if (mag > cap) {
+        // saturated: the force keeps its direction, the implicit term shrinks with it
+        const r = cap / mag;
+        fx *= r; fy *= r; fz *= r;
+        w *= r;
+        mag = cap;
+      }
+      tree.pointJac(body);
+      TF[0] = fx; TF[1] = fy; TF[2] = fz;
+      tree.applyJ(tau);
+      TF[3] = w; TF[4] = w; TF[5] = 0; TF[6] = 1; TF[7] = 0;
+      tree.addJWJ(A);
+      f.force[0] = fx; f.force[1] = fy; f.force[2] = fz;
+      f.magnitude = mag;
+    }
+  }
+
+  function aeroDrag() {
+    const p = prm.aero;
+    const lx = p.point[0], ly = p.point[1], lz = p.point[2];
+    const rx = R[0] * lx + R[1] * ly + R[2] * lz;
+    const ry = R[3] * lx + R[4] * ly + R[5] * lz;
+    const rz = R[6] * lx + R[7] * ly + R[8] * lz;
+    const vx = V[0] + W[1] * rz - W[2] * ry;
+    const vy = V[1] + W[2] * rx - W[0] * rz;
+    const vz = V[2] + W[0] * ry - W[1] * rx;
+    const sp = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    const kd = -0.5 * p.rho * (p.cdaBike + (ctl[C_RIDER] > 0 ? p.cdaRider : 0)) * sp;
+    TX[0] = P[0] + rx; TX[1] = P[1] + ry; TX[2] = P[2] + rz;
+    tree.pointJac(FRAME);
+    TF[0] = kd * vx; TF[1] = kd * vy; TF[2] = kd * vz;
+    tree.applyJ(tau);
+  }
+
+  // ---------------------------------------------------------------- substep
+  function clampVelocities() {
+    const lim = prm.limits;
+    const v2 = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+    if (v2 > lim.v * lim.v) {
+      const s = lim.v / Math.sqrt(v2);
+      u[0] *= s; u[1] *= s; u[2] *= s;
+    }
+    const w2 = u[3] * u[3] + u[4] * u[4] + u[5] * u[5];
+    if (w2 > lim.w * lim.w) {
+      const s = lim.w / Math.sqrt(w2);
+      u[3] *= s; u[4] *= s; u[5] *= s;
+    }
+    for (let i = 1; i < NB; i++) {
+      const m = rateLimit[i];
+      const d = 5 + i;
+      if (u[d] > m) u[d] = m;
+      else if (u[d] < -m) u[d] = -m;
+    }
+  }
+
+  // One fixed step. Returns false if the state went non-finite.
+  function substep(wantEnergy) {
+    const c = sim.controls;
+    readControls(c);
+    applyRiderMass(ctl[C_RIDER]);
+    tree.par[0] = ctl[C_G];
+    const dropperLocked = !(c.dropperLever > 0.5);
+    if (dropperLocked && !dropperWasLocked) {
+      // lock at a position inside the travel so the stop springs carry nothing
+      q[SADDLE] = q[SADDLE] < 0 ? 0 : q[SADDLE] > DROPPER.travel ? DROPPER.travel : q[SADDLE];
+    }
+    dropperWasLocked = dropperLocked;
+    buildActive(dropperLocked);
+
+    tree.kinematics();
+    tree.velocities(u);
+    tree.massMatrix(A);
+    tree.inverseDynamics(null, bias);
+    tau.fill(0);
+
+    if (elementsOn) {
+      suspension();
+      steering();
+      drivetrain();
+      if (!dropperLocked) dropper();
+      tio[0] = pos[0] - 1.5; tio[1] = pos[0] + 1.5;
+      terrain.ceilingIO();
+      ctl[C_CEIL] = tio[3];
+      tyreContact(FRONTWHEEL, WHEEL.front, 0, telemetry.tyre.front, true);
+      tyreContact(REARWHEEL, WHEEL.rear, 1, telemetry.tyre.rear, false);
+      sphereContacts();
+      aeroDrag();
+    }
+    userForceElements();
+
+    for (let k = 0; k < ND; k++) rhs[k] = H * (tau[k] - bias[k]);
+    if (!tree.factor(A, act, nact)) return false;
+    tree.solve(rhs, du, act, nact);
+    // corrector: bias forces at the mid-step velocity
+    for (let k = 0; k < ND; k++) umid[k] = u[k] + 0.5 * du[k];
+    tree.velocities(umid);
+    tree.inverseDynamics(null, bias);
+    for (let k = 0; k < ND; k++) rhs[k] = H * (tau[k] - bias[k]);
+    tree.solve(rhs, du, act, nact);
+    if (wantEnergy) {
+      for (let k = 0; k < ND; k++) umid[k] = u[k] + 0.5 * du[k];
+      tree.velocities(umid);
+      tree.energy();
+      tree.momentum(momentum);
+      telemetry.energy.kinetic = tree.out[0];
+      telemetry.energy.potential = tree.out[1];
+    }
+    let check = 0;
+    for (let k = 0; k < ND; k++) {
+      u[k] += du[k];
+      check += u[k];
+    }
+    if (!(check - check === 0)) return false;
+    clampVelocities();
+    tree.integrate();
+    clock[0] += H;
+    return true;
+  }
+
+  // ----------------------------------------------------------------- output
+  const rot0 = BODIES.map((b) => (b.parent ? b.rot0 : [0, 0, 0, 1]));
+  function refresh() {
+    tree.kinematics();
+    tree.velocities(u);
+    for (let k = 0; k < 3; k++) {
+      base.p[k] = pos[k];
+      base.v[k] = u[k];
+      base.w[k] = u[3 + k];
+    }
+    for (let k = 0; k < 4; k++) base.q[k] = quat[k];
+    for (let i = 0; i < NB; i++) {
+      const name = BODY_NAMES[i];
+      const o = poses[name];
+      o.p[0] = P[i * 3]; o.p[1] = P[i * 3 + 1]; o.p[2] = P[i * 3 + 2];
+      if (i === 0) {
+        o.q[0] = quat[0]; o.q[1] = quat[1]; o.q[2] = quat[2]; o.q[3] = quat[3];
+        continue;
+      }
+      qOut[name] = q[i];
+      qdOut[name] = u[5 + i];
+      // parent * rot0 * joint rotation, as in kinematics.localPose
+      const a = poses[BODY_NAMES[tree.parent[i]]].q;
+      const b = rot0[i];
+      let lx = b[0], ly = b[1], lz = b[2], lw = b[3];
+      if (tree.jtype[i] === 1) {
+        const ax = tree.axisL[i * 3], ay = tree.axisL[i * 3 + 1], az = tree.axisL[i * 3 + 2];
+        const s = Math.sin(q[i] / 2), cw = Math.cos(q[i] / 2);
+        const jx = ax * s, jy = ay * s, jz = az * s;
+        const tx = lw * jx + lx * cw + ly * jz - lz * jy;
+        const ty = lw * jy - lx * jz + ly * cw + lz * jx;
+        const tz = lw * jz + lx * jy - ly * jx + lz * cw;
+        const tw = lw * cw - lx * jx - ly * jy - lz * jz;
+        lx = tx; ly = ty; lz = tz; lw = tw;
+      }
+      o.q[0] = a[3] * lx + a[0] * lw + a[1] * lz - a[2] * ly;
+      o.q[1] = a[3] * ly - a[0] * lz + a[1] * lw + a[2] * lx;
+      o.q[2] = a[3] * lz + a[0] * ly - a[1] * lx + a[2] * lw;
+      o.q[3] = a[3] * lw - a[0] * lx - a[1] * ly - a[2] * lz;
+    }
+    const t = telemetry;
+    t.forkTravel = q[FORKLOWER];
+    shockGeometry(q[SWINGARM], tmp2);
+    t.shockLength = tmp2[0];
+    t.shockStroke = SHOCK.eyeToEye - tmp2[0];
+    t.rearWheelTravel = -PT.swingarm.rearAxle[0] * Math.sin(q[SWINGARM]) + PT.swingarm.rearAxle[1] * Math.cos(q[SWINGARM]) - axleYTop;
+    const hx = R[0], hz = R[6];
+    const hl = Math.sqrt(hx * hx + hz * hz);
+    t.speed = hl > 1e-9 ? (u[0] * hx + u[2] * hz) / hl : 0;
+    t.wheelSpeed.front = u[dFW];
+    t.wheelSpeed.rear = u[dRW];
+    t.cadence = (u[dCR] * 60) / (2 * Math.PI);
+  }
+
+  function clearElementState() {
+    frictionZ.fill(0);
+    tyreS.fill(0);
+    sphS.fill(0);
+    sphOn.fill(0);
+    syncFreewheel(0.3 * pawlPitch);
+    const t = telemetry;
+    t.forkForce = 0; t.shockForce = 0;
+    t.wheelLoad.front = 0; t.wheelLoad.rear = 0;
+    t.tyre.front.active = false; t.tyre.rear.active = false;
+    t.contactCount = 0;
+    t.brakeTorque.front = 0; t.brakeTorque.rear = 0;
+    t.chainTension = 0;
+    t.freewheel.engaged = false;
+  }
+
+  // Place the pawls `gap` behind engagement for the current joint angles.
+  function syncFreewheel(gap) {
+    fwState[0] = DRIVE.ratio * (q[CRANK] - q[SWINGARM]) - q[REARWHEEL] + gap;
+  }
+
+  // ------------------------------------------------------------- placement
+  function jointObject() {
+    const o = {};
+    for (let i = 1; i < NB; i++) o[BODY_NAMES[i]] = q[i];
+    return o;
+  }
+
+  function pitchBase(angle) {
+    const s = Math.sin(angle / 2), c = Math.cos(angle / 2);
+    const x = quat[0], y = quat[1], z = quat[2], w = quat[3];
+    quat[0] = c * x - s * y;
+    quat[1] = c * y + s * x;
+    quat[2] = c * z + s * w;
+    quat[3] = c * w - s * z;
+  }
+
+  // Vertical clearance under a tyre, measured along its lower arc.
+  function tyreClearance(body, dims) {
+    const b3 = body * 3, b9 = body * 9;
+    const rt = dims.tyreSection / 2, rc = dims.tyreRadius - rt;
+    let best = Infinity;
+    for (let k = -30; k <= 30; k++) {
+      const a = (k * Math.PI) / 90;
+      const lx = rc * Math.sin(a), ly = -rc * Math.cos(a);
+      // the arc is laid out in world axes; the wheel is upright during placement
+      const gap = P[b3 + 1] + ly - rt - terrain.height(P[b3] + lx);
+      if (gap < best) best = gap;
+    }
+    return R[b9 + 8] > 0.5 ? best : P[b3 + 1] - dims.tyreRadius - terrain.height(P[b3]);
+  }
+
+  // Upright, in the plane z = 0, both tyres just touching the ground at world x.
+  function placeOnGround(x) {
+    const rb = restBase(jointObject());
+    pos[0] = x; pos[1] = rb.p[1] + terrain.ceiling(x - 1.3, x + 1.3); pos[2] = 0;
+    quat[0] = rb.q[0]; quat[1] = rb.q[1]; quat[2] = rb.q[2]; quat[3] = rb.q[3];
+    for (let it = 0; it < 30; it++) {
+      tree.kinematics();
+      const gr = tyreClearance(REARWHEEL, WHEEL.rear);
+      const gf = tyreClearance(FRONTWHEEL, WHEEL.front);
+      if (Math.abs(gr) < 1e-9 && Math.abs(gf) < 1e-9) break;
+      const xr = P[REARWHEEL * 3], xf = P[FRONTWHEEL * 3];
+      const dp = -(gf - gr) / (xf - xr);
+      pos[1] += -gr - dp * (xr - pos[0]);
+      pitchBase(dp);
+    }
+    u.fill(0);
+  }
+
+  function standPose(x) {
+    const rb = restBase(designQ());
+    pos[0] = x; pos[1] = rb.p[1] + prm.standLift + Math.max(0, terrain.ceiling(x - 1.3, x + 1.3)); pos[2] = 0;
+    quat[0] = rb.q[0]; quat[1] = rb.q[1]; quat[2] = rb.q[2]; quat[3] = rb.q[3];
+    for (let k = 0; k < 6; k++) u[k] = 0;
+  }
+
+  // Raise the bike until neither tyre nor any contact sphere is below the ground.
+  function liftClear() {
+    for (let it = 0; it < 4; it++) {
+      tree.kinematics();
+      let deep = 0;
+      for (const [body, dims] of [[FRONTWHEEL, WHEEL.front], [REARWHEEL, WHEEL.rear]]) {
+        const b3 = body * 3, b9 = body * 9;
+        const rt = dims.tyreSection / 2;
+        pin[0] = P[b3]; pin[1] = P[b3 + 1]; pin[2] = P[b3 + 2];
+        pin[3] = R[b9 + 2]; pin[4] = R[b9 + 5]; pin[5] = R[b9 + 8];
+        pin[6] = dims.tyreRadius - rt; pin[7] = rt;
+        const n = tyreProbe.probe();
+        for (let k = 0; k < n; k++) deep = Math.max(deep, patches[k * PATCH]);
+        deep = Math.max(deep, terrain.height(P[b3]) + rt - P[b3 + 1]);
+      }
+      for (let i = 0; i < NS; i++) {
+        const b3 = sphBody[i] * 3, b9 = sphBody[i] * 9, i3 = i * 3;
+        const x = P[b3] + R[b9] * sphP[i3] + R[b9 + 1] * sphP[i3 + 1] + R[b9 + 2] * sphP[i3 + 2];
+        const y = P[b3 + 1] + R[b9 + 3] * sphP[i3] + R[b9 + 4] * sphP[i3 + 1] + R[b9 + 5] * sphP[i3 + 2];
+        deep = Math.max(deep, terrain.height(x) + sphR[i] - y);
+      }
+      if (deep < 1e-6) break;
+      pos[1] += deep;
+    }
+  }
+
+  function setMode(next) {
+    if (!MODES.includes(next)) throw new Error(`unknown mode "${next}"`);
+    if (next === mode) return;
+    const from = mode;
+    mode = next;
+    if (next === 'stand') {
+      standPose(pos[0]);
+    } else if (from === 'stand') {
+      placeOnGround(pos[0]);
+      clearElementState();
+    } else if (next === 'upright') {
+      // keep the rotation about world Z (the twist of the orientation) and drop the rest
+      const n = Math.hypot(quat[2], quat[3]);
+      quat[0] = 0; quat[1] = 0;
+      quat[2] = n > 1e-6 ? quat[2] / n : 0;
+      quat[3] = n > 1e-6 ? quat[3] / n : 1;
+      pos[2] = 0;
+      u[2] = 0; u[3] = 0; u[4] = 0;
+      liftClear();
+      tyreS.fill(0);
+      sphS.fill(0);
+    }
+    refresh();
+  }
+
+  function reset({ mode: m = mode, x = 0 } = {}) {
+    if (!MODES.includes(m)) throw new Error(`unknown mode "${m}"`);
+    mode = m;
+    const dq = designQ();
+    for (let i = 1; i < NB; i++) q[i] = dq[BODY_NAMES[i]];
+    u.fill(0);
+    clock[1] = 0;
+    userForces.length = 0;
+    applyRiderMass(clampRange(sim.controls.riderMass, 0, 250, 0));
+    if (m === 'stand') standPose(x);
+    else placeOnGround(x);
+    clearElementState();
+    dropperWasLocked = true;
+    refresh();
+  }
+
+  // ------------------------------------------------------------------- step
+  function saveSnapshot() {
+    snapshot.set(pos, 0);
+    snapshot.set(quat, 3);
+    snapshot.set(q, 7);
+  }
+
+  function restoreSnapshot() {
+    for (let k = 0; k < 3; k++) pos[k] = snapshot[k];
+    for (let k = 0; k < 4; k++) quat[k] = snapshot[3 + k];
+    for (let k = 0; k < NB; k++) q[k] = snapshot[7 + k];
+    u.fill(0);
+    clearElementState();
+    faults++;
+  }
+
+  function step(dt) {
+    const c = sim.controls;
+    const d = dt > 0 ? (dt < 0.05 ? dt : 0.05) : 0;
+    let carry = clock[1] + d * clampRange(c.timeScale, 0, 4, 1);
+    let n = Math.floor(carry / H + 1e-9);
+    if (n > MAX_SUBSTEPS) {
+      n = MAX_SUBSTEPS;
+      carry = 0;
+    } else {
+      carry -= n * H;
+      if (carry < 0) carry = 0;
+    }
+    clock[1] = carry;
+    saveSnapshot();
+    for (let i = 0; i < n; i++) {
+      if (!substep(i === n - 1)) {
+        restoreSnapshot();
+        break;
+      }
+    }
+    refresh();
+    return n;
+  }
+
+  // ------------------------------------------------------------- public API
+  function bodyIndex(name) {
+    const i = BODY_INDEX[name];
+    if (i === undefined) throw new Error(`unknown body "${name}"`);
+    return i;
+  }
+
+  function pointWorld(body, local, out = [0, 0, 0]) {
+    const i = bodyIndex(body), i3 = i * 3, i9 = i * 9;
+    const x = local[0], y = local[1], z = local[2];
+    out[0] = P[i3] + R[i9] * x + R[i9 + 1] * y + R[i9 + 2] * z;
+    out[1] = P[i3 + 1] + R[i9 + 3] * x + R[i9 + 4] * y + R[i9 + 5] * z;
+    out[2] = P[i3 + 2] + R[i9 + 6] * x + R[i9 + 7] * y + R[i9 + 8] * z;
+    return out;
+  }
+
+  function pointVelocity(body, local, out = [0, 0, 0]) {
+    const i = bodyIndex(body), i3 = i * 3, i9 = i * 9;
+    const x = local[0], y = local[1], z = local[2];
+    const rx = R[i9] * x + R[i9 + 1] * y + R[i9 + 2] * z;
+    const ry = R[i9 + 3] * x + R[i9 + 4] * y + R[i9 + 5] * z;
+    const rz = R[i9 + 6] * x + R[i9 + 7] * y + R[i9 + 8] * z;
+    out[0] = V[i3] + W[i3 + 1] * rz - W[i3 + 2] * ry;
+    out[1] = V[i3 + 1] + W[i3 + 2] * rx - W[i3] * rz;
+    out[2] = V[i3 + 2] + W[i3] * ry - W[i3 + 1] * rx;
+    return out;
+  }
+
+  function worldToLocal(body, world, out = [0, 0, 0]) {
+    const i = bodyIndex(body), i3 = i * 3, i9 = i * 9;
+    const x = world[0] - P[i3], y = world[1] - P[i3 + 1], z = world[2] - P[i3 + 2];
+    out[0] = R[i9] * x + R[i9 + 3] * y + R[i9 + 6] * z;
+    out[1] = R[i9 + 1] * x + R[i9 + 4] * y + R[i9 + 7] * z;
+    out[2] = R[i9 + 2] * x + R[i9 + 5] * y + R[i9 + 8] * z;
+    return out;
+  }
+
+  function setJoint(name, value, rate = 0) {
+    const i = bodyIndex(name);
+    if (i === 0) throw new Error('the frame has no joint; use reset() or setMode()');
+    if (!(value - value === 0) || !(rate - rate === 0)) return;
+    q[i] = value;
+    u[5 + i] = rate;
+    // a teleport must not wind up the ratchet or the friction bristles
+    const phi = DRIVE.ratio * (q[CRANK] - q[SWINGARM]) - q[REARWHEEL];
+    if (phi > fwState[0]) fwState[0] = phi;
+    else fwState[0] -= Math.floor((fwState[0] - phi) / pawlPitch) * pawlPitch;
+    frictionZ.fill(0);
+    refresh();
+  }
+
+  function addForce({ body, point = [0, 0, 0], force = [0, 0, 0] }) {
+    const h = { kind: 'force', body, index: bodyIndex(body), point: [point[0], point[1], point[2]], force: [force[0], force[1], force[2]] };
+    userForces.push(h);
+    return h;
+  }
+
+  function addSpring({ body, point = [0, 0, 0], target, stiffness = 2000, damping, maxForce = Infinity }) {
+    const index = bodyIndex(body);
+    const p = [point[0], point[1], point[2]];
+    const h = {
+      kind: 'spring', body, index, point: p,
+      target: target ? [target[0], target[1], target[2]] : pointWorld(body, p),
+      stiffness,
+      damping: damping === undefined ? 2 * Math.sqrt(Math.max(0, stiffness)) : damping,
+      maxForce,
+      force: [0, 0, 0],
+      magnitude: 0,
+    };
+    userForces.push(h);
+    return h;
+  }
+
+  function removeForce(handle) {
+    const i = userForces.indexOf(handle);
+    if (i >= 0) userForces.splice(i, 1);
+  }
+
+  function clearForces() {
+    userForces.length = 0;
+  }
+
+  function applyImpulse(body, point, impulse) {
+    const i = bodyIndex(body);
+    if (!(impulse[0] - impulse[0] === 0 && impulse[1] - impulse[1] === 0 && impulse[2] - impulse[2] === 0)) return;
+    applyRiderMass(clampRange(sim.controls.riderMass, 0, 250, 0));
+    buildActive(!(sim.controls.dropperLever > 0.5));
+    tree.kinematics();
+    tree.massMatrix(A);
+    pointWorld(body, point, TX);
+    tree.pointJac(i);
+    tau.fill(0);
+    TF[0] = impulse[0]; TF[1] = impulse[1]; TF[2] = impulse[2];
+    tree.applyJ(tau);
+    if (!tree.factor(A, act, nact)) return;
+    tree.solve(tau, du, act, nact);
+    for (let k = 0; k < ND; k++) u[k] += du[k];
+    clampVelocities();
+    refresh();
+  }
+
+  // Advance by a fixed number of seconds regardless of timeScale (for settling after a reset).
+  function settle(seconds = 2) {
+    const n = Math.round(seconds / H);
+    saveSnapshot();
+    for (let i = 0; i < n; i++) {
+      if (!substep(i === n - 1)) {
+        restoreSnapshot();
+        break;
+      }
+    }
+    refresh();
+  }
+
+  const sim = {
+    step, reset, setMode, settle,
+    get time() { return clock[0]; },
+    get mode() { return mode; },
+    get faults() { return faults; },
+    fixedDt: H,
+    q: qOut, qd: qdOut, base, poses,
+    pointWorld, pointVelocity, worldToLocal, setJoint,
+    addForce, addSpring, removeForce, clearForces, applyImpulse,
+    controls, telemetry, terrain,
+    // for tests and tuning; not part of the app contract
+    debug: {
+      tree, params: prm, spheres, momentum,
+      set forceElements(on) { elementsOn = !!on; },
+      get forceElements() { return elementsOn; },
+      setBase(p, qn, v = [0, 0, 0], w = [0, 0, 0]) {
+        for (let k = 0; k < 3; k++) {
+          pos[k] = p[k];
+          u[k] = v[k];
+          u[3 + k] = w[k];
+        }
+        const n = Math.hypot(qn[0], qn[1], qn[2], qn[3]);
+        for (let k = 0; k < 4; k++) quat[k] = qn[k] / n;
+        clearElementState();
+        refresh();
+      },
+    },
+  };
+
+  reset({ mode: MODES.includes(opts.mode) ? opts.mode : 'upright', x: 0 });
+  return sim;
+}
