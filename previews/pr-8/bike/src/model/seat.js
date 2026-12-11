@@ -1,7 +1,10 @@
-// Thomson Covert dropper post and Brooks C13 Carved saddle. The fixed lower
-// post rides on the frame body; stanchion, clamp head and saddle on the saddle body.
+// Thomson Covert dropper post and SDG Bel-Air V3 saddle. The fixed lower post
+// rides on the frame body; stanchion, clamp head and saddle on the saddle body.
+
+import { TERRA_FIRMA as ART, paintCover } from './saddle-art.js';
 
 const TAU = Math.PI * 2;
+const HALF_PI = Math.PI / 2;
 const MM = 0.001;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -25,6 +28,18 @@ function curve1(knots) {
     const t3 = t2 * t;
     return (2 * t3 - 3 * t2 + 1) * knots[i][1] + (t3 - 2 * t2 + t) * h * slope(i)
       + (-2 * t3 + 3 * t2) * knots[i + 1][1] + (t3 - t2) * h * slope(i + 1);
+  };
+}
+
+// Piecewise-linear interpolation through [x, y] knots, held flat outside them.
+function lin1(knots) {
+  return (x) => {
+    if (x <= knots[0][0]) return knots[0][1];
+    let i = 1;
+    while (i < knots.length - 1 && knots[i][0] < x) i++;
+    const a = knots[i - 1];
+    const b = knots[i];
+    return a[1] + (b[1] - a[1]) * Math.min(1, (x - a[0]) / (b[0] - a[0]));
   };
 }
 
@@ -136,32 +151,22 @@ export function build(ctx) {
     return g;
   };
 
-  // Closed band of quads: rows[k] is the list of points across the band at
-  // station k around the loop. Faces look along (next row) x (next station).
-  const bandGeo = (rows, uvs = null, skip = null) => {
-    const K = rows.length;
-    const M = rows[0].length;
-    const pos = new Float32Array(K * M * 3);
-    const uv = new Float32Array(K * M * 2);
+  // Smooth-shaded grid through rows of points. Faces look along (next row) x (next
+  // point), or the other way with `flip`.
+  const gridGeo = (rows, flip = false) => {
+    const m = rows[0].length;
+    const pos = [];
     const idx = [];
-    for (let k = 0; k < K; k++) {
-      for (let j = 0; j < M; j++) {
-        pos.set(rows[k][j], (k * M + j) * 3);
-        if (uvs) uv.set(uvs[k][j], (k * M + j) * 2);
-      }
-    }
-    for (let k = 0; k < K; k++) {
-      const k2 = (k + 1) % K;
-      if (skip && skip(k, k2)) continue;
-      for (let j = 0; j < M - 1; j++) {
-        const p = k * M + j;
-        const q = k2 * M + j;
-        idx.push(p, p + 1, q, q, p + 1, q + 1);
+    for (const row of rows) for (const p of row) pos.push(p[0], p[1], p[2]);
+    for (let i = 0; i < rows.length - 1; i++) {
+      for (let j = 0; j < m - 1; j++) {
+        const p = i * m + j;
+        if (flip) idx.push(p, p + 1, p + m, p + 1, p + m + 1, p + m);
+        else idx.push(p, p + m, p + 1, p + 1, p + m, p + m + 1);
       }
     }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
     return g;
@@ -220,7 +225,7 @@ export function build(ctx) {
   }
 
   // --------------------------------- stanchion and two-bolt clamp head (saddle)
-  const tilt = S.levelAngle;
+  const tilt = S.levelAngle + S.railTilt;
   const cradleR = 0.036;
   const cradleC = 0.0245; // centre of the cradle arc above the rail centre
   {
@@ -315,429 +320,549 @@ export function build(ctx) {
     bodies.saddle.add(U.tag(merged, 'dropper', 'Thomson Covert stanchion and clamp'));
   }
 
-  // ------------------------------------------------------ Brooks C13 Carved
+  // ------------------------------------------- SDG Bel-Air V3 Terra Firma
   {
     const lv = new THREE.Group();
     lv.position.set(0, yClamp, 0);
     lv.rotation.z = tilt;
 
-    // Everything below is laid out in millimetres: u from the rear edge along
-    // the saddle, z across, y above the rail centre line.
+    // Laid out in millimetres in the rail frame: s behind the nose tip, h above the
+    // rail axis, z to the rider's right. Station tables are for the 260 mm saddle.
     const L = S.saddleLength / MM;
-    const HW = S.saddleWidth / MM / 2;
-    const ku = L / 283;
-    const kw = HW / 79;
-    const uClamp = 138 * ku;
-    const P = (u, y, z) => [(u - uClamp) * MM, y * MM, z * MM];
+    const Wd = S.saddleWidth / MM;
+    const sClamp = S.clampToNose / MM;
+    const ks = L / 260;
+    const P = (s, h, z) => [(sClamp - s) * MM, h * MM, z * MM];
+    const tab = (rows) => lin1(rows.map(([s, v]) => [s * ks, v]));
 
-    // Plan outline, right half, rear centre to nose tip.
-    const master = [
-      [0, 0], [1.5, 20], [5, 40], [12, 58], [24, 71], [42, 78], [58, 79], [80, 76], [105, 67], [130, 53],
-      [155, 39], [180, 29.5], [205, 24.5], [230, 22], [255, 20.5], [268, 18], [277, 12.5], [282, 5.5], [283, 0],
-    ].map(([u, w]) => [u * ku, w * kw]);
-    const ringPts = [
-      ...master.map(([u, w]) => new V3(u, 0, w)),
-      ...master.slice(1, -1).reverse().map(([u, w]) => new V3(u, 0, -w)),
-    ];
-    const outline = new THREE.CatmullRomCurve3(ringPts, true, 'centripetal');
-    const DN = 1600;
-    const dense = [];
-    const tmp = new V3();
-    for (let i = 0; i <= DN; i++) {
-      outline.getPoint((i / DN) * 0.5, tmp);
-      dense.push([tmp.x, Math.max(tmp.z, 0)]);
-    }
-    dense[0] = [0, 0];
-    dense[DN] = [L, 0];
-    for (let i = 1; i <= DN; i++) dense[i][0] = Math.max(dense[i][0], dense[i - 1][0]);
-    const arcLen = [0];
-    for (let i = 1; i <= DN; i++) arcLen.push(arcLen[i - 1] + Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]));
-    const denseIndex = (u) => {
-      let lo = 0;
-      let hi = DN;
-      while (hi - lo > 1) {
-        const mid = (lo + hi) >> 1;
-        if (dense[mid][0] <= u) lo = mid;
-        else hi = mid;
-      }
-      return lo;
-    };
-    const halfWidth = (u) => {
-      if (u <= 0 || u >= L) return 0;
-      const i = denseIndex(u);
-      const a = dense[i];
-      const b = dense[i + 1];
-      return b[0] - a[0] < 1e-9 ? b[1] : lerp(a[1], b[1], (u - a[0]) / (b[0] - a[0]));
-    };
-    // Outline point and outward normal at a given arc length from the rear centre.
-    const atArc = (s) => {
-      let i = 0;
-      while (i < DN - 1 && arcLen[i + 1] < s) i++;
-      const f = clamp((s - arcLen[i]) / (arcLen[i + 1] - arcLen[i] || 1), 0, 1);
-      const a = dense[Math.max(i - 2, 0)];
-      const b = dense[Math.min(i + 3, DN)];
-      const tl = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      return { u: lerp(dense[i][0], dense[i + 1][0], f), w: lerp(dense[i][1], dense[i + 1][1], f), nu: -(b[1] - a[1]) / tl, nw: (b[0] - a[0]) / tl };
-    };
+    // Even steps in w crowd the stations at the nose and tail, and curves that are
+    // smooth in w get the blunt square-root ends of the real outline and profile.
+    const warp = (s) => Math.acos(1 - 2 * clamp(s / L, 0, 1)) / Math.PI;
+    const unwarp = (w) => (L / 2) * (1 - Math.cos(Math.PI * w));
 
-    // Carved cut-out: a long slot on the centre line, wider at the back.
-    const u0 = 62 * ku; // the top is laid out as rays from this spine: u0..u1 on the centre line
-    const u1 = 262 * ku;
-    const ua = 78 * ku;
-    const ub = 212 * ku;
-    const wr = 11.5 * kw;
-    const wf = 7 * kw;
-    const holeHalf = (u) => {
-      if (u <= ua || u >= ub) return 0;
-      if (u < ua + wr) return Math.sqrt(wr * wr - (ua + wr - u) ** 2);
-      if (u > ub - wf) return Math.sqrt(wf * wf - (u - (ub - wf)) ** 2);
-      return lerp(wr, wf, (u - (ua + wr)) / (ub - wf - (ua + wr)));
-    };
+    const ol = [];
+    for (let i = 0; i < ART.outline.length; i += 2) ol.push([warp((ART.outline[i] / 1000) * L), (ART.outline[i + 1] / 1000) * Wd]);
+    ol[ol.length - 1][1] = 0;
+    const halfW = curve1(ol);
+    const prof = ART.profile.map(([u, t, b]) => [warp((u / 1000) * L), t, b]);
+    prof[0][1] = prof[0][2] = (prof[0][1] + prof[0][2]) / 2;
+    const ky = S.stack / MM / curve1(prof.map(([w, t]) => [w, t]))(warp(sClamp));
+    const topH = curve1(prof.map(([w, t]) => [w, t * ky]));
+    const rimH = curve1(prof.map(([w, , b]) => [w, b * ky]));
 
-    // Section shape: hammock profile along the saddle, a flat top that rolls
-    // over an elliptical shoulder into the skirt.
-    const yLong = curve1([[0, 50], [25, 49.4], [60, 47], [100, 44.6], [135, 43.6], [175, 43.6], [220, 44.2], [260, 44.2], [283, 42.5]].map(([u, y]) => [u * ku, y]));
-    const skirt = curve1([[0, 10], [40, 12], [90, 19], [140, 24], [190, 20], [240, 16], [283, 13]].map(([u, y]) => [u * ku, y]));
-    const shoulder = curve1([[0, 9], [40, 11], [140, 13], [240, 13], [283, 11]].map(([u, y]) => [u * ku, y]));
-    const crown = curve1([[0, 1.5], [60, 3], [140, 2.5], [220, 1.5], [283, 1]].map(([u, y]) => [u * ku, y]));
-    const tIn = 5; // thickness of the rubber top
-    const outerY = (d, R, cu, pu, zh) => {
-      const rs = Math.min(shoulder(cu), 0.9 * R);
-      const F = R - rs;
-      let y = yLong(pu) - crown(cu) * (d / R) ** 2;
-      if (zh > 0.3) {
-        const e = Math.max(0, 1 - d / 2.2);
-        y -= e * e * Math.min(1, zh / 3);
-      }
-      if (d > F) {
-        const s = Math.min(1, (d - F) / rs);
-        y -= skirt(cu) * (1 - Math.sqrt(1 - s * s));
-      }
-      return y;
-    };
-    // Height of the top surface over a plan point, found along its ray from the spine.
-    const topAt = (u, z) => {
-      const az = Math.abs(z);
-      const su = clamp(u, u0, u1);
-      const zh = holeHalf(su);
-      let du = u - su;
-      let dz = az - zh;
-      const d = Math.hypot(du, dz) || 1e-6;
-      du /= d;
-      dz /= d;
-      let lo = d;
-      let hi = d + 200;
-      for (let i = 0; i < 40; i++) {
-        const mid = (lo + hi) / 2;
-        const pu = su + du * mid;
-        if (pu > 0 && pu < L && zh + dz * mid < halfWidth(pu)) lo = mid;
-        else hi = mid;
-      }
-      return outerY(d, lo, su + du * lo, u, zh);
-    };
+    // Crown drop D from the centre line to the widest point and squareness n of the
+    // shoulder, wall tuck k, and foam plus shell thickness on the centre line.
+    const crownD = tab([[0, 6], [10, 6], [30, 7], [100, 7], [130, 8], [160, 12], [180, 20], [200, 26], [235, 26], [245, 22], [255, 12]]);
+    const crownN = tab([[10, 3], [30, 4], [100, 4], [130, 3.5], [160, 3], [180, 2.5], [200, 2.2]]);
+    const tuck = tab([[60, 1], [130, 3], [190, 5]]);
+    const foam = tab([[100, 14], [170, 17]]);
+    const ROLL = 2.0; // sweep of the rolled rim, radians
+    const RIM = 1.5;
+    const WRAP = 8;
 
-    // Stations around the outline: even spacing plus extra ones where the
-    // cut-out ends are round.
-    const us = [0, L];
-    for (let k = 0; k <= 8; k++) {
-      const c = 1 - Math.cos((k / 8) * Math.PI / 2);
-      us.push(ua + wr * c, ub - wf * c);
-    }
-    const NH = 66;
-    for (let i = 1; i < NH; i++) {
-      const u = atArc((arcLen[DN] * i) / NH).u;
-      if (us.every((v) => Math.abs(v - u) > 0.8)) us.push(u);
-    }
-    us.sort((a, b) => a - b);
-    const half = us.map((u) => ({ u, w: halfWidth(u) }));
-    const stations = [];
-    const station = (h, side) => {
-      const su = clamp(h.u, u0, u1);
-      const zh = holeHalf(su);
-      const du = h.u - su;
-      const dz = h.w - zh;
-      const R = Math.hypot(du, dz);
-      stations.push({ cu: h.u, side, su, zh, R, du: du / R, dz: dz / R });
-    };
-    for (const h of half) station(h, 1);
-    for (let i = half.length - 2; i > 0; i--) station(half[i], -1);
-
-    const flatF = [0, 0.03, 0.07, 0.15, 0.3, 0.5, 0.7, 0.87, 1];
-    const NS = 8;
-    const tile = 2.2; // one weave repeat (two threads) in mm
-    const topRows = [];
-    const topUV = [];
-    const bandRows = [];
-    const rimRows = [];
-    const underRows = [];
-    const wallRows = [];
-    for (const st of stations) {
-      const { cu, side, su, zh, R, du, dz } = st;
-      const rs = Math.min(shoulder(cu), 0.9 * R);
-      const F = R - rs;
-      const ds = flatF.map((f) => F * f);
-      for (let k = 1; k <= NS; k++) ds.push(F + rs * Math.sin((k / NS) * Math.PI / 2));
-      const row = [];
-      const uv = [];
-      let s = 0;
-      let prev = null;
-      for (const d of ds) {
-        const pu = su + du * d;
-        const pz = side * (zh + dz * d);
-        const y = outerY(d, R, cu, pu, zh);
-        if (prev) s += Math.hypot(pu - prev[0], y - prev[1], pz - prev[2]);
-        prev = [pu, y, pz];
-        row.push(P(pu, y, pz));
-        uv.push([(su + du * s) / tile, (side * (zh + dz * s)) / tile]);
-      }
-      topRows.push(row.slice(0, row.length - 1));
-      topUV.push(uv.slice(0, uv.length - 1));
-      bandRows.push(row.slice(row.length - 2));
-
-      // inner surface: the same section shrunk by the rubber thickness
-      const Ri = R - tIn;
-      const rsi = Math.max(Math.min(rs - tIn, 0.9 * Ri), 1.5);
-      const Fi = Ri - rsi;
-      const Di = skirt(cu) - tIn;
-      const innerY = (d) => {
-        let y = yLong(su + du * d) - tIn - crown(cu) * (d / Ri) ** 2;
-        if (d > Fi) {
-          const q = Math.min(1, (d - Fi) / rsi);
-          y -= Di * (1 - Math.sqrt(1 - q * q));
+    // Cross-section at station w, right half. pt(a) walks it: a = 0..1 the crown from the
+    // centre line to the widest point, 1..2 the wall, 2..3 the rolled rim, 3..4 the wrap
+    // under the base. Returns [z, h].
+    const section = (w) => {
+      const s = unwarp(w);
+      const T = topH(w);
+      const B = Math.min(rimH(w), T);
+      const hw = Math.max(halfW(w), 0);
+      const span = T - B;
+      const D = Math.min(crownD(s), 0.6 * span);
+      const n = crownN(s);
+      const k = Math.min(tuck(s), 0.3 * hw);
+      const rr = Math.min(RIM, 0.2 * span, 0.4 * hw);
+      const yS = T - D;
+      const lean = (2 * k) / Math.hypot(2 * k, Math.max(yS - B - rr, 1e-6));
+      const H = Math.max(yS - B - rr * (1 - lean), 0);
+      // direction of the wall where it meets the rim roll; straight down if the wall has closed up
+      const len = Math.hypot(2 * k, H);
+      const tz = len > 0 ? (-2 * k) / len : 0;
+      const ty = len > 0 ? -H / len : -1;
+      const zE = hw - k;
+      const yE = yS - H;
+      const cz = zE + rr * ty;
+      const cy = yE - rr * tz;
+      const arc = (b) => [cz - rr * ty * Math.cos(b) + rr * tz * Math.sin(b), cy + rr * ty * Math.sin(b) + rr * tz * Math.cos(b)];
+      const [zR, yR] = arc(ROLL);
+      // underside of the base shell: arched over the rails, down to just above the rim
+      const edge = B + Math.min(2, 0.3 * span);
+      const cB = Math.max(T - foam(s), edge);
+      const zB = Math.max(zE, 1e-6);
+      const baseH = (z) => cB - (cB - edge) * Math.min(1, Math.abs(z) / zB) ** 2.5;
+      const zW = Math.max(zR - Math.min(WRAP, 0.45 * hw), 0);
+      const yW = baseH(zW) - Math.min(0.3, 0.2 * span);
+      const pt = (a) => {
+        if (a <= 1) {
+          const th = (1 - a) * HALF_PI;
+          return [hw * Math.cos(th) ** (2 / n), yS + D * Math.sin(th) ** (2 / n)];
         }
-        return y;
+        if (a <= 2) return [hw - k * (a - 1) ** 2, yS - H * (a - 1)];
+        if (a <= 3) return arc((a - 2) * ROLL);
+        return [lerp(zR, zW, a - 3), lerp(yR, yW, a - 3)];
       };
-      const under = [];
-      for (let k = 5; k >= 1; k--) {
-        const d = Fi + rsi * Math.sin((k / 5) * Math.PI / 2);
-        under.push(P(su + du * d, innerY(d), side * (zh + dz * d)));
-      }
-      for (const f of [1, 0.7, 0.4, 0.15, 0]) {
-        const d = Fi * f;
-        under.push(P(su + du * d, innerY(d), side * (zh + dz * d)));
-      }
-      underRows.push(under);
-      rimRows.push([row[row.length - 1], under[0]]);
-      wallRows.push([under[under.length - 1], row[0]]);
-    }
+      // where the crown slopes at 45 degrees: top artwork above, wall artwork below
+      const seam = 1 - Math.atan(1 / Math.max(hw / Math.max(D, 1e-6), 0.3) ** (n / (2 * n - 2))) / HALF_PI;
+      const atDrop = (e) => (e <= D ? 1 - Math.asin(Math.max(1 - e / Math.max(D, 1e-6), 0) ** (n / 2)) / HALF_PI : 1 + Math.min(1, (e - D) / Math.max(H, 1e-6)));
+      const atZ = (z) => 1 - Math.acos(Math.min(1, z / Math.max(hw, 1e-6)) ** (n / 2)) / HALF_PI;
+      return { s, T, B, hw, span, zB, zW, pt, seam, atDrop, atZ, baseH };
+    };
+    const baseAt = (s, z) => section(warp(s)).baseH(z);
 
-    const canvasGeo = bandGeo(topRows, topUV);
-    // the two halves meet on the centre line: keep the shading symmetric there
-    {
-      const pos = canvasGeo.attributes.position;
-      const nor = canvasGeo.attributes.normal;
-      for (let i = 0; i < pos.count; i++) {
-        if (Math.abs(pos.getZ(i)) > 1e-7) continue;
-        const nx = nor.getX(i);
-        const ny = nor.getY(i);
-        const l = Math.hypot(nx, ny) || 1;
-        nor.setXYZ(i, nx / l, ny / l, 0);
-      }
+    // ---- cover: a grid of sections, each mirrored about the centre line
+    const NS = 84;
+    const FT = [0, 0.17, 0.34, 0.5, 0.64, 0.76, 0.86, 0.94, 1];
+    const FS = [0.66, 0.36, 0.14, 0];
+    const KA = FT.length - 1;
+    const KW = KA + FS.length; // widest point
+    const KE = KW + 3; // wall foot
+    const secs = [];
+    const halves = [];
+    for (let i = 0; i <= NS; i++) {
+      const sec = section(i / NS);
+      const as = [...FT.map((f) => sec.seam * f), ...FS.map((g) => 1 - (1 - sec.seam) * g), 4 / 3, 5 / 3, 2, 7 / 3, 8 / 3, 3, 4];
+      let arc = 0;
+      let prev = null;
+      halves.push(as.map((a) => {
+        const [z, y] = sec.pt(a);
+        if (prev) arc += Math.hypot(z - prev[0], y - prev[1]);
+        prev = [z, y];
+        return { z, y, arc };
+      }));
+      secs.push(sec);
     }
-    const M = topRows[0].length;
+    const K = halves[0].length - 1;
+    const M = 2 * K + 1;
+    const at = (i, j) => halves[i][Math.abs(j - K)];
+    const side = (j) => (j < K ? -1 : 1);
 
-    // Woven cotton top: plain weave, one tile is two threads each way.
-    const weave = mats.canvasTex(64, 64, (c, w) => {
-      const n = w / 2;
-      c.fillStyle = '#3c3c3c';
-      c.fillRect(0, 0, w, w);
-      for (let i = 0; i < 2; i++) {
-        for (let j = 0; j < 2; j++) {
-          const x = i * n;
-          const y = j * n;
-          const vertical = (i + j) % 2 === 0;
-          const g = vertical ? c.createLinearGradient(x, 0, x + n, 0) : c.createLinearGradient(0, y, 0, y + n);
-          g.addColorStop(0, '#6a6a6a');
-          g.addColorStop(0.5, '#ffffff');
-          g.addColorStop(1, '#6a6a6a');
-          c.fillStyle = g;
-          c.fillRect(x, y, n, n);
-          const e = vertical ? c.createLinearGradient(0, y, 0, y + n) : c.createLinearGradient(x, 0, x + n, 0);
-          e.addColorStop(0, 'rgba(40,40,40,0.7)');
-          e.addColorStop(0.3, 'rgba(40,40,40,0)');
-          e.addColorStop(0.7, 'rgba(40,40,40,0)');
-          e.addColorStop(1, 'rgba(40,40,40,0.7)');
-          c.fillStyle = e;
-          c.fillRect(x, y, n, n);
+    // smooth normals from the welded grid, so the artwork seams do not show in the shading
+    const welded = gridGeo(secs.map((sec, i) => Array.from({ length: M }, (_, j) => P(sec.s, at(i, j).y, side(j) * at(i, j).z))));
+
+    // Atlas layout in pixels: the top artwork and, below it, the drive-side wall as seen from that side.
+    const AW = 2048;
+    const AH = 1024;
+    const TOP = { x: 0, y: 0, w: 1560, h: 840 };
+    const SIDE = { x: 0, y: 846, w: 2048, h: 176 };
+    const INSET = 0.8; // keeps samples off the black outside the traced outline
+    const topUV = (sec, z) => {
+      const zc = Math.sign(z) * Math.min(Math.abs(z), Math.max(sec.hw - INSET, 0));
+      return [(TOP.x + (clamp(sec.s, 1, L - 1) / L) * TOP.w) / AW, 1 - (TOP.y + (0.5 + zc / Wd) * TOP.h) / AH];
+    };
+    const sideUV = (sec, y) => {
+      const t = clamp((sec.T - y) / Math.max(sec.span, 1e-6), 0.02, 0.985);
+      return [(SIDE.x + (1 - clamp(sec.s, 0.3, L - 0.3) / L) * SIDE.w) / AW, 1 - (SIDE.y + t * SIDE.h) / AH];
+    };
+    const planar = (i, j) => topUV(secs[i], side(j) * at(i, j).z);
+    // the wall takes the colour the top artwork has at the outline above it
+    const edge = (i, j) => topUV(secs[i], side(j) * secs[i].hw);
+    const wall = (i, j) => sideUV(secs[i], Math.abs(j - K) > KE ? secs[i].B : at(i, j).y);
+
+    const TILE = 1.1; // weave repeat (two threads), mm
+    const cover = { pos: [], nor: [], uv: [], uv1: [], idx: [] };
+    const emit = (i0, i1, j0, j1, uvOf) => {
+      const base = cover.pos.length / 3;
+      const m = j1 - j0 + 1;
+      const wp = welded.attributes.position.array;
+      const wn = welded.attributes.normal.array;
+      for (let i = i0; i <= i1; i++) {
+        for (let j = j0; j <= j1; j++) {
+          const o = (i * M + j) * 3;
+          cover.pos.push(wp[o], wp[o + 1], wp[o + 2]);
+          cover.nor.push(wn[o], wn[o + 1], wn[o + 2]);
+          cover.uv.push(...uvOf(i, j));
+          cover.uv1.push(secs[i].s / TILE, (side(j) * at(i, j).arc) / TILE);
         }
       }
-    }, { srgb: true, repeat: [1, 1] });
-    const canvasMat = mats.custom('saddleCanvas', (T) => new T.MeshStandardMaterial({
-      color: 0x34343a, map: weave, bumpMap: weave, bumpScale: 1.4, roughness: 0.95, metalness: 0,
-    }));
-    lv.add(mesh(canvasGeo, canvasMat));
-
-    // Vulcanised rubber showing at the edge, underneath and inside the cut-out.
-    lv.add(mesh(bandGeo(bandRows), mats.rubber));
-    lv.add(mesh(bandGeo(rimRows), mats.rubber));
-    lv.add(mesh(bandGeo(underRows), mats.rubber));
-    lv.add(mesh(bandGeo(wallRows, null, (k, k2) => stations[k].zh === 0 && stations[k2].zh === 0), mats.rubber));
-
-    // One-piece carbon frame: oval rails, rear arch under the tail, nose piece.
-    const under = (u, z) => topAt(u, z) - tIn;
-    for (const side of [1, -1]) {
-      const ctl = [
-        [264, 34.5, 6.5], [248, 30, 9], [230, 23, 13], [210, 12.5, 18], [193, 4.5, 21], [180, 0.9, 22],
-        [170, 0, 22], [150, 0, 22], [125, 0, 22], [105, 0, 22], [95, 0.6, 22.3], [82, 3.5, 23.5],
-        [66, 10.5, 26.5], [46, 23, 31.5], [29, 33, 35.5], [12, 38.5, 38.5],
-      ].map(([u, y, z]) => new V3(...P(u * ku, y, side * z * kw)));
-      const rail = new THREE.CatmullRomCurve3(ctl, false, 'centripetal').getSpacedPoints(64);
-      lv.add(mesh(ovalSweep(rail, 0.0035, 0.0045, { radial: 14 }), mats.carbon));
-    }
-    const archInset = 8;
-    const archEnd = arcLen[denseIndex(66 * ku)];
-    const archPts = [];
-    const archHalf = [];
-    const NA = 26;
-    for (let i = 0; i <= NA; i++) {
-      const o = atArc((archEnd * i) / NA);
-      const f = i / NA;
-      const b = lerp(6.5, 3.5, f ** 1.5) * (i === NA ? 0.35 : i === NA - 1 ? 0.8 : 1);
-      const pu = o.u - o.nu * archInset;
-      const pz = o.w - o.nw * archInset;
-      archHalf.push({ pu, pz, b, y: under(pu, pz) - 0.4 - b });
-    }
-    for (let i = NA; i >= 1; i--) archPts.push({ ...archHalf[i], pz: -archHalf[i].pz });
-    for (let i = 0; i <= NA; i++) archPts.push(archHalf[i]);
-    const archB = archPts.map((p) => p.b * MM);
-    const archAt = (t) => archB[Math.round(t * (archPts.length - 1))];
-    lv.add(mesh(ovalSweep(archPts.map((p) => new V3(...P(p.pu, p.y, p.pz))), (t) => Math.min(0.0025, archAt(t) * 0.8), archAt, { radial: 14, exp: 0.6 }), mats.carbon));
-
-    const nosePts = [];
-    const noseStart = arcLen[denseIndex(252 * ku)];
-    for (let i = 0; i <= 14; i++) {
-      const o = atArc(lerp(noseStart, arcLen[DN], i / 14));
-      nosePts.push([(o.u - o.nu * 6 - uClamp) * MM, (o.w - o.nw * 6) * MM]);
-    }
-    const noseOutline = [...nosePts, ...nosePts.slice(0, -1).reverse().map(([x, z]) => [x, -z])];
-    const noseTop = under(268 * ku, 0) + 1;
-    const nose = slab(noseOutline, 0.01, mats.carbon, 0.0015);
-    nose.rotation.x = Math.PI / 2;
-    nose.position.y = (noseTop - 5) * MM;
-    lv.add(nose);
-
-    // Rivets through the top into the nose piece and the rear arch.
-    const rivet = lathe([[0.0027, -0.001], [0.0027, 0.0001], [0.0024, 0.0005, 1], [0.0017, 0.0008, 1], [0.0009, 0.0009], [0.0009, 0.0004], [0, 0.0004]], 16);
-    const recess = new THREE.CircleGeometry(0.00085, 6).rotateX(-Math.PI / 2).translate(0, 0.00045, 0);
-    const spots = [[271 * ku, 7.5 * kw], [271 * ku, -7.5 * kw]];
-    for (const zr of [20, 50]) {
-      const i = dense.findIndex((p) => p[1] >= zr * kw);
-      const o = atArc(arcLen[i]);
-      const pu = o.u - o.nu * archInset;
-      const pz = o.w - o.nw * archInset;
-      spots.push([pu, pz], [pu, -pz]);
-    }
-    const yAxis = new V3(0, 1, 0);
-    for (const [u, z] of spots) {
-      const y = topAt(u, z);
-      const n = new V3(-(topAt(u + 0.5, z) - topAt(u - 0.5, z)), 1, -(topAt(u, z + 0.5) - topAt(u, z - 0.5))).normalize();
-      for (const [geo, mat] of [[rivet, mats.silverAno], [recess, mats.rubber]]) {
-        const r = mesh(geo, mat);
-        r.position.fromArray(P(u, y, z));
-        r.quaternion.setFromUnitVectors(yAxis, n);
-        lv.add(r);
-      }
-    }
-
-    // Lettering: the badge on the back of the rear arch and the name pressed
-    // into each flank. One texture, badge in the top band, flank art below.
-    const art = U.artTexture(512, 160, (c, w) => {
-      c.textAlign = 'center';
-      c.textBaseline = 'middle';
-      c.fillStyle = '#17171a';
-      c.fillRect(0, 0, w, 64);
-      c.strokeStyle = '#c9ccd0';
-      c.lineWidth = 3;
-      c.strokeRect(4, 4, w - 8, 56);
-      c.fillStyle = '#d6d8dc';
-      c.font = '700 40px Georgia, "Times New Roman", serif';
-      c.fillText('B R O O K S', w * 0.36, 34, w * 0.56);
-      c.font = '700 22px Georgia, "Times New Roman", serif';
-      c.fillText('ENGLAND', w * 0.82, 35, w * 0.26);
-      c.fillStyle = 'rgba(104,104,108,0.7)';
-      c.font = '700 74px Georgia, "Times New Roman", serif';
-      c.fillText('BROOKS', w / 2, 118, w - 24);
-    });
-    const artMat = mats.custom('saddleArt', (T) => new T.MeshStandardMaterial({
-      map: art, transparent: true, roughness: 0.55, metalness: 0.2, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false,
-    }));
-    const dPos = [];
-    const dUV = [];
-    const dIdx = [];
-    // cols[i] is a column of points from the top of the art down; us[i] and vs[j] map the texture
-    const artGrid = (cols, us, vs) => {
-      const base = dPos.length / 3;
-      const m = vs.length;
-      cols.forEach((col, i) => col.forEach((p, j) => {
-        dPos.push(...p);
-        dUV.push(us[i], vs[j]);
-      }));
-      for (let i = 0; i < cols.length - 1; i++) {
+      for (let i = 0; i < i1 - i0; i++) {
         for (let j = 0; j < m - 1; j++) {
           const p = base + i * m + j;
-          dIdx.push(p, p + 1, p + m, p + m, p + 1, p + m + 1);
+          cover.idx.push(p, p + m, p + 1, p + 1, p + m, p + m + 1);
+        }
+      }
+    };
+    // Past this station the drive-side wall lies under the Kevlar panel or is the tail
+    // centre, which the side view does not show, so it switches to the edge colour.
+    const iTail = secs.findIndex((sec) => sec.s >= 246 * ks);
+    emit(0, NS, 0, K - KW, edge);
+    emit(0, NS, K - KW, K + KA, planar);
+    emit(0, iTail, K + KA, M - 1, wall);
+    emit(iTail, NS, K + KA, M - 1, edge);
+    welded.dispose();
+
+    const coverGeo = new THREE.BufferGeometry();
+    coverGeo.setAttribute('position', new THREE.Float32BufferAttribute(cover.pos, 3));
+    coverGeo.setAttribute('normal', new THREE.Float32BufferAttribute(cover.nor, 3));
+    coverGeo.setAttribute('uv', new THREE.Float32BufferAttribute(cover.uv, 2));
+    coverGeo.setAttribute('uv1', new THREE.Float32BufferAttribute(cover.uv1, 2));
+    coverGeo.setIndex(cover.idx);
+
+    // Plain weave, one tile is two threads each way; bright is high.
+    const weave = (cell, lo, hi) => (c, w, h) => {
+      c.fillStyle = lo;
+      c.fillRect(0, 0, w, h);
+      for (let i = 0; i * cell < w; i++) {
+        for (let j = 0; j * cell < h; j++) {
+          const x = i * cell;
+          const y = j * cell;
+          const vertical = (i + j) % 2 === 0;
+          const g = vertical ? c.createLinearGradient(x, 0, x + cell, 0) : c.createLinearGradient(0, y, 0, y + cell);
+          g.addColorStop(0.05, lo);
+          g.addColorStop(0.5, hi);
+          g.addColorStop(0.95, lo);
+          c.fillStyle = g;
+          c.fillRect(x, y, cell, cell);
+        }
+      }
+    };
+    const coverMat = mats.custom('saddleCover', (T) => {
+      const bump = mats.canvasTex(32, 32, weave(16, '#707070', '#ffffff'), { srgb: false, repeat: [1, 1] });
+      bump.channel = 1;
+      return new T.MeshStandardMaterial({
+        map: U.artTexture(AW, AH, (c) => paintCover(c, TOP, SIDE)), bumpMap: bump, bumpScale: 0.5, roughness: 0.88, metalness: 0,
+      });
+    });
+
+    // ---- Kevlar corner panels: sewn-on bands from the wing rim round to the tail centre,
+    // modelled as a skin just proud of the cover.
+    const KEV_TILE = 8; // mm of panel per texture width
+    const KEV_SPAN = 64; // mm of panel across the texture height
+    const kevMat = mats.custom('saddleKevlar', (T) => {
+      const tex = mats.canvasTex(64, 512, (c, w, h) => {
+        weave(8, '#101012', '#34343a')(c, w, h);
+        // stitch row 2 mm inside the seam
+        c.fillStyle = '#3d3d44';
+        for (const x of [3, 35]) c.fillRect(x, 14, 22, 4);
+      }, { srgb: true, repeat: [1, 1] });
+      tex.wrapT = T.ClampToEdgeWrapping;
+      return new T.MeshStandardMaterial({
+        map: tex, bumpMap: tex, bumpScale: 1.2, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+      });
+    });
+    const kev = { pos: [], uv: [], idx: [] };
+    // rows[i] is a list of [s, h, z] across the skin; the right-hand copy faces along (next row) x (next point)
+    const kevGrid = (rows, uvs) => {
+      for (const sgn of [1, -1]) {
+        const base = kev.pos.length / 3;
+        const m = rows[0].length;
+        rows.forEach((row, i) => row.forEach(([s, h, z], j) => {
+          kev.pos.push(...P(s, h, sgn * z));
+          kev.uv.push(...uvs[i][j]);
+        }));
+        for (let i = 0; i < rows.length - 1; i++) {
+          for (let j = 0; j < m - 1; j++) {
+            const p = base + i * m + j;
+            if (sgn > 0) kev.idx.push(p, p + m, p + 1, p + 1, p + m, p + m + 1);
+            else kev.idx.push(p, p + 1, p + m, p + 1, p + m + 1, p + m);
+          }
         }
       }
     };
     {
-      // badge: follows the outer face of the arch, seen from behind
-      const span = 30;
-      const cols = [];
-      const us = [];
-      const face = archInset - 2.5 - 0.25;
-      for (let i = -12; i <= 12; i++) {
-        const o = atArc(Math.abs(i / 12) * span);
-        const sgn = i < 0 ? -1 : 1;
-        const pu = o.u - o.nu * face;
-        const pz = sgn * (o.w - o.nw * face);
-        const yc = under(o.u - o.nu * archInset, o.w - o.nw * archInset) - 0.4 - 6.5;
-        cols.push([P(pu, yc + 1.2, pz), P(pu, yc - 5.6, pz)]);
-        us.push(0.5 + i / 24);
+      // Seam height from the drive-side view: fraction of the wall height below the top silhouette.
+      const kp = ART.side.kevlar.p;
+      const seamKnots = [];
+      for (let i = 0; i < kp.length; i += 2) if (kp[i] < 930 && !seamKnots.some((q) => q[0] === kp[i])) seamKnots.push([kp[i], kp[i + 1] / 1000]);
+      seamKnots.sort((a, b) => a[0] - b[0]);
+      const seamT = lin1(seamKnots.map(([u, t]) => [(u / 1000) * L, t]));
+      const sFront = seamKnots[0][0] / 1000 * L - 3;
+      // Round the tail corner the seam is read in plan instead: a band inside the outline, open at the tail centre.
+      const sCorner = 241 * ks;
+      const BAND = 3;
+      const GAP = 17;
+      const kevA = (sec) => {
+        if (sec.s <= sCorner) return sec.atDrop(seamT(sec.s) * sec.span);
+        return sec.atZ(Math.max(GAP, Math.min(zCorner, halfW(warp(Math.min(sec.s + BAND, L))))));
+      };
+      const corner = section(warp(sCorner));
+      const zCorner = corner.pt(corner.atDrop(seamT(sCorner) * corner.span))[0];
+
+      const LIFT = 0.6;
+      const tmp = [new V3(), new V3(), new V3()];
+      const surf = (w, a, out) => {
+        const sec = section(clamp(w, 0, 1));
+        const [z, y] = sec.pt(clamp(a, 0, 4));
+        return out.set(-sec.s, y, z);
+      };
+      const lifted = (w, a, lift) => {
+        const p = surf(w, a, new V3());
+        if (!lift) return [-p.x, p.y, p.z];
+        const tw = surf(w + 0.003, a, tmp[0]).sub(surf(w - 0.003, a, tmp[1]));
+        const ta = surf(w, a + 0.02, tmp[1]).sub(surf(w, a - 0.02, tmp[2]));
+        const n = tw.cross(ta).normalize();
+        return [-(p.x + n.x * lift), p.y + n.y * lift, p.z + n.z * lift];
+      };
+      const rows = [];
+      const uvs = [];
+      let run = 0;
+      for (let i = 0; i <= NS; i++) {
+        const sec = secs[i];
+        if (sec.s < sFront || sec.hw <= GAP) continue;
+        const w = i / NS;
+        const aK = kevA(sec);
+        const as = [aK];
+        for (let q = 0; q <= 5; q++) as.push(aK < 1 ? lerp(aK, 1, q / 5) : aK);
+        for (let q = 1; q <= 3; q++) as.push(lerp(Math.max(aK, 1), 2, q / 3));
+        as.push(7 / 3, 8 / 3, 3, 4);
+        const row = as.map((a, q) => lifted(w, a, q ? LIFT : 0));
+        // on under the base, past where the printed cover stops
+        const far = Math.max(sec.zW - Math.min(10, 0.6 * sec.zW), 0);
+        row.push([sec.s, sec.baseH(far) - 0.9, far]);
+        if (rows.length) run += Math.hypot(row[0][0] - rows[rows.length - 1][0][0], row[0][1] - rows[rows.length - 1][0][1], row[0][2] - rows[rows.length - 1][0][2]);
+        let across = 0;
+        uvs.push(row.map((p, q) => {
+          if (q) across += Math.hypot(p[1] - row[q - 1][1], p[2] - row[q - 1][2]);
+          return [run / KEV_TILE, 1 - Math.min(across / KEV_SPAN, 0.995)];
+        }));
+        rows.push(row);
       }
-      artGrid(cols, us, [1, 0.6]);
+      kevGrid(rows, uvs);
+    }
+
+    // ---- base shell underside, with the relief slot over the clamp
+    const SLOT = [88 * ks, 96 * ks, 177 * ks];
+    const slotHalf = (s) => {
+      if (s <= SLOT[0] || s >= SLOT[2]) return 0;
+      if (s < SLOT[1]) return Math.sqrt(64 - (SLOT[1] - s) ** 2);
+      return lerp(8, 10.5, (s - SLOT[1]) / (SLOT[2] - SLOT[1]));
+    };
+    {
+      const stations = secs.slice(2, NS - 1).map((sec) => sec.s);
+      for (const s of [88.01, 88.6, 90, 92, 94, 96, 176.99, 177.01]) stations.push(s * ks);
+      stations.sort((a, b) => a - b);
+      const rows = [];
+      const floor = [];
+      const floorUV = [];
+      for (const s of stations) {
+        const sec = section(warp(s));
+        const ze = Math.max(sec.zB - 1.2, 0);
+        const ws = Math.min(slotHalf(s), ze);
+        const half = [[ws, sec.baseH(ws) + (ws > 0 ? 1.8 : 0)]];
+        for (const f of [0, 0.35, 0.62, 0.84, 1]) {
+          const z = lerp(ws, ze, f);
+          half.push([z, sec.baseH(z)]);
+        }
+        rows.push([...half.slice().reverse().map(([z, h]) => P(s, h, -z)), ...half.map(([z, h]) => P(s, h, z))]);
+        if (ws > 0) {
+          floor.push([[s, sec.baseH(ws) + 1.5, -ws], [s, sec.baseH(ws) + 1.5, ws]]);
+          floorUV.push([[s / KEV_TILE, 0.8], [s / KEV_TILE, 0.8 - (2 * ws) / KEV_SPAN]]);
+        }
+      }
+      lv.add(mesh(gridGeo(rows, true), mats.plasticBlack));
+      // black fabric showing through the slot, woven like the panels
+      const base = kev.pos.length / 3;
+      floor.forEach((row, i) => row.forEach((p, j) => {
+        kev.pos.push(...P(...p));
+        kev.uv.push(...floorUV[i][j]);
+      }));
+      for (let i = 0; i < floor.length - 1; i++) kev.idx.push(base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 1, base + 2 * i + 3, base + 2 * i + 2);
+    }
+    const kevGeo = new THREE.BufferGeometry();
+    kevGeo.setAttribute('position', new THREE.Float32BufferAttribute(kev.pos, 3));
+    kevGeo.setAttribute('uv', new THREE.Float32BufferAttribute(kev.uv, 2));
+    kevGeo.setIndex(kev.idx);
+    kevGeo.computeVertexNormals();
+
+    // ---- rails: 7 mm round bars from the nose piece down the incline, along the clamp
+    // section and up and out into the bumper sockets
+    const RAIL_R = 3.5;
+    const railKnots = [[47, 19.8, 6.5], [69, 19.8, 9.5], [109.5, 0, 22], [180, 0, 22], [207, 10, 31]].map(([s, h, z]) => [s * ks, h, z]);
+    const railBends = [0, 12, 15, 15, 0];
+    for (const sgn of [1, -1]) {
+      const pts = railKnots.map(([s, h, z]) => new V3(...P(s, h, sgn * z)));
+      const path = [pts[0]];
+      for (let i = 1; i < pts.length - 1; i++) {
+        const d1 = pts[i].clone().sub(pts[i - 1]).normalize();
+        const d2 = pts[i + 1].clone().sub(pts[i]).normalize();
+        const phi = d1.angleTo(d2);
+        const r = railBends[i] * MM;
+        const u = d2.clone().addScaledVector(d1, -d1.dot(d2)).normalize();
+        const c = pts[i].clone().addScaledVector(d1, -r * Math.tan(phi / 2)).addScaledVector(u, r);
+        for (let q = 0; q <= 6; q++) {
+          const al = (phi * q) / 6;
+          path.push(c.clone().addScaledVector(u, -r * Math.cos(al)).addScaledVector(d1, r * Math.sin(al)));
+        }
+      }
+      path.push(pts[pts.length - 1]);
+      lv.add(mesh(ovalSweep(path, RAIL_R * MM, RAIL_R * MM, { radial: 12 }), mats.blackAno));
+    }
+
+    // ---- nose piece: plastic cap under the nose that takes the front rail ends
+    const screws = [];
+    {
+      const depth = tab([[10, 2.2], [12, 2.4], [44.5, 6.2], [50.5, 0.8], [53, 0.6]]);
+      const width = tab([[9, 4], [10, 7.5], [12, 9.5], [15, 11.5], [20, 13], [30, 13.8], [53, 14]]);
+      const rows = [];
+      for (const s0 of [9, 9, 9.6, 10.5, 12, 15, 20, 30, 40, 44.5, 47.5, 50.5, 53, 53]) {
+        const s = s0 * ks;
+        const sec = section(warp(s));
+        const wn = Math.min(width(s), sec.zB - 1);
+        const yb = sec.B - depth(s);
+        const yt = sec.baseH(wn) + 0.6;
+        const c = Math.min(2, 0.4 * wn);
+        const half = [[wn, yt], [wn, yb + c], [wn - c, yb]];
+        rows.push([...half.map(([z, h]) => P(s, h, -z)), ...half.slice().reverse().map(([z, h]) => P(s, h, z))]);
+      }
+      // close both ends: each end row is repeated and pinched to its centre
+      for (const end of [0, rows.length - 1]) {
+        const mid = rows[end].reduce((acc, p) => acc.map((v, q) => v + p[q] / rows[end].length), [0, 0, 0]);
+        rows[end] = rows[end].map(() => mid);
+      }
+      lv.add(mesh(gridGeo(rows, true), mats.plasticBlack));
+      const s = 21 * ks;
+      screws.push([s, section(warp(s)).B - depth(s), 0, new V3(0, -1, 0)]);
+    }
+
+    // ---- rear bumper: a U-shaped frame under the wings and tail with the rail sockets
+    {
+      const TH = 3;
+      const inset = tab([[184, 16], [232, 16], [256, 10.5]]);
+      const inner = tab([[184, 2], [188, 7.5], [194, 7.5], [202, 15], [214, 15], [224, 7.5]]);
+      const outer = tab([[184, 2], [188, 7]]);
+      const w0 = warp(184 * ks);
+      const rows = [];
+      const NB = 30;
+      for (let i = 0; i <= NB; i++) {
+        const w = lerp(w0, 1, i / NB);
+        const s = unwarp(w);
+        const z = Math.max(halfW(w), 0);
+        // outward normal of the outline in plan
+        const dw = 0.002;
+        const ds = unwarp(Math.min(w + dw, 1)) - unwarp(w - dw);
+        const dz = Math.max(halfW(Math.min(w + dw, 1)), 0) - halfW(w - dw);
+        const dl = Math.hypot(ds, dz);
+        const ns = i === NB ? 1 : -dz / dl;
+        const nz = i === NB ? 0 : ds / dl;
+        const row = [];
+        for (const [d, drop] of [[outer(s), -0.4], [outer(s) - 1.2, TH], [1.2 - inner(s), TH], [-inner(s), -0.4]]) {
+          const ps = s - ns * (inset(s) - d);
+          const pz = Math.max(z - nz * (inset(s) - d), 0);
+          row.push([ps, baseAt(ps, pz) - drop, pz]);
+        }
+        rows.push(row);
+      }
+      lv.add(mesh(gridGeo(rows.map((row) => row.map((p) => P(...p)))), mats.plasticBlack));
+      lv.add(mesh(gridGeo(rows.map((row) => row.map(([s, h, z]) => P(s, h, -z))), true), mats.plasticBlack));
+      // screws through the frame into the base
+      for (const [s0, z] of [[189, 50], [229, 54], [248.5, 22.5]]) {
+        const s = s0 * ks;
+        const h = baseAt(s, z);
+        const n = new V3(-(baseAt(s + 0.5, z) - baseAt(s - 0.5, z)), -1, baseAt(s, z + 0.5) - baseAt(s, z - 0.5)).normalize();
+        screws.push([s, h - TH, z, n], [s, h - TH, -z, new V3(n.x, n.y, -n.z)]);
+      }
+      // sockets: tapered pods hanging from the frame around the rear rail ends
+      for (const sgn of [1, -1]) {
+        const a = P(197 * ks, 6.3, sgn * 27.7);
+        const b = P(216 * ks, 27, sgn * 36);
+        lv.add(U.tube(a, b, 0.0068, 0.0095, mats.plasticBlack, { radial: 14, capped: false }));
+        const cap = mesh(new THREE.SphereGeometry(0.0068, 14, 8), mats.plasticBlack);
+        cap.position.fromArray(a);
+        lv.add(cap);
+      }
     }
     {
-      const pos = canvasGeo.attributes.position;
-      const nor = canvasGeo.attributes.normal;
-      const lift = 0.0003;
-      const jt = flatF.length - 1 + 3;
-      const jb = flatF.length - 1 + 7;
-      const at = (k, j) => {
-        const i = k * M + j;
-        return [pos.getX(i) + nor.getX(i) * lift, pos.getY(i) + nor.getY(i) * lift, pos.getZ(i) + nor.getZ(i) * lift];
-      };
-      const from = 70 * ku;
-      const to = 120 * ku;
-      const vs = [];
-      for (let j = jt; j <= jb; j++) vs.push(lerp(0.47, 0.06, (j - jt) / (jb - jt)));
-      for (const side of [1, -1]) {
-        const cols = [];
-        const us = [];
-        stations.forEach((st, k) => {
-          if (st.side !== side || st.cu < from || st.cu > to) return;
-          const f = (st.cu - from) / (to - from);
-          const col = [];
-          for (let j = jt; j <= jb; j++) col.push(at(k, j));
-          cols.push(col);
-          us.push(side > 0 ? f : 1 - f);
-        });
-        artGrid(cols, us, vs);
+      const head = lathe([[0, 0.0013], [0.0015, 0.0012, 1], [0.0024, 0.00075, 1], [0.00275, 0], [0.00275, -0.0004]], 10);
+      const recess = new THREE.CircleGeometry(0.0011, 6).rotateX(-Math.PI / 2).translate(0, 0.00132, 0);
+      const yAxis = new V3(0, 1, 0);
+      for (const [s, h, z, n] of screws) {
+        for (const [geo, mat] of [[head, mats.steel], [recess, mats.plasticBlack]]) {
+          const m = mesh(geo, mat);
+          m.position.fromArray(P(s, h, z));
+          m.quaternion.setFromUnitVectors(yAxis, n);
+          lv.add(m);
+        }
       }
     }
-    const artGeo = new THREE.BufferGeometry();
-    artGeo.setAttribute('position', new THREE.Float32BufferAttribute(dPos, 3));
-    artGeo.setAttribute('uv', new THREE.Float32BufferAttribute(dUV, 2));
-    artGeo.setIndex(dIdx);
-    artGeo.computeVertexNormals();
+
+    // ---- print on the outward face of each rail: clamp scale on the straight, name on the incline
+    const printMat = mats.custom('saddleRailPrint', (T) => new T.MeshStandardMaterial({
+      map: U.artTexture(1024, 128, (c) => {
+        c.fillStyle = c.strokeStyle = '#b8b8b8';
+        c.textBaseline = 'middle';
+        c.textAlign = 'center';
+        c.lineWidth = 3;
+        c.font = 'bold 44px "Helvetica Neue", Helvetica, Arial, sans-serif';
+        const arrow = (x0, x1) => {
+          const d = Math.sign(x1 - x0);
+          c.fillRect(Math.min(x0, x1), 29, Math.abs(x1 - x0), 6);
+          c.beginPath();
+          c.moveTo(x1, 32);
+          c.lineTo(x1 - d * 16, 18);
+          c.lineTo(x1 - d * 16, 46);
+          c.fill();
+        };
+        c.fillRect(0, 8, 4, 50);
+        arrow(44, 8);
+        c.fillText('Max', 100, 34);
+        c.fillText('Max', 896, 34);
+        arrow(952, 988);
+        c.fillRect(992, 8, 4, 50);
+        // numbered box: millimetres of clamp offset
+        ['0 . 5', '10 . 15', '20 . 25'].forEach((txt, i) => c.fillText(txt, 300 + i * 196, 34, 170));
+        for (let i = 0; i <= 3; i++) c.fillRect(200 + i * 196, 10, 3, 48);
+        c.fillRect(200, 55, 591, 3);
+        c.font = 'bold 50px "Helvetica Neue", Helvetica, Arial, sans-serif';
+        [...'LUX-ALLOY'].forEach((ch, i) => c.fillText(ch, 30 + i * 52.5, 98));
+      }),
+      transparent: true, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false,
+    }));
+    const print = { pos: [], nor: [], uv: [], idx: [] };
+    // Patch wrapped on a rail from a to b; the print reads a -> b with its top toward f x (b - a).
+    const railPrint = (a, b, f, u1, v0, v1, tall) => {
+      const va = new V3(...P(...a));
+      const axis = new V3(...P(...b)).sub(va);
+      const face = f.clone().addScaledVector(axis, -f.dot(axis) / axis.lengthSq()).normalize();
+      const up = new V3().crossVectors(face, axis).normalize();
+      const base = print.pos.length / 3;
+      const SEG = 6;
+      for (let i = 0; i <= 1; i++) {
+        for (let j = 0; j <= SEG; j++) {
+          const ang = ((j / SEG - 0.5) * tall) / RAIL_R;
+          const n = face.clone().multiplyScalar(Math.cos(ang)).addScaledVector(up, Math.sin(ang));
+          const p = va.clone().addScaledVector(axis, i).addScaledVector(n, RAIL_R * MM + 0.0001);
+          print.pos.push(p.x, p.y, p.z);
+          print.nor.push(n.x, n.y, n.z);
+          print.uv.push(i * u1, lerp(v0, v1, j / SEG));
+        }
+      }
+      for (let j = 0; j < SEG; j++) {
+        const p = base + j;
+        const q = p + SEG + 1;
+        print.idx.push(p, q, p + 1, p + 1, q, q + 1);
+      }
+    };
+    {
+      const inc = (s) => {
+        const f = (s - railKnots[1][0]) / (railKnots[2][0] - railKnots[1][0]);
+        return [s, lerp(railKnots[1][1], railKnots[2][1], f), lerp(railKnots[1][2], railKnots[2][2], f)];
+      };
+      const flip = ([s, h, z]) => [s, h, -z];
+      const scale = [[170.6 * ks, 0, 22], [120.6 * ks, 0, 22]];
+      const name = [inc(100.8 * ks), inc(79.2 * ks)];
+      const out = new V3(0, 0, 1);
+      railPrint(scale[0], scale[1], out, 996 / 1024, 0.5, 1, 3.2);
+      railPrint(name[0], name[1], out, 480 / 1024, 0, 0.5, 3.2);
+      out.z = -1;
+      railPrint(flip(scale[1]), flip(scale[0]), out, 996 / 1024, 0.5, 1, 3.2);
+      railPrint(flip(name[1]), flip(name[0]), out, 480 / 1024, 0, 0.5, 3.2);
+    }
+    const printGeo = new THREE.BufferGeometry();
+    printGeo.setAttribute('position', new THREE.Float32BufferAttribute(print.pos, 3));
+    printGeo.setAttribute('normal', new THREE.Float32BufferAttribute(print.nor, 3));
+    printGeo.setAttribute('uv', new THREE.Float32BufferAttribute(print.uv, 2));
+    printGeo.setIndex(print.idx);
 
     const saddle = U.mergeByMaterial(lv);
-    const artMesh = mesh(artGeo, artMat);
-    artMesh.userData.noShadow = true;
-    decals.push(artMesh);
-    saddle.add(artMesh);
+    saddle.add(mesh(coverGeo, coverMat));
+    for (const skin of [mesh(kevGeo, kevMat), mesh(printGeo, printMat)]) {
+      skin.userData.noShadow = true;
+      decals.push(skin);
+      saddle.add(skin);
+    }
     saddle.position.copy(lv.position);
     saddle.quaternion.copy(lv.quaternion);
-    bodies.saddle.add(U.tag(saddle, 'saddle', 'Brooks C13 Carved'));
+    bodies.saddle.add(U.tag(saddle, 'saddle', 'SDG Bel-Air V3 saddle'));
   }
 
   let settled = false;

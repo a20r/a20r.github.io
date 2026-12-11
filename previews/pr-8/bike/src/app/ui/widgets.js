@@ -19,15 +19,18 @@ export function createScope() {
   };
 }
 
+const LOG_STEPS = 100; // positions on a log slider, so one arrow key press is a few percent
+
 // Labelled range input. `log` spreads min..max over the travel logarithmically; `centred` draws no fill.
-export function slider({ label, min, max, step = 1, get, set, format, log = false, centred = false, round = (v) => v }) {
+// `keep` and `restore` snapshot the bound state where get() and set() are not a round trip.
+export function slider({ label, min, max, step = 1, get, set, format, log = false, centred = false, round = (v) => v, keep = get, restore = set }) {
   const id = uid('range');
   const lo = log ? 0 : min;
-  const hi = log ? 1000 : max;
-  const toPos = (v) => (log ? Math.round((1000 * Math.log(v / min)) / Math.log(max / min)) : v);
-  const fromPos = (p) => (log ? round(min * Math.pow(max / min, p / 1000)) : p);
+  const hi = log ? LOG_STEPS : max;
+  const toPos = (v) => (log ? Math.round((LOG_STEPS * Math.log(v / min)) / Math.log(max / min)) : v);
+  const fromPos = (p) => (log ? round(min * Math.pow(max / min, p / LOG_STEPS)) : p);
   // a value this close to the thumb is the thumb's own, rounded; writing it back would make the thumb twitch
-  const slack = log ? 12 : step * 0.51;
+  const slack = log ? 1.5 : step * 0.51;
   const input = h('input', { type: 'range', id, min: lo, max: hi, step: log ? 1 : step, class: centred ? 'is-centred' : null });
   const out = h('output', { class: 'num', for: id });
   const el = h('div', { class: 'ctl' }, h('label', { for: id }, label), out, input);
@@ -48,6 +51,20 @@ export function slider({ label, min, max, step = 1, get, set, format, log = fals
     set(fromPos(+input.value));
     shown = NaN;
     show(get(), true);
+  });
+  // A touch that turns into a scroll of the pane is cancelled, but its first contact has already moved the thumb.
+  let touched = false;
+  let kept;
+  input.addEventListener('pointerdown', (e) => {
+    touched = e.pointerType === 'touch';
+    if (touched) kept = keep();
+  });
+  input.addEventListener('pointercancel', () => {
+    if (!touched) return;
+    touched = false;
+    restore(kept);
+    shown = NaN;
+    show(get());
   });
   show(get());
   return {

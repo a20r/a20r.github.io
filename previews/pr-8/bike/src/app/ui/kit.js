@@ -13,7 +13,7 @@ const POST_PUSH = 500; // N, a hand leaning on the saddle; the gas spring pushes
 const POST_TIMEOUT = 2.5; // s of simulated time before a post move gives up
 const ORIGIN = [0, 0, 0];
 
-export const GRAVITY = [
+const GRAVITY = [
   { value: 9.81, label: 'Earth' },
   { value: 1.62, label: 'Moon' },
   { value: 3.71, label: 'Mars' },
@@ -98,6 +98,8 @@ export function createKit(app) {
       // slider to the left turns the bars to the left, which is the positive joint direction
       get: () => -Math.round((typeof c.steerTarget === 'number' ? c.steerTarget : sim.q.steer) / DEG),
       set: (v) => { c.steerTarget = -v * DEG; },
+      keep: () => c.steerTarget,
+      restore: (target) => { c.steerTarget = target; },
       format: (v) => (v === 0 ? 'straight' : `${Math.abs(v)}° ${v < 0 ? 'left' : 'right'}`),
     });
     const free = button({ label: 'Release', onClick: () => { c.steerTarget = null; } });
