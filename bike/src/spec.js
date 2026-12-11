@@ -4,8 +4,9 @@
 // Frame coordinates (body "frame"): origin at the bottom bracket centre,
 // +X forward, +Y up, +Z to the rider's right (drive side).
 //
-// "Design pose" = the pose drawn on the builder's CAD sheet, which shows both
-// ends at sag (fork 45 mm into its travel, shock about 9 mm into its stroke).
+// "Design pose" = the pose drawn on the builder's CAD sheet, which shows the
+// fork at sag (45 mm into its travel) and the shock topped out. The sheet draws
+// two 29 in wheels; the bike runs a 27.5 rear, so it sits about 1 deg slacker.
 
 const deg = Math.PI / 180;
 const rotZ = (a) => [0, 0, Math.sin(a / 2), Math.cos(a / 2)];
@@ -27,6 +28,7 @@ export const CAD = {
 
 // ------------------------------------------------------------------- wheels
 export const WHEEL = {
+  // Mullet: 29 front, 27.5 rear. The top-level bsd and rimOuterRadius are the front (29) values.
   bsd: 0.622,
   rimOuterRadius: 0.3175,
   rimInnerWidth: 0.030,
@@ -34,8 +36,8 @@ export const WHEEL = {
   rimDepth: 0.021,
   spokeCount: 32,
   // rotorZ: rotor plane, non-drive side. cogZ: freewheel cog plane (= chainline).
-  front: { tyreRadius: 0.376, tyreSection: 0.0635, hubWidth: 0.110, axleDia: 0.015, rotorDia: 0.180, rotorZ: -0.0445 },
-  rear: { tyreRadius: 0.373, tyreSection: 0.061, hubWidth: 0.135, axleDia: 0.010, rotorDia: 0.180, rotorZ: -0.052, cogZ: 0.052 },
+  front: { bsd: 0.622, rimOuterRadius: 0.3175, tyreRadius: 0.376, tyreSection: 0.0635, hubWidth: 0.110, axleDia: 0.015, rotorDia: 0.180, rotorZ: -0.0445 },
+  rear: { bsd: 0.584, rimOuterRadius: 0.2985, tyreRadius: 0.355, tyreSection: 0.061, hubWidth: 0.135, axleDia: 0.010, rotorDia: 0.180, rotorZ: -0.052, cogZ: 0.052 },
   rotorThickness: 0.0023,
 };
 
@@ -67,11 +69,40 @@ export const FORK = {
 export const SHOCK = {
   eyeToEye: 0.165, // fully extended
   stroke: 0.045,
-  frameMount: [0.141, 0.358, 0], // trunnion axis, frame coords
-  swingarmEye: [0.0, 0.291, 0], // rear eye on the swingarm cross tube, swingarm coords
+  // Air-can eyelet on the gusset hole farther from the swingarm, frame coords. Do not round: q = 0 must stay inside the stroke.
+  frameMount: [0.1493, 0.3602, 0],
+  swingarmEye: [0.0, 0.291, 0], // trunnion axis of the damper head between the uprights, swingarm coords
+  trunnionWidth: 0.054,
 };
 
 export const DROPPER = { travel: 0.150, postDia: 0.0316 };
+
+// ODI Vanquish Lock-On. Lengths run along the bar from the outboard end; angles are about the
+// grip axis from the top of the bar toward the rider.
+export const GRIP = {
+  length: 0.135,
+  endBeyondBar: 0.003,
+  endBand: 0.0045,
+  patternLength: 0.115,
+  flangeLength: 0.006,
+  flangeTaper: 0.0035,
+  flangeDia: 0.039,
+  clampWidth: 0.0065,
+  clampDia: 0.0315,
+  bodyDia: 0.03275,
+  endBandDia: 0.0335,
+  grooveDepth: 0.0016,
+  latticePitch: 0.0164,
+  periodsAlong: 7,
+  rowsAround: 8,
+  fingerZoneCentre: 145 * deg,
+  fingerZoneWidth: 90 * deg,
+  wedgeCentre: 180 * deg,
+  flangeFaceFromBarEnd: 0.1255, // inboard face of the rubber flange; the lock ring sits inboard of it
+};
+
+// Clamp centres along the bar, measured inboard from the grip flange face.
+export const CONTROLS = { brakeClampFromFlange: 0.046, dropperClampFromFlange: 0.030 };
 
 // External lines: rear brake hose and dropper cable run under the down tube in open double guides.
 export const ROUTING = {
@@ -114,7 +145,10 @@ export const PT = {
     topTubeAtHeadTube: add(htTop, steerUp, -0.030),
     downTubeAtHeadTube: add(htBottom, steerUp, 0.028),
     shockMount: SHOCK.frameMount,
-    shockGussetTop: [0.180, 0.425, 0], // where the gusset plates meet the top tube
+    shockGussetTop: [0.168, 0.420, 0], // where the gusset plates meet the top tube
+    shockSpareHole: [0.1397, 0.3557, 0], // empty second hole in the gusset plates
+    gussetStar: [0.1537, 0.3864, 0], // centre of the star cut-out
+    gussetPlateZ: 0.017, // |z| of each 4 mm gusset plate centre (inner faces 30 mm apart)
     bottleBossLower: [0.150, 0.150, 0],
     bottleBossUpper: [0.197, 0.200, 0],
     // Dropper cable enters the front of the seat tube here (estimated; hidden in every photo).
@@ -129,6 +163,7 @@ export const PT = {
     uprightZ: 0.036, // |z| of the two uprights at the pivot rings
     uprightTopZ: 0.040,
     crossTubeHalfLength: 0.058,
+    trunnionHousingInnerZ: 0.0275, // |z| of the inner face of each trunnion bearing housing
     dropoutZ: 0.0725, // |z| of the dropout plate centre
     caliper: [-0.373, 0.086, -0.052], // rear caliper body centre, straddling the rotor
     caliperPort: [-0.353, 0.108, -0.066], // where the rear brake hose enters the caliper
@@ -138,11 +173,14 @@ export const PT = {
     crown: [0, 0, 0],
     headTubeBottom: [0, FORK.lowerCupStack, 0],
     headTubeTop: [0, FORK.lowerCupStack + CAD.headTubeLength, 0],
-    stemClamp: [0, FORK.lowerCupStack + CAD.headTubeLength + 0.040, 0], // steerer clamp centre
-    barClamp: [0.035, FORK.lowerCupStack + CAD.headTubeLength + 0.040, 0], // 35 mm stem
-    // nominal bar: 780 wide, 75 mm rise; the cockpit model should land within 10 mm of these
-    gripCentre: [0.003, FORK.lowerCupStack + CAD.headTubeLength + 0.115, 0.325], // +/- z
-    barEnd: [-0.004, FORK.lowerCupStack + CAD.headTubeLength + 0.117, 0.390], // +/- z
+    stemClamp: [0, FORK.lowerCupStack + CAD.headTubeLength + 0.049, 0], // steerer clamp centre
+    barClamp: [0.033, FORK.lowerCupStack + CAD.headTubeLength + 0.049, 0], // 33 mm reach
+    // nominal bar: 825 wide, 63.5 mm rise, 12 back / 5 up, riser plane rolled 4 deg forward of the steerer
+    barLowerBend: [0.033, FORK.lowerCupStack + CAD.headTubeLength + 0.049, 0.075], // +/- z
+    barUpperBend: [0.0373, FORK.lowerCupStack + CAD.headTubeLength + 0.1104, 0.142], // +/- z
+    barBraceEnd: [0.0368, FORK.lowerCupStack + CAD.headTubeLength + 0.1029, 0.1338], // cross brace axis on the riser centreline, +/- z
+    gripCentre: [-0.0050, FORK.lowerCupStack + CAD.headTubeLength + 0.1317, 0.3475], // +/- z
+    barEnd: [-0.0184, FORK.lowerCupStack + CAD.headTubeLength + 0.1385, 0.4125], // +/- z
     stanchionTop: [FORK.offset - 0.012, -0.015, FORK.stanchionSpacing / 2], // +/- z
   },
   forkLower: {
@@ -184,6 +222,7 @@ export const TUBE = {
   chainStayFront: 0.024,
   chainStayRear: 0.016,
   bar: 0.0222,
+  barBrace: 0.016,
   barClamp: 0.0318,
   steerer: 0.0286,
 };
@@ -227,7 +266,7 @@ export const JOINT_NAMES = BODIES.filter((b) => b.parent).map((b) => b.name);
 export const MASS = {
   frame: { m: 3.9, com: [0.19, 0.31, 0], I: [0.085, 0.060, 0.140] },
   swingarm: { m: 1.65, com: [-0.21, 0.11, 0], I: [0.012, 0.035, 0.045] },
-  rearWheel: { m: 2.6, com: [0, 0, 0], I: [0.105, 0.105, 0.200] },
+  rearWheel: { m: 2.45, com: [0, 0, 0], I: [0.087, 0.087, 0.166] },
   steer: { m: 2.3, com: [0.012, 0.07, 0], I: [0.060, 0.042, 0.022] },
   forkLower: { m: 0.95, com: [-0.005, 0.20, 0], I: [0.016, 0.004, 0.013] },
   frontWheel: { m: 2.45, com: [0, 0, 0], I: [0.112, 0.112, 0.215] },
@@ -245,7 +284,7 @@ export const PARTS = [
   { id: 'headset', name: 'Headset', desc: 'Enduro MaxHit', price: 125 },
   { id: 'bar', name: 'Bar', desc: 'Monē Light Bar', price: 220 },
   { id: 'stem', name: 'Stem', desc: 'Monē 35 mm, 31.8 clamp', price: 125 },
-  { id: 'grips', name: 'Grips', desc: 'ODI slide-on, purple', price: 20 },
+  { id: 'grips', name: 'Grips', desc: 'ODI Vanquish Lock-On, purple', price: 20 },
   { id: 'crank', name: 'Cranks', desc: 'Profile Race crankset, black, 165 mm', price: 331 },
   { id: 'chainring', name: 'Chainring', desc: 'Profile Imperial, gold, 30t', price: 58 },
   { id: 'fork', name: 'Fork', desc: 'Cane Creek Helm 150 mm, purple', price: 770 },
@@ -265,5 +304,5 @@ export const EXTRAS = [{ id: 'extras', name: 'Bottle cage', desc: 'Purple cage o
 
 export const AXES = { steerUp, steerFwd, seatUp, seatFwd };
 
-export const SPEC = { CAD, WHEEL, DRIVE, FORK, SHOCK, DROPPER, ROUTING, PT, TUBE, BODIES, JOINT_NAMES, MASS, PARTS, EXTRAS, AXES };
+export const SPEC = { CAD, WHEEL, DRIVE, FORK, SHOCK, DROPPER, GRIP, CONTROLS, ROUTING, PT, TUBE, BODIES, JOINT_NAMES, MASS, PARTS, EXTRAS, AXES };
 export default SPEC;

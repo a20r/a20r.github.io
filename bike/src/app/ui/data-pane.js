@@ -69,7 +69,7 @@ export function createDataPane({ app }) {
   const cadence = figure(stats, 'Cadence');
   const chain = figure(stats, 'Chain tension');
   const where = figure(stats, 'Position');
-  const mode = figure(stats, 'Track');
+  const terrain = figure(stats, 'Track');
 
   const loadFill = h('div', { class: 'meter-fill' });
   const loadFront = h('span', { class: 'num' });
@@ -117,7 +117,7 @@ export function createDataPane({ app }) {
     setText(cadence.value, `${fixed(t.cadence)} rpm`);
     setText(chain.value, `${fixed(t.chainTension)} N`);
     setText(where.value, `${fixed(tick.base.p[0], 1)} m`);
-    setText(mode.value, tick.mode === 'stand' ? 'In the stand' : tick.feature ? tick.feature.label : 'Flat');
+    setText(terrain.value, tick.mode === 'stand' ? 'In the stand' : tick.feature ? tick.feature.label : 'Flat');
 
     const f = Math.max(0, t.wheelLoad.front);
     const r = Math.max(0, t.wheelLoad.rear);

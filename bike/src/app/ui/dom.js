@@ -33,7 +33,6 @@ function append(el, children) {
 
 // Stroke icons on a 24 unit grid, drawn in the current text colour.
 const ICONS = {
-  home: 'M4 11.5 12 4l8 7.5M6.5 10v9.5h11V10',
   back: 'M19 12H5M11 6l-6 6 6 6',
   reset: 'M4.5 12a7.5 7.5 0 1 0 2.3-5.4M4 4.5v4.6h4.6',
   pause: 'M8.5 5.5v13M15.5 5.5v13',
