@@ -14,7 +14,6 @@ const smooth = (t) => {
 };
 
 const _q = new THREE.Quaternion();
-const _m = new THREE.Matrix4();
 const _v = new V3();
 
 // Solid of revolution about +Y from [radius, y, soft?] rows, listed bottom to top up the outside.
@@ -630,17 +629,32 @@ export function build(ctx) {
     };
     put(g, sectionSweep(pts, faceN, sec, 24), satin);
 
-    // Cross brace moulded between the risers. It only flares in the plane of the risers,
-    // so it stays inside their fore-and-aft depth where it runs into them.
+    // Straight cross brace welded between the risers.
     const braceAt = lower.clone().addScaledVector(riser, riserLen * 0.8);
     const bz = braceAt.z;
     const braceR = 0.0083;
-    const inset = [0, 0.005, 0.01, 0.016, 0.024, 0.034, 0.048];
-    const braceZ = [...inset.map((e) => -bz + e), ...inset.map((e) => bz - e).reverse()];
-    put(g, sectionSweep(braceZ.map((z) => new V3(braceAt.x, braceAt.y, z)), faceN, (i) => {
-      const e = bz - Math.abs(braceZ[i]);
-      return { a: braceR + 0.0045 * Math.exp(-((e / 0.02) ** 2)), b: braceR, e: 2 };
-    }, 16), satin);
+    put(g, zCyl(braceR, -bz, bz, 16).translate(braceAt.x, braceAt.y, 0), satin);
+    // Weld bead round each joint. The joint line is found by walking in along the brace
+    // surface until it leaves the riser's box section.
+    const braceUp = new V3().crossVectors(new V3(0, 0, 1), faceN);
+    for (const sz of [-1, 1]) {
+      const across = new V3(riser.x, riser.y, riser.z * sz).cross(faceN);
+      const joint = [];
+      for (let k = 0; k < 32; k++) {
+        const th = (k / 32) * TAU;
+        const off = braceUp.clone().multiplyScalar(braceR * Math.cos(th)).addScaledVector(faceN, braceR * Math.sin(th));
+        let inside = 0;
+        let outside = 0.05;
+        for (let it = 0; it < 14; it++) {
+          const e = (inside + outside) / 2;
+          const inPlane = off.dot(across) - sz * e * across.z;
+          if (Math.abs(inPlane / boxA) ** boxE + Math.abs(off.dot(faceN) / boxB) ** boxE < 1) inside = e;
+          else outside = e;
+        }
+        joint.push(new V3(braceAt.x, braceAt.y, sz * (bz - inside)).add(off));
+      }
+      put(g, U.sweep(new THREE.CatmullRomCurve3(joint, true, 'centripetal'), 0.0026, 40, 6, true), satin);
+    }
 
     // Gold light-bar logo down the front of the right riser, stripe block on the brace.
     // Both sit in one texture: the logo in the top half, the stripes in the bottom left.
@@ -677,7 +691,7 @@ export function build(ctx) {
         return [mid.clone().addScaledVector(uDir, lerp(-hu, hu, u)).addScaledVector(vDir, v).addScaledVector(faceN, lift), faceN];
       }, 8);
       put(g, crop(logo, 1, 0.5, 1), artMat);
-      const badge = arcDecal(new V3(braceAt.x, braceAt.y, -0.047), new V3(braceAt.x, braceAt.y, -0.083), braceR + 0.0003, 1.2, faceN, 8);
+      const badge = arcDecal(new V3(braceAt.x, braceAt.y, -0.034), new V3(braceAt.x, braceAt.y, -0.07), braceR + 0.0003, 1.2, faceN, 8);
       put(g, crop(badge, 0.5, 0.05, 0.45), artMat);
     }
     finish(g, bodies.steer, 'bar', null, [satin]);
