@@ -691,7 +691,7 @@ export function build(ctx) {
         return [mid.clone().addScaledVector(uDir, lerp(-hu, hu, u)).addScaledVector(vDir, v).addScaledVector(faceN, lift), faceN];
       }, 8);
       put(g, crop(logo, 1, 0.5, 1), artMat);
-      const badge = arcDecal(new V3(braceAt.x, braceAt.y, -0.034), new V3(braceAt.x, braceAt.y, -0.07), braceR + 0.0003, 1.2, faceN, 8);
+      const badge = arcDecal(new V3(braceAt.x, braceAt.y, -0.047), new V3(braceAt.x, braceAt.y, -0.083), braceR + 0.0003, 1.2, faceN, 8);
       put(g, crop(badge, 0.5, 0.05, 0.45), artMat);
     }
     finish(g, bodies.steer, 'bar', null, [satin]);
