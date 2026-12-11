@@ -5,8 +5,8 @@ import { identify } from '../model/bike.js';
 
 // Emissive tints; a selection flashes at `flash` and settles at `strength`, which keeps the material readable.
 const TINT = {
-  select: { color: 0x1f7bff, strength: 0.3, flash: 0.75 },
-  hover: { color: 0x1f7bff, strength: 0.13 },
+  select: { color: 0x1f7bff, strength: 0.14, flash: 0.6 },
+  hover: { color: 0x1f7bff, strength: 0.07 },
 };
 const FLASH_MS = 700;
 
