@@ -17,7 +17,6 @@ import { designQ, restBase, swingarmAngleForStroke } from '../kinematics.js';
 import { createTree, NB, ND, BODY_NAMES, BODY_INDEX } from './dynamics.js';
 import { createTerrain } from './terrain.js';
 import { createTyreProbe, PATCH } from './tyre.js';
-import { airSpring, knob, damperForce } from './suspension.js';
 import { contactSpheres } from './contact-points.js';
 
 // Rider centre of mass in frame coordinates.
@@ -96,15 +95,13 @@ function mergeParams(over) {
   return out;
 }
 
-// Shock length and its derivative for a swingarm angle (same geometry as kinematics.shockState).
-function shockGeometry(qs, out) {
-  const c = Math.cos(qs), s = Math.sin(qs);
-  const ex = SHOCK.swingarmEye[0], ey = SHOCK.swingarmEye[1];
-  const X = ex * c + ey * s, Y = -ex * s + ey * c;
-  const dx = X - SHOCK.frameMount[0], dy = Y - SHOCK.frameMount[1];
-  const len = Math.sqrt(dx * dx + dy * dy);
-  out[0] = len;
-  out[1] = (dx * Y - dy * X) / len;
+// Front and rear numbers of the telemetry. A class of its own so that the
+// fields stay plain doubles and writing them every substep allocates nothing.
+class Pair {
+  constructor() {
+    this.front = 0;
+    this.rear = 0;
+  }
 }
 
 export function createBikeSim(opts = {}) {
@@ -133,9 +130,12 @@ export function createBikeSim(opts = {}) {
   const momentum = new Float64Array(6); // linear, then angular about the world origin
   // Doubles handed between the functions of a substep go through these arrays
   // instead of arguments and return values, which V8 would box on the heap.
-  const ctl = new Float64Array(20); // sanitised controls, see C_* below
+  const ctl = new Float64Array(16); // sanitised controls and per-substep values
+  const C_BF = 0, C_BR = 1, C_CRANK = 2, C_STEER = 3, C_RIDER = 4, C_FP = 5, C_SP = 6;
+  const C_FR = 7, C_FC = 8, C_SR = 9, C_SC = 10, C_FLOCK = 11, C_SLOCK = 12, C_KTYRE = 13, C_G = 14, C_CEIL = 15;
   const reg = new Float64Array(8); // joint helpers, see jointFriction and jointStop
-  const cin = new Float64Array(16); // pointContact input, see K_* below
+  const cin = new Float64Array(16); // pointContact input
+  const K_X = 0, K_N = 3, K_PEN = 6, K_KN = 7, K_CN = 8, K_KEXTRA = 9, K_PENEXTRA = 10, K_SCALE = 11, K_KT = 12, K_CT = 13, K_MU = 14;
   const cout = new Float64Array(4); // pointContact output: normal force, total force
   const clock = new Float64Array(2); // simulated time, unsimulated remainder
 
@@ -197,15 +197,15 @@ export function createBikeSim(opts = {}) {
     forkTravel: 0, shockStroke: 0, shockLength: SHOCK.eyeToEye, rearWheelTravel: 0,
     forkForce: 0, shockForce: 0,
     speed: 0,
-    wheelSpeed: { front: 0, rear: 0 }, cadence: 0,
-    wheelLoad: { front: 0, rear: 0 },
+    wheelSpeed: new Pair(), cadence: 0,
+    wheelLoad: new Pair(),
     tyre: {
       front: { active: false, point: [0, 0, 0], force: [0, 0, 0] },
       rear: { active: false, point: [0, 0, 0], force: [0, 0, 0] },
     },
     contacts: Array.from({ length: MAX_CONTACTS }, () => ({ body: '', point: [0, 0, 0], force: [0, 0, 0] })),
     contactCount: 0,
-    brakeTorque: { front: 0, rear: 0 }, chainTension: 0,
+    brakeTorque: new Pair(), chainTension: 0,
     freewheel: { engaged: false, clicks: 0 },
     energy: { kinetic: 0, potential: 0 },
   };
@@ -223,8 +223,22 @@ export function createBikeSim(opts = {}) {
     timeScale: 1,
   };
 
+  // Shock length and its derivative with respect to the swingarm angle, into
+  // tmp2 (same geometry as kinematics.shockState).
+  function shockGeometry() {
+    const c = Math.cos(q[SWINGARM]), s = Math.sin(q[SWINGARM]);
+    const ex = SHOCK.swingarmEye[0], ey = SHOCK.swingarmEye[1];
+    const X = ex * c + ey * s, Y = -ex * s + ey * c;
+    const dx = X - SHOCK.frameMount[0], dy = Y - SHOCK.frameMount[1];
+    const len = Math.sqrt(dx * dx + dy * dy);
+    tmp2[0] = len;
+    tmp2[1] = (dx * Y - dy * X) / len;
+  }
+
   // ------------------------------------------------------------- mass, modes
-  function applyRiderMass(mr) {
+  // Fold the rider lump (mass ctl[C_RIDER] at RIDER_COM) into the frame body.
+  function applyRiderMass() {
+    const mr = ctl[C_RIDER];
     if (mr === riderMassApplied) return;
     riderMassApplied = mr;
     const f = MASS.frame;
@@ -263,8 +277,6 @@ export function createBikeSim(opts = {}) {
   }
 
   // ---------------------------------------------------------------- controls
-  const C_BF = 0, C_BR = 1, C_CRANK = 2, C_STEER = 3, C_RIDER = 4, C_FP = 5, C_SP = 6;
-  const C_FR = 7, C_FC = 8, C_SR = 9, C_SC = 10, C_FLOCK = 11, C_SLOCK = 12, C_KTYRE = 13, C_G = 14, C_CEIL = 15;
 
   // Copy the controls into ctl with every value made finite and in range.
   function readControls(c) {
@@ -277,10 +289,11 @@ export function createBikeSim(opts = {}) {
     ctl[C_RIDER] = clampRange(c.riderMass, 0, 250, 0);
     ctl[C_FP] = clampRange(c.forkPressure, 0.3, 2, 1);
     ctl[C_SP] = clampRange(c.shockPressure, 0.3, 2, 1);
-    ctl[C_FR] = knob(pf.cReb, clampRange(c.forkRebound, 0, 1, 0.5), pf.knobRange);
-    ctl[C_FC] = knob(pf.cComp, clampRange(c.forkCompression, 0, 1, 0.5), pf.knobRange);
-    ctl[C_SR] = knob(ps.cReb, clampRange(c.shockRebound, 0, 1, 0.5), ps.knobRange);
-    ctl[C_SC] = knob(ps.cComp, clampRange(c.shockCompression, 0, 1, 0.5), ps.knobRange);
+    // damper knobs 0..1 scale the mid setting from 1 / knobRange to knobRange
+    ctl[C_FR] = pf.cReb * Math.pow(pf.knobRange, 2 * clampRange(c.forkRebound, 0, 1, 0.5) - 1);
+    ctl[C_FC] = pf.cComp * Math.pow(pf.knobRange, 2 * clampRange(c.forkCompression, 0, 1, 0.5) - 1);
+    ctl[C_SR] = ps.cReb * Math.pow(ps.knobRange, 2 * clampRange(c.shockRebound, 0, 1, 0.5) - 1);
+    ctl[C_SC] = ps.cComp * Math.pow(ps.knobRange, 2 * clampRange(c.shockCompression, 0, 1, 0.5) - 1);
     ctl[C_FLOCK] = c.forkLockout ? 1 : 0;
     ctl[C_SLOCK] = c.shockLockout ? 1 : 0;
     ctl[C_KTYRE] = prm.tyre.k20 * (0.3 + 0.035 * clampRange(c.tirePressure, 5, 60, 22));
@@ -338,23 +351,35 @@ export function createBikeSim(opts = {}) {
   // to the rate in reg[7].
   function strut(p, isFork) {
     const x = reg[4], v = reg[5];
-    const fs = airSpring(x, p) * ctl[isFork ? C_FP : C_SP];
+    // Air spring with a self-equalised negative chamber: zero net force at
+    // top-out, a steep first few millimetres while the negative chamber
+    // expands, a flatter middle and a progressive end.
+    const xp = x < 0.96 * p.Lp ? x : 0.96 * p.Lp;
+    const xn = x > -0.8 * p.Ln ? x : -0.8 * p.Ln;
+    const fs = p.F0 * ctl[isFork ? C_FP : C_SP] * (Math.pow(1 - xp / p.Lp, -p.gamma) - Math.pow(1 + xn / p.Ln, -p.gamma));
+    // Digressive damper: slope c up to the knee speed, hi * c beyond it. A
+    // lockout is a very stiff compression circuit with a blow-off.
     const cr = ctl[isFork ? C_FR : C_SR];
-    let fd, slope;
-    if (v < 0) {
-      fd = damperForce(v, cr, p.knee, p.hi);
-      slope = v < -p.knee ? p.hi * cr : cr;
-    } else if (ctl[isFork ? C_FLOCK : C_SLOCK] > 0) {
-      const kneeL = p.lockBlowoff / p.lockC;
-      fd = damperForce(v, p.lockC, kneeL, p.cComp / p.lockC);
-      slope = v > kneeL ? p.cComp : p.lockC;
-    } else {
-      const cc = ctl[isFork ? C_FC : C_SC];
-      fd = damperForce(v, cc, p.knee, p.hi);
-      slope = v > p.knee ? p.hi * cc : cc;
-      // near zero speed the stiffer side governs the implicit term
-      if (v < p.frictionSpeed && slope < cr) slope = cr;
+    const locked = ctl[isFork ? C_FLOCK : C_SLOCK] > 0;
+    let c = cr, knee = p.knee, hi = p.hi;
+    if (v >= 0) {
+      if (locked) {
+        c = p.lockC;
+        knee = p.lockBlowoff / c;
+        hi = p.cComp / c;
+      } else {
+        c = ctl[isFork ? C_FC : C_SC];
+      }
     }
+    const a = v < 0 ? -v : v;
+    let fd = c * v, slope = c;
+    if (a > knee) {
+      fd = c * knee + hi * c * (a - knee);
+      if (v < 0) fd = -fd;
+      slope = hi * c;
+    }
+    // near zero speed the stiffer side governs the implicit term
+    if (v >= 0 && !locked && v < p.frictionSpeed && slope < cr) slope = cr;
     const fr = p.friction / Math.sqrt(v * v + p.frictionSpeed * p.frictionSpeed);
     reg[6] = fs + fd + fr * v;
     reg[7] = slope + fr;
@@ -377,7 +402,7 @@ export function createBikeSim(opts = {}) {
     tau[dFK] += reg[3];
 
     // shock, through the swingarm angle
-    shockGeometry(q[SWINGARM], tmp2);
+    shockGeometry();
     const j = -tmp2[1]; // d(stroke)/d(angle)
     x = SHOCK.eyeToEye - tmp2[0];
     v = j * u[dSW];
@@ -516,7 +541,6 @@ export function createBikeSim(opts = {}) {
   }
 
   // ---------------------------------------------------------------- contact
-  const K_X = 0, K_N = 3, K_PEN = 6, K_KN = 7, K_CN = 8, K_KEXTRA = 9, K_PENEXTRA = 10, K_SCALE = 11, K_KT = 12, K_CT = 13, K_MU = 14;
 
   // Normal and friction force at one contact point of a body, described in
   // cin. s holds the bristle deflection (3 numbers at offset so). Writes the
@@ -782,7 +806,7 @@ export function createBikeSim(opts = {}) {
   function substep(wantEnergy) {
     const c = sim.controls;
     readControls(c);
-    applyRiderMass(ctl[C_RIDER]);
+    applyRiderMass();
     tree.par[0] = ctl[C_G];
     const dropperLocked = !(c.dropperLever > 0.5);
     if (dropperLocked && !dropperWasLocked) {
@@ -861,8 +885,6 @@ export function createBikeSim(opts = {}) {
         o.q[0] = quat[0]; o.q[1] = quat[1]; o.q[2] = quat[2]; o.q[3] = quat[3];
         continue;
       }
-      qOut[name] = q[i];
-      qdOut[name] = u[5 + i];
       // parent * rot0 * joint rotation, as in kinematics.localPose
       const a = poses[BODY_NAMES[tree.parent[i]]].q;
       const b = rot0[i];
@@ -882,9 +904,19 @@ export function createBikeSim(opts = {}) {
       o.q[2] = a[3] * lz + a[0] * ly - a[1] * lx + a[2] * lw;
       o.q[3] = a[3] * lw - a[0] * lx - a[1] * ly - a[2] * lz;
     }
+    // written out by name: a store through a computed key would box each number
+    qOut.swingarm = q[SWINGARM]; qdOut.swingarm = u[dSW];
+    qOut.rearWheel = q[REARWHEEL]; qdOut.rearWheel = u[dRW];
+    qOut.steer = q[STEER]; qdOut.steer = u[dST];
+    qOut.forkLower = q[FORKLOWER]; qdOut.forkLower = u[dFK];
+    qOut.frontWheel = q[FRONTWHEEL]; qdOut.frontWheel = u[dFW];
+    qOut.crank = q[CRANK]; qdOut.crank = u[dCR];
+    qOut.pedalR = q[PEDALR]; qdOut.pedalR = u[dPR];
+    qOut.pedalL = q[PEDALL]; qdOut.pedalL = u[dPL];
+    qOut.saddle = q[SADDLE]; qdOut.saddle = u[dSD];
     const t = telemetry;
     t.forkTravel = q[FORKLOWER];
-    shockGeometry(q[SWINGARM], tmp2);
+    shockGeometry();
     t.shockLength = tmp2[0];
     t.shockStroke = SHOCK.eyeToEye - tmp2[0];
     t.rearWheelTravel = -PT.swingarm.rearAxle[0] * Math.sin(q[SWINGARM]) + PT.swingarm.rearAxle[1] * Math.cos(q[SWINGARM]) - axleYTop;
@@ -1032,7 +1064,8 @@ export function createBikeSim(opts = {}) {
     u.fill(0);
     clock[1] = 0;
     userForces.length = 0;
-    applyRiderMass(clampRange(sim.controls.riderMass, 0, 250, 0));
+    readControls(sim.controls);
+    applyRiderMass();
     if (m === 'stand') standPose(x);
     else placeOnGround(x);
     clearElementState();
@@ -1165,7 +1198,8 @@ export function createBikeSim(opts = {}) {
   function applyImpulse(body, point, impulse) {
     const i = bodyIndex(body);
     if (!(impulse[0] - impulse[0] === 0 && impulse[1] - impulse[1] === 0 && impulse[2] - impulse[2] === 0)) return;
-    applyRiderMass(clampRange(sim.controls.riderMass, 0, 250, 0));
+    readControls(sim.controls);
+    applyRiderMass();
     buildActive(!(sim.controls.dropperLever > 0.5));
     tree.kinematics();
     tree.massMatrix(A);
