@@ -277,7 +277,6 @@ export function createBikeSim(opts = {}) {
   }
 
   // ---------------------------------------------------------------- controls
-
   // Copy the controls into ctl with every value made finite and in range.
   function readControls(c) {
     const pf = prm.fork, ps = prm.shock;
@@ -541,7 +540,6 @@ export function createBikeSim(opts = {}) {
   }
 
   // ---------------------------------------------------------------- contact
-
   // Normal and friction force at one contact point of a body, described in
   // cin. s holds the bristle deflection (3 numbers at offset so). Writes the
   // normal force to cout[0] (0 if the contact is open) and the total force to
