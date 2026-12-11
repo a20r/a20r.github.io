@@ -162,7 +162,7 @@ export function createBikeSim(opts = {}) {
   const userForces = [];
   const frameI6 = new Float64Array(6);
   const frameCom = [0, 0, 0];
-  let riderMassApplied = -1;
+  const massState = new Float64Array([-1]); // rider mass currently folded into the frame
   let elementsOn = true;
   let mode = 'upright';
   let faults = 0;
@@ -239,8 +239,8 @@ export function createBikeSim(opts = {}) {
   // Fold the rider lump (mass ctl[C_RIDER] at RIDER_COM) into the frame body.
   function applyRiderMass() {
     const mr = ctl[C_RIDER];
-    if (mr === riderMassApplied) return;
-    riderMassApplied = mr;
+    if (mr === massState[0]) return;
+    massState[0] = mr;
     const f = MASS.frame;
     const m = f.m + mr;
     for (let k = 0; k < 3; k++) frameCom[k] = (f.m * f.com[k] + mr * RIDER_COM[k]) / m;
