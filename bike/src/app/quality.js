@@ -1,6 +1,4 @@
-// Render quality ladder: device pixel ratio first, then shadow resolution.
-// Steps down while frames stay slow, and gives a step back if it bought
-// nothing (a frame-rate cap or a CPU limit, which fewer pixels cannot fix).
+// Quality ladder (pixel ratio, then shadows): steps down while frames stay slow, and undoes a step that bought nothing.
 
 const WINDOW = 30; // frames per measurement
 const SLOW = 1 / 42; // s, average frame time that counts as slow

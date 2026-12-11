@@ -1,6 +1,4 @@
-// One-shot actions for buttons and keys, built on the simulation's public
-// API. Timed ones (a pedal stroke, a suspension bounce) run on simulated time,
-// so they pause and slow down with the simulation.
+// One-shot actions for buttons and keys; timed ones run on simulated time, so they pause and slow down with it.
 
 import { MASS, FORK, PT } from '../spec.js';
 import { qrot } from '../kinematics.js';
@@ -8,8 +6,7 @@ import { RIDER_COM } from '../physics/bike-sim.js';
 
 const HOP_HEIGHT = 0.22; // m
 const BOUNCE_HOLD = 0.28; // s
-// Squeeze force between axle and chassis in newtons. A loaded bike already
-// sits deep in its travel, so it needs less: tuned to peak near 55 % of travel.
+// Squeeze force in newtons, less for a loaded bike that already sits deep: tuned to peak near 55 % of travel.
 const BOUNCE = { fork: { base: 450, perRiderKg: -1.5, min: 250 }, shock: { base: 1100, perRiderKg: -8, min: 450 } };
 const BACKPEDAL = { speed: -10, gain: 0.3, limit: 3, seconds: 0.9 }; // rad/s, N m s/rad, N m, s
 const AXLE = PT.swingarm.rearAxle;
@@ -115,8 +112,7 @@ export function createActions({ sim, toGround, pedalTorque, emit }) {
     const back = direction < 0;
     const stand = sim.mode === 'stand';
     let torque = stand ? 5 : pedalTorque();
-    // The bare cranks are so light that a fixed torque would whip them round;
-    // going backward the torque tracks a hand-speed instead.
+    // a fixed torque would whip the light bare cranks round, so backward it tracks a hand speed instead
     const track = () => {
       torque = clamp(BACKPEDAL.gain * (BACKPEDAL.speed - sim.qd.crank), -BACKPEDAL.limit, BACKPEDAL.limit);
       sim.controls.crankTorque = torque;
@@ -136,9 +132,7 @@ export function createActions({ sim, toGround, pedalTorque, emit }) {
     emit('action', { name: 'spinWheel', which: which === 'front' ? 'front' : 'rear' });
   }
 
-  // Squeeze one end of the suspension and let go, like a bounce test in the
-  // shop. The force acts between the axle and the chassis, so it works on the
-  // ground and in the stand alike.
+  // Squeeze one end of the suspension and let go; the force pair is internal, so it works in the stand too.
   function bounce(which = 'fork', newtons) {
     const end = which === 'shock' ? 'shock' : 'fork';
     const cfg = BOUNCE[end];

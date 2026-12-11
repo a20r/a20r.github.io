@@ -1,5 +1,4 @@
-// Sound: freewheel pawl clicks and a thump when a tyre lands. Synthesised, no
-// assets. The context is only created after a user gesture, as browsers require.
+// Synthesised freewheel clicks and landing thumps; the context is created on a user gesture, as browsers require.
 
 const MAX_CLICKS_PER_FRAME = 12;
 

@@ -1,5 +1,4 @@
-// Desktop keyboard: W / S / A / D or the arrow keys ride the bike, Space hops,
-// R resets, 1 / 2 / 3 pick the mode, P pauses, Escape drops a drag or the selection.
+// Desktop keys: W/S/A/D or arrows ride, Space hops, R resets, 1/2/3 pick the mode, P pauses, Escape cancels.
 
 const DRIVE = {
   KeyW: 'pedal', ArrowUp: 'pedal',

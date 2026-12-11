@@ -1,13 +1,14 @@
-// Index of the model's meshes by parts-list id, used for picking, for the
-// selection and hover highlights and for framing a part with the camera.
+// Index of the model's meshes by parts-list id, for picking, highlights and framing a part with the camera.
 
 import * as THREE from 'three';
 import { identify } from '../model/bike.js';
 
+// Emissive tints; a selection flashes at `flash` and settles at `strength`, which keeps the material readable.
 const TINT = {
-  select: { color: 0x1f7bff, strength: 0.55 },
-  hover: { color: 0x1f7bff, strength: 0.22 },
+  select: { color: 0x1f7bff, strength: 0.3, flash: 0.75 },
+  hover: { color: 0x1f7bff, strength: 0.13 },
 };
+const FLASH_MS = 700;
 
 export function createParts(bike) {
   const byPart = new Map(); // part id -> meshes
@@ -18,8 +19,7 @@ export function createParts(bike) {
   const mat4 = new THREE.Matrix4();
   const vec = new THREE.Vector3();
 
-  // Bounds of one mesh in its own local frame. Meshes outside the body groups
-  // (hoses) rewrite their vertices every frame and only keep a sphere current.
+  // Local bounds of one mesh; hoses rewrite their vertices every frame and only keep a sphere current.
   function localBounds(mesh, out) {
     if (mesh.isInstancedMesh) {
       mesh.computeBoundingBox();
@@ -54,8 +54,7 @@ export function createParts(bike) {
     }
   });
 
-  // Rigid body whose bounds are closest to a world point; for hits on
-  // geometry that spans bodies.
+  // Rigid body whose bounds are closest to a world point, for hits on geometry that spans bodies.
   function nearestBody(point) {
     let best = 'frame';
     let bestD = Infinity;
@@ -137,13 +136,31 @@ export function createParts(bike) {
     }
   }
 
-  function setSelected(part) {
+  let flashEnd = 0;
+  let flashing = false;
+
+  function setSelected(part, now = performance.now()) {
     const next = byPart.has(part) ? part : null;
     if (next === selected) return;
     const prev = selected;
     selected = next;
     paint(prev);
     paint(next);
+    if (next) {
+      flashEnd = now + FLASH_MS;
+      flashing = true;
+      update(now);
+    }
+  }
+
+  // Once per frame: fades the selection flash.
+  function update(now) {
+    if (!flashing) return;
+    const t = TINT.select;
+    const left = Math.max(0, (flashEnd - now) / FLASH_MS);
+    const k = t.strength + (t.flash - t.strength) * left * left;
+    for (const v of variants.select.values()) if (v.emissive) v.emissiveIntensity = k;
+    if (left === 0) flashing = false;
   }
 
   function setHovered(part) {
@@ -161,7 +178,7 @@ export function createParts(bike) {
     meshes: (part) => byPart.get(part) || [],
     labels: (part) => [...(labelsOf.get(part) || [])],
     info: (mesh) => infoOf.get(mesh) || identify(mesh),
-    nearestBody, worldBox, bodyOf, setSelected, setHovered,
+    nearestBody, worldBox, bodyOf, setSelected, setHovered, update,
     get selected() { return selected; },
     get hovered() { return hovered; },
   };

@@ -240,10 +240,11 @@ function hermiteLength(p0, t0, p1, t1, k, steps = 20) {
   return len;
 }
 
-// A hose or cable through nodes that ride on different bodies. Every span is a
-// Hermite curve; the one span flagged `slack` takes up whatever length the others
-// leave from a fixed total, so the loop grows and shrinks as the bodies move.
-// Buffers are allocated once and rewritten in place.
+// A hose or cable through nodes that ride on different bodies. Every span is a Hermite
+// curve. One node may be `free`: it sits off the chord between its neighbours, out along
+// a bulge direction, as far as it takes to keep the hose the length it had in the
+// reference pose. That is the loop that grows and shrinks as the bodies move. The free
+// node's neighbours need explicit tangents. Buffers are allocated once and rewritten in place.
 function makeHose(nodes, radius, material, radial = 8) {
   const last = nodes.length - 1;
   let rings = 1;
@@ -275,7 +276,7 @@ function makeHose(nodes, radius, material, radial = 8) {
     first[i] = r;
     r += nodes[i].n;
   }
-  const slackAt = nodes.findIndex((nd) => nd.slack);
+  const freeAt = nodes.findIndex((nd) => nd.free);
   let total = 0;
   const p = new V3();
   const d = new V3();
@@ -283,10 +284,22 @@ function makeHose(nodes, radius, material, radial = 8) {
   const B = new V3();
   const lo = new V3();
   const hi = new V3();
+  const mid = new V3();
+  const bulge = new V3();
 
   function place(rel) {
-    for (let i = 0; i <= last; i++) P[i].copy(nodes[i].p).applyMatrix4(rel[nodes[i].body]);
+    for (let i = 0; i <= last; i++) if (i !== freeAt) P[i].copy(nodes[i].p).applyMatrix4(rel[nodes[i].body]);
+    if (freeAt > 0) {
+      const f = freeAt;
+      mid.addVectors(P[f - 1], P[f + 1]).multiplyScalar(0.5);
+      T[f].subVectors(P[f + 1], P[f - 1]).normalize();
+      bulge.set(0, 0, 0);
+      for (const b of nodes[f].free.toward) bulge.addScaledVector(p.copy(b.dir).transformDirection(rel[b.body]), b.weight);
+      bulge.addScaledVector(T[f], -bulge.dot(T[f])).normalize();
+      P[f].copy(mid);
+    }
     for (let i = 0; i <= last; i++) {
+      if (i === freeAt) continue;
       if (nodes[i].t) T[i].copy(nodes[i].t).transformDirection(rel[nodes[i].body]);
       else T[i].copy(P[Math.min(i + 1, last)]).sub(P[Math.max(i - 1, 0)]).normalize();
     }
@@ -315,36 +328,37 @@ function makeHose(nodes, radius, material, radial = 8) {
     return len;
   }
 
-  function solveSlack(i, want) {
-    const chord = P[i].distanceTo(P[i + 1]);
-    let a = chord * 0.6;
-    let b = Math.max(1.6, chord * 6);
-    if (hermiteLength(P[i], T[i], P[i + 1], T[i + 1], a) >= want) return a;
-    for (let it = 0; it < 22; it++) {
-      const mid = (a + b) / 2;
-      if (hermiteLength(P[i], T[i], P[i + 1], T[i + 1], mid) < want) a = mid;
-      else b = mid;
-    }
-    return (a + b) / 2;
+  // Moves the free node `out` along the bulge and returns the length of the two spans it joins.
+  function bulgeTo(out) {
+    const f = freeAt;
+    P[f].copy(mid).addScaledVector(bulge, out);
+    K[f - 1] = P[f].distanceTo(P[f - 1]);
+    K[f] = P[f].distanceTo(P[f + 1]);
+    return hermiteLength(P[f - 1], T[f - 1], P[f], T[f], K[f - 1]) + hermiteLength(P[f], T[f], P[f + 1], T[f + 1], K[f]);
   }
 
   function shape(reference) {
     let fixed = 0;
     for (let i = 0; i < last; i++) {
-      if (i === slackAt) continue;
-      K[i] = P[i].distanceTo(P[i + 1]) * (nodes[i].tension ?? 1);
+      if (freeAt > 0 && (i === freeAt - 1 || i === freeAt)) continue;
+      K[i] = P[i].distanceTo(P[i + 1]);
       fixed += sample(i, K[i]);
     }
-    if (slackAt >= 0) {
-      const i = slackAt;
-      if (reference) {
-        K[i] = nodes[i].slack;
-        total = fixed + hermiteLength(P[i], T[i], P[i + 1], T[i + 1], K[i]);
-      } else {
-        K[i] = solveSlack(i, total - fixed);
+    if (freeAt < 0) return;
+    if (reference) {
+      total = fixed + bulgeTo(nodes[freeAt].free.out);
+    } else if (bulgeTo(0) < total - fixed) {
+      let a = 0;
+      let b = 0.6;
+      for (let it = 0; it < 20; it++) {
+        const m = (a + b) / 2;
+        if (bulgeTo(m) < total - fixed) a = m;
+        else b = m;
       }
-      sample(i, K[i]);
+      bulgeTo((a + b) / 2);
     }
+    sample(freeAt - 1, K[freeAt - 1]);
+    sample(freeAt, K[freeAt]);
   }
 
   function write() {
@@ -389,7 +403,7 @@ function makeHose(nodes, radius, material, radial = 8) {
 
   return {
     mesh,
-    // Fixes the total length from the pose in `rel`, with the slack span's tangent scale as given on its node.
+    // Fixes the total length from the pose in `rel`, with the free node as far out as its `out`.
     setReference(rel) {
       place(rel);
       shape(true);
@@ -894,7 +908,7 @@ export function build(ctx) {
     const arm = U.plate([[0.004, -0.004], [0.006, 0.004], [-0.006, 0.027], [-0.0125, 0.0325], [-0.0165, 0.028], [-0.0085, 0.012], [-0.005, -0.004]], 0.0052, gold, [], 0.001).geometry;
     put(pg, arm.rotateX(Math.PI / 2).translate(0, -0.0002, 0), gold);
     const pad = U.plate(roundRect(0, 0, 0.021, 0.0135, 0.004), 0.0034, gold, [], 0.001).geometry;
-    put(pg, pad.rotateY(Math.PI / 2 - 0.42).translate(-0.0152, -0.0015, 0.0325), gold);
+    put(pg, pad.rotateY(Math.PI / 2 - 0.42).translate(-0.0152, -0.004, 0.0325), gold);
     paddle = merge(pg);
     paddle.position.copy(paddlePivot);
     body.add(paddle);
@@ -925,32 +939,43 @@ export function build(ctx) {
   const cableR = 0.002;
   const sw = PT.swingarm;
   const fl = PT.forkLower;
-  const node = (body, p, t, n, extra = {}) => ({ body, p, t: t ? t.clone().normalize() : null, n, ...extra });
+  const node = (body, p, t, n) => ({ body, p, t: t ? t.clone().normalize() : null, n });
+  // Free node of a loop: `out` metres off the chord in the reference pose, toward a blend
+  // of a direction that turns with the bars and one fixed to the frame.
+  const loop = (out, n, withBars, withFrame) => ({
+    n,
+    free: { out, toward: [{ body: 'steer', dir: withBars.clone().normalize(), weight: withBars.length() }, { body: 'frame', dir: withFrame.clone().normalize(), weight: withFrame.length() }] },
+  });
   // The caliper's hose neck points straight out from the axle, so the hose runs in toward it.
   const intoCaliper = (caliper, axle) => new V3(axle[0] - caliper[0], axle[1] - caliper[1], 0);
 
   // Rear brake: right lever, round the front of the head tube to its left side, under the
   // down tube through the left-hand guides, under the shell and the non-drive chainstay.
   const rearPort = leverR.frame.point(...portAt.clone().addScaledVector(portDir, 0.008).toArray());
+  const riserDir = new V3(-0.6, 0.8, -0.1);
   const rearNodes = [
-    node('steer', rearPort, leverR.frame.dir(...portDir.toArray()), 14),
-    node('steer', new V3(0.112, 0.152, 0.088), new V3(0.75, -0.45, -0.48), 44, { slack: 0.46 }),
-    node('frame', headPoint(0.006, 0.04, -0.0375), headDir(-0.9, -0.4, 0.06), 10),
-    node('frame', onDT(dtLen - 0.085, 0.0165, -0.025), null, 8),
-    node('frame', onDT(0.52, guideUnder, guideZ), dtDown, 6),
-    node('frame', onDT(0.33, guideUnder, guideZ), dtDown, 6),
-    node('frame', onDT(0.15, guideUnder, guideZ), dtDown, 6),
-    node('frame', onDT(0.075, guideUnder + 0.0003, -0.008), null, 8),
-    node('frame', new V3(0.027, -0.0215, -0.017), null, 8),
-    node('swingarm', new V3(-0.018, -0.0335, -0.03), null, 8),
-    node('swingarm', new V3(-0.06, -0.0185, -0.0398), null, 6),
-    node('swingarm', new V3(-0.1, -0.0172, -0.0478), null, 6),
-    node('swingarm', new V3(-0.15, -0.0143, -0.0478), null, 6),
-    node('swingarm', new V3(-0.215, -0.0124, -0.0487), null, 8),
-    node('swingarm', new V3(-0.262, -0.005, -0.0646), null, 8),
-    node('swingarm', new V3(-0.284, 0.045, -0.0748), null, 8),
-    node('swingarm', new V3(-0.3, 0.106, -0.0768), null, 8),
-    node('swingarm', new V3(-0.322, 0.129, -0.0735), null, 8),
+    node('steer', rearPort, leverR.frame.dir(...portDir.toArray()), 10),
+    node('steer', new V3(0.112, 0.152, 0.088), new V3(0.5, -0.8, -0.3), 16),
+    loop(0.085, 16, new V3(0.4, 0, 0), new V3(1, -0.3, 0)),
+    node('frame', headPoint(0.03, 0.035, -0.04), headDir(-0.9, -0.35, 0.05), 8),
+    node('frame', onDT(dtLen - 0.1, guideUnder + 0.002, -0.014), null, 6),
+    node('frame', onDT(0.52, guideUnder, guideZ), dtDown, 3),
+    node('frame', onDT(0.33, guideUnder, guideZ), dtDown, 3),
+    node('frame', onDT(0.15, guideUnder, guideZ), dtDown, 5),
+    node('frame', onDT(0.075, guideUnder + 0.0003, -0.008), null, 6),
+    node('frame', new V3(0.027, -0.0215, -0.017), null, 6),
+    node('swingarm', new V3(-0.018, -0.0335, -0.03), null, 6),
+    node('swingarm', new V3(-0.06, -0.0185, -0.0398), null, 5),
+    node('swingarm', new V3(-0.1, -0.0172, -0.0478), null, 4),
+    // roll to the outside of the stay, climb to the seat stay and over a 30 mm arc into the caliper
+    node('swingarm', new V3(-0.15, -0.0109, -0.0573), null, 4),
+    node('swingarm', new V3(-0.191, -0.0016, -0.0622), null, 3),
+    node('swingarm', new V3(-0.2044, 0.0015, -0.063), null, 3),
+    node('swingarm', new V3(-0.215, 0.0104, -0.064), riserDir, 6),
+    node('swingarm', new V3(-0.2948, 0.1155, -0.0795), riserDir, 4),
+    node('swingarm', new V3(-0.3073, 0.1252, -0.077), null, 4),
+    node('swingarm', new V3(-0.323, 0.1272, -0.073), null, 4),
+    node('swingarm', new V3(-0.3377, 0.1209, -0.069), intoCaliper(sw.caliper, sw.rearAxle).setZ(0.012), 3),
     node('swingarm', new V3(...sw.caliperPort), intoCaliper(sw.caliper, sw.rearAxle), 0),
   ];
 
@@ -958,9 +983,10 @@ export function build(ctx) {
   // and through the fork's clip on the back of the leg to the caliper.
   const frontPort = leverL.frame.point(...portAt.clone().addScaledVector(portDir, 0.008).toArray());
   const frontNodes = [
-    node('steer', frontPort, leverL.frame.dir(...portDir.toArray()), 14),
-    node('steer', new V3(0.12, 0.128, -0.085), new V3(0.82, -0.45, 0.33), 44, { slack: 0.4 }),
-    node('steer', new V3(0.012, -0.03, -0.094), new V3(-0.42, -0.9, 0), 14),
+    node('steer', frontPort, leverL.frame.dir(...portDir.toArray()), 10),
+    node('steer', new V3(0.12, 0.128, -0.085), new V3(0.82, -0.45, 0.33), 16),
+    loop(0.06, 16, new V3(1, -0.2, -0.2), new V3(0, 0, 0)),
+    node('steer', new V3(0.013, 0.005, -0.092), new V3(-0.35, -0.93, 0), 12),
     node('forkLower', new V3(-0.0411, 0.262, -FORK.stanchionSpacing / 2), new V3(0, -1, 0), 16),
     node('forkLower', new V3(...fl.caliperPort), intoCaliper(fl.caliper, fl.axle), 0),
   ];
@@ -973,9 +999,10 @@ export function build(ctx) {
   const portIn = dtDown.clone().multiplyScalar(0.9).addScaledVector(portOut, -0.44).normalize();
   const cablePort = remoteFrame.point(...barrelAt.clone().addScaledVector(barrelDir, 0.0165).toArray());
   const cableNodes = [
-    node('steer', cablePort, remoteFrame.dir(...barrelDir.toArray()), 14),
-    node('steer', new V3(0.104, 0.15, -0.118), new V3(0.75, -0.45, 0.48), 44, { slack: 0.42 }),
-    node('frame', headPoint(0.014, 0.07, -0.047), headDir(-0.86, -0.4, 0.2), 12),
+    node('steer', cablePort, remoteFrame.dir(...barrelDir.toArray()), 10),
+    node('steer', new V3(0.09, 0.165, -0.06), new V3(0.45, -0.85, 0.2), 16),
+    loop(0.06, 16, new V3(0.3, 0, 0), new V3(1, -0.2, 0)),
+    node('frame', headPoint(0.014, 0.07, -0.047), headDir(-0.86, -0.4, 0.2), 10),
     node('frame', portPos.clone().addScaledVector(portIn, -0.012), portIn, 0),
   ];
 
