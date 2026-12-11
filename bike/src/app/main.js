@@ -116,9 +116,10 @@ let lastClicks = 0;
 const riderLoad = () => (sim.mode === 'stand' ? 0 : clamp(+sim.controls.riderMass || 0, 0, 250));
 
 // Crank torque of a rider right now: about 1.5 m/s^2 from rest, fading to nothing as the legs spin out.
-function pedalTorque() {
+// `base` replaces the torque from rest (N m), for a control that sets its own effort.
+function pedalTorque(base) {
   const spin = clamp((SPIN_OUT - Math.abs(sim.telemetry.cadence)) / (SPIN_OUT - SPIN_FADE), 0, 1);
-  return clamp(0.93 * (19 + riderLoad()), 10, 160) * spin;
+  return (base > 0 ? +base : clamp(0.93 * (19 + riderLoad()), 10, 160)) * spin;
 }
 
 // Lever pulls for a firm stop; an unladen bike pitches over its front wheel far sooner than a ridden one.
@@ -192,6 +193,19 @@ function view(name) {
   follow.local = HOME.slice();
   rig.retarget();
   return rig.view(name);
+}
+
+// Background and ground colours come from the page's CSS (--scene-bg, --scene-ground), so the scene follows the colour scheme.
+function applyTheme() {
+  if (!stage) return;
+  const css = getComputedStyle(document.documentElement);
+  const bg = css.getPropertyValue('--scene-bg').trim();
+  const ground = css.getPropertyValue('--scene-ground').trim();
+  if (bg) {
+    stage.scene.background.set(bg);
+    if (stage.scene.fog) stage.scene.fog.color.set(bg);
+  }
+  if (ground && terrainView) terrainView.mesh.material.color.set(ground);
 }
 
 // ----------------------------------------------------------- mode and reset
@@ -433,6 +447,8 @@ async function boot() {
 
   terrainView = createTerrainView(sim.terrain);
   stage.scene.add(terrainView.mesh);
+  applyTheme();
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   rig = createCameraRig(stage.camera, { groundHeight: (x, z) => sim.terrain.height(x, z) });
   app.camera = rig;
   fit();
@@ -517,7 +533,7 @@ export const app = {
   tools: TOOLS,
   ready: null,
   on, off, set,
-  select, focusPart, view, setMode, reset, clearPins, cancel, stepOnce, pedalTorque, brakeLevers,
+  select, focusPart, view, setMode, reset, clearPins, cancel, stepOnce, pedalTorque, brakeLevers, applyTheme,
   drive: (control, down = true) => (keyboard ? keyboard.press(control, down) : false),
   removePin: (index) => interaction && interaction.removePin(index),
   pins: () => (interaction ? interaction.pinList() : []),
