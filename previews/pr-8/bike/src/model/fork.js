@@ -217,9 +217,9 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   const helmTex = U.artTexture(1024, 192, (g, w, h) => {
     g.scale(w / 872, h / 192);
     const grad = g.createLinearGradient(0, 30, 872, 150);
-    grad.addColorStop(0, '#f7a6d4');
-    grad.addColorStop(0.45, '#ea93dc');
-    grad.addColorStop(1, '#9c6cec');
+    grad.addColorStop(0, '#f08ccb');
+    grad.addColorStop(0.45, '#dc7cd4');
+    grad.addColorStop(1, '#8a58e2');
     g.fillStyle = grad;
     const poly = (pts) => {
       g.beginPath();
@@ -241,19 +241,23 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   });
   const helmMat = decalMaterial('fork:helm', helmTex);
 
-  const caneCreekTex = U.artTexture(512, 80, (g, w, h) => {
+  const caneCreekTex = U.artTexture(512, 96, (g, w, h) => {
     g.fillStyle = '#f3f3f0';
-    g.font = `italic 700 ${Math.round(h * 0.62)}px "Helvetica Neue", Arial, sans-serif`;
+    g.font = 'italic 700 60px "Helvetica Neue", Arial, sans-serif';
     g.textBaseline = 'middle';
+    // letters are drawn 25 percent taller than the font to match the tall wordmark
+    g.save();
+    g.scale(1, 1.25);
     g.textAlign = 'right';
-    g.fillText('CANE', w * 0.445, h * 0.54);
+    g.fillText('CANE', w * 0.432, (h * 0.53) / 1.25, w * 0.4);
     g.textAlign = 'left';
-    g.fillText('CREEK', w * 0.535, h * 0.54);
+    g.fillText('CREEK', w * 0.512, (h * 0.53) / 1.25, w * 0.47);
+    g.restore();
     g.beginPath();
-    g.moveTo(w * 0.455, h * 0.94);
-    g.lineTo(w * 0.507, h * 0.05);
-    g.lineTo(w * 0.527, h * 0.05);
-    g.lineTo(w * 0.475, h * 0.94);
+    g.moveTo(w * 0.437, h * 0.96);
+    g.lineTo(w * 0.487, h * 0.04);
+    g.lineTo(w * 0.507, h * 0.04);
+    g.lineTo(w * 0.457, h * 0.96);
     g.closePath();
     g.fill();
   });
@@ -314,7 +318,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
     bossLabels.push(patch(28, 1, (u, v) => {
       const a = mid + side * (u - 0.5) * arc;
       const r = BOSS_R + 0.0003;
-      return [sx + r * Math.sin(a), -0.0415 + 0.009 * v, side * (legZ + r * Math.cos(a))];
+      return [sx + r * Math.sin(a), -0.0435 + 0.0109 * v, side * (legZ + r * Math.cos(a))];
     }));
   }
   finish('steer', crown, 'Crown', [decal(U.mergeGeometries(bossLabels), caneCreekMat)]);
@@ -361,15 +365,17 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   const lowers = group();
 
   // Leg cross-section at height y: 43 mm round around the bushings, slimmer and
-  // pushed outboard below so the inner wall clears the rotor by 3 mm.
+  // pushed outboard below so the inner wall clears the rotor by 3 mm, and narrower
+  // again at the foot so it stays outboard of the 110 mm hub.
   function legSection(y) {
     const slim = smooth(0.142, 0.100, y);
+    const foot = smooth(0.034, 0.016, y);
     const upper = 0.0214 - 0.0005 * sat((0.29 - y) / 0.15);
     const head = smooth(0.2935, 0.2995, y);
     return {
       rx: lerp(lerp(upper, 0.0185, slim), 0.0238, head),
-      rz: lerp(lerp(upper, 0.0177, slim), 0.0238, head),
-      shift: 0.0018 * slim,
+      rz: lerp(lerp(lerp(upper, 0.0177, slim), 0.0150, foot), 0.0238, head),
+      shift: 0.0018 * slim + 0.0037 * foot,
     };
   }
   const legPoint = (side, y, j, k = 1, lift = 0) => {
@@ -390,15 +396,15 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   // the tyre, so it passes in front of the crown at full travel.
   // Rows: x, y, z of the section centre, half width across the band, half depth fore-aft.
   const archHalf = [
-    [0.0340, 0.3990, 0, 0.0130, 0.0110], [0.0340, 0.3975, 0.018, 0.0130, 0.0110], [0.0328, 0.3900, 0.034, 0.0140, 0.0105],
-    [0.0300, 0.3760, 0.047, 0.0155, 0.0095], [0.0268, 0.3560, 0.0565, 0.0175, 0.0090], [0.0242, 0.3340, 0.0620, 0.0190, 0.0085],
-    [0.0150, 0.3080, 0.0645, 0.0200, 0.0135], [0.0060, 0.2800, 0.0650, 0.0200, 0.0170], [0.0000, 0.2500, 0.0650, 0.0185, 0.0170],
+    [0.0340, 0.3990, 0, 0.0130, 0.0110], [0.0340, 0.3985, 0.020, 0.0130, 0.0110], [0.0330, 0.3940, 0.036, 0.0135, 0.0105],
+    [0.0308, 0.3820, 0.0485, 0.0150, 0.0098], [0.0280, 0.3630, 0.0565, 0.0170, 0.0090], [0.0256, 0.3380, 0.0615, 0.0188, 0.0085],
+    [0.0160, 0.3100, 0.0645, 0.0200, 0.0135], [0.0060, 0.2800, 0.0650, 0.0200, 0.0170], [0.0000, 0.2500, 0.0650, 0.0185, 0.0170],
     [-0.0060, 0.2150, 0.0650, 0.0150, 0.0130],
   ];
   const archRows = [...archHalf.slice(1).reverse().map(([x, y, z, a, b]) => [x, y, -z, a, b]), ...archHalf];
   const archPath = new THREE.CatmullRomCurve3(archRows.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'catmullrom', 0.5);
   const ARCH_STEPS = 12 * (archRows.length - 1);
-  const ARCH_N = 3.6;
+  const ARCH_N = 5;
   const archFrames = [];
   {
     const X = new THREE.Vector3(1, 0, 0);
@@ -442,7 +448,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   lowers.add(mesh(bossZ, gloss), mesh(mirrorZ(bossZ), gloss), mesh(webGeo, gloss), mesh(mirrorZ(webGeo), gloss));
 
   // Foot nuts under the legs.
-  const footZ = legZ + 0.0018;
+  const footZ = legZ + 0.002;
   lowers.add(mesh(prism(6, 0.0092, LEG_BOTTOM + 0.0005, LEG_BOTTOM - 0.0035), gloss, lx, 0, footZ));
   lowers.add(mesh(prism(6, 0.0092, LEG_BOTTOM + 0.0005, LEG_BOTTOM - 0.0042), gloss, lx, 0, -footZ));
   const dark = mats.blackMatte;
@@ -505,8 +511,8 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   // "CANE CREEK" across the front of the arch.
   const archLabel = (() => {
     const mid = ARCH_STEPS / 2;
-    const span = 10;
-    const hw = 0.0046;
+    const span = 18;
+    const hw = 0.005;
     return patch(2 * span, 6, (u, v, i) => {
       const { p, D, W, a, b } = archFrames[mid + span - i];
       const w = lerp(-hw, hw, v);
