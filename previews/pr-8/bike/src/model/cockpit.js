@@ -966,7 +966,7 @@ export function build(ctx) {
   // Rear brake: right lever, round the front of the head tube to its left side, under the
   // down tube through the left-hand guides, under the shell and the non-drive chainstay.
   const rearPort = leverR.frame.point(...portAt.clone().addScaledVector(portDir, 0.008).toArray());
-  const riserDir = new V3(-0.6, 0.8, -0.1);
+  const riserDir = new V3(-0.54, 0.84, -0.1);
   const rearNodes = [
     node('steer', rearPort, leverR.frame.dir(...portDir.toArray()), 10),
     node('steer', new V3(0.112, 0.152, 0.088), new V3(0.5, -0.8, -0.3), 16),
@@ -981,14 +981,16 @@ export function build(ctx) {
     node('swingarm', new V3(-0.018, -0.0335, -0.03), null, 6),
     node('swingarm', new V3(-0.06, -0.0185, -0.0398), null, 5),
     node('swingarm', new V3(-0.1, -0.0172, -0.0478), null, 4),
-    // roll to the outside of the stay, climb to the seat stay and over a 30 mm arc into the caliper
-    node('swingarm', new V3(-0.15, -0.0109, -0.0573), null, 4),
-    node('swingarm', new V3(-0.191, -0.0016, -0.0622), null, 3),
-    node('swingarm', new V3(-0.2044, 0.0015, -0.063), null, 3),
-    node('swingarm', new V3(-0.215, 0.0104, -0.064), riserDir, 6),
-    node('swingarm', new V3(-0.2948, 0.1155, -0.0795), riserDir, 4),
-    node('swingarm', new V3(-0.3073, 0.1252, -0.077), null, 4),
-    node('swingarm', new V3(-0.323, 0.1272, -0.073), null, 4),
+    // stay under the chainstay until the crank arm has swept past, then roll to the outside,
+    // climb to the seat stay and go over a 30 mm arc into the caliper
+    node('swingarm', new V3(-0.15, -0.0133, -0.0528), null, 4),
+    node('swingarm', new V3(-0.18, -0.011, -0.0566), null, 3),
+    node('swingarm', new V3(-0.203, -0.0016, -0.0625), null, 3),
+    node('swingarm', new V3(-0.2174, 0.0021, -0.0632), null, 3),
+    node('swingarm', new V3(-0.2281, 0.0121, -0.064), riserDir, 6),
+    node('swingarm', new V3(-0.2936, 0.1138, -0.0795), riserDir, 4),
+    node('swingarm', new V3(-0.3061, 0.1247, -0.077), null, 4),
+    node('swingarm', new V3(-0.3224, 0.1273, -0.073), null, 4),
     node('swingarm', new V3(-0.3377, 0.1209, -0.069), intoCaliper(sw.caliper, sw.rearAxle).setZ(0.012), 3),
     node('swingarm', new V3(...sw.caliperPort), intoCaliper(sw.caliper, sw.rearAxle), 0),
   ];
