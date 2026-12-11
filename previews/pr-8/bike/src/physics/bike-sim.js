@@ -59,7 +59,8 @@ export const PARAMS = {
   foot: { k: 6, c: 0.25, maxTorque: 4 },
   freewheel: { pawls: 36, k: 2e4, c: 8, drag: 0.04, dragSpeed: 1 },
   dropper: { gas: 250, gasRise: 0.2, c: 600 },
-  dropperStop: { k: 1e7, c: 4000 },
+  // above about 8e6 N/m the 0.5 kg saddle chatters on its top stop at this substep
+  dropperStop: { k: 5e6, c: 5000 },
   tyre: {
     k20: 110e3, c: 250, rimPen: 0.75, kRim: 1.5e6,
     kt: 1.3e5, ct: 250, mu: 0.9, crr: 0.006, crrSpeed: 0.05,

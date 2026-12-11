@@ -1,6 +1,4 @@
-// Orbit camera that follows a moving point. Input code calls orbit(), pan()
-// and dolly(); every value eases toward its goal, which gives the damping and
-// the animated view changes.
+// Orbit camera that follows a moving point; every value eases toward its goal, which gives damping and animated views.
 
 import * as THREE from 'three';
 
@@ -173,9 +171,7 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
       anchor.z += dz;
       anchorVel.set(0, 0, 0);
     } else if (dt > 0) {
-      // Horizontally the anchor carries the smoothed speed of the bike, so it
-      // does not lag at a steady pace. Vertically it only drifts after it, so
-      // suspension motion and hops stay visible.
+      // the anchor keeps pace horizontally but only drifts vertically, so suspension motion and hops stay visible
       if (!retargeted) {
         const a = 1 - Math.exp(-dt / 0.25);
         anchorVel.x += (dx / dt - anchorVel.x) * a;

@@ -219,26 +219,27 @@ export const MASS = {
 };
 
 // --------------------------------------------------------------- parts list
+// Prices are the owner's original quote; saddle, grips, pedals and rear tyre were swapped later and keep the quoted figure.
 export const PARTS = [
   { id: 'frame', name: 'Frame', desc: 'Monē Hijole H2, Turbo, Öhlins shock, Nepal badge', price: 3760 },
   { id: 'bb', name: 'Bottom bracket', desc: 'Profile Euro, gold', price: 72 },
   { id: 'headset', name: 'Headset', desc: 'Enduro MaxHit', price: 125 },
   { id: 'bar', name: 'Bar', desc: 'Monē Light Bar', price: 220 },
   { id: 'stem', name: 'Stem', desc: 'Monē 35 mm, 31.8 clamp', price: 125 },
-  { id: 'grips', name: 'Grips', desc: 'DMR Deathgrip, gum', price: 20 },
-  { id: 'crank', name: 'Cranks', desc: 'Profile Race crankset, chrome, 165 mm', price: 331 },
+  { id: 'grips', name: 'Grips', desc: 'ODI slide-on, purple', price: 20 },
+  { id: 'crank', name: 'Cranks', desc: 'Profile Race crankset, black, 165 mm', price: 331 },
   { id: 'chainring', name: 'Chainring', desc: 'Profile Imperial, gold, 30t', price: 58 },
   { id: 'fork', name: 'Fork', desc: 'Cane Creek Helm 150 mm, purple', price: 770 },
   { id: 'brakes', name: 'Brakes', desc: 'TRP Slate Evo', price: 210 },
   { id: 'rotors', name: 'Rotors', desc: 'TRP Evo 2.3 mm', price: 90 },
   { id: 'brakeAdapter', name: 'Brake adapter', desc: 'ISO to post, 180 rear', price: 12 },
-  { id: 'wheels', name: 'Wheels', desc: 'Custom build per quote, freewheel included', price: 901 },
+  { id: 'wheels', name: 'Wheels', desc: 'Custom build per quote, 29 front and 27.5 rear, freewheel included', price: 901 },
   { id: 'dropper', name: 'Dropper post', desc: 'Thomson Covert 150 mm', price: 150 },
-  { id: 'saddle', name: 'Saddle', desc: 'Brooks C13 Carved, carbon rails, black, 158 mm', price: 195 },
-  { id: 'chain', name: 'Chain', desc: 'The Shadow Conspiracy Interlock V2 half link, 3/32" Race', price: 49 },
-  { id: 'tires', name: 'Tires', desc: 'Maxxis Assegai front, Dissector rear', price: 170 },
+  { id: 'saddle', name: 'Saddle', desc: 'SDG Bel-Air V3, Terra Firma, Lux-Alloy rails', price: 195 },
+  { id: 'chain', name: 'Chain', desc: 'The Shadow Conspiracy Interlock V2 half link, 3/32" Race, grey-black', price: 49 },
+  { id: 'tires', name: 'Tires', desc: 'Maxxis Assegai 29 x 2.5 front, Schwalbe Nobby Nic 27.5 x 2.4 rear', price: 170 },
   { id: 'brass', name: 'Brass', desc: 'Monē Party Pack', price: 135 },
-  { id: 'pedals', name: 'Pedals', desc: 'HT Evo AE03', price: 185 },
+  { id: 'pedals', name: 'Pedals', desc: 'Crankbrothers Mallet E, black', price: 185 },
 ];
 // Visible on the bike but not on the parts list (no price).
 export const EXTRAS = [{ id: 'extras', name: 'Bottle cage', desc: 'Purple cage on the down tube' }];

@@ -1,0 +1,525 @@
+// Entry point: stage, simulation, model, frame loop and the app API for the UI layer (also at window.bikeApp).
+
+import * as THREE from 'three';
+import { SPEC } from '../spec.js';
+import { shockState, measureGeometry, fk, restBase } from '../kinematics.js';
+import { buildBike } from '../model/bike.js';
+import { createBikeSim, RIDER_COM } from '../physics/bike-sim.js';
+import { createStage } from './stage.js';
+import { createTerrainView } from './terrain-view.js';
+import { createCameraRig } from './camera.js';
+import { createParts } from './parts.js';
+import { createOverlays, forceWeight, forceLength } from './overlays.js';
+import { createInteraction } from './interact.js';
+import { createKeyboard } from './keyboard.js';
+import { createActions } from './actions.js';
+import { createAudio } from './audio.js';
+import { createQuality } from './quality.js';
+
+const MODES = ['stand', 'upright', 'free'];
+const TOOLS = ['drag', 'pin', 'impulse', 'orbit'];
+const HOME = [0.16, 0.2, 0]; // middle of the bike in frame coordinates; the camera follows it
+const SETTLE = 1.2; // s of simulation run after a reset so the bike starts at rest
+const TELEMETRY_MS = 1000 / 12;
+const TYRE_COLOR = 0x12b886;
+const CONTACT_COLOR = 0xd6336c;
+const MAX_CONTACT_ARROWS = 24;
+const WHEELS = [['front', 'frontWheel'], ['rear', 'rearWheel']];
+const ORIGIN = [0, 0, 0];
+
+const query = new URLSearchParams(location.search);
+const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
+
+// ------------------------------------------------------------------- events
+const listeners = new Map();
+
+function on(event, fn) {
+  if (!listeners.has(event)) listeners.set(event, new Set());
+  listeners.get(event).add(fn);
+  return () => off(event, fn);
+}
+
+function off(event, fn) {
+  const set = listeners.get(event);
+  if (set) set.delete(fn);
+}
+
+function emit(event, data) {
+  const set = listeners.get(event);
+  if (!set) return;
+  for (const fn of [...set]) {
+    try {
+      fn(data);
+    } catch (err) {
+      // a faulty listener must not stop the frame loop
+      console.error(err);
+    }
+  }
+}
+
+// ------------------------------------------------------------ app state
+const sim = createBikeSim({ mode: 'upright' });
+const audio = createAudio();
+const settings = {
+  tool: 'drag', // 'drag' | 'pin' | 'impulse' | 'orbit'
+  force: 400, // N, cap of the drag spring
+  impulse: 10, // N s per tap with the impulse tool
+  showForces: false, // ground reaction arrows
+  showRider: true, // marker at the rider's centre of mass while riderMass > 0
+  timeScale: 1,
+  paused: false,
+  sound: false,
+};
+const follow = { body: 'frame', local: HOME.slice() };
+const stats = { fps: 0, frameMs: 0, stepMs: 0, substeps: 0, calls: 0, triangles: 0, pixelRatio: 1 };
+const tick = {
+  telemetry: sim.telemetry, geometry: null, level: null,
+  q: sim.q, qd: sim.qd, controls: sim.controls, base: sim.base,
+  mode: sim.mode, time: 0, feature: null, pins: 0, faults: 0, stats,
+};
+const state = {
+  q: sim.q, qd: sim.qd, poses: sim.poses,
+  act: { brakeFront: 0, brakeRear: 0, dropperLever: 0 },
+  shock: shockState(sim.q.swingarm),
+  time: 0, dt: 0,
+};
+const air = { front: { t: 0, vy: 0 }, rear: { t: 0, vy: 0 } };
+const anchor = new THREE.Vector3();
+const centre = new THREE.Vector3();
+const box = new THREE.Box3();
+const w3 = [0, 0, 0];
+
+let stage = null;
+let rig = null;
+let parts = null;
+let overlays = null;
+let interaction = null;
+let keyboard = null;
+let actions = null;
+let quality = null;
+let terrainView = null;
+let hud = null;
+let canvas = null;
+let selection = null;
+let raf = 0;
+let last = 0;
+let lastSimTime = 0;
+let lastTick = 0;
+let lastHud = 0;
+let lastClicks = 0;
+
+// Crank torque for a brisk start, about 1.5 m/s^2 whatever the rider weighs.
+const pedalTorque = () => clamp(0.93 * (19 + clamp(+sim.controls.riderMass || 0, 0, 250)), 10, 160);
+
+// ----------------------------------------------------------------- settings
+function set(key, value) {
+  let v = value;
+  if (key === 'tool') {
+    if (!TOOLS.includes(v)) return false;
+  } else if (key === 'force') {
+    v = clamp(+v, 10, 3000);
+  } else if (key === 'impulse') {
+    v = clamp(+v, 1, 500);
+  } else if (key === 'timeScale') {
+    v = clamp(+v, 0, 4);
+  } else if (key === 'showForces' || key === 'showRider' || key === 'paused' || key === 'sound') {
+    v = !!v;
+  } else {
+    return false;
+  }
+  if (v !== v) return false;
+  if (settings[key] === v) return true;
+  settings[key] = v;
+  if (key === 'timeScale') sim.controls.timeScale = v;
+  if (key === 'tool' && interaction) interaction.cancel();
+  if (key === 'sound') {
+    audio.setEnabled(v);
+    // only inside a user gesture, or the browser refuses and logs a warning
+    if (v && (!navigator.userActivation || navigator.userActivation.isActive)) audio.unlock();
+    lastClicks = sim.telemetry.freewheel.clicks;
+  }
+  emit('settings', { key, value: v, settings });
+  return true;
+}
+
+// ---------------------------------------------------------------- selection
+function select(part, detail = null) {
+  if (!parts) return false;
+  const id = part && parts.has(part) ? part : null;
+  parts.setSelected(id);
+  selection = id ? { part: id, label: (detail && detail.label) || null, body: (detail && detail.body) || parts.bodyOf(id) } : null;
+  emit('select', selection);
+  return id !== null || !part;
+}
+
+// Frame one part with the camera and keep following it. A falsy id goes back to the whole bike.
+function focusPart(part) {
+  if (!parts) return false;
+  if (!part || !parts.worldBox(part, box) || box.isEmpty()) {
+    follow.body = 'frame';
+    follow.local = HOME.slice();
+    rig.retarget();
+    rig.frameBike();
+    return !part;
+  }
+  box.getCenter(centre);
+  follow.body = parts.bodyOf(part);
+  follow.local = sim.worldToLocal(follow.body, [centre.x, centre.y, centre.z]);
+  rig.retarget();
+  rig.frame(box.getBoundingSphere(new THREE.Sphere()).radius);
+  return true;
+}
+
+function view(name) {
+  if (!rig || !rig.views.includes(name)) return false;
+  follow.body = 'frame';
+  follow.local = HOME.slice();
+  rig.retarget();
+  return rig.view(name);
+}
+
+// ----------------------------------------------------------- mode and reset
+function setMode(mode) {
+  if (!MODES.includes(mode)) return false;
+  if (mode === sim.mode) return true;
+  sim.setMode(mode);
+  emit('mode', mode);
+  return true;
+}
+
+// Rest pose at world x in the given mode, already settled on its suspension.
+function place(mode, x) {
+  const c = sim.controls;
+  const torque = c.crankTorque;
+  c.crankTorque = 0;
+  // free mode settles in the upright plane first, or it would start leaning over
+  sim.reset({ mode: mode === 'free' ? 'upright' : mode, x });
+  if (typeof sim.settle === 'function') sim.settle(SETTLE);
+  if (mode === 'free') sim.setMode('free');
+  c.crankTorque = torque;
+}
+
+function reset({ x = 0, mode = sim.mode } = {}) {
+  if (!MODES.includes(mode)) return false;
+  const before = sim.mode;
+  if (actions) actions.cancel();
+  place(mode, +x || 0);
+  // the simulation dropped every user force with the reset
+  if (interaction) interaction.forget();
+  air.front.t = air.rear.t = 0;
+  if (mode !== before) emit('mode', mode);
+  emit('reset', { mode, x: +x || 0 });
+  return true;
+}
+
+function clearPins() {
+  if (interaction) interaction.clearPins();
+}
+
+// Escape: let go of a drag, or else clear the selection.
+function cancel() {
+  if (!interaction) return;
+  if (interaction.dragging) interaction.cancel();
+  else if (selection) select(null);
+}
+
+// Advance the simulation by a fixed time, also while paused (frame stepping).
+function stepOnce(seconds = 1 / 60) {
+  if (typeof sim.settle === 'function') sim.settle(clamp(+seconds || 0, 0, 1));
+  if (actions) actions.update();
+}
+
+// ---------------------------------------------------------------- telemetry
+function featureAt(x) {
+  const t = sim.terrain;
+  const xm = x - Math.floor(x / t.period) * t.period;
+  for (const f of t.features || []) if (xm >= f.x0 && xm <= f.x1) return f;
+  return null;
+}
+
+// Geometry as sprung right now but stood on level ground with the bars straight: what a shop would measure.
+function levelGeometry() {
+  const q = { swingarm: sim.q.swingarm, forkLower: sim.q.forkLower, saddle: sim.q.saddle, steer: 0 };
+  return measureGeometry(fk(q, restBase(q)));
+}
+
+function sendTelemetry() {
+  tick.geometry = measureGeometry(sim.poses);
+  tick.level = levelGeometry();
+  tick.mode = sim.mode;
+  tick.time = sim.time;
+  tick.feature = featureAt(sim.base.p[0]);
+  tick.pins = interaction.pinCount;
+  tick.faults = sim.faults || 0;
+  emit('telemetry', tick);
+}
+
+// ------------------------------------------------------------------- frame
+function drawGroundForces() {
+  const t = sim.telemetry;
+  for (const [key] of WHEELS) {
+    const c = t.tyre[key];
+    if (!c.active) continue;
+    const n = Math.hypot(c.force[0], c.force[1], c.force[2]);
+    if (n < 1) continue;
+    const k = forceLength(n) / n;
+    const bx = c.point[0] + c.force[0] * k;
+    const by = c.point[1] + c.force[1] * k;
+    const bz = c.point[2] + c.force[2] * k;
+    overlays.arrow(c.point[0], c.point[1], c.point[2], bx, by, bz, forceWeight(n), n, TYRE_COLOR);
+    overlays.label(bx, by, bz, c.point[0], c.point[1], c.point[2], `${Math.round(n)} N`, 'ground', 18);
+  }
+  const count = Math.min(t.contactCount, MAX_CONTACT_ARROWS);
+  for (let i = 0; i < count; i++) {
+    const c = t.contacts[i];
+    const n = Math.hypot(c.force[0], c.force[1], c.force[2]);
+    if (n < 1) continue;
+    const k = forceLength(n) / n;
+    overlays.arrow(c.point[0], c.point[1], c.point[2], c.point[0] + c.force[0] * k, c.point[1] + c.force[1] * k, c.point[2] + c.force[2] * k, forceWeight(n), n, CONTACT_COLOR);
+  }
+}
+
+function sounds(dtSim, dtReal) {
+  const clicks = sim.telemetry.freewheel.clicks;
+  if (settings.sound) {
+    audio.clicks(clicks - lastClicks, dtReal);
+    for (const [key, body] of WHEELS) {
+      const a = air[key];
+      if (sim.telemetry.tyre[key].active) {
+        if (a.t > 0.08 && a.vy < -0.4) audio.thud(-a.vy / 4);
+        a.t = 0;
+      } else {
+        a.t += dtSim;
+        a.vy = sim.pointVelocity(body, ORIGIN, w3)[1];
+      }
+    }
+  }
+  lastClicks = clicks;
+}
+
+// Pose the model from the simulation, move the camera and draw.
+function present(dtReal, now) {
+  const c = sim.controls;
+  state.time = sim.time;
+  state.dt = Math.max(0, sim.time - lastSimTime);
+  lastSimTime = sim.time;
+  state.act.brakeFront = clamp(+c.brakeFront || 0, 0, 1);
+  state.act.brakeRear = clamp(+c.brakeRear || 0, 0, 1);
+  state.act.dropperLever = clamp(+c.dropperLever || 0, 0, 1);
+  state.shock = shockState(sim.q.swingarm);
+  app.bike.apply(state);
+
+  rig.update(dtReal, anchor.fromArray(sim.pointWorld(follow.body, follow.local, w3)));
+  terrainView.update(sim.base.p[0], sim.base.p[2]);
+  stage.follow(centre.fromArray(sim.pointWorld('frame', HOME, w3)));
+
+  parts.update(now);
+  overlays.begin();
+  interaction.draw(overlays, now);
+  if (settings.showForces) drawGroundForces();
+  overlays.end();
+  const rider = +c.riderMass || 0;
+  overlays.setRider(settings.showRider && rider > 0, sim.pointWorld('frame', RIDER_COM, w3), rider);
+
+  sounds(state.dt, dtReal);
+  stage.renderer.render(stage.scene, stage.camera);
+  stats.calls = stage.renderer.info.render.calls;
+  stats.triangles = stage.renderer.info.render.triangles;
+}
+
+function frame(now) {
+  raf = requestAnimationFrame(frame);
+  const dtReal = clamp((now - last) / 1000, 0, 0.25);
+  last = now;
+  quality.sample(dtReal);
+  if (dtReal > 0) {
+    stats.frameMs = stats.frameMs ? stats.frameMs + (dtReal * 1000 - stats.frameMs) * 0.1 : dtReal * 1000;
+    stats.fps = 1000 / stats.frameMs;
+  }
+  interaction.update(now);
+  keyboard.update(dtReal);
+  stats.substeps = 0;
+  if (!settings.paused) {
+    const t0 = performance.now();
+    stats.substeps = sim.step(dtReal);
+    stats.stepMs += (performance.now() - t0 - stats.stepMs) * 0.1;
+    actions.update();
+  }
+  present(dtReal, now);
+  if (now - lastTick >= TELEMETRY_MS) {
+    lastTick = now;
+    sendTelemetry();
+  }
+  if (hud && now - lastHud > 250) {
+    lastHud = now;
+    hud.textContent = `${stats.fps.toFixed(0)} fps  ${stats.frameMs.toFixed(1)} ms\nstep ${stats.stepMs.toFixed(2)} ms  ${stats.substeps} substeps\n${stats.calls} calls  ${(stats.triangles / 1000).toFixed(0)}k tris\npixel ratio ${stats.pixelRatio}  faults ${sim.faults || 0}`;
+  }
+}
+
+function start() {
+  if (raf || document.hidden) return;
+  last = performance.now();
+  quality.rest();
+  raf = requestAnimationFrame(frame);
+}
+
+function stop() {
+  cancelAnimationFrame(raf);
+  raf = 0;
+}
+
+function fit() {
+  const w = canvas.clientWidth || window.innerWidth;
+  const h = canvas.clientHeight || window.innerHeight;
+  stage.resize(w, h);
+  rig.resize(w, h);
+}
+
+// --------------------------------------------------------------------- boot
+function showMessage(text) {
+  const el = document.getElementById('message');
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = false;
+}
+
+function hasWebGL() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return false;
+    const lose = gl.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function boot() {
+  canvas = document.getElementById('scene');
+  if (!hasWebGL()) throw Object.assign(new Error('WebGL 2 is not available'), { code: 'no-webgl' });
+
+  const fixedRatio = parseFloat(query.get('dpr')) || null;
+  stage = createStage(canvas, { pixelRatio: fixedRatio || Math.min(window.devicePixelRatio || 1, 2) });
+  app.stage = stage;
+  stage.scene.fog = new THREE.Fog(stage.scene.background, 30, 95);
+  quality = createQuality({
+    renderer: stage.renderer,
+    sun: stage.sun,
+    fixedRatio,
+    onChange: (l) => {
+      stats.pixelRatio = l.ratio;
+      if (rig) fit();
+    },
+  });
+  stats.pixelRatio = quality.ratio;
+
+  terrainView = createTerrainView(sim.terrain);
+  stage.scene.add(terrainView.mesh);
+  rig = createCameraRig(stage.camera, { groundHeight: (x, z) => sim.terrain.height(x, z) });
+  app.camera = rig;
+  fit();
+  new ResizeObserver(fit).observe(canvas);
+  window.addEventListener('resize', fit);
+
+  place('upright', 0);
+  anchor.fromArray(sim.pointWorld('frame', HOME, w3));
+  rig.view('three-quarter', { instant: true });
+  rig.update(0, anchor);
+  stage.follow(anchor);
+  // the empty track shows while the model builds
+  stage.renderer.render(stage.scene, stage.camera);
+
+  const bike = await buildBike();
+  // decals and other meshes their modules marked as too thin to cast a shadow
+  bike.root.traverse((o) => {
+    if (o.userData.noShadow) o.traverse((m) => { m.castShadow = false; });
+  });
+  stage.scene.add(bike.root);
+  app.bike = bike;
+  parts = createParts(bike);
+  app.parts = parts;
+
+  const layer = document.getElementById('overlay') || document.body;
+  overlays = createOverlays({ scene: stage.scene, camera: stage.camera, layer, rig });
+  interaction = createInteraction({
+    canvas, camera: stage.camera, sim, bike, rig, parts, settings, emit,
+    onTap: (hit) => select(hit && hit.part, hit),
+    onDoubleTap: (hit) => focusPart(hit && hit.part),
+  });
+  actions = createActions({ sim, toGround: () => sim.mode === 'stand' && setMode('upright'), pedalTorque, emit });
+  Object.assign(app.actions, { drop: actions.drop, push: actions.push, hop: actions.hop, spinCranks: actions.spinCranks, spinWheel: actions.spinWheel, bounce: actions.bounce });
+  keyboard = createKeyboard({ sim, app });
+
+  if (query.has('debug')) {
+    hud = document.createElement('pre');
+    hud.style.cssText = 'position:absolute;left:8px;top:8px;margin:0;padding:6px 8px;font:11px/1.35 ui-monospace,monospace;color:#fff;background:rgba(0,0,0,0.6);border-radius:4px;pointer-events:none';
+    layer.appendChild(hud);
+  }
+
+  window.addEventListener('pointerdown', audio.unlock, true);
+  window.addEventListener('keydown', audio.unlock, true);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stop();
+      keyboard.release();
+      interaction.cancel();
+      audio.suspend();
+    } else {
+      start();
+    }
+  });
+
+  if (stage.renderer.extensions.has('KHR_parallel_shader_compile')) {
+    try {
+      // compiles the shaders off the main thread; elsewhere the first frame does it
+      await stage.renderer.compileAsync(stage.scene, stage.camera);
+    } catch {
+      // not fatal: the first frame compiles whatever is missing
+    }
+  }
+  lastSimTime = sim.time;
+  present(0, performance.now());
+  sendTelemetry();
+  start();
+  emit('ready', app);
+  return app;
+}
+
+export const app = {
+  sim,
+  spec: SPEC,
+  riderCom: RIDER_COM,
+  bike: null,
+  stage: null,
+  camera: null,
+  parts: null,
+  settings,
+  stats,
+  modes: MODES,
+  tools: TOOLS,
+  ready: null,
+  on, off, set,
+  select, focusPart, view, setMode, reset, clearPins, cancel, stepOnce, pedalTorque,
+  removePin: (index) => interaction && interaction.removePin(index),
+  pins: () => (interaction ? interaction.pinList() : []),
+  setInsets: (insets) => rig && rig.setInsets(insets),
+  get selection() { return selection; },
+  get hover() { return interaction ? interaction.hover : null; },
+  // filled in once the bike is built; until then they do nothing
+  actions: { drop() {}, push() {}, hop() {}, spinCranks() {}, spinWheel() {}, bounce() {} },
+};
+
+window.bikeApp = app;
+app.ready = boot();
+app.ready.catch((err) => {
+  if (err && err.code === 'no-webgl') {
+    showMessage('This page needs WebGL 2, which is not available in this browser.');
+  } else {
+    showMessage('The bike viewer could not start.');
+    console.error(err);
+  }
+  emit('error', err);
+});
+
+export default app;

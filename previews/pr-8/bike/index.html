@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monē Hijole H2</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #dfe3e8; }
+  body { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1f2328; -webkit-text-size-adjust: 100%; }
+  #scene { position: fixed; inset: 0; display: block; width: 100%; height: 100%; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #overlay { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+  #message { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; }
+  #message[hidden] { display: none; }
+  /* newton read-outs that follow the force arrows; data-kind is drag, pin, impulse or ground */
+  .force-label { padding: 3px 7px; border-radius: 6px; font: 600 12px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; color: #fff; background: rgba(24, 27, 32, 0.82); }
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/addons/"}}</script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="overlay"></div>
+<div id="ui"></div>
+<div id="message" role="alert" hidden></div>
+<noscript>This page needs JavaScript and WebGL to show the bike.</noscript>
+<script type="module" src="./src/app/main.js"></script>
+<script>
+  // module scripts run before load, so a missing app here means the browser could not load it
+  window.addEventListener('load', function () {
+    if (window.bikeApp) return;
+    var el = document.getElementById('message');
+    el.textContent = 'This page needs a current browser with WebGL to show the bike.';
+    el.hidden = false;
+  });
+</script>
+</body>
+</html>

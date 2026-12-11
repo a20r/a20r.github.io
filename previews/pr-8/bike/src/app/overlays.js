@@ -1,14 +1,13 @@
-// Force arrows, their DOM labels and the rider marker. Arrows are two
-// instanced meshes (shafts and heads) refilled every frame, drawn over the
-// scene so a force stays readable when the bike is in front of it.
+// Force arrows, their DOM labels and the rider marker; arrows draw over the scene so the bike never hides a force.
 
 import * as THREE from 'three';
 
 const MAX_ARROWS = 64;
 const MAX_LABELS = 12;
-const LOW = new THREE.Color(0x2f9bff);
-const MID = new THREE.Color(0xffb11f);
-const HIGH = new THREE.Color(0xf03a2e);
+// yellow, orange, red: one hue sweep, so the middle of the ramp does not turn grey
+const LOW = new THREE.Color(0xffd21f);
+const MID = new THREE.Color(0xff8a1f);
+const HIGH = new THREE.Color(0xe8261c);
 const Y = new THREE.Vector3(0, 1, 0);
 
 // 0..1 measure of a force for line weight and colour; 600 N is the midpoint.
@@ -18,7 +17,7 @@ export const forceLength = (newtons) => 0.05 + 0.9 * (newtons / (newtons + 900))
 
 export function forceColor(newtons, out) {
   const t = Math.min(1, newtons / 1200);
-  return t < 0.35 ? out.copy(LOW).lerp(MID, t / 0.35) : out.copy(MID).lerp(HIGH, (t - 0.35) / 0.65);
+  return t < 0.4 ? out.copy(LOW).lerp(MID, t / 0.4) : out.copy(MID).lerp(HIGH, (t - 0.4) / 0.6);
 }
 
 export function createOverlays({ scene, camera, layer, rig }) {
@@ -63,8 +62,7 @@ export function createOverlays({ scene, camera, layer, rig }) {
     labelCount = 0;
   }
 
-  // Arrow from a to b. weight 0..1 sets the thickness, which is kept constant
-  // on screen. colorHex overrides the force colour.
+  // Arrow from a to b; weight 0..1 sets a thickness that stays constant on screen, colorHex overrides the colour.
   function arrow(ax, ay, az, bx, by, bz, weight, newtons, colorHex) {
     if (count >= MAX_ARROWS) return;
     a.set(ax, ay, az);
@@ -72,7 +70,7 @@ export function createOverlays({ scene, camera, layer, rig }) {
     const len = d.length();
     if (!(len > 1e-5)) return;
     d.multiplyScalar(1 / len);
-    const r = (1.6 + 3.2 * weight) * rig.worldPerPixel(a.distanceTo(camera.position));
+    const r = (2 + 3.5 * weight) * rig.worldPerPixel(a.distanceTo(camera.position));
     const headR = 2.5 * r;
     const headLen = Math.min(3.2 * headR, 0.6 * len);
     quat.setFromUnitVectors(Y, d);
@@ -86,14 +84,25 @@ export function createOverlays({ scene, camera, layer, rig }) {
     count++;
   }
 
-  // Text that tracks a world point; dy lifts it by that many pixels.
-  function label(x, y, z, text, kind = 'force', dy = 0) {
+  // Text `gap` pixels from world point a on the side away from b, so it never sits on the arrow between them.
+  function label(ax, ay, az, bx, by, bz, text, kind, gap) {
     if (labelCount >= MAX_LABELS) return;
-    ndc.set(x, y, z).project(camera);
+    const lw = layer.clientWidth;
+    const lh = layer.clientHeight;
+    ndc.set(bx, by, bz).project(camera);
+    const qx = (ndc.x * 0.5 + 0.5) * lw;
+    const qy = (-ndc.y * 0.5 + 0.5) * lh;
+    ndc.set(ax, ay, az).project(camera);
     if (ndc.z < -1 || ndc.z > 1) return;
+    let px = (ndc.x * 0.5 + 0.5) * lw;
+    let py = (-ndc.y * 0.5 + 0.5) * lh;
+    const ux = px - qx;
+    const uy = py - qy;
+    const ul = Math.hypot(ux, uy);
+    // with nothing to point away from, sit above
+    px += ul > 2 ? (ux / ul) * gap : 0;
+    py += ul > 2 ? (uy / ul) * gap : -gap;
     const l = labels[labelCount++];
-    const px = (ndc.x * 0.5 + 0.5) * layer.clientWidth;
-    const py = (-ndc.y * 0.5 + 0.5) * layer.clientHeight - dy;
     l.el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(-50%, -50%)`;
     if (l.text !== text) {
       l.text = text;

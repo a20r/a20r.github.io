@@ -1,8 +1,4 @@
-// Pointer input. One dispatcher decides for every press whether it grabs the
-// bike or drives the camera, so the two never fight over a gesture:
-//   press on the bike       drag spring (or a tap: select, or an impulse)
-//   press on empty space    orbit
-//   second finger           always pinch zoom and pan; a grab in progress is dropped
+// Pointer input: one dispatcher decides per press between grabbing the bike and moving the camera, so they never fight.
 
 import * as THREE from 'three';
 import { forceWeight, forceLength } from './overlays.js';
@@ -10,7 +6,8 @@ import { forceWeight, forceLength } from './overlays.js';
 const TAP_PX = 6;
 const TAP_MS = 300;
 const DOUBLE_MS = 350;
-const HOVER_MS = 60;
+const HOVER_MS = 60; // least time between hover raycasts while the mouse moves
+const HOVER_IDLE_MS = 250; // and while it rests, since the bike can move under it
 const REACH = 0.25; // m of stretch at which the pull reaches the force cap
 const REF_MASS = 5; // kg, the drag spring is critically damped for this much mass
 const MAX_STRETCH = 1.2; // m
@@ -30,7 +27,8 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
   const flashes = []; // impulses shown for a moment
   let gesture = null;
   let hover = null;
-  let hoverQuery = null;
+  let mouse = null; // last mouse position over the canvas while no button is down
+  let hoverDue = false;
   let hoverAt = 0;
   let lastTap = null;
   let dragEmitAt = 0;
@@ -46,8 +44,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     return true;
   }
 
-  // Nearest visible bike surface under a client position:
-  // { part, label, body, local (point in the body frame), point (world) } or null.
+  // Nearest bike surface under a client position: { part, label, body, local, point (world) } or null.
   function pick(x, y) {
     aim(x, y);
     hits.length = 0;
@@ -93,8 +90,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     updateCursor();
   }
 
-  // Move the spring target to where the pointer meets the plane through the
-  // grabbed point that faces the camera.
+  // Move the spring target to where the pointer meets the camera-facing plane through the grabbed point.
   function steerDrag(g) {
     const p = pointers.get(g.id);
     if (!p) return;
@@ -155,12 +151,11 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     emit('impulse', { newtonSeconds: j, ...describe(hit) });
   }
 
-  function tap(hit, x, y) {
+  function tap(hit, x, y, now) {
     if (hit && settings.tool === 'impulse') {
       strike(hit, x, y);
       return;
     }
-    const now = performance.now();
     const part = hit ? hit.part : null;
     const twice = lastTap && now - lastTap.time < DOUBLE_MS && lastTap.part === part && Math.hypot(x - lastTap.x, y - lastTap.y) < 30;
     lastTap = twice ? null : { time: now, part, x, y };
@@ -212,7 +207,8 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     }
     if (pointers.size > 2) return;
     const mouse = e.pointerType === 'mouse';
-    const base = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), far: false, hit: null, spring: null, touch: e.pointerType === 'touch' };
+    // event time stamps, not handler times: a slow frame must not turn a tap into a hold
+    const base = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, far: false, hit: null, spring: null, touch: e.pointerType === 'touch' };
     if (mouse && (e.button === 2 || e.shiftKey || e.ctrlKey || e.metaKey)) {
       gesture = { ...base, kind: 'pan', far: true };
       return;
@@ -220,13 +216,15 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     const hit = pick(e.clientX, e.clientY);
     const look = settings.tool === 'orbit' || (mouse && (e.button === 1 || e.altKey));
     gesture = { ...base, kind: hit && !look ? 'grab' : 'orbit', hit };
-    hoverQuery = null;
   }
 
   function onMove(e) {
     const p = pointers.get(e.pointerId);
     if (!p) {
-      if (e.pointerType === 'mouse') hoverQuery = { x: e.clientX, y: e.clientY };
+      if (e.pointerType === 'mouse') {
+        mouse = { x: e.clientX, y: e.clientY };
+        hoverDue = true;
+      }
       return;
     }
     const dx = e.clientX - p.x;
@@ -273,15 +271,19 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     gesture = null;
     const completed = e.type === 'pointerup';
     if (g.spring) endDrag(g, completed);
-    else if (completed && !g.far && g.kind !== 'pan' && performance.now() - g.t0 < TAP_MS) tap(g.hit, e.clientX, e.clientY);
-    if (e.pointerType === 'mouse') hoverQuery = { x: e.clientX, y: e.clientY };
-    else setHover(null);
+    else if (completed && !g.far && g.kind !== 'pan' && e.timeStamp - g.t0 < TAP_MS) tap(g.hit, e.clientX, e.clientY, e.timeStamp);
+    if (e.pointerType === 'mouse') {
+      mouse = { x: e.clientX, y: e.clientY };
+      hoverDue = true;
+    } else {
+      setHover(null);
+    }
     updateCursor();
   }
 
   function onLeave(e) {
     if (pointers.has(e.pointerId)) return;
-    hoverQuery = null;
+    mouse = null;
     setHover(null);
   }
 
@@ -295,6 +297,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
   function onBlur() {
     pointers.clear();
     cancel();
+    mouse = null;
     setHover(null);
   }
 
@@ -319,11 +322,10 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
       if (!g.spring && now - g.t0 >= TAP_MS) startDrag(g);
       if (g.spring) steerDrag(g);
     }
-    if (hoverQuery && !gesture && now - hoverAt >= HOVER_MS) {
+    if (mouse && !gesture && now - hoverAt >= (hoverDue ? HOVER_MS : HOVER_IDLE_MS)) {
       hoverAt = now;
-      const q = hoverQuery;
-      hoverQuery = null;
-      setHover(pick(q.x, q.y));
+      hoverDue = false;
+      setHover(pick(mouse.x, mouse.y));
     }
   }
 
@@ -335,7 +337,8 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
       const n = s.magnitude;
       sim.pointWorld(g.hit.body, g.hit.local, w);
       overlays.arrow(w[0], w[1], w[2], s.target[0], s.target[1], s.target[2], forceWeight(n), n);
-      overlays.label(s.target[0], s.target[1], s.target[2], `${Math.round(n)} N`, 'drag', g.touch ? 52 : 26);
+      // at the grabbed end, where a finger on the target does not cover it
+      overlays.label(w[0], w[1], w[2], s.target[0], s.target[1], s.target[2], `${Math.round(n)} N`, 'drag', g.touch ? 44 : 26);
       if (now - dragEmitAt > 80) {
         dragEmitAt = now;
         emit('drag', { active: true, newtons: n, ...describe(g.hit) });
@@ -351,7 +354,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
       const by = w[1] + f[1] * k;
       const bz = w[2] + f[2] * k;
       overlays.arrow(w[0], w[1], w[2], bx, by, bz, forceWeight(n), n);
-      overlays.label(bx, by, bz, `${Math.round(n)} N`, 'pin', 16);
+      overlays.label(bx, by, bz, w[0], w[1], w[2], `${Math.round(n)} N`, 'pin', 18);
     }
     for (let i = flashes.length - 1; i >= 0; i--) {
       const f = flashes[i];
@@ -362,8 +365,11 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
       // drawn as an arrow arriving at the struck point
       const len = 0.12 + 0.3 * (f.j / (f.j + 60));
       sim.pointWorld(f.body, f.local, w);
-      overlays.arrow(w[0] - f.dir[0] * len, w[1] - f.dir[1] * len, w[2] - f.dir[2] * len, w[0], w[1], w[2], 0.6, 0, 0xf03a2e);
-      overlays.label(w[0] - f.dir[0] * len, w[1] - f.dir[1] * len, w[2] - f.dir[2] * len, `${Math.round(f.j)} N s`, 'impulse', 16);
+      const ax = w[0] - f.dir[0] * len;
+      const ay = w[1] - f.dir[1] * len;
+      const az = w[2] - f.dir[2] * len;
+      overlays.arrow(ax, ay, az, w[0], w[1], w[2], 0.6, 0, 0xe8261c);
+      overlays.label(ax, ay, az, w[0], w[1], w[2], `${Math.round(f.j)} N s`, 'impulse', 18);
     }
   }
 

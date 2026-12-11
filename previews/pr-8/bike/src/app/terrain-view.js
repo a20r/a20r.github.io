@@ -1,6 +1,4 @@
-// Ground mesh for the periodic test track: one period of the height profile
-// extruded along z, drawn as a few instances that leapfrog along with the bike
-// so the ground never ends.
+// Ground mesh: one period of the track profile extruded along z, as instances that leapfrog along with the bike.
 
 import * as THREE from 'three';
 
@@ -13,7 +11,8 @@ const TINT = {
   washboard: [0.9, 0.83, 0.72],
 };
 const PLAIN = [1, 1, 1];
-const SMOOTH_COS = Math.cos((30 * Math.PI) / 180);
+const SMOOTH_COS = Math.cos((40 * Math.PI) / 180);
+const TOLERANCE = 0.0004; // m, how far the drawn profile may stray from the one the tyres feel
 
 // One tile per metre: metre lines, fainter quarter lines.
 function gridTexture() {
@@ -44,8 +43,7 @@ function gridTexture() {
   return tex;
 }
 
-// Interleaved [x, y, ...] over one period. Uses the exact polyline when the
-// terrain offers it, so kerb and drop faces stay sharp.
+// Interleaved [x, y, ...] over one period, from the exact polyline when offered so kerb and drop faces stay sharp.
 function profileOf(terrain) {
   if (typeof terrain.profile === 'function') return terrain.profile(0, terrain.period);
   const n = Math.round(terrain.period / 0.005) + 1;
@@ -58,9 +56,42 @@ function profileOf(terrain) {
   return out;
 }
 
+// Douglas-Peucker: the physics profile has a chord every few mm, which drawn as is makes slow screen-wide slivers.
+function simplify(pts, tolerance) {
+  const n = pts.length / 2;
+  const keep = new Uint8Array(n);
+  keep[0] = keep[n - 1] = 1;
+  const stack = [0, n - 1];
+  while (stack.length) {
+    const b = stack.pop();
+    const a = stack.pop();
+    const ax = pts[a * 2];
+    const ay = pts[a * 2 + 1];
+    const dx = pts[b * 2] - ax;
+    const dy = pts[b * 2 + 1] - ay;
+    const len = Math.hypot(dx, dy) || 1;
+    let worst = 0;
+    let at = -1;
+    for (let i = a + 1; i < b; i++) {
+      const d = Math.abs((pts[i * 2] - ax) * dy - (pts[i * 2 + 1] - ay) * dx) / len;
+      if (d > worst) {
+        worst = d;
+        at = i;
+      }
+    }
+    if (worst > tolerance) {
+      keep[at] = 1;
+      stack.push(a, at, at, b);
+    }
+  }
+  const out = [];
+  for (let i = 0; i < n; i++) if (keep[i]) out.push(pts[i * 2], pts[i * 2 + 1]);
+  return Float64Array.from(out);
+}
+
 export function createTerrainView(terrain, { halfWidth = 100, tiles = 5 } = {}) {
   const period = terrain.period;
-  const prof = profileOf(terrain);
+  const prof = simplify(profileOf(terrain), TOLERANCE);
   const nseg = prof.length / 2 - 1;
 
   // unit normal of every segment, pointing out of the ground
@@ -125,7 +156,8 @@ export function createTerrainView(terrain, { halfWidth = 100, tiles = 5 } = {}) 
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
-  const mat = new THREE.MeshStandardMaterial({ map: gridTexture(), vertexColors: true, roughness: 0.95, metalness: 0 });
+  // a mid grey: light enough for the dark bike to stand out, dark enough for its shadow to show
+  const mat = new THREE.MeshStandardMaterial({ map: gridTexture(), color: 0x999b9e, vertexColors: true, roughness: 0.95, metalness: 0 });
 
   const mesh = new THREE.InstancedMesh(geo, mat, tiles);
   mesh.name = 'terrain';
@@ -136,8 +168,7 @@ export function createTerrainView(terrain, { halfWidth = 100, tiles = 5 } = {}) 
   const m = new THREE.Matrix4();
   let tile = NaN;
   let lane = NaN;
-  // Centre the instances on the period the bike is in; z moves in whole
-  // metres so the grid stays put.
+  // Centre the instances on the period the bike is in; z moves in whole metres so the grid stays put.
   function update(x, z) {
     const k = Math.floor(x / period);
     const zs = Math.round(z);

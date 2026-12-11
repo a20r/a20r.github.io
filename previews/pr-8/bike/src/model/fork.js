@@ -29,7 +29,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   const rSt = FORK.stanchionDia / 2;
   const sx = PT.steer.stanchionTop[0]; // stanchion axis in the steer frame
   const lx = sx - FORK.offset; // and in the forkLower frame
-  const decals = [];
+  const noShadow = []; // small parts and decals, taken out of the shadow pass on the first update
 
   // ------------------------------------------------------------ geometry helpers
   // Closed skin over a stack of rings (arrays of [x, y, z], equal length).
@@ -194,10 +194,13 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
     for (const c of children) g.add(c);
     return g;
   };
-  const finish = (body, g, label, extra = []) => {
+  const finish = (body, g, label, extra = [], shadow = true) => {
     const merged = U.mergeByMaterial(g);
     merged.position.copy(g.position);
     merged.quaternion.copy(g.quaternion);
+    merged.traverse((m) => {
+      if (m.isMesh && (!shadow || m.material === mats.blackMatte)) noShadow.push(m);
+    });
     for (const e of extra) merged.add(e);
     bodies[body].add(U.tag(merged, 'fork', label));
     return merged;
@@ -209,7 +212,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   }));
   const decal = (geometry, material) => {
     const m = new THREE.Mesh(geometry, material);
-    decals.push(m);
+    noShadow.push(m);
     return m;
   };
 
@@ -288,7 +291,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
         xr = Math.min(xr, sx * u - half);
       }
       const yTop = -0.001 - 0.0185 * smooth(0.010, 0.046, az);
-      // underside arches up over the tyre: it sits 9 mm above the tread at full travel
+      // underside arches up over the tyre and clears the tread by 7 mm at full travel
       const yBot = -0.026 - 0.0447 * sat((az - 0.012) / 0.0315) ** 2.8;
       const n = lerp(3, 4.5, smooth(0.02, 0.05, az));
       rings.push(superRing((xf + xr) / 2, (yTop + yBot) / 2, (xf - xr) / 2, (yTop - yBot) / 2, n, z, 40));
@@ -357,7 +360,8 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   finish('steer', comp, 'Compression adjusters');
 
   // Travel indicator O-ring on the damper-side stanchion; the wiper pushes it up and it stays there.
-  const oring = mesh(new THREE.TorusGeometry(rSt + 0.0009, 0.0011, 10, 40).rotateX(Math.PI / 2), mats.rubber, sx, 0, legZ);
+  const oring = mesh(new THREE.TorusGeometry(rSt + 0.0009, 0.0011, 8, 32).rotateX(Math.PI / 2), mats.rubber, sx, 0, legZ);
+  noShadow.push(oring);
   bodies.steer.add(U.tag(oring, 'fork', 'Travel indicator O-ring'));
 
   // ================================================================= forkLower
@@ -398,7 +402,9 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   };
   function legSkin(side) {
     const stations = [[LEG_BOTTOM, 0.80], [LEG_BOTTOM + 0.0015, 0.90], [LEG_BOTTOM + 0.004, 0.965], [LEG_BOTTOM + 0.008, 1]];
-    for (let y = 0; y < 0.2925; y += 0.005) stations.push([y, 1]);
+    // the section is straight between 140 and 290 mm, so three rings carry it
+    for (let y = 0; y < 0.1475; y += 0.005) stations.push([y, 1]);
+    stations.push([0.19, 1], [0.24, 1], [0.29, 1]);
     for (let y = 0.2935; y < 0.3; y += 0.001) stations.push([y, 1]);
     stations.push([HEAD_TOP - 0.0037, 1], [HEAD_TOP - 0.0016, 0.985], [HEAD_TOP - 0.0005, 0.955], [HEAD_TOP, 0.91]);
     return loft(stations.map(([y, k]) => Array.from({ length: LEG_SEGMENTS }, (_, j) => legPoint(side, y, j, k))));
@@ -416,7 +422,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   ];
   const archRows = [...archHalf.slice(1).reverse().map(([x, y, z, a, b]) => [x, y, -z, a, b]), ...archHalf];
   const archPath = new THREE.CatmullRomCurve3(archRows.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'catmullrom', 0.5);
-  const ARCH_STEPS = 12 * (archRows.length - 1);
+  const ARCH_STEPS = 8 * (archRows.length - 1);
   const ARCH_N = 5;
   const archFrames = [];
   {
@@ -516,7 +522,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   const guideX = lx - legSection(GUIDE_Y).rx;
   lowers.add(mesh(new THREE.BoxGeometry(0.006, 0.011, 0.009), gloss, guideX - 0.0015, GUIDE_Y, -legZ));
 
-  // "HELM" down the outside of each leg, tops of the letters toward the viewer's right.
+  // "HELM" reading down the outside of each leg as in the photos; the rows sit on the leg rings.
   const helmGeos = [];
   for (const side of [-1, 1]) {
     const rows = 40;
@@ -527,7 +533,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   // "CANE CREEK" across the front of the arch.
   const archLabel = (() => {
     const mid = ARCH_STEPS / 2;
-    const span = 18;
+    const span = 12;
     const hw = 0.005;
     return patch(2 * span, 6, (u, v, i) => {
       const { p, D, W, a, b } = archFrames[mid + span - i];
@@ -544,12 +550,12 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
     [0.0186, HEAD_TOP - 0.0006], [0.0214, HEAD_TOP - 0.0006], [0.0214, HEAD_TOP + 0.0012], [0.0206, HEAD_TOP + 0.0032],
     [0.0192, HEAD_TOP + 0.0048], [0.0181, WIPER_TOP], [rSt + 0.0002, WIPER_TOP - 0.001], [rSt + 0.0002, HEAD_TOP - 0.0006],
   ], 56, true);
-  const springGeo = new THREE.TorusGeometry(0.0206, 0.0007, 8, 56).rotateX(Math.PI / 2);
+  const springGeo = new THREE.TorusGeometry(0.0206, 0.0007, 6, 40).rotateX(Math.PI / 2);
   for (const side of [-1, 1]) {
     seals.add(mesh(wiperGeo, mats.rubber, lx, 0, side * legZ));
     seals.add(mesh(springGeo, mats.steel, lx, HEAD_TOP + 0.0026, side * legZ));
   }
-  finish('forkLower', seals, 'Dust wipers');
+  finish('forkLower', seals, 'Dust wipers', [], false);
 
   // D-Loc axle: cam lever and brass clamp washer on the brake side, D-shaped locking cap on the drive side.
   const axle = group();
@@ -580,14 +586,14 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
 
   // Rebound knob under the damper leg.
   const rebound = group(mesh(knurl(0.0064, 0.0007, 12, LEG_BOTTOM - 0.0035, LEG_BOTTOM - 0.0145, 0.001), purple, lx, 0, footZ));
-  finish('forkLower', rebound, 'Rebound adjuster');
+  finish('forkLower', rebound, 'Rebound adjuster', [], false);
 
   // Clip that holds the brake hose behind the non-drive leg.
   const guide = group(
     mesh(new THREE.TorusGeometry(0.0043, 0.0015, 10, 28).rotateX(Math.PI / 2), mats.plasticBlack, guideX - 0.0078, GUIDE_Y, -legZ),
     mesh(new THREE.BoxGeometry(0.004, 0.0075, 0.006), mats.plasticBlack, guideX - 0.0036, GUIDE_Y, -legZ),
   );
-  finish('forkLower', guide, 'Brake hose guide');
+  finish('forkLower', guide, 'Brake hose guide', [], false);
 
   // ---------------------------------------------------------------------- update
   const ringRest = WIPER_TOP - FORK.axleToCrownExtended + 0.0016;
@@ -597,7 +603,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
     update(state) {
       if (!shadowsSet) {
         shadowsSet = true;
-        for (const d of decals) d.castShadow = false;
+        for (const m of noShadow) m.castShadow = false;
       }
       const y = Math.min(ringRest + (state.q.forkLower || 0), BOSS_BOTTOM - 0.002);
       if (y > ringY) {
