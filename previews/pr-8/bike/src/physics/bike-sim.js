@@ -539,14 +539,15 @@ export function createBikeSim(opts = {}) {
     A[dRW * ND + dSW] += wg;
   }
 
-  // The rider's feet (or a hand turning the cranks) keep both pedals level in
-  // the frame: a capped spring-damper on the platform angle q_crank + q_pedal,
-  // which reacts on the frame. The platform is the same either way up.
+  // The rider's feet, or the hand that turns the cranks, hold both pedals level
+  // in the frame: a capped spring-damper on the platform angle q_crank + q_pedal.
   function feet() {
-    if (!(ctl[C_CRANK] !== 0 || (ctl[C_RIDER] > 0 && mode !== 'stand'))) return;
     const p = prm.foot;
+    const present = ctl[C_CRANK] !== 0 || (ctl[C_RIDER] > 0 && mode !== 'stand');
+    if (!present || !(p.maxTorque > 0)) return;
     for (let side = 0; side < 2; side++) {
       const body = side === 0 ? PEDALR : PEDALL, d = 5 + body;
+      // the platform is the same either way up
       let a = q[CRANK] + q[body];
       a -= Math.PI * Math.round(a / Math.PI);
       const v = u[dCR] + u[d];

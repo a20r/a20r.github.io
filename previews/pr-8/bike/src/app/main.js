@@ -25,6 +25,10 @@ const TYRE_COLOR = 0x12b886;
 const CONTACT_COLOR = 0xd6336c;
 const MAX_CONTACT_ARROWS = 24;
 const WHEELS = [['front', 'frontWheel'], ['rear', 'rearWheel']];
+const SPIN_FADE = 60; // rpm, cadence where the pedalling torque starts to drop
+const SPIN_OUT = 120; // rpm, cadence where it reaches zero
+const BRAKE_REAR = 0.6; // lever pull of the brake control
+const BRAKE_FRONT = [0.12, 0.4]; // without a rider, and with 60 kg or more aboard
 const ORIGIN = [0, 0, 0];
 
 const query = new URLSearchParams(location.search);
@@ -108,8 +112,20 @@ let lastTick = 0;
 let lastHud = 0;
 let lastClicks = 0;
 
-// Crank torque for a brisk start, about 1.5 m/s^2 whatever the rider weighs.
-const pedalTorque = () => clamp(0.93 * (19 + clamp(+sim.controls.riderMass || 0, 0, 250)), 10, 160);
+// Nobody sits on a bike in the work stand.
+const riderLoad = () => (sim.mode === 'stand' ? 0 : clamp(+sim.controls.riderMass || 0, 0, 250));
+
+// Crank torque of a rider right now: about 1.5 m/s^2 from rest, fading to nothing as the legs spin out.
+function pedalTorque() {
+  const spin = clamp((SPIN_OUT - Math.abs(sim.telemetry.cadence)) / (SPIN_OUT - SPIN_FADE), 0, 1);
+  return clamp(0.93 * (19 + riderLoad()), 10, 160) * spin;
+}
+
+// Lever pulls for a firm stop; an unladen bike pitches over its front wheel far sooner than a ridden one.
+function brakeLevers() {
+  const k = clamp(riderLoad() / 60, 0, 1);
+  return { front: BRAKE_FRONT[0] + (BRAKE_FRONT[1] - BRAKE_FRONT[0]) * k, rear: BRAKE_REAR };
+}
 
 // ----------------------------------------------------------------- settings
 function set(key, value) {
@@ -329,11 +345,12 @@ function present(dtReal, now) {
 
 function frame(now) {
   raf = requestAnimationFrame(frame);
-  const dtReal = clamp((now - last) / 1000, 0, 0.25);
+  const elapsed = Math.max(0, (now - last) / 1000);
+  const dtReal = Math.min(elapsed, 0.25);
   last = now;
-  quality.sample(dtReal);
-  if (dtReal > 0) {
-    stats.frameMs = stats.frameMs ? stats.frameMs + (dtReal * 1000 - stats.frameMs) * 0.1 : dtReal * 1000;
+  quality.sample(elapsed);
+  if (elapsed > 0 && elapsed < 2) {
+    stats.frameMs = stats.frameMs ? stats.frameMs + (elapsed * 1000 - stats.frameMs) * 0.1 : elapsed * 1000;
     stats.fps = 1000 / stats.frameMs;
   }
   interaction.update(now);
@@ -500,7 +517,8 @@ export const app = {
   tools: TOOLS,
   ready: null,
   on, off, set,
-  select, focusPart, view, setMode, reset, clearPins, cancel, stepOnce, pedalTorque,
+  select, focusPart, view, setMode, reset, clearPins, cancel, stepOnce, pedalTorque, brakeLevers,
+  drive: (control, down = true) => (keyboard ? keyboard.press(control, down) : false),
   removePin: (index) => interaction && interaction.removePin(index),
   pins: () => (interaction ? interaction.pinList() : []),
   setInsets: (insets) => rig && rig.setInsets(insets),

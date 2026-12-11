@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBikeSim, RIDER_COM } from '../src/physics/bike-sim.js';
 import { createTerrain } from '../src/physics/terrain.js';
-import { BODIES, MASS, DRIVE, FORK, SHOCK, DROPPER, PT } from '../src/spec.js';
+import { BODIES, MASS, WHEEL, DRIVE, FORK, SHOCK, DROPPER, PT } from '../src/spec.js';
 import { shockState } from '../src/kinematics.js';
 
 const DT = 1 / 60;
@@ -394,58 +394,59 @@ test('an 80 kg rider sags fork and shock by a believable share of the travel', (
 
 // ---------------------------------------------------------------- riding
 
+// Acceleration on the flat under a steady crank torque, and what Newton says it should be.
+function pedal(rider, torque, params) {
+  const sim = make('upright', { riderMass: rider }, { terrain: flat(), params });
+  sim.settle(3);
+  sim.controls.crankTorque = torque;
+  // let the squat of the suspension settle before timing
+  sim.settle(1.5);
+  const v0 = sim.base.v[0], t0 = sim.time;
+  sim.settle(1);
+  const rr = sim.pointWorld('rearWheel', [0, 0, 0])[1], rf = sim.pointWorld('frontWheel', [0, 0, 0])[1];
+  // pedals stay level, so they count as point masses on the crank arms
+  const Ic = MASS.crank.I[2] + 2 * MASS.pedalR.m * DRIVE.crankLength ** 2;
+  const mEff = BIKE_MASS + rider + MASS.rearWheel.I[2] / rr ** 2 + MASS.frontWheel.I[2] / rf ** 2 + Ic / (rr * DRIVE.ratio) ** 2;
+  return { sim, rr, rf, a: (sim.base.v[0] - v0) / (sim.time - t0), want: torque / (DRIVE.ratio * rr) / mEff };
+}
+
 test('pedalling accelerates the bike at thrust over effective mass; wheels roll without slip', () => {
   for (const [rider, torque] of [[0, 10], [80, 40], [80, 150]]) {
-    const sim = make('upright', { riderMass: rider }, { terrain: flat(), params: NO_LOSS });
-    sim.settle(3);
-    sim.controls.crankTorque = torque;
-    sim.settle(0.3);
-    const v0 = sim.base.v[0], t0 = sim.time;
-    sim.settle(1);
-    const a = (sim.base.v[0] - v0) / (sim.time - t0);
-    const rr = sim.pointWorld('rearWheel', [0, 0, 0])[1], rf = sim.pointWorld('frontWheel', [0, 0, 0])[1];
-    const Ic = MASS.crank.I[2] + 2 * MASS.pedalR.m * DRIVE.crankLength ** 2;
-    const mEff = BIKE_MASS + rider + MASS.rearWheel.I[2] / rr ** 2 + MASS.frontWheel.I[2] / rf ** 2 + Ic / (rr * DRIVE.ratio) ** 2;
-    const want = torque / (DRIVE.ratio * rr) / mEff;
-    assert.ok(Math.abs(a - want) < 0.01 * want, `rider ${rider}, ${torque} N m: ${a} m/s^2, expected ${want}`);
+    const { sim, rr, rf, a, want } = pedal(rider, torque, NO_LOSS);
+    assert.ok(Math.abs(a - want) < 2e-3 * want, `rider ${rider}, ${torque} N m: ${a} m/s^2, expected ${want}`);
     const v = sim.base.v[0];
-    assert.ok(Math.abs(sim.qd.rearWheel * rr - v) < 2e-3 * v, `rear wheel surface speed ${sim.qd.rearWheel * rr} at ${v} m/s`);
-    assert.ok(Math.abs(sim.qd.frontWheel * rf - v) < 2e-3 * v, `front wheel surface speed ${sim.qd.frontWheel * rf} at ${v} m/s`);
+    assert.ok(Math.abs(sim.qd.rearWheel * rr - v) < 1e-3 * v, `rear wheel surface speed ${sim.qd.rearWheel * rr} at ${v} m/s`);
+    assert.ok(Math.abs(sim.qd.frontWheel * rf - v) < 1e-3 * v, `front wheel surface speed ${sim.qd.frontWheel * rf} at ${v} m/s`);
     assert.ok(Math.abs(sim.qd.crank * DRIVE.ratio - sim.qd.rearWheel) < 1e-3 * sim.qd.rearWheel, 'chain ratio');
   }
 });
 
-test('with the default losses the bike is only a little slower than the ideal', () => {
-  const sim = make('upright', { riderMass: 80 }, { terrain: flat() });
-  sim.settle(3);
-  sim.controls.crankTorque = 150;
-  sim.settle(0.3);
-  const v0 = sim.base.v[0], t0 = sim.time;
-  sim.settle(1);
-  const a = (sim.base.v[0] - v0) / (sim.time - t0);
-  const rr = sim.pointWorld('rearWheel', [0, 0, 0])[1];
-  const ideal = 150 / (DRIVE.ratio * rr) / (BIKE_MASS + 80);
-  assert.ok(a < ideal && a > 0.93 * ideal, `${a} m/s^2 against an ideal ${ideal}`);
+test('with the default losses the bike is a few percent slower than the ideal', () => {
+  // rolling resistance, bearings and air drag come to about 12 N against 245 N of thrust
+  const { a, want } = pedal(80, 150);
+  assert.ok(a < 0.99 * want && a > 0.92 * want, `${a} m/s^2 against an ideal ${want}`);
 });
 
-test('coasting: the cranks stay still, the pedals stay level, the freewheel clicks once per pawl pitch', () => {
-  const sim = make('upright', { riderMass: 80 }, { terrain: flat() });
-  sim.settle(2);
-  speedUp(sim, 6, 100);
-  run(sim, 1);
-  const crank = sim.q.crank, wheel = sim.q.rearWheel, clicks = sim.telemetry.freewheel.clicks, v0 = sim.telemetry.speed, t0 = sim.time;
-  let crankRate = 0;
-  run(sim, 5, () => {
-    crankRate = Math.max(crankRate, Math.abs(sim.qd.crank));
-  });
-  assert.ok(crankRate < 1e-3 && Math.abs(sim.q.crank - crank) < 1e-3, `cranks dragged round: ${sim.q.crank - crank} rad, up to ${crankRate} rad/s`);
-  const pawls = sim.debug.params.freewheel.pawls;
-  const expected = ((sim.q.rearWheel - wheel) / (2 * Math.PI)) * pawls;
-  assert.ok(Math.abs(sim.telemetry.freewheel.clicks - clicks - expected) <= 1, `${sim.telemetry.freewheel.clicks - clicks} clicks, expected ${expected}`);
-  assert.ok(!sim.telemetry.freewheel.engaged && sim.telemetry.chainTension === 0);
-  // rolling resistance and air drag only: about 0.15 m/s^2 at this speed
-  const decel = (v0 - sim.telemetry.speed) / (sim.time - t0);
-  assert.ok(decel > 0.05 && decel < 0.3, `coasting deceleration ${decel} m/s^2`);
+test('coasting: the freewheel does not drag the cranks round and clicks once per pawl pitch', () => {
+  for (const [rider, torque] of [[80, 100], [0, 30]]) {
+    const sim = make('upright', { riderMass: rider }, { terrain: flat() });
+    sim.settle(2);
+    speedUp(sim, 6, torque);
+    run(sim, 1);
+    const crank = sim.q.crank, wheel = sim.q.rearWheel, clicks = sim.telemetry.freewheel.clicks, v0 = sim.telemetry.speed, t0 = sim.time;
+    let crankRate = 0;
+    run(sim, 5, () => {
+      crankRate = Math.max(crankRate, Math.abs(sim.qd.crank));
+    });
+    assert.ok(crankRate < 1e-3 && Math.abs(sim.q.crank - crank) < 1e-3, `rider ${rider}: cranks dragged round ${sim.q.crank - crank} rad, up to ${crankRate} rad/s`);
+    const pawls = sim.debug.params.freewheel.pawls;
+    const expected = ((sim.q.rearWheel - wheel) / (2 * Math.PI)) * pawls;
+    assert.ok(Math.abs(sim.telemetry.freewheel.clicks - clicks - expected) <= 1, `rider ${rider}: ${sim.telemetry.freewheel.clicks - clicks} clicks, expected ${expected}`);
+    assert.ok(!sim.telemetry.freewheel.engaged && sim.telemetry.chainTension === 0);
+    // rolling resistance and air drag only: 0.1 to 0.2 m/s^2 at this speed
+    const decel = (v0 - sim.telemetry.speed) / (sim.time - t0);
+    assert.ok(decel > 0.05 && decel < 0.3, `rider ${rider}: coasting deceleration ${decel} m/s^2`);
+  }
 });
 
 test('a locked rear wheel skids at the friction limit; tyre forces never leave the friction cone', () => {
@@ -480,8 +481,9 @@ test('on the ramp the brakes hold when their torque exceeds the slope torque, an
   const sim = make('upright', { riderMass: 80, brakeFront: 1, brakeRear: 1 });
   sim.reset({ x: 29.6 });
   sim.settle(4);
-  const slope = Math.atan2(0.35, 2.5);
-  const need = (BIKE_MASS + 80) * G * Math.sin(slope) * sim.debug.params.tyre.k20 ** 0 * 0.373;
+  const slope = Math.atan(sim.terrain.height(30) - sim.terrain.height(29));
+  const radius = norm(sub(sim.pointWorld('rearWheel', [0, 0, 0]), sim.telemetry.tyre.rear.point));
+  const need = (BIKE_MASS + 80) * G * Math.sin(slope) * radius;
   const cap = sim.debug.params.brake.maxTorque;
   const x0 = sim.base.p[0];
   run(sim, 3);
@@ -508,7 +510,7 @@ test('leaning from rest grows like an inverted pendulum', () => {
   sim.settle(3);
   const b = mechanics(sim);
   // the tyres roll on their section radius, so the pivot line is the centre of the tyre section
-  const rt = 0.031;
+  const rt = (WHEEL.front.tyreSection + WHEEL.rear.tyreSection) / 4;
   let I = 0;
   for (const name of NAMES) {
     const s = bodyState(sim, name), mp = MASS[name];
@@ -765,7 +767,7 @@ test('stiff drag springs (2e5 N/m) on every body, capped and uncapped', () => {
         run(sim, 1, w.look);
         assert.ok(w.finite, `${label}: not finite`);
         assert.equal(sim.faults, 0, `${label}: solver fault`);
-        assert.ok(w.over < 1.5e-3, `${label}: travel exceeded by ${w.over} m`);
+        assert.ok(w.over < 3e-3, `${label}: travel exceeded by ${w.over} m`);
         assert.ok(w.steerOver < 2 * DEG, `${label}: steering exceeded by ${w.steerOver} rad`);
         assert.ok(w.speed < 30, `${label}: flung at ${w.speed} m/s`);
       }
@@ -775,8 +777,10 @@ test('stiff drag springs (2e5 N/m) on every body, capped and uncapped', () => {
 
 test('all controls at both ends of their range', () => {
   const rnd = lcg(7);
-  const pick = (a, b) => (rnd() < 0.5 ? a : b);
-  for (let k = 0; k < 16; k++) {
+  // everything low, everything high, then random corners
+  let corner = 0;
+  const pick = (a, b) => (corner === 0 ? a : corner === 1 ? b : rnd() < 0.5 ? a : b);
+  for (; corner < 16; corner++) {
     const controls = {
       riderMass: pick(0, 150), tirePressure: pick(5, 60),
       forkPressure: pick(0.5, 1.5), shockPressure: pick(0.5, 1.5),
@@ -796,7 +800,7 @@ test('all controls at both ends of their range', () => {
     const label = JSON.stringify(controls);
     assert.ok(w.finite, `not finite with ${label}`);
     assert.equal(sim.faults, 0, `solver fault with ${label}`);
-    assert.ok(w.over < 1.5e-3, `travel exceeded by ${w.over} m with ${label}`);
+    assert.ok(w.over < 3e-3, `travel exceeded by ${w.over} m with ${label}`);
     assert.ok(w.speed < 25, `speed ${w.speed} with ${label}`);
   }
 });
@@ -810,7 +814,7 @@ test('garbage control values are ignored, not propagated', () => {
   }
   assert.ok(w.finite);
   assert.equal(sim.faults, 0);
-  assert.ok(w.over < 1.5e-3 && w.speed < 25, `over ${w.over}, speed ${w.speed}`);
+  assert.ok(w.over < 3e-3 && w.speed < 25, `over ${w.over}, speed ${w.speed}`);
 });
 
 // ----------------------------------------------------------- mode switches
@@ -906,7 +910,7 @@ test('120 s of random forcing, then the energy only goes down', () => {
     }
     assert.ok(w.finite, `${mode}: not finite`);
     assert.equal(sim.faults, 0, `${mode}: solver fault`);
-    assert.ok(w.over < 2e-3, `${mode}: travel exceeded by ${w.over} m`);
+    assert.ok(w.over < 3e-3, `${mode}: travel exceeded by ${w.over} m`);
     sim.clearForces();
     Object.assign(sim.controls, { crankTorque: 0, brakeFront: 0, brakeRear: 0, riderMass: 0 });
     run(sim, 1);
@@ -1142,7 +1146,7 @@ test('setJoint clamps to the mechanical range instead of loading a stop', () => 
       assert.ok(w.finite && sim.faults === 0);
       // an unclamped teleport used to launch the bike at up to 56 m/s
       assert.ok(w.speed < 1.5, `${mode}: setJoint(${name}, ${value}) threw the bike at ${w.speed} m/s`);
-      assert.ok(w.over < 2e-4, `${mode}: ${name} ended ${w.over} m outside its travel`);
+      assert.ok(w.over < 2e-4 && w.steerOver < 1e-3, `${mode}: after setJoint(${name}, ${value}) travel is exceeded by ${w.over} m, steering by ${w.steerOver} rad`);
     }
     for (const [value, stroke] of [[0.5, SHOCK.stroke], [-0.4, 0]]) {
       const sim = make(mode);

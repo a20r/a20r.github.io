@@ -1,4 +1,4 @@
-// Desktop keys: W/S/A/D or arrows ride, Space hops, R resets, 1/2/3 pick the mode, P pauses, Escape cancels.
+// Ride controls: W/S/A/D or arrows (and on-screen buttons through press()), Space hops, R resets, 1/2/3 modes, P pauses.
 
 const DRIVE = {
   KeyW: 'pedal', ArrowUp: 'pedal',
@@ -9,9 +9,6 @@ const DRIVE = {
 const MODE_KEYS = { Digit1: 'stand', Digit2: 'upright', Digit3: 'free', Numpad1: 'stand', Numpad2: 'upright', Numpad3: 'free' };
 const STEER_MAX = 0.6; // rad
 const STEER_RATE = 2.4; // rad/s
-// Lever pull for the brake key: firm, but short of pitching a rider over the bars.
-const BRAKE_FRONT = 0.4;
-const BRAKE_REAR = 0.6;
 
 // True when a key press belongs to the focused control and not to the bike.
 function claimed(target, code) {
@@ -29,6 +26,7 @@ function claimed(target, code) {
 
 export function createKeyboard({ sim, app }) {
   const held = new Set(); // key codes
+  const pressed = new Set(); // controls held by on-screen buttons
   const on = { pedal: false, brake: false, left: false, right: false };
   let steer = 0;
   let steering = false;
@@ -36,12 +34,14 @@ export function createKeyboard({ sim, app }) {
   function refresh() {
     const next = { pedal: false, brake: false, left: false, right: false };
     for (const code of held) next[DRIVE[code]] = true;
+    for (const name of pressed) next[name] = true;
     const c = sim.controls;
     // controls are only written when a key changes, so a slider can own them in between
     if (next.pedal !== on.pedal) c.crankTorque = next.pedal ? app.pedalTorque() : 0;
     if (next.brake !== on.brake) {
-      c.brakeFront = next.brake ? BRAKE_FRONT : 0;
-      c.brakeRear = next.brake ? BRAKE_REAR : 0;
+      const levers = app.brakeLevers();
+      c.brakeFront = next.brake ? levers.front : 0;
+      c.brakeRear = next.brake ? levers.rear : 0;
     }
     if (next.left || next.right) steering = true;
     Object.assign(on, next);
@@ -77,14 +77,26 @@ export function createKeyboard({ sim, app }) {
     if (held.delete(e.code)) refresh();
   }
 
+  // Hold or let go of a ride control from the UI: 'pedal' | 'brake' | 'left' | 'right'.
+  function press(name, down = true) {
+    if (!(name in on)) return false;
+    if (down) pressed.add(name);
+    else pressed.delete(name);
+    refresh();
+    return true;
+  }
+
   function release() {
-    if (!held.size) return;
+    if (!held.size && !pressed.size) return;
     held.clear();
+    pressed.clear();
     refresh();
   }
 
   // Steering eases to the held side and back to centre, then lets go of the bars.
   function update(dt) {
+    // the torque follows the cadence while the pedal is held, so the rider spins out
+    if (on.pedal) sim.controls.crankTorque = app.pedalTorque();
     if (!steering) return;
     const goal = ((on.left ? 1 : 0) - (on.right ? 1 : 0)) * STEER_MAX;
     const step = STEER_RATE * dt;
@@ -102,5 +114,5 @@ export function createKeyboard({ sim, app }) {
   window.addEventListener('keyup', up);
   window.addEventListener('blur', release);
 
-  return { update, release };
+  return { update, release, press };
 }
