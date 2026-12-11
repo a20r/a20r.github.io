@@ -703,19 +703,28 @@ export function createBikeSim(opts = {}) {
       const vx = V[b3] + W[b3 + 1] * rz - W[b3 + 2] * ry;
       const vy = V[b3 + 1] + W[b3 + 2] * rx - W[b3] * rz;
       const vz = V[b3 + 2] + W[b3] * ry - W[b3 + 1] * rx;
-      let fx = k * (f.target[0] - x - H * vx) - c * vx;
-      let fy = k * (f.target[1] - y - H * vy) - c * vy;
-      let fz = k * (f.target[2] - z - H * vz) - c * vz;
+      // The pull of the spring is capped first and the damping acts on top,
+      // so a saturated spring still brakes the body it is hauling in.
+      const cap = f.maxForce >= 0 ? +f.maxForce : Infinity;
+      let fx = k * (f.target[0] - x - H * vx);
+      let fy = k * (f.target[1] - y - H * vy);
+      let fz = k * (f.target[2] - z - H * vz);
       let mag = Math.sqrt(fx * fx + fy * fy + fz * fz);
+      let w = H * H * k;
+      if (mag > cap) {
+        const r = cap / mag;
+        fx *= r; fy *= r; fz *= r;
+        w *= r;
+      }
+      fx -= c * vx; fy -= c * vy; fz -= c * vz;
+      w += H * c;
+      mag = Math.sqrt(fx * fx + fy * fy + fz * fz);
       if (!(mag - mag === 0)) {
         f.force[0] = 0; f.force[1] = 0; f.force[2] = 0;
         f.magnitude = 0;
         continue;
       }
-      let w = H * (H * k + c);
-      const cap = f.maxForce >= 0 ? +f.maxForce : Infinity;
       if (mag > cap) {
-        // saturated: the force keeps its direction, the implicit term shrinks with it
         const r = cap / mag;
         fx *= r; fy *= r; fz *= r;
         w *= r;
