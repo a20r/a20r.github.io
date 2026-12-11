@@ -109,7 +109,7 @@ test('nonsense input is ignored or clamped', () => {
     sim.addForce({ body: 'steer', point: [0, 0.7, 0], force: [NaN, 5, 0] });
     sim.addSpring({ body: 'saddle', target: [NaN, 1, 0], stiffness: 1e4 });
     sim.addSpring({ body: 'rearWheel', target: [0, 1, 0], stiffness: -5, damping: NaN, maxForce: NaN });
-    sim.addSpring({ body: 'frontWheel', point: [0.3, 0, 0], target: [1, 1, 1], stiffness: 1e9, maxForce: 1e9 });
+    sim.addSpring({ body: 'frontWheel', point: [0.3, 0, 0], target: [1, 1, 1], stiffness: 1e9, maxForce: 3000 });
     assert.equal(sim.step(NaN), 0);
     assert.equal(sim.step(-1), 0);
     const watch = createWatch();

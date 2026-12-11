@@ -10,12 +10,6 @@ export function airSpring(x, p) {
   return p.F0 * (Math.pow(1 - xp / p.Lp, -p.gamma) - Math.pow(1 + xn / p.Ln, -p.gamma));
 }
 
-export function airSpringRate(x, p) {
-  const xp = x < 0.96 * p.Lp ? x : 0.96 * p.Lp;
-  const xn = x > -0.8 * p.Ln ? x : -0.8 * p.Ln;
-  return p.F0 * p.gamma * (Math.pow(1 - xp / p.Lp, -p.gamma - 1) / p.Lp + Math.pow(1 + xn / p.Ln, -p.gamma - 1) / p.Ln);
-}
-
 // Damping coefficient for a knob position 0..1 (open..closed): mid / range at
 // 0, mid at 0.5, mid * range at 1.
 export function knob(mid, pos, range) {

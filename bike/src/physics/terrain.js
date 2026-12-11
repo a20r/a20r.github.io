@@ -266,7 +266,7 @@ export function createTerrain(opts = {}) {
     io[3] = top;
   }
 
-  // Convenience forms of the three queries for code that is not time critical.
+  // Convenience forms for code that is not time critical.
   // sdf writes out = [nx, ny, qx, qy] and returns the distance.
   function sdf(x, y, rq, out) {
     io[0] = x;
@@ -274,13 +274,6 @@ export function createTerrain(opts = {}) {
     io[2] = rq;
     sdfIO();
     if (out) for (let k = 0; k < 4; k++) out[k] = io[4 + k];
-    return io[3];
-  }
-
-  function flatOver(x0, x1) {
-    io[0] = x0;
-    io[1] = x1;
-    flatOverIO();
     return io[3];
   }
 
@@ -315,5 +308,5 @@ export function createTerrain(opts = {}) {
     return Float32Array.from(pts);
   }
 
-  return { period, features, height, normal, sample, profile, sdf, flatOver, ceiling, io, sdfIO, flatOverIO, ceilingIO };
+  return { period, features, height, normal, sample, profile, sdf, ceiling, io, sdfIO, flatOverIO, ceilingIO };
 }
