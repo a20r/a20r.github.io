@@ -1,0 +1,376 @@
+// Pointer input. One dispatcher decides for every press whether it grabs the
+// bike or drives the camera, so the two never fight over a gesture:
+//   press on the bike       drag spring (or a tap: select, or an impulse)
+//   press on empty space    orbit
+//   second finger           always pinch zoom and pan; a grab in progress is dropped
+
+import * as THREE from 'three';
+import { forceWeight, forceLength } from './overlays.js';
+
+const TAP_PX = 6;
+const TAP_MS = 300;
+const DOUBLE_MS = 350;
+const HOVER_MS = 60;
+const REACH = 0.25; // m of stretch at which the pull reaches the force cap
+const REF_MASS = 5; // kg, the drag spring is critically damped for this much mass
+const MAX_STRETCH = 1.2; // m
+const FLASH_MS = 450;
+
+export function createInteraction({ canvas, camera, sim, bike, rig, parts, settings, emit, onTap, onDoubleTap }) {
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const plane = new THREE.Plane();
+  const normal = new THREE.Vector3();
+  const grab = new THREE.Vector3();
+  const target = new THREE.Vector3();
+  const w = [0, 0, 0];
+  const hits = [];
+  const pointers = new Map(); // pointer id -> { x, y } in client pixels
+  const pins = []; // { handle, part, label, body }
+  const flashes = []; // impulses shown for a moment
+  let gesture = null;
+  let hover = null;
+  let hoverQuery = null;
+  let hoverAt = 0;
+  let lastTap = null;
+  let dragEmitAt = 0;
+
+  function aim(x, y) {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2);
+    raycaster.setFromCamera(ndc, camera);
+  }
+
+  function shown(o) {
+    for (; o; o = o.parent) if (!o.visible) return false;
+    return true;
+  }
+
+  // Nearest visible bike surface under a client position:
+  // { part, label, body, local (point in the body frame), point (world) } or null.
+  function pick(x, y) {
+    aim(x, y);
+    hits.length = 0;
+    raycaster.intersectObject(bike.root, true, hits);
+    for (const h of hits) {
+      if (!shown(h.object)) continue;
+      const id = parts.info(h.object);
+      const body = id.body || parts.nearestBody(h.point);
+      const local = sim.worldToLocal(body, [h.point.x, h.point.y, h.point.z]);
+      return { part: id.part, label: id.label, body, local, point: h.point.clone() };
+    }
+    return null;
+  }
+
+  const describe = (hit) => (hit ? { part: hit.part, label: hit.label, body: hit.body } : null);
+
+  function updateCursor() {
+    canvas.style.cursor = gesture && gesture.spring ? 'grabbing' : hover ? 'pointer' : '';
+  }
+
+  function setHover(hit) {
+    if (!hit && !hover) return;
+    if (hit && hover && hit.part === hover.part && hit.label === hover.label && hit.body === hover.body) return;
+    hover = describe(hit);
+    parts.setHovered(hover ? hover.part : null);
+    emit('hover', hover);
+    updateCursor();
+  }
+
+  // ------------------------------------------------------------------ forces
+  function startDrag(g) {
+    const force = settings.force;
+    const stiffness = force / REACH;
+    g.spring = sim.addSpring({
+      body: g.hit.body,
+      point: g.hit.local,
+      stiffness,
+      damping: 2 * Math.sqrt(stiffness * REF_MASS),
+      maxForce: force,
+    });
+    parts.setHovered(g.hit.part);
+    emit('drag', { active: true, newtons: 0, ...describe(g.hit) });
+    updateCursor();
+  }
+
+  // Move the spring target to where the pointer meets the plane through the
+  // grabbed point that faces the camera.
+  function steerDrag(g) {
+    const p = pointers.get(g.id);
+    if (!p) return;
+    const s = g.spring;
+    grab.fromArray(sim.pointWorld(g.hit.body, g.hit.local, w));
+    camera.getWorldDirection(normal);
+    plane.setFromNormalAndCoplanarPoint(normal, grab);
+    aim(p.x, p.y);
+    if (!raycaster.ray.intersectPlane(plane, target)) target.copy(grab);
+    const stretch = target.distanceTo(grab);
+    if (stretch > MAX_STRETCH) target.sub(grab).multiplyScalar(MAX_STRETCH / stretch).add(grab);
+    target.toArray(s.target);
+    s.maxForce = settings.force;
+    s.stiffness = settings.force / REACH;
+    s.damping = 2 * Math.sqrt(s.stiffness * REF_MASS);
+  }
+
+  const pinList = () => pins.map((p) => ({
+    part: p.part, label: p.label, body: p.body,
+    force: p.handle.force.slice(),
+    newtons: Math.hypot(p.handle.force[0], p.handle.force[1], p.handle.force[2]),
+  }));
+
+  function endDrag(g, keep) {
+    const s = g.spring;
+    g.spring = null;
+    if (keep && settings.tool === 'pin' && s.magnitude > 1) {
+      const handle = sim.addForce({ body: g.hit.body, point: g.hit.local, force: s.force });
+      pins.push({ handle, ...describe(g.hit) });
+      emit('pins', pinList());
+    }
+    sim.removeForce(s);
+    parts.setHovered(hover ? hover.part : null);
+    emit('drag', { active: false, newtons: 0, ...describe(g.hit) });
+  }
+
+  function clearPins() {
+    if (!pins.length) return;
+    for (const p of pins) sim.removeForce(p.handle);
+    pins.length = 0;
+    emit('pins', []);
+  }
+
+  function removePin(index) {
+    const p = pins[index];
+    if (!p) return;
+    sim.removeForce(p.handle);
+    pins.splice(index, 1);
+    emit('pins', pinList());
+  }
+
+  function strike(hit, x, y) {
+    aim(x, y);
+    const d = raycaster.ray.direction;
+    const j = settings.impulse;
+    sim.applyImpulse(hit.body, hit.local, [d.x * j, d.y * j, d.z * j]);
+    flashes.push({ body: hit.body, local: hit.local, dir: [d.x, d.y, d.z], j, until: performance.now() + FLASH_MS });
+    emit('impulse', { newtonSeconds: j, ...describe(hit) });
+  }
+
+  function tap(hit, x, y) {
+    if (hit && settings.tool === 'impulse') {
+      strike(hit, x, y);
+      return;
+    }
+    const now = performance.now();
+    const part = hit ? hit.part : null;
+    const twice = lastTap && now - lastTap.time < DOUBLE_MS && lastTap.part === part && Math.hypot(x - lastTap.x, y - lastTap.y) < 30;
+    lastTap = twice ? null : { time: now, part, x, y };
+    if (twice) onDoubleTap(describe(hit));
+    else onTap(describe(hit));
+  }
+
+  // Drop the gesture in progress without a tap, a pin or a selection change.
+  function cancel() {
+    const g = gesture;
+    gesture = null;
+    if (g && g.spring) endDrag(g, false);
+    updateCursor();
+  }
+
+  // The simulation dropped all user forces (reset): forget the handles.
+  function forget() {
+    cancel();
+    if (pins.length) {
+      pins.length = 0;
+      emit('pins', []);
+    }
+    flashes.length = 0;
+  }
+
+  // ---------------------------------------------------------------- pointers
+  function pinch() {
+    const ids = [...pointers.keys()].slice(0, 2);
+    const a = pointers.get(ids[0]);
+    const b = pointers.get(ids[1]);
+    return { kind: 'pinch', ids, dist: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+  }
+
+  function onDown(e) {
+    if (e.pointerType === 'mouse' && e.button > 2) return;
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // the pointer is already gone; the press is still handled
+    }
+    // a press on the scene takes keyboard focus away from any form control
+    const focused = document.activeElement;
+    if (focused && focused !== document.body && focused.blur) focused.blur();
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      cancel();
+      gesture = pinch();
+      return;
+    }
+    if (pointers.size > 2) return;
+    const mouse = e.pointerType === 'mouse';
+    const base = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), far: false, hit: null, spring: null, touch: e.pointerType === 'touch' };
+    if (mouse && (e.button === 2 || e.shiftKey || e.ctrlKey || e.metaKey)) {
+      gesture = { ...base, kind: 'pan', far: true };
+      return;
+    }
+    const hit = pick(e.clientX, e.clientY);
+    const look = settings.tool === 'orbit' || (mouse && (e.button === 1 || e.altKey));
+    gesture = { ...base, kind: hit && !look ? 'grab' : 'orbit', hit };
+    hoverQuery = null;
+  }
+
+  function onMove(e) {
+    const p = pointers.get(e.pointerId);
+    if (!p) {
+      if (e.pointerType === 'mouse') hoverQuery = { x: e.clientX, y: e.clientY };
+      return;
+    }
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    const g = gesture;
+    if (!g) return;
+    if (g.kind === 'pinch') {
+      const a = pointers.get(g.ids[0]);
+      const b = pointers.get(g.ids[1]);
+      if (!a || !b) return;
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      const cx = (a.x + b.x) / 2;
+      const cy = (a.y + b.y) / 2;
+      if (dist > 1 && g.dist > 1) rig.dolly(g.dist / dist);
+      rig.pan(cx - g.cx, cy - g.cy);
+      g.dist = dist;
+      g.cx = cx;
+      g.cy = cy;
+      return;
+    }
+    if (e.pointerId !== g.id) return;
+    if (!g.far && Math.hypot(p.x - g.x0, p.y - g.y0) > TAP_PX) g.far = true;
+    if (!g.far) return;
+    if (g.kind === 'orbit') rig.orbit(dx, dy);
+    else if (g.kind === 'pan') rig.pan(dx, dy);
+    else if (!g.spring) startDrag(g);
+  }
+
+  function onUp(e) {
+    if (!pointers.delete(e.pointerId)) return;
+    const g = gesture;
+    if (!g) return;
+    if (g.kind === 'pinch') {
+      if (!g.ids.includes(e.pointerId)) return;
+      // the finger that stays down carries on as an orbit
+      const rest = g.ids.find((id) => pointers.has(id));
+      const p = rest === undefined ? null : pointers.get(rest);
+      gesture = p ? { kind: 'orbit', id: rest, x0: p.x, y0: p.y, t0: 0, far: true, hit: null, spring: null, touch: true } : null;
+      return;
+    }
+    if (e.pointerId !== g.id) return;
+    gesture = null;
+    const completed = e.type === 'pointerup';
+    if (g.spring) endDrag(g, completed);
+    else if (completed && !g.far && g.kind !== 'pan' && performance.now() - g.t0 < TAP_MS) tap(g.hit, e.clientX, e.clientY);
+    if (e.pointerType === 'mouse') hoverQuery = { x: e.clientX, y: e.clientY };
+    else setHover(null);
+    updateCursor();
+  }
+
+  function onLeave(e) {
+    if (pointers.has(e.pointerId)) return;
+    hoverQuery = null;
+    setHover(null);
+  }
+
+  function onWheel(e) {
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    // a trackpad pinch arrives as ctrl + wheel with small deltas
+    rig.dolly(Math.exp(e.deltaY * unit * (e.ctrlKey ? 0.01 : 0.0012)));
+  }
+
+  function onBlur() {
+    pointers.clear();
+    cancel();
+    setHover(null);
+  }
+
+  const stop = (e) => e.preventDefault();
+  canvas.style.touchAction = 'none';
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+  canvas.addEventListener('lostpointercapture', onUp);
+  canvas.addEventListener('pointerleave', onLeave);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
+  canvas.addEventListener('contextmenu', stop);
+  canvas.addEventListener('gesturestart', stop);
+  window.addEventListener('blur', onBlur);
+
+  // Once per frame, before the simulation steps.
+  function update(now) {
+    const g = gesture;
+    if (g && g.kind === 'grab') {
+      // press and hold grabs without moving
+      if (!g.spring && now - g.t0 >= TAP_MS) startDrag(g);
+      if (g.spring) steerDrag(g);
+    }
+    if (hoverQuery && !gesture && now - hoverAt >= HOVER_MS) {
+      hoverAt = now;
+      const q = hoverQuery;
+      hoverQuery = null;
+      setHover(pick(q.x, q.y));
+    }
+  }
+
+  // Once per frame, after the bike and the camera are posed.
+  function draw(overlays, now) {
+    const g = gesture;
+    if (g && g.spring) {
+      const s = g.spring;
+      const n = s.magnitude;
+      sim.pointWorld(g.hit.body, g.hit.local, w);
+      overlays.arrow(w[0], w[1], w[2], s.target[0], s.target[1], s.target[2], forceWeight(n), n);
+      overlays.label(s.target[0], s.target[1], s.target[2], `${Math.round(n)} N`, 'drag', g.touch ? 52 : 26);
+      if (now - dragEmitAt > 80) {
+        dragEmitAt = now;
+        emit('drag', { active: true, newtons: n, ...describe(g.hit) });
+      }
+    }
+    for (const p of pins) {
+      const f = p.handle.force;
+      const n = Math.hypot(f[0], f[1], f[2]);
+      if (!(n > 0)) continue;
+      const k = forceLength(n) / n;
+      sim.pointWorld(p.body, p.handle.point, w);
+      const bx = w[0] + f[0] * k;
+      const by = w[1] + f[1] * k;
+      const bz = w[2] + f[2] * k;
+      overlays.arrow(w[0], w[1], w[2], bx, by, bz, forceWeight(n), n);
+      overlays.label(bx, by, bz, `${Math.round(n)} N`, 'pin', 16);
+    }
+    for (let i = flashes.length - 1; i >= 0; i--) {
+      const f = flashes[i];
+      if (now > f.until) {
+        flashes.splice(i, 1);
+        continue;
+      }
+      // drawn as an arrow arriving at the struck point
+      const len = 0.12 + 0.3 * (f.j / (f.j + 60));
+      sim.pointWorld(f.body, f.local, w);
+      overlays.arrow(w[0] - f.dir[0] * len, w[1] - f.dir[1] * len, w[2] - f.dir[2] * len, w[0], w[1], w[2], 0.6, 0, 0xf03a2e);
+      overlays.label(w[0] - f.dir[0] * len, w[1] - f.dir[1] * len, w[2] - f.dir[2] * len, `${Math.round(f.j)} N s`, 'impulse', 16);
+    }
+  }
+
+  return {
+    update, draw, pick, cancel, forget, clearPins, removePin, pinList,
+    get dragging() { return !!(gesture && gesture.spring); },
+    get pinCount() { return pins.length; },
+    get hover() { return hover; },
+  };
+}
