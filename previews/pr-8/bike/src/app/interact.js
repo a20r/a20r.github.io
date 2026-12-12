@@ -13,8 +13,11 @@ const REF_MASS = 5; // kg, the drag spring is critically damped for this much ma
 const MAX_STRETCH = 1.2; // m
 const FLASH_MS = 450;
 const CRANK_INERTIA = 0.02; // kg m^2, the cranks with both pedals about their axle: all that a hand on them has to move
+const CRANK_DAMPING = 1.5; // damping ratio of a drag on the cranks: above 1, so they do not swing back past a hand that stops
+const PIN_DAMPING = 2; // damping ratio of a force left on the cranks, for their swing in that force
 const CRANK_REACH = 0.03; // m, closer to the axle than this a pull has no way round to choose
 const LEAD_MAX = (100 * Math.PI) / 180; // rad, the furthest round the axle that a pull on the cranks may run ahead of the grabbed point
+const EDGE_ON = 0.35; // cosine of the angle between the view and the crank axle below which the cranks' plane is too edge-on to steer in
 const TURN = 2 * Math.PI;
 const ORIGIN = [0, 0, 0];
 const ALONG_AXLE = [0, 0, 1]; // the crank turns about its own z
@@ -117,21 +120,19 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     updateCursor();
   }
 
-  // A pull that runs more than LEAD_MAX round the crank axle ahead of the grabbed point is brought back to that lead at its own radius.
-  // The lead is counted through whole turns, so a hand that circles faster than the cranks can follow keeps pulling them the same way
-  // round and never comes at them from the other side, which on a backward circle would drive the bike forward.
+  // Keep the pull on the cranks within LEAD_MAX of the grabbed point round the axle, so a hand that outruns them never pulls from their other side and drives the bike.
   function limitLead(g) {
     const gx = grab.x - axle[0], gy = grab.y - axle[1], gz = grab.z - axle[2];
     const tx = target.x - axle[0], ty = target.y - axle[1], tz = target.z - axle[2];
     const ga = gx * axis[0] + gy * axis[1] + gz * axis[2], ta = tx * axis[0] + ty * axis[1] + tz * axis[2];
-    // both across the axle
+    // both taken across the axle
     const px = gx - ga * axis[0], py = gy - ga * axis[1], pz = gz - ga * axis[2];
     const qx = tx - ta * axis[0], qy = ty - ta * axis[1], qz = tz - ta * axis[2];
     const dot = px * qx + py * qy + pz * qz;
     const cross = axis[0] * (py * qz - pz * qy) + axis[1] * (pz * qx - px * qz) + axis[2] * (px * qy - py * qx);
     if (dot * dot + cross * cross < 1e-16) return;
     const d = Math.atan2(cross, dot);
-    // the turn count nearest to where the lead stood a frame ago; laps beyond half a turn are dropped, the direction is kept
+    // counted through whole turns from where it stood a frame ago: laps beyond half a turn are dropped, the direction is kept
     let lead = d + TURN * Math.round((g.lead - d) / TURN);
     lead = lead > Math.PI ? Math.PI : lead < -Math.PI ? -Math.PI : lead;
     g.lead = lead;
@@ -142,29 +143,32 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     target.set(axle[0] + ta * axis[0] + qx * c + rx * s, axle[1] + ta * axis[1] + qy * c + ry * s, axle[2] + ta * axis[2] + qz * c + rz * s);
   }
 
-  // Move the spring target to where the pointer meets the camera-facing plane through the grabbed point.
+  // Move the spring target to where the pointer meets the camera-facing plane through the grabbed point (for the cranks, the plane they turn in).
   function steerDrag(g) {
     const p = pointers.get(g.id);
     if (!p) return;
     const s = g.spring;
     grab.fromArray(sim.pointWorld(g.hit.body, g.hit.local, w));
     camera.getWorldDirection(normal);
+    const radius = g.reacted === 'frame' ? crankRadius() : 0;
+    // the cranks only move in their own plane: a pull out of it would stop going round the axle with the pointer, unless the view is nearly edge-on
+    if (g.reacted === 'frame' && Math.abs(normal.x * axis[0] + normal.y * axis[1] + normal.z * axis[2]) > EDGE_ON) normal.set(axis[0], axis[1], axis[2]);
     plane.setFromNormalAndCoplanarPoint(normal, grab);
     aim(p.x, p.y);
     if (!raycaster.ray.intersectPlane(plane, target)) target.copy(grab);
     const stretch = target.distanceTo(grab);
     if (stretch > MAX_STRETCH) target.sub(grab).multiplyScalar(MAX_STRETCH / stretch).add(grab);
-    let mass = REF_MASS;
+    let mass = REF_MASS, ratio = 1;
     if (g.reacted === 'frame') {
-      const radius = crankRadius();
       mass = crankMass(radius);
+      ratio = CRANK_DAMPING;
       if (radius > CRANK_REACH) limitLead(g);
       else g.lead = 0;
     }
     target.toArray(s.target);
     s.maxForce = settings.force;
     s.stiffness = settings.force / REACH;
-    s.damping = (globalThis.__damp || 1) * 2 * Math.sqrt(s.stiffness * mass); // EXPERIMENT
+    s.damping = 2 * ratio * Math.sqrt(s.stiffness * mass);
   }
 
   const pinList = () => pins.map((p) => ({
@@ -177,15 +181,14 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     const s = g.spring;
     g.spring = null;
     if (keep && settings.tool === 'pin' && s.magnitude > 1) {
-      let point = g.hit.local;
       let damping = 0;
       if (g.reacted === 'frame') {
-        if (globalThis.__pinAxle && g.hit.body !== 'crank') point = [0, 0, point[2]]; // EXPERIMENT
-        grab.fromArray(sim.pointWorld(g.hit.body, point, w));
+        // a constant force would whirl the undamped cranks and drive the bike on every forward swing: the hand that leaves it also steadies them
+        grab.fromArray(sim.pointWorld(g.hit.body, g.hit.local, w));
         const radius = Math.max(crankRadius(), CRANK_REACH);
-        damping = (globalThis.__pinDamp ?? 1) * 2 * Math.sqrt((s.magnitude * crankMass(radius)) / radius); // EXPERIMENT
+        damping = 2 * PIN_DAMPING * Math.sqrt((s.magnitude * crankMass(radius)) / radius);
       }
-      const handle = sim.addForce({ body: g.hit.body, point, force: s.force, relativeTo: g.reacted, damping });
+      const handle = sim.addForce({ body: g.hit.body, point: g.hit.local, force: s.force, relativeTo: g.reacted, damping });
       pins.push({ handle, ...describe(g.hit) });
       emit('pins', pinList());
     }
