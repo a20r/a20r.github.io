@@ -1,7 +1,7 @@
 // Thomson Covert dropper post and SDG Bel-Air V3 saddle. The fixed lower post
 // rides on the frame body; stanchion, clamp head and saddle on the saddle body.
 
-import { TERRA_FIRMA as ART, ATLAS, paintCover, topUV, wallUV } from './saddle-art.js';
+import { TERRA_FIRMA as ART, ATLAS, paintCover, paintMark, topUV, wallUV } from './saddle-art.js';
 
 const TAU = Math.PI * 2;
 const HALF_PI = Math.PI / 2;
@@ -810,6 +810,7 @@ export function build(ctx) {
     }
 
     // ---- rear bumper: a U-shaped frame under the wings and tail with the rail sockets
+    const PLATE = 2.2; // how far the centre plate stands off the base shell
     {
       const TH = 3;
       const inset = tab([[184, 16], [232, 16], [256, 10.5]]);
@@ -846,14 +847,40 @@ export function build(ctx) {
         const n = new V3(-(baseAt(s + 0.5, z) - baseAt(s - 0.5, z)), -1, baseAt(s, z + 0.5) - baseAt(s, z - 0.5)).normalize();
         screws.push([s, h - TH, z, n], [s, h - TH, -z, new V3(n.x, n.y, -n.z)]);
       }
-      // sockets: tapered pods hanging from the frame around the rear rail ends
+      // sockets: moulded bosses round the rear rail ends, swelling as they turn up into the frame
+      const [k3, k4] = railKnots.slice(3);
+      const zAxis = new V3(0, 0, 1);
       for (const sgn of [1, -1]) {
-        const a = P(197 * ks, 6.3, sgn * 27.7);
-        const b = P(216 * ks, 27, sgn * 36);
-        lv.add(U.tube(a, b, 0.0068, 0.0095, mats.plasticBlack, { radial: 14, capped: false }));
-        const cap = mesh(new THREE.SphereGeometry(0.0068, 14, 8), mats.plasticBlack);
-        cap.position.fromArray(a);
-        lv.add(cap);
+        const onRail = (s0) => {
+          const f = (s0 * ks - k3[0]) / (k4[0] - k3[0]);
+          return new V3(...P(s0 * ks, lerp(k3[1], k4[1], f), sgn * lerp(k3[2], k4[2], f)));
+        };
+        const a = onRail(200.5);
+        const m = onRail(212);
+        const b = new V3(...P(221 * ks, 28, sgn * 36.5));
+        const path = [];
+        for (let q = 0; q <= 8; q++) {
+          const t = q / 8;
+          path.push(a.clone().multiplyScalar((1 - t) ** 2).addScaledVector(m, 2 * t * (1 - t)).addScaledVector(b, t * t));
+        }
+        const r = (t) => MM * lerp(4.6, 9.5, t ** 0.7);
+        lv.add(mesh(ovalSweep(path, r, r, { radial: 14 }), mats.plasticBlack));
+        const mouth = mesh(new THREE.CircleGeometry(4.6 * MM, 14), mats.plasticBlack);
+        mouth.position.copy(a);
+        mouth.quaternion.setFromUnitVectors(zAxis, a.clone().sub(m).normalize());
+        lv.add(mouth);
+      }
+      // centre plate between the sockets, which carries the moulded emblem and wordmark
+      {
+        const half = tab([[184, 9], [194, 10.5], [206, 22], [222, 33], [242, 36]]);
+        const plate = [];
+        for (let s0 = 184; s0 <= 242; s0 += 2) {
+          const s = s0 * ks;
+          const w = half(s);
+          const drop = PLATE * Math.min(1, (s0 - 184) / 4);
+          plate.push([[-w - 1.5, 0], [-w, drop], [-w / 2, drop], [0, drop], [w / 2, drop], [w, drop], [w + 1.5, 0]].map(([z, d]) => P(s, baseAt(s, z) - d, z)));
+        }
+        lv.add(mesh(gridGeo(plate, true), mats.plasticBlack));
       }
     }
     {
@@ -870,9 +897,12 @@ export function build(ctx) {
       }
     }
 
-    // ---- print on the outward face of each rail: clamp scale on the straight, name on the incline
+    // ---- print on the outward face of each rail: clamp scale on the straight, name on the incline.
+    // The same texture carries the moulded marks of the centre plate in its lower half.
     const printMat = mats.custom('saddleRailPrint', (T) => new T.MeshStandardMaterial({
-      map: U.artTexture(1024, 128, (c) => {
+      map: U.artTexture(1024, 256, (c) => {
+        // moulded emblem and wordmark of the centre plate, a shade off the plastic
+        paintMark(c, 64, 192, 60, 160, 6.3 * 18, '#3b3d42');
         c.fillStyle = c.strokeStyle = '#8d949c';
         c.textBaseline = 'middle';
         c.textAlign = 'center';
@@ -939,12 +969,34 @@ export function build(ctx) {
       const scale = [[170.6 * ks, 0, 22], [120.6 * ks, 0, 22]];
       const name = [inc(100.1 * ks), inc(83.2 * ks)];
       const out = new V3(0, 0, 1);
-      railPrint(scale[0], scale[1], out, 996 / 1024, 0.5, 1, 3.2);
-      railPrint(name[0], name[1], out, 480 / 1024, 0, 0.5, 3.2);
+      railPrint(scale[0], scale[1], out, 996 / 1024, 0.75, 1, 3.2);
+      railPrint(name[0], name[1], out, 480 / 1024, 0.5, 0.75, 3.2);
       out.z = -1;
-      railPrint(flip(scale[1]), flip(scale[0]), out, 996 / 1024, 0.5, 1, 3.2);
-      railPrint(flip(name[1]), flip(name[0]), out, 480 / 1024, 0, 0.5, 3.2);
+      railPrint(flip(scale[1]), flip(scale[0]), out, 996 / 1024, 0.75, 1, 3.2);
+      railPrint(flip(name[1]), flip(name[0]), out, 480 / 1024, 0.5, 0.75, 3.2);
     }
+    // Patch on the centre plate from station s0 back to s1 and `half` either side of the centre
+    // line, read from below with the nose up: texture u0..u1 runs from the drive side across.
+    const platePrint = (s0, s1, half, u0, u1, v0, v1) => {
+      const base = print.pos.length / 3;
+      for (let i = 0; i <= 2; i++) {
+        for (let j = 0; j <= 4; j++) {
+          const s = lerp(s0, s1, i / 2) * ks;
+          const z = half * (1 - j / 2);
+          print.pos.push(...P(s, baseAt(s, z) - PLATE - 0.15, z));
+          print.nor.push(0, -1, 0);
+          print.uv.push(lerp(u0, u1, j / 4), lerp(v1, v0, i / 2));
+        }
+      }
+      for (let i = 0; i < 2; i++) {
+        for (let j = 0; j < 4; j++) {
+          const p = base + i * 5 + j;
+          print.idx.push(p, p + 5, p + 1, p + 1, p + 5, p + 6);
+        }
+      }
+    };
+    platePrint(210 - 7.1, 210 + 7.1, 7.1, 0, 128 / 1024, 0, 0.5);
+    platePrint(226 - 3.55, 226 + 3.55, 15.5, 152 / 1024, 710 / 1024, 128 / 256, 0);
     const printGeo = new THREE.BufferGeometry();
     printGeo.setAttribute('position', new THREE.Float32BufferAttribute(print.pos, 3));
     printGeo.setAttribute('normal', new THREE.Float32BufferAttribute(print.nor, 3));
