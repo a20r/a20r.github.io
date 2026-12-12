@@ -50,14 +50,14 @@ export const BUDGET = { desktop: 254000, phone: 163000, low: 121000 };
 // vary: clump sizes spread around the mean; reach: m from the centre of a clump to its stems; gaps: share of the gap lattice that opens here; mature: share of the sugar maples that are the maple archetype
 export const STANDS = {
   sugarbush: { stems: 400, grid: 5.5, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0.25, mature: 1 },
-  hardwood: { stems: 850, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 1, mature: 0.12 },
+  hardwood: { stems: 870, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 1, mature: 0.12 },
   birch: { stems: 850, open: 400, grid: 6, block: 2, vary: 0, reach: [0.8, 1.8], gaps: 0.5, mature: 0.12 },
   hemlock: { stems: 950, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 0.3, mature: 0.12 },
-  ledge: { stems: 850, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 1, mature: 0.12 },
+  ledge: { stems: 870, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 1, mature: 0.12 },
   field: { stems: 500, grid: 5.5, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0, mature: 1 },
 };
 // the stand is whole to `full` m from the trail along Z, then thins: [m, share] at the knee and at the end, none beyond
-export const BAND = { full: 30, knee: [40, 0.25], end: [60, 0.05] };
+export const BAND = { full: 30, knee: [38, 0.2], end: [56, 0.05] };
 const FILL = 1.04; // makes up for the stems that fall too close to a neighbour
 const SPACING = 0.8; // m of clear ground between two trunks
 const VARY = [2 / 3, 1, 4 / 3];
@@ -82,7 +82,7 @@ const CROWNS = {
 const CONIFER_CLEAR = 5; // m from the centre line with no conifer: its boughs come down to head height
 const LEANERS = [0.08, 0.08, 0.08, 0.25, 0.03]; // share of each archetype that leans 5 to 15 degrees
 const UPRIGHT = 6; // m from the centre line within which nothing leans
-const SNAGS = 0.04; // one standing dead tree in 25
+const SNAGS = 0.043; // one standing dead tree in 23 or so
 // trunk gates, pairs of large stems the trail passes between. first: m of trail to the first; gap: m between gates; edge: m from the tread edge to the trunk; stagger: m between the two along the trail;
 // clear: m from the corridor to the bark; camera: m before a locked-off camera turns on and after its position that stay open on its side
 export const GATES = { first: 3, gap: [12, 20], edge: [1.2, 2], stagger: 1.5, clear: 0.15, camera: [2, 8], avoid: ['berm', 'bridge', 'slab', 'drop'] };
