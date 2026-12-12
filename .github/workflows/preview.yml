@@ -86,14 +86,17 @@ jobs:
           commit_message: "preview: PR #${{ github.event.number }} -> ${{ steps.target.outputs.dir }} @ ${{ github.sha }}"
 
       # Remove directories this PR owned before a label change moved it.
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: gh-pages
+
       - name: Remove stale directories for this PR
         env:
           PR: ${{ github.event.number }}
           KEEP: ${{ steps.target.outputs.dir }}
         run: |
-          git fetch origin gh-pages
-          git worktree add ../gh-pages origin/gh-pages --detach
-          cd ../gh-pages
+          cd gh-pages
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           removed=0
@@ -108,7 +111,7 @@ jobs:
           fi
           if [ "$removed" = 1 ]; then
             git commit -m "preview: drop old directories for PR #$PR"
-            git push origin HEAD:gh-pages
+            git push
           fi
 
       - uses: actions/github-script@v7
