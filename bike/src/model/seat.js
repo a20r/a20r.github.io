@@ -1,4 +1,4 @@
-// Thomson Covert dropper post and SDG Bel-Air V3 saddle: the fixed lower post rides on the frame body, the rest on the saddle body.
+// Thomson Covert dropper post and SDG Bel-Air V3 saddle; the fixed lower post rides on the frame body, the rest on the saddle body.
 
 import { TERRA_FIRMA as ART, ATLAS, paintCover, paintMark, topUV, wallUV } from './saddle-art.js';
 
@@ -323,7 +323,7 @@ export function build(ctx) {
     lv.position.set(0, yClamp, 0);
     lv.rotation.z = tilt;
 
-    // Laid out in millimetres in the rail frame (s behind the nose tip, h above the rail axis, z to the rider's right); station tables are for the 260 mm saddle.
+    // Millimetres in the rail frame: s behind the nose tip, h above the rail axis, z to the rider's right; tables are for a 260 mm saddle.
     const L = S.saddleLength / MM;
     const Wd = S.saddleWidth / MM;
     const sClamp = S.clampToNose / MM;
@@ -331,7 +331,7 @@ export function build(ctx) {
     const P = (s, h, z) => [(sClamp - s) * MM, h * MM, z * MM];
     const tab = (rows) => lin1(rows.map(([s, v]) => [s * ks, v]));
 
-    // Even steps in w crowd the stations at the nose and tail, and curves smooth in w get the blunt square-root ends of the real outline and profile.
+    // Even steps in w crowd the stations at both tips, and curves smooth in w get the blunt square-root ends of the real outline.
     const warp = (s) => Math.acos(1 - 2 * clamp(s / L, 0, 1)) / Math.PI;
     const unwarp = (w) => (L / 2) * (1 - Math.cos(Math.PI * w));
 
@@ -345,9 +345,9 @@ export function build(ctx) {
     const topH = curve1(prof.map(([w, t]) => [w, t * ky]));
     const rimH = curve1(prof.map(([w, , b]) => [w, b * ky]));
 
-    // Crown drop D from the centre line to the widest point, shoulder squareness n, wall tuck k, and foam plus shell thickness on the centre line.
-    const crownD = tab([[0, 6], [10, 6], [30, 7], [100, 7], [130, 8], [160, 12], [180, 20], [200, 26], [235, 26], [245, 22], [255, 12]]);
-    const crownN = tab([[10, 3], [30, 4], [100, 4], [130, 3.5], [160, 3], [180, 2.5], [200, 2.2], [240, 2.2], [252, 3.6]]);
+    // Crown drop D to the widest point and squareness n (176 to 236 set by matching top and side artwork), wall tuck k, foam plus shell.
+    const crownD = tab([[0, 6], [10, 6], [30, 7], [100, 7], [130, 8], [160, 12], [176, 24], [186, 28], [202, 28], [214, 24], [226, 24], [236, 26], [245, 22], [255, 12]]);
+    const crownN = tab([[10, 3], [30, 4], [100, 4], [130, 3.5], [160, 3], [176, 2.2], [240, 2.2], [252, 3.6]]);
     const tuck = tab([[60, 1], [130, 3], [190, 5]]);
     const foam = tab([[100, 14], [170, 17]]);
     const ROLL = 2.0; // sweep of the rolled rim, radians
@@ -356,7 +356,7 @@ export function build(ctx) {
     const CAP_NOSE = [6, 12]; // a tip cap is fully round within the first distance from the tip and gone by the second
     const CAP_TAIL = [3, 9];
 
-    // Right half of the section at station w; pt(a) walks it as [z, h]: 0..1 crown out to the widest point, 1..2 wall, 2..3 rolled rim, 3..4 wrap under the base.
+    // Right half of the section at station w; pt(a) walks it as [z, h]: 0..1 crown, 1..2 wall, 2..3 rolled rim, 3..4 wrap under the base.
     const section = (w) => {
       const s = unwarp(w);
       const T = topH(w);
@@ -387,7 +387,7 @@ export function build(ctx) {
       const baseH = (z) => cB - (cB - edge) * Math.min(1, Math.abs(z) / zB) ** 2.5;
       const zO = Math.max(zR - Math.min(WRAP, 0.45 * hw), 0);
       const yO = baseH(zO) - Math.min(0.3, 0.2 * span);
-      // toward each tip the wall, rim and wrap give way to a lower quarter of the crown's curve, which closes the section into a round cap
+      // toward each tip the wall, rim and wrap give way to a lower quarter of the crown's curve, closing the section into a round cap
       const cap = 1 - THREE.MathUtils.smoothstep(s, ...CAP_NOSE) * THREE.MathUtils.smoothstep(L - s, ...CAP_TAIL);
       const pt = (a) => {
         if (a <= 1) {
@@ -454,7 +454,7 @@ export function build(ctx) {
       for (const j of [0, M - 1]) wn.setXYZ(i * M + j, nx / nl, ny / nl, 0);
     }
 
-    // Artwork: the top view is projected down as far as the crown's 45 degree line; below it the drive wall takes the traced side view and the other wall is unrolled into the top view's margin.
+    // Top artwork is projected down to the crown's 45 degree line; below it the drive wall takes the side trace, the other the unrolled top.
     const INSET = 0.8; // keeps samples off the black outside the traced outline
     const TAIL_ART = 240 * ks; // the tail face reads no further forward than this, clear of the emblem
     const TAIL_FADE = [24, 34]; // the tail face mapping holds inside the first half-width and is gone by the second
@@ -464,7 +464,7 @@ export function build(ctx) {
     const iTail = secs.findIndex((sec) => sec.s >= 246 * ks);
     // where the tail's top edge turns down past 45 degrees
     const fold = secs.find((sec, i) => i >= iTail && sec.T - secs[i + 1].T > secs[i + 1].s - sec.s);
-    // Below the fold the tail centre reads the top artwork back by the distance from it in side view, so the print keeps its shape on the tail face.
+    // Below the fold the tail centre reads the top artwork back by its side-view distance, so the print keeps its shape on the tail face.
     const planar = (i, j) => {
       const { z, y } = at(i, j);
       const ds = secs[i].s - fold.s;
@@ -591,7 +591,7 @@ export function build(ctx) {
       });
     });
     const kev = { pos: [], uv: [], col: [], idx: [] };
-    // rows[i] is a list of [s, h, z] across the skin, kept outboard of z = zCut; the right-hand copy faces along (next row) x (next point)
+    // rows[i] lists [s, h, z] across the skin, kept outboard of z = zCut; the right-hand copy faces along (next row) x (next point)
     const kevGrid = (rows, uvs, zCut) => {
       const m = rows[0].length;
       const N = rows.length * m;
@@ -707,7 +707,7 @@ export function build(ctx) {
       }
       kevGrid(rows, uvs, GAP - 0.01);
 
-      // Stitch row: thread dashes 2 mm inside the seam, each seam point moved across the surface by solving for the step in (w, a); points and normals are [s, h, z].
+      // Stitch row 2 mm inside the seam: each seam point is stepped across the surface in (w, a) so the row keeps its offset on the curve.
       const INSIDE = 2;
       const pts = seam.map(([w, a]) => surf(w, a, new V3()));
       const line = seam.map(([w, a], q) => {
@@ -804,9 +804,9 @@ export function build(ctx) {
     kevGeo.setIndex(kev.idx);
     kevGeo.computeVertexNormals();
 
-    // ---- rails: 7 mm round bars from the nose piece down the incline, along the clamp section and up and out into the bumper sockets
+    // ---- rails: 7 mm round bars from the nose piece down the incline, along the clamp section and up into the bumper sockets
     const RAIL_R = 3.5;
-    // Corner points of the centre line and the bend radius at each, fitted to the rail's lower edge in the side view; the straight runs from about s = 117 to 179.
+    // Centre-line corner points and bend radii, fitted to the rail's lower edge in the side view; straight from about s = 117 to 179.
     const railKnots = [[47, 23, 6], [69.5, 20, 11], [110.2, 0, 22], [183.5, 0, 22], [205, 10, 31]].map(([s, h, z]) => [s * ks, h, z]);
     const railBends = [0, 12, 30, 15, 0];
     for (const sgn of [1, -1]) {
@@ -933,8 +933,10 @@ export function build(ctx) {
       const head = lathe([[0, 0.0013], [0.0015, 0.0012, 1], [0.0024, 0.00075, 1], [0.00275, 0], [0.00275, -0.0004]], 10);
       const recess = new THREE.CircleGeometry(0.0011, 6).rotateX(-Math.PI / 2).translate(0, 0.00132, 0);
       const yAxis = new V3(0, 1, 0);
+      // half metal, so the heads still read in the shade under the saddle
+      const screwMat = mats.custom('saddleScrew', (T) => new T.MeshStandardMaterial({ color: 0xc9cdd2, metalness: 0.4, roughness: 0.45 }));
       for (const [s, h, z, n] of screws) {
-        for (const [geo, mat] of [[head, mats.steel], [recess, mats.plasticBlack]]) {
+        for (const [geo, mat] of [[head, screwMat], [recess, mats.plasticBlack]]) {
           const m = mesh(geo, mat);
           m.position.fromArray(P(s, h, z));
           m.quaternion.setFromUnitVectors(yAxis, n);
@@ -943,12 +945,21 @@ export function build(ctx) {
       }
     }
 
-    // ---- print on the outward face of each rail (clamp scale on the straight, name on the incline); the texture's lower half carries the centre plate's moulded marks
+    // ---- print on the outward face of each rail; the texture's lower half carries the centre plate's moulded marks to save a draw call
     const printMat = mats.custom('saddleRailPrint', (T) => new T.MeshStandardMaterial({
       map: U.artTexture(1024, 256, (c) => {
         // moulded emblem and wordmark of the centre plate, a shade off the plastic
         paintMark(c, 64, 192, 60, 176, 109, '#3b3d42');
-        c.fillStyle = c.strokeStyle = '#555c66';
+        // dial of the round moulding marks ahead of the slot
+        c.strokeStyle = '#3b3d42';
+        c.lineWidth = 8;
+        c.beginPath();
+        c.arc(860, 192, 46, 0, TAU);
+        c.moveTo(860, 226);
+        c.lineTo(860, 158);
+        c.lineTo(844, 178);
+        c.stroke();
+        c.fillStyle = c.strokeStyle = '#3d424a';
         c.textBaseline = 'middle';
         c.textAlign = 'center';
         c.lineWidth = 3;
@@ -978,7 +989,8 @@ export function build(ctx) {
         c.scale(464 / c.measureText('LUX-ALLOY').width, 1);
         c.fillText('LUX-ALLOY', 0, 0);
       }),
-      transparent: true, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false,
+      // constant depth bias only: a slope-scaled one pulls the base marks, seen edge-on from the side, through the cover
+      transparent: true, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetUnits: -4, depthWrite: false,
     }));
     const print = { pos: [], nor: [], uv: [], idx: [] };
     // Patch wrapped on a rail from a to b; the print reads a -> b with its top toward f x (b - a).
@@ -1020,14 +1032,14 @@ export function build(ctx) {
       railPrint(flip(scale[1]), flip(scale[0]), out, 996 / 1024, 0.75, 1, 3.2);
       railPrint(flip(name[1]), flip(name[0]), out, 480 / 1024, 0.5, 0.75, 3.2);
     }
-    // Patch on the centre plate from station s0 back to s1, `half` either side of the centre line; read from below with the nose up, u0..u1 runs from the drive side across.
-    const platePrint = (s0, s1, half, u0, u1, v0, v1) => {
+    // Patch `drop` below the base from s0 back to s1, `half` either side of zc; u runs from the drive side so it reads right from below.
+    const basePrint = (s0, s1, zc, half, drop, u0, u1, v0, v1) => {
       const base = print.pos.length / 3;
       for (let i = 0; i <= 2; i++) {
         for (let j = 0; j <= 4; j++) {
           const s = lerp(s0, s1, i / 2) * ks;
-          const z = half * (1 - j / 2);
-          print.pos.push(...P(s, baseAt(s, z) - PLATE - 0.15, z));
+          const z = zc + half * (1 - j / 2);
+          print.pos.push(...P(s, baseAt(s, z) - drop, z));
           print.nor.push(0, -1, 0);
           print.uv.push(lerp(u0, u1, j / 4), lerp(v1, v0, i / 2));
         }
@@ -1039,8 +1051,10 @@ export function build(ctx) {
         }
       }
     };
-    platePrint(210 - 7.1, 210 + 7.1, 7.1, 0, 128 / 1024, 0, 0.5);
-    platePrint(226 - 3.55, 226 + 3.55, 15.5, 152 / 1024, 710 / 1024, 0, 0.5);
+    const CLEAR = 0.5; // stand-off that keeps a patch below the coarser facets of the part it sits on
+    basePrint(210 - 7.1, 210 + 7.1, 0, 7.1, PLATE + CLEAR, 0, 128 / 1024, 0, 0.5);
+    basePrint(226 - 3.55, 226 + 3.55, 0, 15.5, PLATE + CLEAR, 152 / 1024, 710 / 1024, 0, 0.5);
+    for (const [s0, z] of [[75.5, 0], [83, 5], [83, -5]]) basePrint(s0 - 2.5, s0 + 2.5, z, 2.5, CLEAR, 808 / 1024, 912 / 1024, 12 / 256, 116 / 256);
     const printGeo = new THREE.BufferGeometry();
     printGeo.setAttribute('position', new THREE.Float32BufferAttribute(print.pos, 3));
     printGeo.setAttribute('normal', new THREE.Float32BufferAttribute(print.nor, 3));

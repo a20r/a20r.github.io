@@ -1,4 +1,4 @@
-// Cover artwork of the SDG Bel-Air V3 Terra Firma (Hasie Purple) as vector data, the texture atlas seat.js maps onto the saddle, and the canvas painter that fills it.
+// SDG Bel-Air V3 Terra Firma (Hasie Purple) cover artwork as vector data, with the atlas layout and its canvas painter.
 
 export const TERRA_FIRMA = {
   size: [260, 140], // mm, length and width the per-mille coordinates refer to
@@ -7,7 +7,7 @@ export const TERRA_FIRMA = {
   dotRadius: 3, // mm
   // top view in per-mille of length and width: u behind the nose tip, v across with +v on the drive side
   outline: [0,0,2,34,4,46,7,55,10,66,14,80,19,88,25,98,32,107,40,113,50,120,65,125,80,130,100,133,125,136,150,139,180,143,210,146,240,152,270,155,300,161,330,167,360,177,390,188,420,201,450,215,480,232,510,255,540,280,570,309,600,342,630,378,660,421,690,454,720,475,750,488,780,496,810,499,840,496,865,488,890,473,910,456,928,432,943,407,955,382,965,355,973,320,980,288,986,250,991,199,995,170,998,88,1000,72],
-  // a region is a gradient along u, c = [u0, colour0, u1, colour1], over flat [u, v, ...] polygons p, with dots on a lattice (origin o, pitch) or at listed centres
+  // region: gradient c = [u0, colour0, u1, colour1] over flat [u, v, ...] polygons p; dots on a lattice (o, pitch) or at listed centres
   regions: [
     {c:[469,'#4e539e',650,'#4169ae'],p:[[454,-218,466,-218,476,-210,480,-197,488,-150,488,-132,484,-80,475,-21,473,15,468,48,479,143,506,218,524,251,549,281,532,273,543,294,585,335,588,329,596,339,598,337,581,313,605,330,631,332,632,328,629,311,630,264,642,179,645,142,651,87,638,-25,591,-184,575,-226,551,-261,543,-268,531,-267,537,-275,536,-288,508,-263,461,-232,459,-222]]},
     {c:[651,'#d0dbea',893,'#c6e0ef'],p:[[649,236,650,289,653,308,657,319,661,323,673,315,685,319,696,337,707,361,727,390,734,406,745,418,795,460,816,472,837,478,861,477,883,463,894,449,891,412,892,394,886,364,869,312,859,293,831,250,817,241,806,247,800,254,793,270,790,272,753,274,742,267,700,200,695,184,692,163,683,121,673,96,671,98,665,121]]},
@@ -24,7 +24,6 @@ export const TERRA_FIRMA = {
     {c:[17,'#8f4a96',83,'#8f4a96'],p:[[4,-61,6,-58,11,-58,17,-71,16,-39,19,-2,24,27,25,50,33,76,47,101,64,120,55,118,49,121,54,125,56,135,74,142,83,143,84,123,68,110,56,95,46,73,42,52,40,33,41,17,49,-49,49,-82,43,-107,49,-115,49,-129,38,-122,28,-111,11,-82]],dots:{o:[188,-54.1],pitch:[28.75,52.4],c:[0,'#b66fae',70,'#b66fae']}},
     {c:[862,'#1170b5',957,'#1f79bb'],p:[[858,3,871,11,909,10,913,20,919,23,952,25,959,18,947,-8,930,-32,906,-43,903,-42,901,-31,893,-30,883,-18]]},
     {c:[676,'#496fb4',782,'#4c79ba'],p:[[674,356,676,365,698,406,719,438,768,473,783,480,785,478,785,471,783,468,755,448,737,432,726,418,711,386,704,376]]},
-    {c:[606,'#9cb0dc',687,'#92a8c7'],p:[[595,339,600,346,602,353,652,412,671,440,684,455,690,450,681,435,689,439,691,433,655,383,637,346,627,346,605,335,601,339,598,337]]},
     {c:[900,'#c1dbed',944,'#b1d3e9'],p:[[899,-383,899,-377,915,-357,942,-333,946,-333,933,-375,920,-405,911,-401]]},
     {c:[750,'#3f7cb5',777,'#3f7cb5'],p:[[749,-381,749,-374,751,-368,749,-357,762,-332,766,-329,769,-333,778,-336,778,-345,763,-366,754,-385,751,-388]]},
     {c:[785,'#3c669e',816,'#3c669e'],p:[[784,469,784,479,793,485,812,487,815,484]]},
@@ -66,7 +65,7 @@ export const TERRA_FIRMA = {
 const A = TERRA_FIRMA;
 const [LEN, WID] = A.size;
 
-// Atlas in pixels: `top` is the top view, with v running past the non-drive outline into a margin for that wall unrolled; `wall` is the drive wall in two strips so the wordmark gets twice the texels.
+// Atlas in pixels: `top` runs past the non-drive outline to hold that wall unrolled; `wall` is two strips to give the wordmark texels.
 export const ATLAS = {
   w: 2048,
   h: 2048,
@@ -84,7 +83,7 @@ export const wallUV = (u, t, k) => {
   return [(r.x + (1 - (u - r.u0) / (r.u1 - r.u0)) * r.w) / ATLAS.w, 1 - (r.y + t * r.h) / ATLAS.h];
 };
 
-// No product image shows the non-drive wall, so each region that runs off that outline continues down the unrolled wall, drifting toward the nose as the print's bands do.
+// No image shows the non-drive wall, so regions that run off that outline continue down it, drifting noseward like the print's bands.
 const WALL_DRIFT = 0.6; // mm toward the nose per mm down the wall
 const WALL_REACH = 60; // mm of wall painted below the outline
 const WALL_EDGE = 9; // a traced vertex this close inside the outline (per-mille of width) counts as on it
@@ -119,7 +118,7 @@ function downWall(p) {
   return q;
 }
 
-// The stage's ACES filmic curve bleaches bright tints, so ink() turns a product photo colour into the albedo that comes back out of the curve as that colour under the key light.
+// The stage's ACES curve bleaches bright tints; ink() gives the albedo that renders as the photo colour under the key light.
 const KEY_LIGHT = 2.0; // light on the sunlit cover, in units where a white card returns 1
 const UN_OUT = [0.64304, 0.31119, 0.04578, 0.05927, 0.93144, 0.00929, 0.00596, 0.06393, 0.93012];
 const UN_IN = [1.76474, -0.67578, -0.08896, -0.14703, 1.16025, -0.01322, -0.03634, -0.16244, 1.19877];
@@ -162,7 +161,7 @@ const ramp = (c, [u0, c0, u1, c1], X) => {
   return g;
 };
 
-// Fills each region, then its dots through the region's own clip; `dot(c, u, w)` adds one dot to the path and `box` is the [u0, w0, u1, w1] range to cover with lattice dots.
+// Fills each region, then its dots through the region's own clip; `box` = [u0, w0, u1, w1] bounds the lattice so it stays finite.
 function paintRegions(c, regions, X, Y, dot, box) {
   for (const r of regions) {
     c.beginPath();
@@ -212,7 +211,7 @@ function emblem(c, cx, cy, rx, ry, at, colour = ink(A.yellow)) {
   c.fill('evenodd');
 }
 
-// S D G as one path of heavy strokes with cap height h (x right from x0, y down, centred on y = 0); the caller sets the forward lean and strokes it with `wordStroke(h)`.
+// S D G as one stroked path of cap height h, so the edges stay clean at close range; the caller sets the lean and the stroke width.
 const LEAN = 0.364; // 20 degrees
 const wordStroke = (h) => 0.262 * h;
 function wordPath(c, x0, h) {
@@ -326,7 +325,7 @@ function paintWall(c, r) {
   c.restore();
 }
 
-// The moulded marks under the saddle in one flat colour: the emblem of radius er at (ex, ey) and, on the same line, the wordmark of cap height h starting at wx.
+// Moulded marks under the saddle in one flat colour: emblem of radius er at (ex, ey), then the wordmark of cap height h from wx.
 export function paintMark(c, ex, ey, er, wx, h, colour) {
   emblem(c, ex, ey, er, er, (x, y) => [ex + x * er, ey + y * er], colour);
   c.save();

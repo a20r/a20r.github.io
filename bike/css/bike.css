@@ -139,6 +139,8 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
   --hit: 30px;
 }
 #ui[data-touch] { --hit: 44px; font-size: 14px; }
+/* a tablet held sideways: the desktop layout with finger-sized controls, which the slim bar cannot hold */
+#ui[data-layout="desktop"][data-touch] { --top-h: 54px; }
 
 .glass {
   background: var(--panel);
@@ -401,6 +403,7 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
   text-align: left;
   cursor: pointer;
 }
+#ui[data-touch] .pane-toggle { min-height: 44px; }
 .pane-title { font: 560 17px/1.2 var(--serif); letter-spacing: -0.01em; }
 .pane-aside { margin-left: auto; color: var(--muted); }
 .pane-toggle .icon { color: var(--muted); transition: transform 0.18s ease; }
@@ -458,12 +461,12 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
 }
 .part-row:hover { background: var(--control); }
 .part-name { display: block; color: var(--ink); font-weight: 600; }
-/* two lines hold all but the longest descriptions; the open row shows the rest */
+/* three lines hold every description in the narrowest panel; the open row shows whatever a later one adds */
 .part-desc {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
   font-size: 0.92em;
   color: var(--muted);
@@ -712,7 +715,7 @@ button.chip { padding: 0 12px; cursor: pointer; }
 }
 
 /* ---- short landscape: the sheet docks to the right edge, the toolbar floats over the view */
-#ui[data-layout="side"] { --top-h: 46px; --gap: 6px; }
+#ui[data-layout="side"] { --top-h: 50px; --gap: 6px; }
 #ui[data-layout="side"] .sheet-clip { top: 0; bottom: 0; right: 0; width: calc(var(--sheet-full) + var(--safe-r)); }
 #ui[data-layout="side"] .sheet {
   top: 0;
