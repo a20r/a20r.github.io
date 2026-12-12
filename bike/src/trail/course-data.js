@@ -81,8 +81,8 @@ export const DECEL = 1.8; // m/s^2, the most the schedule asks of the brakes
 export const CAPS = [[496, 511, 6.0], [530, 542, 6.5], [318, 380, 7.5]]; // [s0, s1, m/s] from features, not bends
 export const ROUGH = { before: 3, after: 1, floor: 6 }; // m around roots and rocks, and the least speed carried through, m/s
 
-// respawn stations by rule: no feature from `behind` to `ahead` of one, at most `gap` apart, candidates every `step` up to `last`
-export const STATION_RULE = { behind: 2.5, ahead: 6, gap: 40, step: 2, last: 690 };
+// respawn stations by rule: one at 0, then no feature from `behind` to `ahead` of one, at most `gap` apart, candidates every `step` from `first` to `last`
+export const STATION_RULE = { behind: 2.5, ahead: 6, gap: 40, first: 4, step: 2, last: 690 };
 
 // the sim-to-world mapping: nominal axle spacing of the bike and the height of the lean axis above the ground line
 export const WHEELBASE = 1.182;
@@ -90,42 +90,43 @@ export const LEAN_LIFT = 0.03;
 
 // tread and hillside
 export const TREAD_HALF = 0.3; // m, half width of the tread
-export const TREAD_SPANS = [[318, 380, 0.225], [196, 300, 0.45]]; // [s0, s1, half width]: rock section, berms
+export const TREAD_SPANS = [[318, 380, 0.225], [200, 262, 0.45]]; // [s0, s1, half width]: rock section, berms
 export const HILL_FALL = 0.2; // the hillside falls toward +Z at this grade
 export const BROOK = { s: 435, depth: 1.0, width: 3 };
 export const ZONE_BLEND = 15; // m over which neighbouring zone presets blend
 
-// zone presets of the plan, 7.1: stems per hectare, openness, fog as [transmittance, at metres], exposure, species by stem share
+// zone presets: stems per hectare, spacing, canopy height and first branch in m, openness, fog as [transmittance, at metres], exposure, species by stem share
 // null where the plan gives words and no number
+const SLOPE_MIX = { sugarMaple: 0.45, beech: 0.20, yellowBirch: 0.15, redMaple: 0.08, ash: 0.05, paperBirch: 0.04, hemlock: 0.03 };
 export const ZONES = {
   sugarbush: {
-    label: 'Sugarbush', stems: [300, 500], spacing: [4.5, 6], canopy: [22, 28], openness: 0.40, fog: [0.45, 70], exposure: 1.0,
+    label: 'Sugarbush', stems: [300, 500], spacing: [4.5, 6], canopy: [22, 28], firstBranch: [9, 14], openness: 0.40, fog: [0.45, 70], exposure: 1.0,
     species: { sugarMaple: 0.80, beech: 0.10, yellowBirch: 0.05, ash: 0.05 },
   },
   hardwood: {
-    label: 'Hardwood slope', stems: [800, 1500], spacing: [2.5, 3.5], canopy: [16, 22], openness: 0.35, fog: [0.45, 60], exposure: 1.0,
-    species: { sugarMaple: 0.45, beech: 0.20, yellowBirch: 0.15, redMaple: 0.08, ash: 0.05, paperBirch: 0.04, hemlock: 0.03 },
+    label: 'Hardwood slope', stems: [800, 1500], spacing: [2.5, 3.5], canopy: [16, 22], firstBranch: null, openness: 0.35, fog: [0.45, 60], exposure: 1.0,
+    species: SLOPE_MIX,
   },
   birch: {
-    label: 'Birch stand', stems: [400, 400], spacing: null, canopy: null, openness: 0.55, fog: [0.45, 70], exposure: 0.95,
+    label: 'Birch stand', stems: [400, 400], spacing: null, canopy: null, firstBranch: null, openness: 0.55, fog: [0.45, 70], exposure: 0.95,
     species: { paperBirch: 0.50, redMaple: 0.20, sugarMaple: 0.10, aspen: 0.10, pine: 0.10 },
   },
   hemlock: {
-    label: 'Hemlock ravine', stems: null, spacing: null, canopy: null, openness: 0.12, fog: [0.45, 40], exposure: 1.15,
+    label: 'Hemlock ravine', stems: null, spacing: null, canopy: null, firstBranch: null, openness: 0.12, fog: [0.45, 40], exposure: 1.15,
     species: { hemlock: 0.60, yellowBirch: 0.15, sugarMaple: 0.10, beech: 0.10, spruce: 0.05 },
   },
   ledge: {
-    label: 'Ledge', stems: [800, 1500], spacing: [2.5, 3.5], canopy: [16, 22], openness: 0.80, fog: [0.80, 60], exposure: 0.90,
-    species: { sugarMaple: 0.45, beech: 0.20, yellowBirch: 0.15, redMaple: 0.08, ash: 0.05, paperBirch: 0.04, hemlock: 0.03 },
+    label: 'Ledge', stems: [800, 1500], spacing: [2.5, 3.5], canopy: [16, 22], firstBranch: null, openness: 0.80, fog: [0.80, 60], exposure: 0.90,
+    species: SLOPE_MIX,
   },
   field: {
-    label: 'Field', stems: null, spacing: null, canopy: null, openness: 1.0, fog: [0.85, 60], exposure: 0.85,
+    label: 'Field', stems: null, spacing: null, canopy: null, firstBranch: null, openness: 1.0, fog: [0.85, 60], exposure: 0.85,
     species: null,
   },
 };
 
-// locked-off cameras of the plan, 8.2: s and d on the course (d positive to the right), h above the ground there, lens in degrees
-// from: where the director cuts to it. h of 'wall' and all of 'berm3' are starting values that the plan does not give.
+// locked-off cameras: s and d on the course (d positive to the right), h above the ground there, lens in degrees; from: where the director cuts to it
+// starting values that the plan does not give: every fov, h of wall, the side of wall and field, and s, d and h of berm3
 export const CAMERAS = [
   { id: 'wall', from: 112, s: 122, d: 2.5, h: 1.0, fov: 40 },
   { id: 'berm3', from: 246, s: 256, d: -1.0, h: 0.4, fov: 40 },
@@ -134,7 +135,7 @@ export const CAMERAS = [
   { id: 'field', from: 664, s: 716, d: 3, h: 0.8, fov: 40 },
 ];
 
-// where the canopy density is forced down: corridor half width, camera clearance, side-tracking lanes, openings
+// where the canopy density is forced down; the spans of field and birch are read from the place table, not stated as masks in the plan
 export const MASKS = {
   corridor: 0.9, // m from the centre line, plus the trunk radius
   cameraClear: 0.6, // m around every authored camera position
