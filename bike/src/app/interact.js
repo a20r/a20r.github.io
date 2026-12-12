@@ -208,7 +208,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     if (pointers.size > 2) return;
     const mouse = e.pointerType === 'mouse';
     // event time stamps, not handler times: a slow frame must not turn a tap into a hold
-    const base = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, far: false, hit: null, spring: null, touch: e.pointerType === 'touch' };
+    const base = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, seen: performance.now(), far: false, hit: null, spring: null, touch: e.pointerType === 'touch' };
     if (mouse && (e.button === 2 || e.shiftKey || e.ctrlKey || e.metaKey)) {
       gesture = { ...base, kind: 'pan', far: true };
       return;
@@ -318,8 +318,8 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
   function update(now) {
     const g = gesture;
     if (g && g.kind === 'grab') {
-      // press and hold grabs without moving
-      if (!g.spring && now - g.t0 >= TAP_MS) startDrag(g);
+      // press and hold grabs without moving; timed from when the press was handled, since after a slow frame its release may still be queued
+      if (!g.spring && now - g.seen >= TAP_MS) startDrag(g);
       if (g.spring) steerDrag(g);
     }
     if (mouse && !gesture && now - hoverAt >= (hoverDue ? HOVER_MS : HOVER_IDLE_MS)) {

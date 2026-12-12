@@ -398,11 +398,12 @@ export function build(ctx) {
   steelParts.add(housings);
   for (const sd of [1, -1]) {
     const ch = 0.0007;
-    const shell = [
-      [0, ctInner], [ctR - ch, ctInner], [ctR, ctInner + ch], [ctR, ctHalf - ch], [ctR - ch, ctHalf],
-      [ctBore + ch, ctHalf], [ctBore, ctHalf - ch], [ctBore, seatZ],
-    ];
+    const shell = [[0, ctInner], [ctR - ch, ctInner], [ctR, ctInner + ch], [ctR, ctHalf - ch]];
     add(mirrored(K.latheZ(shell, 56), sd), mats.frameSteel, housings);
+    add(mirrored(K.latheZ([[ctBore, ctHalf - ch], [ctBore, seatZ]], 56), sd), mats.frameSteel, housings);
+    // The open end is faced back to bare metal, which shows as a bright rim round the dark bore.
+    const rim = [[ctR, ctHalf - ch], [ctR - ch, ctHalf], [ctBore + ch, ctHalf], [ctBore, ctHalf - ch]];
+    add(mirrored(K.latheZ(rim, 56), sd), mats.steelBrushed, housings);
     // Bearing face at the bottom of the bore, dark so the open end does not mirror the sky.
     add(mirrored(K.latheZ([[ctBore, seatZ], [0, seatZ]], 40), sd), mats.blackMatte, housings);
     // Recessed socket head of the trunnion bolt.
