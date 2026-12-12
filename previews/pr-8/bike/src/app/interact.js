@@ -36,6 +36,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
   const w = [0, 0, 0];
   const axle = [0, 0, 0]; // a point on the crank axle and the axle's direction, world
   const axis = [0, 0, 0];
+  const pull = [0, 0, 0];
   const hits = [];
   const pointers = new Map(); // pointer id -> { x, y } in client pixels
   const pins = []; // { handle, part, label, body }
@@ -184,21 +185,36 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     newtons: Math.hypot(p.handle.force[0], p.handle.force[1], p.handle.force[2]),
   }));
 
+  // The pull of a drag along its arrow, without its damper, into `pull`; returns its size.
+  function pullOf(g, s) {
+    sim.pointWorld(g.hit.body, g.hit.local, w);
+    for (let k = 0; k < 3; k++) pull[k] = s.stiffness * (s.target[k] - w[k]);
+    const n = Math.hypot(pull[0], pull[1], pull[2]);
+    if (!(n > s.maxForce)) return n;
+    for (let k = 0; k < 3; k++) pull[k] *= s.maxForce / n;
+    return s.maxForce;
+  }
+
   function endDrag(g, keep) {
     const s = g.spring;
     g.spring = null;
-    if (keep && settings.tool === 'pin' && s.magnitude > 1) {
-      let point = g.hit.local, damping = 0;
+    if (keep && settings.tool === 'pin') {
+      let point = g.hit.local, force = s.force, newtons = s.magnitude, damping = 0;
       if (g.reacted === 'frame') {
+        // the cranks are light and quick, so at the moment of letting go the damper of the drag can outweigh its pull: the pull alone stays
+        newtons = pullOf(g, s);
+        force = pull;
         // left on the edge of a pedal the force would be steered off its line while the pedal tips over: it goes through the pedal's axle, as a foot's does
         if (s.steadyPoint) point = s.steadyPoint;
         // a constant force would whirl the undamped cranks and drive the bike on every forward swing: the hand that leaves it also steadies them
         const radius = Math.max(crankRadius(sim.pointWorld(g.hit.body, point, w)), CRANK_REACH);
-        damping = 2 * PIN_DAMPING * Math.sqrt((s.magnitude * crankMass(radius)) / radius);
+        damping = 2 * PIN_DAMPING * Math.sqrt((newtons * crankMass(radius)) / radius);
       }
-      const handle = sim.addForce({ body: g.hit.body, point, force: s.force, relativeTo: g.reacted, damping });
-      pins.push({ handle, ...describe(g.hit) });
-      emit('pins', pinList());
+      if (newtons > 1) {
+        const handle = sim.addForce({ body: g.hit.body, point, force, relativeTo: g.reacted, damping });
+        pins.push({ handle, ...describe(g.hit) });
+        emit('pins', pinList());
+      }
     }
     sim.removeForce(s);
     parts.setHovered(hover ? hover.part : null);

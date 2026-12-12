@@ -192,7 +192,7 @@ export function build(ctx) {
     const len = Math.min(0.07, exposed - 0.005);
     if (len > 0.012) {
       const tex = U.artTexture(512, 96, (c, w, h) => {
-        c.fillStyle = '#6a6a6c';
+        c.fillStyle = '#444446';
         c.font = 'italic 900 80px "Helvetica Neue", Helvetica, Arial, sans-serif';
         c.textAlign = 'center';
         c.textBaseline = 'middle';
