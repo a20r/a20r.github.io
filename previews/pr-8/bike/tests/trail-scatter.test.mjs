@@ -346,23 +346,42 @@ test('trail scatter: stems stand in clumps with gaps, apart from each other, and
     }
   }
   assert.ok(tightest >= 0.8 - 1e-3, `two trunks ${tightest.toFixed(3)} m apart`);
-  // clumps and gaps: 10 m squares of the pole stand hold very unequal numbers, and some discs of 3 m radius hold none
+  // Mean distance to the nearest neighbour over what chance would give at the same density: above 1 is even spacing, below 1 is clumps.
+  // The pole stands are planted in clumps of 2 to 5 and come out no more even than chance; the sugarbush is evenly spaced, as a thinned stand is.
+  const evenness = (span, lo, hi) => {
+    const xa = at(tables.X, span.s0);
+    const xb = at(tables.X, span.s1);
+    let sum = 0;
+    let inner = 0;
+    let all = 0;
+    for (let i = 0; i < COUNT; i++) {
+      const x = trees[i * RECORD];
+      const dz = downhill(x, trees[i * RECORD + 2]);
+      if (x < xa || x >= xb || dz < lo || dz >= hi) continue;
+      all++;
+      if (x < xa + 3 || x > xb - 3 || dz < lo + 3 || dz > hi - 3) continue;
+      let nearest = Infinity;
+      for (let j = i - 1; j >= 0 && x - trees[j * RECORD] < nearest; j--) nearest = Math.min(nearest, Math.hypot(trees[j * RECORD] - x, trees[j * RECORD + 2] - trees[i * RECORD + 2]));
+      for (let j = i + 1; j < COUNT && trees[j * RECORD] - x < nearest; j++) nearest = Math.min(nearest, Math.hypot(trees[j * RECORD] - x, trees[j * RECORD + 2] - trees[i * RECORD + 2]));
+      sum += nearest;
+      inner++;
+    }
+    return (sum / inner) / (0.5 / Math.sqrt(all / ((xb - xa) * (hi - lo))));
+  };
+  const ratios = [];
+  for (const span of spans) {
+    if (!['hardwood', 'hemlock'].includes(span.id)) continue;
+    for (const [lo, hi] of [[-BAND.full, -2], [2, BAND.full]]) {
+      const ratio = evenness(span, lo, hi);
+      ratios.push(ratio);
+      assert.ok(ratio > 0.8 && ratio < 1.15, `${span.id} from ${span.s0} m: nearest neighbours at ${ratio.toFixed(2)} of chance`);
+    }
+  }
+  const sugarbush = evenness(spans.find((p) => p.id === 'sugarbush'), -BAND.full, -8);
+  assert.ok(sugarbush > 1.2, `sugarbush: nearest neighbours at ${sugarbush.toFixed(2)} of chance`);
+  // gaps: some discs of 3 m radius in the pole stand hold no trunk
   const span = spans.find((p) => p.id === 'hardwood');
   const xa = at(tables.X, span.s0);
-  const squares = new Map();
-  let inSpan = 0;
-  for (let i = 0; i < COUNT; i++) {
-    const x = trees[i * RECORD];
-    const dz = downhill(x, trees[i * RECORD + 2]);
-    if (x < xa || x >= xa + 60 || dz < 3 || dz >= 23) continue;
-    inSpan++;
-    const key = Math.floor((x - xa) / 10) * 8 + Math.floor((dz - 3) / 10);
-    squares.set(key, (squares.get(key) || 0) + 1);
-  }
-  const mean = inSpan / 12;
-  let spread = 0;
-  for (let k = 0; k < 12; k++) spread += ((squares.get(Math.floor(k / 2) * 8 + (k % 2)) || 0) - mean) ** 2;
-  assert.ok(mean > 6 && mean < 13, `${mean.toFixed(1)} stems to a 10 m square`);
   let open = 0;
   let tried = 0;
   const xb = at(tables.X, span.s1);
@@ -383,7 +402,7 @@ test('trail scatter: stems stand in clumps with gaps, apart from each other, and
   for (let i = 0; i < COUNT; i++) assert.ok(Math.abs(trees[i * RECORD] - brookX) - treeRadius[i] >= BROOK.width / 2, 'a tree in the brook');
   const house = props.sugarhouse;
   for (let i = 0; i < COUNT; i++) assert.ok(Math.hypot(trees[i * RECORD] - house[0], trees[i * RECORD + 2] - house[2]) >= SUGARHOUSE.clear, 'a tree in the sugarhouse');
-  t.diagnostic(`tightest pair of trunks ${tightest.toFixed(2)} m bark to bark; ${mean.toFixed(1)} stems to a 10 m square with deviation ${Math.sqrt(spread / 12).toFixed(1)}; ${(100 * open / tried).toFixed(0)} percent of 3 m discs empty`);
+  t.diagnostic(`tightest pair of trunks ${tightest.toFixed(2)} m bark to bark; nearest neighbours at ${Math.min(...ratios).toFixed(2)} to ${Math.max(...ratios).toFixed(2)} of chance in the pole stands and ${sugarbush.toFixed(2)} in the sugarbush; ${(100 * open / tried).toFixed(0)} percent of 3 m discs empty`);
 });
 
 test('trail scatter: about one tree in ten leans, one in 20 to 30 is a snag, and crowns are coloured as the reference says', (t) => {
