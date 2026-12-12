@@ -234,11 +234,11 @@ function hermiteLength(p0, t0, p1, t1, k, steps = 20) {
   return len;
 }
 
-// A hose or cable through nodes that ride on different bodies. Every span is a Hermite
-// curve. One node may be `free`: it sits off the chord between its neighbours, out along
-// a bulge direction, as far as it takes to keep the hose the length it had in the
-// reference pose. That is the loop that grows and shrinks as the bodies move. The free
-// node's neighbours need explicit tangents. Buffers are allocated once and rewritten in place.
+// A hose or cable through nodes that ride on different bodies. Every span is a Hermite curve.
+// A node may be `free`: it sits off the chord between its neighbours, out along a bulge
+// direction, as far as it takes to keep its two spans the length they had in the reference
+// pose. That is a loop that grows and shrinks as the bodies move. The neighbours of a free node
+// are fixed nodes with explicit tangents. Buffers are allocated once and rewritten in place.
 function makeHose(nodes, radius, material, radial = 8) {
   const last = nodes.length - 1;
   let rings = 1;
@@ -270,89 +270,85 @@ function makeHose(nodes, radius, material, radial = 8) {
     first[i] = r;
     r += nodes[i].n;
   }
-  const freeAt = nodes.findIndex((nd) => nd.free);
-  let total = 0;
+  const frees = [];
+  nodes.forEach((nd, i) => {
+    if (nd.free) frees.push(i);
+  });
+  const base = nodes.map((nd) => (nd.free ? new V3() : null));
+  const bulge = nodes.map((nd) => (nd.free ? new V3() : null));
+  const total = new Float32Array(nodes.length);
   const p = new V3();
   const d = new V3();
   const N = new V3();
   const B = new V3();
   const lo = new V3();
   const hi = new V3();
-  const mid = new V3();
-  const bulge = new V3();
 
   function place(rel) {
-    for (let i = 0; i <= last; i++) if (i !== freeAt) P[i].copy(nodes[i].p).applyMatrix4(rel[nodes[i].body]);
-    if (freeAt > 0) {
-      const f = freeAt;
-      mid.addVectors(P[f - 1], P[f + 1]).multiplyScalar(0.5);
+    for (let i = 0; i <= last; i++) if (!nodes[i].free) P[i].copy(nodes[i].p).applyMatrix4(rel[nodes[i].body]);
+    for (const f of frees) {
+      const free = nodes[f].free;
+      base[f].lerpVectors(P[f - 1], P[f + 1], free.bias);
       T[f].subVectors(P[f + 1], P[f - 1]).normalize();
-      bulge.set(0, 0, 0);
-      for (const b of nodes[f].free.toward) bulge.addScaledVector(p.copy(b.dir).transformDirection(rel[b.body]), b.weight);
-      bulge.addScaledVector(T[f], -bulge.dot(T[f])).normalize();
-      P[f].copy(mid);
+      bulge[f].set(0, 0, 0);
+      for (const b of free.toward) bulge[f].addScaledVector(p.copy(b.dir).transformDirection(rel[b.body]), b.weight);
+      bulge[f].addScaledVector(T[f], -bulge[f].dot(T[f])).normalize();
+      P[f].copy(base[f]);
     }
     for (let i = 0; i <= last; i++) {
-      if (i === freeAt) continue;
+      if (nodes[i].free) continue;
       if (nodes[i].t) T[i].copy(nodes[i].t).transformDirection(rel[nodes[i].body]);
       else T[i].copy(P[Math.min(i + 1, last)]).sub(P[Math.max(i - 1, 0)]).normalize();
     }
   }
 
-  // Samples span i into the centre-line buffers and returns its length.
+  // Samples span i into the centre-line buffers.
   function sample(i, k) {
     const n = nodes[i].n;
     const count = i === last - 1 ? n + 1 : n;
-    let len = 0;
-    for (let j = 0; j <= n; j++) {
+    for (let j = 0; j < count; j++) {
+      const o = (first[i] + j) * 3;
       hermite(p, P[i], T[i], P[i + 1], T[i + 1], k, j / n);
-      if (j > 0) len += p.distanceTo(d);
-      d.copy(p);
-      if (j < count) {
-        const o = (first[i] + j) * 3;
-        centre[o] = p.x;
-        centre[o + 1] = p.y;
-        centre[o + 2] = p.z;
-        hermiteTangent(p, P[i], T[i], P[i + 1], T[i + 1], k, j / n).normalize();
-        tangent[o] = p.x;
-        tangent[o + 1] = p.y;
-        tangent[o + 2] = p.z;
-      }
+      centre[o] = p.x;
+      centre[o + 1] = p.y;
+      centre[o + 2] = p.z;
+      hermiteTangent(p, P[i], T[i], P[i + 1], T[i + 1], k, j / n).normalize();
+      tangent[o] = p.x;
+      tangent[o + 1] = p.y;
+      tangent[o + 2] = p.z;
     }
-    return len;
   }
 
-  // Moves the free node `out` along the bulge and returns the length of the two spans it joins.
-  function bulgeTo(out) {
-    const f = freeAt;
-    P[f].copy(mid).addScaledVector(bulge, out);
+  // Moves free node f `out` along its bulge and returns the length of the two spans it joins.
+  function bulgeTo(f, out) {
+    P[f].copy(base[f]).addScaledVector(bulge[f], out);
     K[f - 1] = P[f].distanceTo(P[f - 1]);
     K[f] = P[f].distanceTo(P[f + 1]);
     return hermiteLength(P[f - 1], T[f - 1], P[f], T[f], K[f - 1]) + hermiteLength(P[f], T[f], P[f + 1], T[f + 1], K[f]);
   }
 
   function shape(reference) {
-    let fixed = 0;
     for (let i = 0; i < last; i++) {
-      if (freeAt > 0 && (i === freeAt - 1 || i === freeAt)) continue;
+      if (nodes[i].free || nodes[i + 1].free) continue;
       K[i] = P[i].distanceTo(P[i + 1]);
-      fixed += sample(i, K[i]);
+      sample(i, K[i]);
     }
-    if (freeAt < 0) return;
-    if (reference) {
-      total = fixed + bulgeTo(nodes[freeAt].free.out);
-    } else if (bulgeTo(0) < total - fixed) {
-      let a = 0;
-      let b = 0.6;
-      for (let it = 0; it < 20; it++) {
-        const m = (a + b) / 2;
-        if (bulgeTo(m) < total - fixed) a = m;
-        else b = m;
+    for (const f of frees) {
+      if (reference) {
+        total[f] = bulgeTo(f, nodes[f].free.out);
+      } else if (bulgeTo(f, 0) < total[f]) {
+        let a = 0;
+        let b = 0.6;
+        for (let it = 0; it < 22; it++) {
+          const m = (a + b) / 2;
+          if (bulgeTo(f, m) < total[f]) a = m;
+          else b = m;
+        }
+        bulgeTo(f, (a + b) / 2);
       }
-      bulgeTo((a + b) / 2);
+      sample(f - 1, K[f - 1]);
+      sample(f, K[f]);
     }
-    sample(freeAt - 1, K[freeAt - 1]);
-    sample(freeAt, K[freeAt]);
   }
 
   function write() {
@@ -397,7 +393,7 @@ function makeHose(nodes, radius, material, radial = 8) {
 
   return {
     mesh,
-    // Fixes the total length from the pose in `rel`, with the free node as far out as its `out`.
+    // Fixes the length of every loop from the pose in `rel`, each free node as far out as its `out`.
     setReference(rel) {
       place(rel);
       shape(true);
@@ -632,6 +628,8 @@ const TRIGGER = {
 };
 // Where the lines pass the lower headset cup, in the steer frame at rest (routing sheet).
 const LINE_PASS = { cable: [0.004, 0.007, -0.035], hose: [0.008, 0.016, -0.038] };
+// How far a line hangs away from the down tube midway between two guides.
+const GUIDE_BOW = 0.002;
 
 // Closed outline [[x, y], ...] with each corner replaced by an arc of `seg` steps, so outlines built
 // from the same number of corners always have the same number of points.
@@ -764,7 +762,7 @@ function along(table, x) {
 
 export function build(ctx) {
   const { SPEC, mats, U, bodies, world } = ctx;
-  const { PT, TUBE, CAD, FORK, AXES, BODIES, GRIP, CONTROLS } = SPEC;
+  const { PT, TUBE, CAD, FORK, AXES, BODIES, GRIP, CONTROLS, ROUTING } = SPEC;
   const S = PT.steer;
   const H = S.headTubeTop[1];
   const yc = S.stemClamp[1];
@@ -1570,123 +1568,284 @@ export function build(ctx) {
     obj.matrix.copy(frame.m);
     return obj;
   };
-  const clampBand = (rOut, halfW) => lathe([[rBar + 0.0001, -halfW], [rOut - 0.0006, -halfW], [rOut, -halfW + 0.0006], [rOut, halfW - 0.0006], [rOut - 0.0006, halfW], [rBar + 0.0001, halfW]], 28).rotateX(Math.PI / 2);
+  // The control sheets dimension everything in millimetres, so the parts are built that way in a
+  // holder that scales them to metres when the group is merged. `origin` becomes the local zero.
+  const inMM = (origin = null) => {
+    const outer = new THREE.Group();
+    const inner = new THREE.Group();
+    inner.scale.setScalar(0.001);
+    if (origin) inner.position.copy(origin).multiplyScalar(-0.001);
+    outer.add(inner);
+    return [outer, inner];
+  };
+  const mm = (v) => [v.x * 0.001, v.y * 0.001, v.z * 0.001];
+  // Knob with straight flutes about +Z.
+  const fluted = (rOut, rIn, n, z0, z1) => loft([z0, z1].map((z) => Array.from({ length: 2 * n }, (_, i) => {
+    const a = (i / (2 * n)) * TAU;
+    const r = i % 2 ? rIn : rOut;
+    return new V3(r * Math.cos(a), r * Math.sin(a), z);
+  })));
+  // Outline in (z, y) extruded `thick` along x, centred on x = 0.
+  const sidePlate = (outline, thick, bevel, holes = []) => U.plate(outline, thick, null, holes, bevel).geometry.rotateY(-Math.PI / 2);
 
   // ------------------------------------------------------------ brake levers
+  // TRP Slate EVO, in the lever frame: X from the bar toward the blade, Y the pivot axis, Z outboard.
   const leverZ = zInboardOfFlange(CONTROLS.brakeClampFromFlange);
-  const mcX = 0.0305;
-  const mcY = -0.001;
-  const mcR = 0.0088;
-  const pivot = new V3(0.0335, 0, 0.0115);
-  const portAt = new V3(mcX, mcY, -0.05);
-  const portDir = new V3(Math.sin(0.42), 0, -Math.cos(0.42));
-  // reservoir on top of the cylinder: centre in the lever frame and its edge bevel
-  const poolX = 0.0282;
-  const poolY = 0.0098;
-  const poolZ = -0.0235;
-  const poolBevel = 0.0016;
-  const slateTex = U.artTexture(256, 64, (c, w, h) => {
-    c.fillStyle = '#e8e8e6';
-    c.textBaseline = 'middle';
-    c.font = `italic 900 ${Math.round(h * 0.66)}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
-    c.fillText('SLATE', w * 0.04, h * 0.54);
-    const x = w * 0.04 + c.measureText('SLATE').width + w * 0.03;
-    c.font = `italic 700 ${Math.round(h * 0.3)}px "Helvetica Neue", Arial, sans-serif`;
-    c.fillText('EVO', x, h * 0.66);
+  const leverCast = mats.custom('cockpit.leverCast', (T) => new T.MeshStandardMaterial({ color: 0x141416, metalness: 0.25, roughness: 0.6 }));
+  const LART = { w: 512, h: 128, slate: [0, 0, 400, 64], trp: [0, 64, 272, 64], torque: [400, 0, 112, 64] };
+  const leverArt = U.artTexture(LART.w, LART.h, (c) => {
+    c.fillStyle = '#ecece8';
+    c.strokeStyle = '#ecece8';
+    c.textBaseline = 'alphabetic';
+    const word = (text, px, x, baseline, maxW, outline) => {
+      c.font = `italic 900 ${px}px ${HEAVY}`;
+      const w = c.measureText(text).width;
+      const k = Math.min(1, maxW / w);
+      c.save();
+      c.translate(x, baseline);
+      c.scale(k, 1);
+      if (outline) {
+        c.lineWidth = outline;
+        c.strokeText(text, 0, 0);
+      } else {
+        c.fillText(text, 0, 0);
+      }
+      c.restore();
+      return w * k;
+    };
+    const ws = word('SLATE', 60, 6, 55, 268);
+    word('EVO', 36, 6 + ws + 12, 38, 106, 2.2);
+    word('TRP', 60, 8, 64 + 55, 256, 3);
+    word('5Nm', 44, 404, 48, 104);
   });
-  const slateMat = decalMat('cockpit.slate', slateTex, { metalness: 0.1, roughness: 0.5 });
+  const leverArtMat = decalMat('cockpit.leverArt', leverArt, { metalness: 0.1, roughness: 0.5 });
+  const onLeverArt = (geo, [x, y, w, h], mirrored) => {
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      const u = mirrored ? 1 - uv.getX(i) : uv.getX(i);
+      uv.setXY(i, (x + u * w) / LART.w, 1 - (y + (1 - uv.getY(i)) * h) / LART.h);
+    }
+    return geo;
+  };
+
+  // Body casting: plan edges by station along the bar, as [z, x].
+  const REAR = [[1, 13.5], [-8, 12], [-14, 12.5], [-30.5, 20.5], [-47, 27], [-60, 38]];
+  const FRONT = [[1, 51], [-10, 50.5], [-36, 50], [-60, 53]];
+  const RIDGE = [[1, 16], [-6, 16.5], [-32, 25.5], [-60, 44]];
+  const creaseX = (z) => lerp(along(RIDGE, z), along(FRONT, z), 0.25);
+  const bodySection = (z) => {
+    const xr = along(REAR, z);
+    const xf = along(FRONT, z);
+    const ring = roundPoly([[xr, -10], [xf, -10], [xf, 5.5], [creaseX(z), 10.2], [along(RIDGE, z), 11], [xr, 5]], [2, 3, 4, 0.8, 2.2, 1.6], 3);
+    // the inboard end necks down to the round hose port
+    const w = smooth((-48 - z) / 12);
+    return ring.map(([x, y]) => {
+      const l = Math.hypot(x - 45.5, y) || 1;
+      return new V3(lerp(x, 45.5 + ((x - 45.5) / l) * 7.5, w), lerp(y, (y / l) * 7.5, w), z);
+    });
+  };
+  // Point and normal on the top-front face, the band between the crease and the nose.
+  const topFront = (x, z) => {
+    const xc = creaseX(z);
+    const xf = along(FRONT, z);
+    const n = new V3(4.7, xf - xc, 0).normalize();
+    return [new V3(x, lerp(10.2, 5.5, (x - xc) / (xf - xc)), z).addScaledVector(n, 0.12), n];
+  };
+  const pivot = new V3(...LEVER.pivot);
+  const port = new V3(...LEVER.port);
+  const portDir = new V3(Math.sin(LEVER.portYaw), 0, -Math.cos(LEVER.portYaw));
+  // Blade centre-line in (x, z) and its section, thickness in x by height in y, at each point.
+  const BLADE = [[35, 6], [43, 18], [42, 34], [40.5, 48], [40.5, 68], [41.5, 82], [46, 90], [51, 93]];
+  const BLADE_SEC = [[10, 9.4], [14, 9.5], [11, 11], [9, 13], [9, 13], [9, 13], [8.5, 11.5], [8, 10]];
+  const bladeCurve = new THREE.CatmullRomCurve3(BLADE.map(([x, z]) => new V3(x, 0, z)), false, 'centripetal');
+  const bladeSec = (t) => {
+    const s = sat(t) * (BLADE.length - 1);
+    const i = Math.min(BLADE.length - 2, Math.floor(s));
+    return [lerp(BLADE_SEC[i][0], BLADE_SEC[i + 1][0], s - i) / 2, lerp(BLADE_SEC[i][1], BLADE_SEC[i + 1][1], s - i) / 2];
+  };
+  // Curve parameters where the pocket in the back of the blade starts and ends.
+  const pocket = [2.6 / 7, 5.15 / 7];
   const blades = [];
 
   function buildLever(side, label) {
-    const frame = controlFrame(side, leverZ, 35 * (Math.PI / 180));
-    const black = mats.blackAno;
-    const g = new THREE.Group();
-    // hinged clamp, arm, axial master cylinder and reservoir
-    put(g, clampBand(0.0152, 0.0062), black);
-    put(g, zCyl(0.003, -0.0058, 0.0058, 12).translate(-0.0128, -0.0105, 0), black);
-    put(g, U.plate([[0.0085, -0.0064], [0.03, -0.0072], [0.03, 0.0062], [0.0085, 0.0064]], 0.0122, black, [], 0.0014).geometry, black);
-    put(g, capScrew(0.003, 0.003).translate(0.0185, 0.0078, 0), mats.steel);
-    put(g, lathe([[0, -0.05], [0.0056, -0.05], [0.0082, -0.0465, true], [mcR, -0.04, true], [mcR, 0], [0.008, 0.0042, true], [0.0055, 0.0055], [0, 0.0055]], 20)
-      .rotateX(Math.PI / 2).translate(mcX, mcY, 0), black);
-    const pool = U.plate(roundRect(poolX, poolZ, 0.019, 0.035, 0.0045, 3), 0.0105, black, [], poolBevel).geometry.rotateX(Math.PI / 2);
-    put(g, pool.translate(0, poolY, 0), black);
-    const lid = U.plate(roundRect(poolX, poolZ, 0.0162, 0.0322, 0.0036, 3), 0.0012, black, [], 0.0003).geometry.rotateX(Math.PI / 2);
-    put(g, lid.translate(0, poolY + 0.0057, 0), black);
-    for (const z of [-0.0355, -0.0115]) put(g, capScrew(0.0015, 0.0012, 8).translate(poolX, poolY + 0.0068, z), mats.steel);
-    put(g, capScrew(0.0024, 0.002, 8).translate(0.0345, 0.0092, -0.043), mats.steel);
-    // pivot ears and pin, boot over the pushrod
-    for (const sy of [-1, 1]) {
-      put(g, cyl(0.0062, 0.0034, 16).translate(pivot.x, sy * 0.0069, pivot.z), black);
-      put(g, box(mcX - 0.006, pivot.x + 0.001, sy * 0.0069 - 0.0017, sy * 0.0069 + 0.0017, 0.001, pivot.z), black);
-    }
-    put(g, cyl(0.0022, 0.0186, 10).translate(pivot.x, 0, pivot.z), mats.steel);
-    put(g, zCyl(0.0052, 0.0048, 0.0092, 12).translate(mcX - 0.0005, mcY, 0), black);
-    // hose fitting: compression nut and strain relief
-    put(g, aim(cyl(0.0052, 0.007, 6), portAt.clone().addScaledVector(portDir, 0.0025), portDir), mats.steel);
-    put(g, aim(cyl(0.0041, 0.012, 10, 0.0031), portAt.clone().addScaledVector(portDir, 0.012), portDir), black);
-    // "SLATE EVO" across the front of the reservoir. The left lever is a mirror image, so
-    // its strip takes the artwork backwards and the text still reads left to right.
-    {
-      const x = poolX + 0.0095 + poolBevel + 0.0002;
-      const n = new V3(1, 0, 0);
-      const strip = decalStrip((u, t) => [new V3(x, poolY + lerp(-0.0031, 0.0031, t), poolZ + (u ? -0.0145 : 0.0145)), n]);
-      const uv = strip.attributes.uv;
-      if (side < 0) for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
-      put(g, strip, slateMat);
-    }
-    const body = mount(finish(g, bodies.steer, 'brakes', label, [black]), frame);
+    const frame = controlFrame(side, leverZ, LEVER.pitch);
+    const [holder, g] = inMM();
+    const cast = leverCast;
+    const steel = mats.steel;
 
-    // Lever blade on its pivot.
-    const b = new THREE.Group();
-    const path = new THREE.CatmullRomCurve3([
-      new V3(0.002, 0, -0.0005), new V3(0.011, 0, 0.0025), new V3(0.0182, 0, 0.012), new V3(0.0206, 0, 0.028),
-      new V3(0.0197, 0, 0.044), new V3(0.0186, 0, 0.056), new V3(0.0204, 0, 0.0636), new V3(0.0246, 0, 0.0668),
-    ], false, 'centripetal').getSpacedPoints(26);
-    const n = path.length - 1;
-    put(b, sectionSweep(path, Y_AXIS, (i) => {
-      const t = i / n;
-      return { a: lerp(0.0037, 0.0029, smooth(t * 2.2)) + 0.0006 * smooth((t - 0.8) / 0.2), b: lerp(0.0052, 0.0061, smooth(t * 3)) - 0.0014 * smooth((t - 0.45) / 0.55), e: 2.6 };
-    }, 12), black);
-    put(b, new THREE.SphereGeometry(1, 10, 8).scale(0.0036, 0.0047, 0.0036).translate(path[n].x, 0, path[n].z), black);
-    put(b, cyl(0.0056, 0.0104, 16), black);
-    put(b, xCyl(0.0028, 0.0085, 0.0125, 8).translate(0, 0, -0.0035), black);
-    const blade = merge(b);
-    blade.position.copy(pivot);
+    // one wedge casting from the pivot end to the hose port, and the neck that carries it
+    put(g, loft([1, -3, -8, -14, -22, -30.5, -39, -47, -51, -54, -57, -60].map(bodySection)), cast);
+    put(g, U.plate([[11.5, -8], [29, -9.5], [29, 9.5], [16, 10.5], [11.5, 8]], 16.5, cast, [], 1).geometry.translate(0, 0, 0.25), cast);
+
+    // clamp: fixed half on the casting, strap hinged at 20 degrees with a window slot on top
+    put(g, ringSeg(11.15, 14.5, -8, 8, 225 * DEG, 380 * DEG, 16), cast);
+    put(g, ringSeg(11.2, 14.3, -8, 8, 24 * DEG, 60 * DEG, 4), cast);
+    put(g, ringSeg(11.2, 14.3, 2.75, 8, 60 * DEG, 170 * DEG, 11), cast);
+    put(g, ringSeg(11.2, 14.3, -8, -2.75, 60 * DEG, 170 * DEG, 11), cast);
+    put(g, ringSeg(11.2, 14.3, -8, 8, 170 * DEG, 205 * DEG, 4), cast);
+    put(g, zCyl(2.7, -8, 8, 12).translate(13.7, 4.8, 0), cast);
+    put(g, zCyl(1.5, -8.2, 8.2, 8).translate(13.7, 4.8, 0), steel);
+    // pinch bolt: strap lug, gap, threaded lug on the fixed half
+    const bd = new V3(0.919, -0.394, 0);
+    const bn = new V3(0.394, 0.919, 0);
+    const bo = new V3(-16, -14, 0);
+    const onBolt = (s, n, z = 0) => new V3(bo.x + bd.x * s + bn.x * n, bo.y + bd.y * s + bn.y * n, z);
+    const xy = (v) => [v.x, v.y];
+    const polar = (r, deg) => [r * Math.cos(deg * DEG), r * Math.sin(deg * DEG)];
+    const strapLug = [xy(onBolt(-4.5, -4.5)), xy(onBolt(4.5, -4.5)), xy(onBolt(4.5, 4.5)), polar(11.3, 222), polar(11.3, 203), polar(14.3, 203), xy(onBolt(-4.5, 4.5))];
+    put(g, U.plate(strapLug, 10, cast, [], 0.8).geometry, cast);
+    put(g, U.plate([xy(onBolt(6, -4.5)), xy(onBolt(14.5, -4.5)), xy(onBolt(14.5, 7.5)), xy(onBolt(6, 7.5))], 10, cast, [], 0.8).geometry, cast);
+    put(g, aim(lathe([[3.3, -2.4], [4.25, -0.6], [4.05, 0], [2.3, 0], [2.3, -2], [0, -2]], 12), onBolt(-5.3, 0), bd.clone().negate()), boltBlack);
+    put(g, aim(cyl(2, 3, 8), onBolt(5.25, 0), bd), boltBlack);
+
+    // clevis for the blade: two plates, the top one with the triangular recess round the pin head
+    const clevis = roundPoly([[30, 9], [35, 14.5], [46, 11], [51, 4], [51, -4], [30, -4]], [1.5, 2.5, 3, 3, 1, 1], 3);
+    const recess = roundPoly([[31.8, 1.5], [35.2, 12.2], [42.6, 3.4]], 2, 3);
+    const flat = (outline, thick, y, holes = []) => U.plate(outline, thick, cast, holes, 0.4).geometry.rotateX(Math.PI / 2).translate(0, y, 0);
+    put(g, flat(clevis, 3.4, 6.7), cast);
+    put(g, flat(clevis, 1.1, 8.95, [recess]), cast);
+    put(g, flat(clevis, 4.5, -7.25), cast);
+    put(g, cyl(2.5, 0.7, 12).translate(pivot.x, 8.75, pivot.z), steel);
+    put(g, cyl(2.5, 0.5, 12).translate(pivot.x, -9.6, pivot.z), steel);
+
+    // cap bosses on the top-rear facet: bleed screw and the round plug
+    const capAxis = new V3(-0.6, 0.8, 0);
+    const cap1 = new V3(9.5, 16, -10.5);
+    const cap2 = new V3(22, 15, -37);
+    put(g, aim(cyl(5, 9, 16), cap1.clone().addScaledVector(capAxis, -6.1), capAxis), cast);
+    put(g, aim(lathe([[4, -1.6], [4, -1.1], [2.4, 0], [1.5, 0], [1.5, -1], [0, -1]], 12), cap1, capAxis), boltBlack);
+    put(g, aim(cyl(6, 9, 18), cap2.clone().addScaledVector(capAxis, -5.3), capAxis), cast);
+    put(g, aim(cyl(4.25, 0.8, 16), cap2.clone().addScaledVector(capAxis, -0.4), capAxis), boltBlack);
+    put(g, aim(new THREE.RingGeometry(4.3, 4.9, 20).rotateX(-Math.PI / 2), cap2.clone().addScaledVector(capAxis, -0.7), capAxis), steel);
+
+    // strain relief boot; the hose starts inside its tip
+    put(g, aim(lathe([[0, 0], [5.5, 0], [5.5, 13], [4.7, 13.2], [4.7, 14], [5, 14.2], [5, 23, true], [3.5, LEVER.bootLength], [2.6, LEVER.bootLength]], 14), port, portDir), boltBlack);
+
+    // Printed marks. The left lever is a mirror image, so its patches take the artwork backwards
+    // and the text still reads left to right.
+    put(g, onLeverArt(decalGrid((u, v) => topFront(lerp(42.3, 37.7, v), lerp(-15, -42, u)), 4), LART.slate, side < 0), leverArtMat);
+    const rearN = new V3(-0.9, 0, -0.436);
+    put(g, onLeverArt(decalGrid((u, v) => {
+      const z = lerp(-31.4, -12.6, u);
+      return [new V3(along(REAR, z) - 0.12, lerp(-5.3, -0.9, v), z), rearN];
+    }, 6), LART.trp, side < 0), leverArtMat);
+    const lugN = bn.clone().negate();
+    put(g, onLeverArt(decalGrid((u, v) => [onBolt(lerp(1.5, -1.5, v), -4.62, lerp(-2.6, 2.6, u)), lugN], 1), LART.torque, side < 0), leverArtMat);
+    const body = mount(finish(holder, bodies.steer, 'brakes', label, [cast]), frame);
+
+    // Blade on its pivot, with the reach adjuster that rides on it.
+    const [bladeHolder, b] = inMM(pivot);
+    const ts = [];
+    for (let i = 0; i <= 22; i++) ts.push(i / 22);
+    ts.push(pocket[0], pocket[0] + 0.012, pocket[1] - 0.012, pocket[1]);
+    ts.sort((p, q) => p - q);
+    const station = (t, scale = 1, push = 0) => {
+      const c = bladeCurve.getPoint(t);
+      const tg = bladeCurve.getTangent(t);
+      const nx = new V3(tg.z, 0, -tg.x);
+      const [a0, b0] = bladeSec(t);
+      const a = a0 * scale;
+      const hb = b0 * scale;
+      const deep = 4 * sat(Math.min(t - pocket[0], pocket[1] - t) / 0.012);
+      const r = Math.min(a, hb) * 0.6;
+      c.addScaledVector(tg, push);
+      return roundPoly([[-a, -hb], [a, -hb], [a, hb], [-a, hb], [-a, 3], [-a + deep, 3], [-a + deep, -3], [-a, -3]], [r, r, r, r, 0, 0, 0, 0], 2)
+        .map(([u, y]) => new V3(c.x + nx.x * u, y, c.z + nx.z * u));
+    };
+    put(b, loft([...ts.map((t) => station(t)), station(1, 0.82, 2.6), station(1, 0.45, 4)]), boltBlack);
+    put(b, cyl(5.6, 9.4, 16).translate(pivot.x, 0, pivot.z), boltBlack);
+    // two staggered rows of dimples down the front of the finger section
+    const len = bladeCurve.getLength();
+    for (let k = 0; k < 19; k++) {
+      const u = (len - 7 - 2.5 * k) / len;
+      const c = bladeCurve.getPointAt(u);
+      const tg = bladeCurve.getTangentAt(u);
+      const nx = new V3(tg.z, 0, -tg.x);
+      const [a] = bladeSec(bladeCurve.getUtoTmapping(u));
+      put(b, dimple(c.addScaledVector(nx, a + 0.15).setY(k % 2 ? -2.6 : 2.6), nx, 1), boltBlack);
+    }
+    // reach adjuster: bush in the yoke, screw and fluted knob with its groove
+    put(b, cyl(4.5, 9.2, 14).translate(31, 0, 12), boltBlack);
+    put(b, zCyl(1.5, 12, 22, 8).translate(28, 0, 0), boltBlack);
+    put(b, zCyl(4.2, 21, 29, 12).translate(28, 0, 0), boltBlack);
+    put(b, fluted(5, 4.4, 10, 21, 24.6).translate(28, 0, 0), boltBlack);
+    put(b, fluted(5, 4.4, 10, 25.4, 29).translate(28, 0, 0), boltBlack);
+    const blade = merge(bladeHolder);
+    blade.position.set(...mm(pivot));
     body.add(blade);
-    return { frame, blade };
+
+    return {
+      blade,
+      hoseAt: frame.point(...mm(port.clone().addScaledVector(portDir, LEVER.bootLength - 5))),
+      hoseDir: frame.dir(...portDir.toArray()),
+    };
   }
-  const leverR = buildLever(1, 'Rear brake lever');
-  const leverL = buildLever(-1, 'Front brake lever');
+  const leverR = buildLever(1, 'TRP Slate EVO lever (rear)');
+  const leverL = buildLever(-1, 'TRP Slate EVO lever (front)');
   blades.push({ obj: leverL.blade, key: 'brakeFront', value: 0 }, { obj: leverR.blade, key: 'brakeRear', value: 0 });
 
-  // ---------------------------------------------------------- dropper remote
-  const remoteFrame = controlFrame(-1, zInboardOfFlange(CONTROLS.dropperClampFromFlange), 5 * (Math.PI / 180));
-  const paddlePivot = new V3(0.0045, -0.0275, -0.0035);
-  const barrelAt = new V3(0.0095, -0.0272, -0.0075);
-  const barrelDir = new V3(0.3, -0.12, -0.946).normalize();
+  // --------------------------------------------------------- dropper trigger
+  // Paul Component Dropper Trigger, gold, in the trigger frame: X the way the thumb pushes,
+  // -Y from the bar to the paddle pivot, Z outboard toward the left grip.
+  const paulGold = mats.custom('cockpit.paulGold', (T) => new T.MeshStandardMaterial({ color: 0xd9a514, metalness: 1, roughness: 0.35 }));
+  const triggerFrame = controlFrame(-1, zInboardOfFlange(CONTROLS.dropperClampFromFlange), TRIGGER.pitch);
+  const [barrelX, barrelY] = TRIGGER.barrel;
   let paddle;
   {
-    const g = new THREE.Group();
-    const black = mats.blackAno;
-    put(g, clampBand(0.0143, 0.0045), black);
-    put(g, capScrew(0.0026, 0.0028, 10).translate(0.0125, -0.0085, 0).rotateZ(0.5), black);
-    put(g, U.plate([[-0.007, -0.0105], [0.0105, -0.0105], [0.0138, -0.021], [0.0125, -0.0325], [-0.001, -0.0345], [-0.0075, -0.026]], 0.0086, black, [], 0.0013).geometry.translate(0, 0, -0.0008), black);
-    put(g, cyl(0.0064, 0.0034, 16).translate(paddlePivot.x, paddlePivot.y + 0.0052, paddlePivot.z), mats.goldAno);
-    // barrel adjuster and ferrule where the cable housing leaves
-    put(g, aim(cyl(0.0037, 0.011, 12), barrelAt.clone().addScaledVector(barrelDir, 0.0055), barrelDir), mats.goldAno);
-    put(g, aim(cyl(0.0029, 0.006, 12), barrelAt.clone().addScaledVector(barrelDir, 0.0135), barrelDir), black);
-    const body = mount(finish(g, bodies.steer, 'dropper', 'Dropper remote'), remoteFrame);
+    const [holder, g] = inMM();
+    const gold = paulGold;
+    const steel = mats.steel;
+    const down = new V3(0, -1, 0);
+    // clamp ring: the perch half and the hinged strap, split on the +X side
+    put(g, ringSeg(11.1, 14.3, -6.35, 6.35, 141 * DEG, 356 * DEG, 22), gold);
+    put(g, ringSeg(11.1, 14.3, -6.35, 6.35, 4 * DEG, 129 * DEG, 12), gold);
+    for (const [z0, z1] of [[-6.35, -2.95], [-2.85, 2.85], [2.95, 6.35]]) put(g, zCyl(3.75, z0, z1, 14).translate(-11, 11, 0), gold);
+    put(g, zCyl(1.6, -6.5, 6.5, 8).translate(-11, 11, 0), steel);
+    put(g, box(13, 20, 0.6, 6.6, -5, 5), gold);
+    put(g, box(13, 20, -6.6, -0.6, -5, 5), gold);
+    put(g, capScrew(3.5, 3.6, 12).translate(16.5, 10.2, 0), steel);
+    // perch: pivot boss, the web down to the barrel arm, barrel boss
+    put(g, cyl(5.5, 15.5, 18).translate(0, -20.5, TRIGGER.pivotZ), gold);
+    const web = roundPoly([[-13.5, -5], [-1, -12.5], [5, -13.5], [5, -23], [-5.5, -30], [-6, -38], [-14, -38]], [1, 1, 2, 3, 3, 2, 2], 3);
+    put(g, U.plate(web, 9, gold, [], 0.8).geometry.translate(0, 0, -4.5), gold);
+    put(g, zCyl(3.5, -14.3, -8.6, 14).translate(barrelX, barrelY, 0), gold);
+    // barrel adjuster and the ferrule the housing sits in
+    put(g, cyl(6, 1.5, 12, 4).rotateX(Math.PI / 2).translate(barrelX, barrelY, -15.05), boltBlack);
+    put(g, fluted(6, 5.4, 10, -31.4, -15.8).translate(barrelX, barrelY, 0), boltBlack);
+    put(g, zCyl(3, -41.4, -31.4, 10).translate(barrelX, barrelY, 0), boltBlack);
+    const body = mount(finish(holder, bodies.steer, 'dropper', 'Paul Dropper Trigger'), triggerFrame);
 
-    // Thumb paddle: hub under the body, arm reaching back toward the grip, dished pad.
-    const pg = new THREE.Group();
-    const gold = mats.goldAno;
-    put(pg, cyl(0.0058, 0.0066, 16).translate(0, -0.0002, 0), gold);
-    const arm = U.plate([[0.004, -0.004], [0.006, 0.004], [-0.006, 0.027], [-0.0125, 0.0325], [-0.0165, 0.028], [-0.0085, 0.012], [-0.005, -0.004]], 0.0052, gold, [], 0.001).geometry;
-    put(pg, arm.rotateX(Math.PI / 2).translate(0, -0.0002, 0), gold);
-    const pad = U.plate(roundRect(0, 0, 0.021, 0.0135, 0.004), 0.0034, gold, [], 0.001).geometry;
-    put(pg, pad.rotateY(Math.PI / 2 - 0.42).translate(-0.0152, -0.004, 0.0325), gold);
-    paddle = merge(pg);
-    paddle.position.copy(paddlePivot);
+    // Lever: hub on the pivot bolt, cable lobe with its pinch screw, arm and ribbed thumb pad.
+    const axis = new V3(0, 0, TRIGGER.pivotZ);
+    const [padHolder, pg] = inMM(axis);
+    put(pg, cyl(8.5, 10, 22).translate(0, -33, axis.z), gold);
+    put(pg, cyl(5, 0.8, 16).translate(0, -38.4, axis.z), steel);
+    put(pg, aim(lathe([[4.75, 0], [4.6, 1.2, true], [3.4, 2.4, true], [1.6, 2.75], [1.6, 1.4], [0, 1.4]], 14), new V3(0, -38.8, axis.z), down), steel);
+    put(pg, cyl(4.5, 10, 14).translate(-11, -33, 5), gold);
+    put(pg, cyl(4.5, 0.7, 14).translate(-11, -38.35, 5), steel);
+    put(pg, aim(capScrew(3.5, 3.3, 12), new V3(-11, -42, 5), down), steel);
+    const padX = -9.75;
+    const arm = roundPoly([[7, -28.5], [22, -29.6], [28, -29], [52.5, -29], [47, -47.3], [28, -47.3], [26.5, -38.6], [22, -37.1], [7, -38]], [1, 6, 4, 3, 6, 3, 2.5, 6, 1], 3);
+    put(pg, sidePlate(arm, 4.5, 0.7).translate(padX, 0, 0), gold);
+    // ribs across the thumb face, broken by the raised P in its rounded square
+    const face = padX - 2.25;
+    const badge = [40, -38.2];
+    for (let k = 0; k < 11; k++) {
+      const z = 30.4 + 1.8 * k;
+      const y0 = Math.max(-45.5, -27.5 - (18.3 * (52.5 - z)) / 5.5);
+      const rib = (ya, yb) => put(pg, box(face - 0.45, face + 0.1, ya, yb, z - 0.45, z + 0.45), gold);
+      if (Math.abs(z - badge[0]) < 4.2) {
+        rib(y0, badge[1] - 4.6);
+        rib(badge[1] + 4.6, -31);
+      } else {
+        rib(y0, -31);
+      }
+    }
+    put(pg, sidePlate(roundRect(badge[0], badge[1], 7, 8, 1.2), 0.5, 0, [roundRect(badge[0], badge[1], 5.6, 6.6, 0.7)]).translate(face - 0.25, 0, 0), gold);
+    put(pg, box(face - 0.5, face, badge[1] - 2.8, badge[1] + 2.8, badge[0] + 0.8, badge[0] + 1.8), gold);
+    put(pg, ringSeg(0.6, 1.5, 0, 0.5, 90 * DEG, 270 * DEG, 6).rotateY(-Math.PI / 2).translate(face, badge[1] + 1.3, badge[0] + 0.8), gold);
+    paddle = merge(padHolder);
+    paddle.position.set(...mm(axis));
     body.add(paddle);
   }
 
@@ -1699,48 +1858,57 @@ export function build(ctx) {
   const steerRest = restOf('steer');
   const steerUp = new V3(...AXES.steerUp);
   // Down tube axis as frame.js builds it, for the guides brazed under it.
-  const dtDir = new V3(...PT.frame.downTubeAtHeadTube).addScaledVector(steerUp, 0.005);
-  const dtLen = dtDir.length();
-  dtDir.normalize();
+  const dtDir = new V3(...PT.frame.downTubeAtHeadTube).addScaledVector(steerUp, 0.005).normalize();
   const dtUnder = new V3(dtDir.y, -dtDir.x, 0);
   const rDT = TUBE.downTube / 2;
-  const onDT = (along, under, z) => dtDir.clone().multiplyScalar(along).addScaledVector(dtUnder, under).add(new V3(0, 0, z));
+  const onDT = (along1, under, z) => dtDir.clone().multiplyScalar(along1).addScaledVector(dtUnder, under).add(new V3(0, 0, z));
   const headPoint = (x, y, z) => new V3(x, y, z).applyMatrix4(steerRest);
-  const headDir = (x, y, z) => new V3(x, y, z).transformDirection(steerRest);
   const dtDown = dtDir.clone().negate();
-  const guideUnder = rDT + 0.0034;
-  const guideZ = -0.0052;
 
-  const hoseR = 0.0025;
-  const cableR = 0.002;
+  const hoseR = ROUTING.hoseDia / 2;
+  const cableR = ROUTING.cableDia / 2;
   const sw = PT.swingarm;
   const fl = PT.forkLower;
   const node = (body, p, t, n) => ({ body, p, t: t ? t.clone().normalize() : null, n });
   // Free node of a loop: `out` metres off the chord in the reference pose, toward a blend
   // of a direction that turns with the bars and one fixed to the frame.
-  const loop = (out, n, withBars, withFrame) => ({
+  const loop = (out, n, withBars, withFrame, bias = 0.5) => ({
     n,
-    free: { out, toward: [{ body: 'steer', dir: withBars.clone().normalize(), weight: withBars.length() }, { body: 'frame', dir: withFrame.clone().normalize(), weight: withFrame.length() }] },
+    free: {
+      out,
+      bias,
+      toward: [{ body: 'steer', dir: withBars.clone().normalize(), weight: withBars.length() }, { body: 'frame', dir: withFrame.clone().normalize(), weight: withFrame.length() }],
+    },
   });
   // The caliper's hose neck points straight out from the axle, so the hose runs in toward it.
   const intoCaliper = (caliper, axle) => new V3(axle[0] - caliper[0], axle[1] - caliper[1], 0);
+  // A line zip-tied into the three double guides under the down tube, bowing a little between them.
+  const [G1, G2, G3] = ROUTING.downTubeGuides;
+  const guided = (standOff, z, nLast) => {
+    const under = rDT + standOff;
+    return [
+      node('frame', onDT(G1, under, z), dtDown, 4),
+      node('frame', onDT((G1 + G2) / 2, under + GUIDE_BOW, z), dtDown, 4),
+      node('frame', onDT(G2, under, z), dtDown, 4),
+      node('frame', onDT((G2 + G3) / 2, under + GUIDE_BOW, z), dtDown, 4),
+      node('frame', onDT(G3, under, z), dtDown, nLast),
+    ];
+  };
 
-  // Rear brake: right lever, round the front of the head tube to its left side, under the
-  // down tube through the left-hand guides, under the shell and the non-drive chainstay.
-  const rearPort = leverR.frame.point(...portAt.clone().addScaledVector(portDir, 0.008).toArray());
+  // Rear brake: right lever, a low loop ahead of the stem, past the non-drive side of the lower
+  // headset cup, the drive-side slots of the guides, under the shell and the non-drive chainstay.
   const riserDir = new V3(-0.54, 0.84, -0.1);
   const rearNodes = [
-    node('steer', rearPort, leverR.frame.dir(...portDir.toArray()), 10),
+    node('steer', leverR.hoseAt, leverR.hoseDir, 10),
     node('steer', new V3(0.112, 0.152, 0.088), new V3(0.5, -0.8, -0.3), 16),
     loop(0.085, 16, new V3(0.4, 0, 0), new V3(1, -0.3, 0)),
-    node('frame', headPoint(0.03, 0.035, -0.04), headDir(-0.9, -0.35, 0.05), 8),
-    node('frame', onDT(dtLen - 0.1, guideUnder + 0.002, -0.014), null, 6),
-    node('frame', onDT(0.52, guideUnder, guideZ), dtDown, 3),
-    node('frame', onDT(0.33, guideUnder, guideZ), dtDown, 3),
-    node('frame', onDT(0.15, guideUnder, guideZ), dtDown, 5),
-    node('frame', onDT(0.075, guideUnder + 0.0003, -0.008), null, 6),
-    node('frame', new V3(0.027, -0.0215, -0.017), null, 6),
-    node('swingarm', new V3(-0.018, -0.0335, -0.03), null, 6),
+    node('frame', headPoint(...LINE_PASS.hose), new V3(-0.64, -0.74, -0.05), 12),
+    ...guided(ROUTING.hoseStandOff, ROUTING.guideSlotZ, 6),
+    node('frame', onDT(0.075, rDT + 0.0037, -0.008), null, 6),
+    node('frame', new V3(0.027, -0.0215, -0.017), new V3(-0.74, -0.65, -0.19), 5),
+    // slack under the shell for the swingarm to take up as it turns
+    { n: 5, free: { out: 0.0095, bias: 0.5, toward: [{ body: 'frame', dir: new V3(0, -1, 0), weight: 1 }] } },
+    node('swingarm', new V3(-0.018, -0.0335, -0.03), new V3(-0.967, 0.033, -0.253), 6),
     node('swingarm', new V3(-0.06, -0.0185, -0.0398), null, 5),
     node('swingarm', new V3(-0.1, -0.0172, -0.0478), null, 4),
     // stay under the chainstay until the crank arm has swept past, then roll to the outside,
@@ -1757,37 +1925,41 @@ export function build(ctx) {
     node('swingarm', new V3(...sw.caliperPort), intoCaliper(sw.caliper, sw.rearAxle), 0),
   ];
 
-  // Front brake: left lever, a loop ahead of the bars, down behind the non-drive crown boss
-  // and through the fork's clip on the back of the leg to the caliper.
-  const frontPort = leverL.frame.point(...portAt.clone().addScaledVector(portDir, 0.008).toArray());
+  // Front brake: left lever, one long arc ahead of the fork that takes up the fork's travel,
+  // round the outside of the non-drive lower leg to the clip on its back, down to the caliper.
   const frontNodes = [
-    node('steer', frontPort, leverL.frame.dir(...portDir.toArray()), 10),
-    node('steer', new V3(0.12, 0.128, -0.085), new V3(0.82, -0.45, 0.33), 16),
-    loop(0.06, 16, new V3(1, -0.2, -0.2), new V3(0, 0, 0)),
-    node('steer', new V3(0.013, 0.005, -0.092), new V3(-0.35, -0.93, 0), 12),
+    node('steer', leverL.hoseAt, leverL.hoseDir, 10),
+    node('steer', new V3(0.12, 0.128, -0.085), new V3(0.82, -0.45, 0.33), 20),
+    loop(0.05, 20, new V3(1, 0, -0.15), new V3(0, 0, 0)),
+    node('forkLower', new V3(0.01, 0.335, -0.094), new V3(-0.45, -0.89, 0), 6),
+    node('forkLower', new V3(-0.028, 0.298, -0.092), null, 6),
     node('forkLower', new V3(-0.0411, 0.262, -FORK.stanchionSpacing / 2), new V3(0, -1, 0), 16),
     node('forkLower', new V3(...fl.caliperPort), intoCaliper(fl.caliper, fl.axle), 0),
   ];
 
-  // Dropper cable: remote, round the left of the head tube, into a port on the down tube.
-  const portAlong = dtLen - 0.105;
-  const portAngle = 0.45;
-  const portOut = new V3(0, 0, -1).multiplyScalar(Math.cos(portAngle)).addScaledVector(dtUnder, Math.sin(portAngle));
-  const portPos = dtDir.clone().multiplyScalar(portAlong).addScaledVector(portOut, rDT);
-  const portIn = dtDown.clone().multiplyScalar(0.9).addScaledVector(portOut, -0.44).normalize();
-  const cablePort = remoteFrame.point(...barrelAt.clone().addScaledVector(barrelDir, 0.0165).toArray());
+  // Dropper cable: trigger, under the bar, a loop ahead of the head tube, past the lower cup just
+  // below the hose, the non-drive slots of the guides, round the non-drive flank of the down tube
+  // and across to the port on the front of the seat tube.
+  const portDirIn = new V3(...PT.frame.dropperPortDir);
+  const portMouth = new V3(...PT.frame.dropperPort).addScaledVector(portDirIn, -0.004);
   const cableNodes = [
-    node('steer', cablePort, remoteFrame.dir(...barrelDir.toArray()), 10),
+    node('steer', triggerFrame.point(barrelX * 0.001, barrelY * 0.001, TRIGGER.housingFrom * 0.001), triggerFrame.dir(0, 0, -1), 12),
     node('steer', new V3(0.09, 0.165, -0.06), new V3(0.45, -0.85, 0.2), 16),
     loop(0.06, 16, new V3(0.3, 0, 0), new V3(1, -0.2, 0)),
-    node('frame', headPoint(0.014, 0.07, -0.047), headDir(-0.86, -0.4, 0.2), 10),
-    node('frame', portPos.clone().addScaledVector(portIn, -0.012), portIn, 0),
+    node('frame', headPoint(...LINE_PASS.cable), new V3(-0.62, -0.78, 0), 12),
+    ...guided(ROUTING.cableStandOff, -ROUTING.guideSlotZ, 5),
+    node('frame', new V3(0.098, 0.0842, -0.0158), null, 5),
+    node('frame', new V3(0.0765, 0.0832, -0.0235), null, 5),
+    node('frame', new V3(0.0566, 0.0861, -0.0189), null, 8),
+    node('frame', new V3(...PT.frame.dropperCableGap), null, 8),
+    node('frame', portMouth, portDirIn, 3),
+    node('frame', portMouth.clone().addScaledVector(portDirIn, 0.018), portDirIn, 0),
   ];
 
   const hoses = [
     { hose: makeHose(rearNodes, hoseR, hoseMat), part: 'brakes', label: 'Rear brake hose', a: 'steer', b: 'swingarm' },
     { hose: makeHose(frontNodes, hoseR, hoseMat), part: 'brakes', label: 'Front brake hose', a: 'steer', b: 'forkLower' },
-    { hose: makeHose(cableNodes, cableR, hoseMat), part: 'dropper', label: 'Dropper cable', a: 'steer', b: 'steer' },
+    { hose: makeHose(cableNodes, cableR, hoseMat), part: 'dropper', label: 'Dropper cable', a: 'steer', b: 'frame' },
   ];
   // Hose vertices are kept in frame coordinates; the holder follows the frame so they only
   // need rewriting when a joint between the anchored bodies moves.
@@ -1800,20 +1972,10 @@ export function build(ctx) {
   rel.forkLower.multiplyMatrices(steerRest, new THREE.Matrix4().makeTranslation(FORK.offset, -FORK.axleToCrownExtended, 0));
   for (const h of hoses) h.hose.setReference(rel);
 
-  // Port stub brazed into the left of the down tube.
-  {
-    const g = new THREE.Group();
-    put(g, aim(cyl(0.0042, 0.016, 12), portPos.clone().addScaledVector(portIn, -0.004), portIn), mats.frameSteel);
-    put(g, aim(new THREE.TorusGeometry(0.0052, 0.0017, 6, 16).rotateX(Math.PI / 2).scale(1.9, 1, 1), portPos.clone().addScaledVector(portOut, 0.0002).addScaledVector(dtDir, 0.002), portOut), mats.brassBraze);
-    finish(g, bodies.frame, 'dropper', 'Dropper cable port');
-  }
-
   // ================================================================= update
   const inv = new THREE.Matrix4();
   const tmp = new THREE.Matrix4();
   const moved = { steer: false, swingarm: false, forkLower: false };
-  const maxPull = 0.33;
-  const maxPush = 0.38;
   let paddleValue = 0;
   let first = true;
 
@@ -1822,10 +1984,10 @@ export function build(ctx) {
     const ease = state.dt > 0 ? 1 - Math.exp(-state.dt * 30) : 1;
     for (const b of blades) {
       b.value += (sat(state.act[b.key] || 0) - b.value) * ease;
-      b.obj.rotation.y = -maxPull * b.value;
+      b.obj.rotation.y = -LEVER.maxPull * b.value;
     }
     paddleValue += (sat(state.act.dropperLever || 0) - paddleValue) * ease;
-    paddle.rotation.y = maxPush * paddleValue;
+    paddle.rotation.y = TRIGGER.maxPush * paddleValue;
 
     inv.copy(bodies.frame.matrixWorld).invert();
     for (const name in moved) {

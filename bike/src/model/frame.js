@@ -792,24 +792,26 @@ export function build(ctx) {
     for (let i = 0; i < uv.length; i++) uv[i] *= UV_PER_M;
     return g;
   };
+  // Mid-grey steel details: the socket floor of the drive-side bolt and the dressed edge of the spare hole.
+  const greyParts = [];
   for (const side of [1, -1]) {
     const zdir = Z.clone().multiplyScalar(side);
     const plate = U.plate(gussetOutline, plateT, steel, gussetHoles, 0.0005);
     scaleUv(plate.geometry).applyMatrix4(new THREE.Matrix4().makeBasis(ttDir, ttUp, Z).setPosition(mount.clone().addScaledVector(Z, side * plateZ)));
     main.add(plate);
 
-    // Spacer filling the gap between the eye tab and the plate.
+    // Spacer filling the gap between the eye tab and the plate, small enough to stay out of sight behind the spare hole.
     const inner = plateZ - plateT / 2;
     const outer = plateZ + plateT / 2;
-    add(place(lathe([[0, tabHalf], [0.00875, tabHalf], [0.00875, tabHalf], [0.00875, inner]], 28), mount.clone(), zdir), mats.steel);
+    add(place(lathe([[0, tabHalf], [0.007, tabHalf], [0.007, tabHalf], [0.007, inner]], 28), mount.clone(), zdir), mats.steel);
     if (side > 0) {
-      // Drive side: a plain cylinder standing proud of the plate, its end dished down to a hex socket.
+      // Drive side: a plain cylinder standing proud of the plate, with a hex socket in its end.
       const nut = [
-        [0.007, outer], [0.007, outer + 0.0093], [0.007, outer + 0.0093], [0.0063, outer + 0.01], [0.0048, outer + 0.01],
-        [0.0048, outer + 0.01], [0.0027, outer + 0.0082], [0.0027, outer + 0.0082], [0.0027, outer + 0.0055], [0.0027, outer + 0.0055], [0, outer + 0.0055],
+        [0.0058, outer], [0.0058, outer + 0.0093], [0.0058, outer + 0.0093], [0.0052, outer + 0.01], [0.004, outer + 0.01],
+        [0.004, outer + 0.01], [0.0031, outer + 0.0091], [0.0031, outer + 0.0091], [0.0031, outer + 0.0072], [0.0031, outer + 0.0072], [0, outer + 0.0072],
       ];
       add(place(lathe(nut, 28), mount.clone(), zdir), mats.steel);
-      add(place(new THREE.CircleGeometry(0.0026, 6).rotateX(-Math.PI / 2), mount.clone().addScaledVector(zdir, outer + 0.0056), zdir), dark);
+      greyParts.push(place(new THREE.CircleGeometry(0.003, 6).rotateX(-Math.PI / 2), mount.clone().addScaledVector(zdir, outer + 0.00725), zdir));
     } else {
       // Non-drive side: low button head with a hex socket.
       const button = [
@@ -819,6 +821,8 @@ export function build(ctx) {
       add(place(lathe(button, 24), mount.clone(), zdir), mats.steel);
       add(place(new THREE.CircleGeometry(0.0026, 6).rotateX(-Math.PI / 2), mount.clone().addScaledVector(zdir, outer + 0.0027), zdir), dark);
     }
+    const spareAt = mount.clone().addScaledVector(ttDir, spare[0]).addScaledVector(ttUp, spare[1]);
+    greyParts.push(place(lathe([[0.0033, outer + 0.0002], [0.0024, outer - 0.0004]], 20), spareAt, zdir));
 
     // Ribbed run where the plate laps the tube, hooked round its rear corner.
     const outN = (dz, dv) => Z.clone().multiplyScalar(side * dz).addScaledVector(ttUp, dv).normalize();
@@ -829,6 +833,10 @@ export function build(ctx) {
       edge(frontA * 0.5, topB, 0.0172, nRun), edge(frontA + 0.003, topB, 0.0172, nRun),
     ], { width: 0.0092, height: 0.003, pitch: 0.0046, taper: [0.005, 0.008] }), braze);
   }
+  // Kept out of the merged frame mesh so that these small recessed faces cast no shadow.
+  const gussetGrey = U.tag(new THREE.Mesh(U.mergeGeometries(greyParts), mats.steelDark), 'frame');
+  bodies.frame.add(gussetGrey);
+  unlit.push(gussetGrey);
 
   // ------------------------------------------------------------ braze-ons
   // Bottle bosses on top of the down tube, 64 mm apart about the spec points.
@@ -838,17 +846,31 @@ export function build(ctx) {
     add(place(lathe([[0.0052, 0], [0.0052, 0.0042], [0.0052, 0.0042], [0.0025, 0.0042]], 20), at, dtTop), steel);
     main.add(U.bead(onDT(cageAt + off, dtTop, rDT - 0.0006).toArray(), dtTop.toArray(), 0.0056, 0.0014, braze, { tubular: 20 }));
   }
-  // Twin cable guides under the down tube for the rear brake hose and the dropper cable.
+  // Open double guides under the down tube: a cradle with two channels side by side, the rear
+  // brake hose in the drive-side one and the dropper cable in the other, one zip tie round both.
   const dtUnder = dtTop.clone().negate();
-  for (const along of [0.15, 0.33, 0.52]) {
-    for (const side of [1, -1]) {
-      const at = onDT(along, dtUnder, rDT + 0.0034).addScaledVector(Z, side * 0.0052);
-      add(place(lathe([[0.0027, -0.005], [0.0041, -0.005], [0.0041, -0.005], [0.0041, 0.005], [0.0041, 0.005], [0.0027, 0.005], [0.0027, 0.005], [0.0027, -0.005]], 14), at, dtDir), steel);
+  {
+    // cross sections in (z, distance below the tube surface), extruded along the tube
+    const cradle = [[-0.007, -0.0014], [0.007, -0.0014], [0.007, 0.007], [0.0061, 0.007], [0.0061, 0.0024], [0.0008, 0.0024], [0.0008, 0.007],
+      [-0.0008, 0.007], [-0.0008, 0.0024], [-0.0061, 0.0024], [-0.0061, 0.007], [-0.007, 0.007]];
+    const tieOuter = U.circlePoints(0, 0, 1, 20).map(([x, y]) => [x * 0.0083, 0.0049 + y * 0.0037]);
+    const tieInner = U.circlePoints(0, 0, 1, 20).map(([x, y]) => [x * 0.0075, 0.0049 + y * 0.0029]);
+    for (const along of SPEC.ROUTING.downTubeGuides) {
+      const at = new THREE.Matrix4().makeBasis(Z, dtUnder, dtDir).setPosition(onDT(along, dtUnder, rDT));
+      add(U.plate(cradle, 0.01, steel, [], 0.0004).geometry.applyMatrix4(at), steel);
+      add(new THREE.SphereGeometry(1, 14, 8).scale(0.0092, 0.0024, 0.0074).applyMatrix4(at), braze);
+      add(U.plate(tieOuter, 0.0025, dark, [tieInner]).geometry.applyMatrix4(at), dark);
+      add(new THREE.BoxGeometry(0.005, 0.0036, 0.005).translate(0.0012, 0.0101, 0.0008).applyMatrix4(at), dark);
     }
-    const blob = add(new THREE.SphereGeometry(1, 12, 8), braze);
-    blob.position.copy(onDT(along, dtUnder, rDT + 0.0002));
-    blob.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dtDir);
-    blob.scale.set(0.0072, 0.0075, 0.0026);
+  }
+  // Port on the front of the seat tube where the dropper cable goes in: a brass-rimmed oval.
+  {
+    const port = v3(f.dropperPort);
+    const axisAt = seatPoint(port.y - 0.0034);
+    const n = port.clone().sub(axisAt).addScaledVector(seatUp, -port.clone().sub(axisAt).dot(seatUp)).normalize();
+    const at = new THREE.Matrix4().makeBasis(Z.clone().negate(), seatUp, n).setPosition(axisAt.addScaledVector(n, seatRadius(port.y)));
+    add(new THREE.TorusGeometry(1, 0.2, 6, 24).scale(0.0048, 0.0078, 0.0055).applyMatrix4(at), braze);
+    add(new THREE.CircleGeometry(1, 20).scale(0.0042, 0.0072, 1).translate(0, 0, 0.0005).applyMatrix4(at), dark);
   }
   // Vent holes left from brazing, and the drain hole under the shell.
   const down = new THREE.Vector3(0, -1, 0);
