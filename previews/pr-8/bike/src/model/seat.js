@@ -192,7 +192,7 @@ export function build(ctx) {
     const len = Math.min(0.07, exposed - 0.005);
     if (len > 0.012) {
       const tex = U.artTexture(512, 96, (c, w, h) => {
-        c.fillStyle = '#262628';
+        c.fillStyle = '#2a2a2c';
         c.font = 'italic 900 80px "Helvetica Neue", Helvetica, Arial, sans-serif';
         c.textAlign = 'center';
         c.textBaseline = 'middle';
@@ -208,9 +208,9 @@ export function build(ctx) {
       d2.geometry.dispose();
       d2.material.dispose();
       d1.geometry = both;
-      // Etched marks are matt; with the decal's default gloss the logo catches the key light and reads white.
-      d1.material.roughness = 0.95;
-      d1.material.metalness = 0;
+      // The etched mark is the post's own anodised metal, a little matter. A matt dielectric here averages the studio lights and reads light grey.
+      d1.material.roughness = 0.42;
+      d1.material.metalness = 0.85;
       d1.userData.noShadow = true;
       decals.push(d1);
       post.add(d1);

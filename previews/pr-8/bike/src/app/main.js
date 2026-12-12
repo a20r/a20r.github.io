@@ -5,6 +5,7 @@ import { SPEC } from '../spec.js';
 import { shockState, measureGeometry, fk, restBase } from '../kinematics.js';
 import { buildBike } from '../model/bike.js';
 import { createBikeSim, RIDER_COM } from '../physics/bike-sim.js';
+import { createTerrain } from '../physics/terrain.js';
 import { createStage } from './stage.js';
 import { createTerrainView } from './terrain-view.js';
 import { createCameraRig } from './camera.js';
@@ -15,6 +16,9 @@ import { createKeyboard } from './keyboard.js';
 import { createActions } from './actions.js';
 import { createAudio } from './audio.js';
 import { createQuality } from './quality.js';
+import { createSceneTerrain } from './scene-terrain.js';
+import { createSpace } from './space.js';
+import { createScenes, readAddress } from './scenes.js';
 
 const MODES = ['stand', 'upright', 'free'];
 const TOOLS = ['drag', 'pin', 'impulse', 'orbit'];
@@ -62,7 +66,12 @@ function emit(event, data) {
 }
 
 // ------------------------------------------------------------ app state
-const sim = createBikeSim({ mode: 'upright' });
+// one terrain object for the life of the sim; a scene changes the ground behind it
+const studioTerrain = createTerrain();
+const ground = createSceneTerrain(studioTerrain);
+const sim = createBikeSim({ mode: 'upright', terrain: ground });
+// sim space to render space: the identity until a scene bends the track
+const space = createSpace();
 const audio = createAudio();
 const settings = {
   tool: 'drag', // 'drag' | 'pin' | 'impulse' | 'orbit'
@@ -102,6 +111,8 @@ let keyboard = null;
 let actions = null;
 let quality = null;
 let terrainView = null;
+let scenes = null;
+let sink = null; // where the keyboard reports the ride keys, when a scene listens
 let hud = null;
 let canvas = null;
 let selection = null;
@@ -179,7 +190,8 @@ function focusPart(part) {
     rig.frameBike();
     return !part;
   }
-  box.getCenter(centre);
+  // the box is in render space; the simulation wants the point in its own
+  space.toSim(box.getCenter(centre));
   follow.body = parts.bodyOf(part);
   follow.local = sim.worldToLocal(follow.body, [centre.x, centre.y, centre.z]);
   rig.retarget();
@@ -197,7 +209,8 @@ function view(name) {
 
 // Background and ground colours come from the page's CSS (--scene-bg, --scene-ground), so the scene follows the colour scheme.
 function applyTheme() {
-  if (!stage) return;
+  // another scene has its own colours; the studio's are applied again when it comes back
+  if (!stage || (scenes && scenes.current.name !== 'studio')) return;
   const css = getComputedStyle(document.documentElement);
   const bg = css.getPropertyValue('--scene-bg').trim();
   const ground = css.getPropertyValue('--scene-ground').trim();
@@ -211,6 +224,9 @@ function applyTheme() {
 // ----------------------------------------------------------- mode and reset
 function setMode(mode) {
   if (!MODES.includes(mode)) return false;
+  // a scene may offer fewer modes than the studio
+  const offered = scenes ? scenes.current.modes : null;
+  if (offered && !offered.includes(mode)) return false;
   if (mode === sim.mode) return true;
   sim.setMode(mode);
   emit('mode', mode);
@@ -232,8 +248,16 @@ function place(mode, x) {
 function reset({ x = 0, mode = sim.mode } = {}) {
   if (!MODES.includes(mode)) return false;
   const before = sim.mode;
+  const scene = scenes ? scenes.current : null;
   if (actions) actions.cancel();
-  place(mode, +x || 0);
+  // a scene with a course of its own puts the bike back where its session says
+  if (scene && scene.spawn) {
+    scene.spawn({});
+    mode = sim.mode;
+    x = sim.base.p[0];
+  } else {
+    place(mode, +x || 0);
+  }
   // the simulation dropped every user force with the reset
   if (interaction) interaction.forget();
   air.front.t = air.rear.t = 0;
@@ -255,7 +279,10 @@ function cancel() {
 
 // Advance the simulation by a fixed time, also while paused (frame stepping).
 function stepOnce(seconds = 1 / 60) {
-  if (typeof sim.settle === 'function') sim.settle(clamp(+seconds || 0, 0, 1));
+  const s = clamp(+seconds || 0, 0, 1);
+  // the scene's rider and session act before every step, also a single one
+  if (scenes) scenes.current.beforeStep(s);
+  if (typeof sim.settle === 'function') sim.settle(s);
   if (actions) actions.update();
 }
 
@@ -337,11 +364,15 @@ function present(dtReal, now) {
   state.act.brakeRear = clamp(+c.brakeRear || 0, 0, 1);
   state.act.dropperLever = clamp(+c.dropperLever || 0, 0, 1);
   state.shock = shockState(sim.q.swingarm);
-  app.bike.apply(state);
+  const scene = scenes ? scenes.current : null;
+  // the scene places the bike in the world and may hand back a state posed for the picture only
+  app.bike.apply(scene ? scene.pose(state, dtReal) : state);
 
-  rig.update(dtReal, anchor.fromArray(sim.pointWorld(follow.body, follow.local, w3)));
+  space.toWorld(anchor.fromArray(sim.pointWorld(follow.body, follow.local, w3)));
+  if (!scene || !scene.camera(dtReal, anchor)) rig.update(dtReal, anchor);
   terrainView.update(sim.base.p[0], sim.base.p[2]);
-  stage.follow(centre.fromArray(sim.pointWorld('frame', HOME, w3)));
+  stage.follow(space.toWorld(centre.fromArray(sim.pointWorld('frame', HOME, w3))));
+  if (scene) scene.present(dtReal, state.dt);
 
   parts.update(now);
   overlays.begin();
@@ -362,16 +393,26 @@ function frame(now) {
   const elapsed = Math.max(0, (now - last) / 1000);
   const dtReal = Math.min(elapsed, 0.25);
   last = now;
-  quality.sample(elapsed);
+  // between two scenes there is no whole scene to step or draw
+  if (scenes.switching) return;
+  const scene = scenes.current;
+  (scene.quality || quality).sample(elapsed);
   if (elapsed > 0 && elapsed < 2) {
     stats.frameMs = stats.frameMs ? stats.frameMs + (elapsed * 1000 - stats.frameMs) * 0.1 : elapsed * 1000;
     stats.fps = 1000 / stats.frameMs;
+  }
+  if (scene.sink !== sink) {
+    // the ride keys go to the scene's rider while it listens
+    sink = scene.sink;
+    keyboard.setSink(sink);
   }
   interaction.update(now);
   keyboard.update(dtReal);
   stats.substeps = 0;
   if (!settings.paused) {
     const t0 = performance.now();
+    // told the time the step below covers: the sim takes at most 0.05 s of a frame, times the time scale
+    scene.beforeStep(Math.min(dtReal, 0.05) * settings.timeScale);
     stats.substeps = sim.step(dtReal);
     stats.stepMs += (performance.now() - t0 - stats.stepMs) * 0.1;
     actions.update();
@@ -390,7 +431,7 @@ function frame(now) {
 function start() {
   if (raf || document.hidden) return;
   last = performance.now();
-  quality.rest();
+  ((scenes && scenes.current.quality) || quality).rest();
   raf = requestAnimationFrame(frame);
 }
 
@@ -445,11 +486,14 @@ async function boot() {
   });
   stats.pixelRatio = quality.ratio;
 
-  terrainView = createTerrainView(sim.terrain);
+  terrainView = createTerrainView(studioTerrain);
   stage.scene.add(terrainView.mesh);
   applyTheme();
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
-  rig = createCameraRig(stage.camera, { groundHeight: (x, z) => sim.terrain.height(x, z) });
+  rig = createCameraRig(stage.camera, {
+    groundHeight: (x, z) => (scenes ? scenes.current.groundHeight(x, z) : studioTerrain.height(x, z)),
+    groundRef: () => (scenes ? scenes.current.groundRef() : 0),
+  });
   app.camera = rig;
   fit();
   new ResizeObserver(fit).observe(canvas);
@@ -474,15 +518,21 @@ async function boot() {
   app.parts = parts;
 
   const layer = document.getElementById('overlay') || document.body;
-  overlays = createOverlays({ scene: stage.scene, camera: stage.camera, layer, rig });
+  overlays = createOverlays({ scene: stage.scene, camera: stage.camera, layer, rig, space });
   interaction = createInteraction({
-    canvas, camera: stage.camera, sim, bike, rig, parts, settings, emit,
+    canvas, camera: stage.camera, sim, bike, rig, parts, settings, emit, space,
     onTap: (hit) => select(hit && hit.part, hit),
     onDoubleTap: (hit) => focusPart(hit && hit.part),
   });
   actions = createActions({ sim, toGround: () => sim.mode === 'stand' && setMode('upright'), pedalTorque, emit });
   Object.assign(app.actions, { drop: actions.drop, push: actions.push, hop: actions.hop, spinCranks: actions.spinCranks, spinWheel: actions.spinWheel, bounce: actions.bounce });
   keyboard = createKeyboard({ sim, app });
+  scenes = createScenes({
+    app, sim, ground, studioTerrain, stage, rig, bike, parts, overlays, interaction, keyboard, quality, space, settings, emit, applyTheme, fit, terrainView,
+  });
+  app.scenes = scenes;
+  // fetched on the first visit: the studio never asks for a file of the trail
+  scenes.register('trail', async (ctx) => (await import('../trail/index.js')).createTrailScene(ctx));
 
   if (query.has('debug')) {
     hud = document.createElement('pre');
@@ -527,6 +577,8 @@ export const app = {
   stage: null,
   camera: null,
   parts: null,
+  scenes: null,
+  space,
   settings,
   stats,
   modes: MODES,
@@ -541,6 +593,7 @@ export const app = {
   pins: () => (interaction ? interaction.pinList() : []),
   setInsets: (insets) => rig && rig.setInsets(insets),
   get selection() { return selection; },
+  get scene() { return scenes ? scenes.current : null; },
   get hover() { return interaction ? interaction.hover : null; },
   // filled in once the bike is built; until then they do nothing
   actions: { drop() {}, push() {}, hop() {}, spinCranks() {}, spinWheel() {}, bounce() {} },
@@ -548,6 +601,11 @@ export const app = {
 
 window.bikeApp = app;
 app.ready = boot();
+// The scene the address asks for. Asked first, it is entered after the interface has laid out the studio it will come back to.
+app.ready.then(() => {
+  const wanted = readAddress(location.search);
+  if (wanted.name !== 'studio') scenes.go(wanted.name, wanted.options).catch((err) => console.error(err));
+}, () => {});
 app.ready.catch((err) => {
   if (err && err.code === 'no-webgl') {
     showMessage('This page needs WebGL 2, which is not available in this browser.');

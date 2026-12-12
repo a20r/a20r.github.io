@@ -381,16 +381,17 @@ function arcPoints(cx, cy, r, a0, a1, n) {
 // ------------------------------------------------------------------ artwork
 
 // Paints `paint` as outline lettering with a faint tint inside, like the cut-vinyl frame decals: hollow letters, cream outline.
-function outlined(g, w, h, paint, line, fill = 0.2) {
+function outlined(g, w, h, paint, line, fill = 0.2, ink = CREAM) {
   const solid = document.createElement('canvas');
   solid.width = w;
   solid.height = h;
   const s = solid.getContext('2d');
-  s.fillStyle = CREAM;
-  s.strokeStyle = CREAM;
+  s.fillStyle = ink;
+  s.strokeStyle = ink;
   paint(s);
-  for (let i = 0; i < 20; i++) {
-    const a = (i / 20) * TAU;
+  const n = Math.max(20, Math.ceil(line * 4)); // copies under 2 px apart round the ring, or sharp stroke ends comb
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * TAU;
     g.drawImage(solid, Math.cos(a) * line, Math.sin(a) * line);
   }
   g.globalCompositeOperation = 'destination-out';
@@ -406,7 +407,7 @@ function outlined(g, w, h, paint, line, fill = 0.2) {
 function strokeMone(s, x, y, w, h, wt) {
   const hw = wt / 2;
   const gap = w * 0.043;
-  const widths = [0.2505, 0.2054, 0.2185, 0.1966].map((k) => k * w);
+  const widths = [0.2505, 0.2155, 0.2084, 0.1966].map((k) => k * w);
   const yt = y;
   const yb = y + h;
   s.lineWidth = wt;
@@ -420,7 +421,7 @@ function strokeMone(s, x, y, w, h, wt) {
     s.stroke();
   };
   let x1 = x0 + widths[0];
-  line([x0 + hw, yb], [x0 + hw, yt + hw], [(x0 + x1) / 2, yb - h * 0.22], [x1 - hw, yt + hw], [x1 - hw, yb]);
+  line([x0 + hw, yb], [x0 + hw, yt + hw], [(x0 + x1) / 2, yb - h * 0.4], [x1 - hw, yt + hw], [x1 - hw, yb]);
   x0 = x1 + gap;
   x1 = x0 + widths[1];
   s.beginPath();
@@ -440,7 +441,8 @@ function strokeMone(s, x, y, w, h, wt) {
 }
 
 function drawMone(g, w, h) {
-  outlined(g, w, h, (s) => strokeMone(s, w * 0.09, h * 0.33, w * 0.82, h * 0.52, h * 0.107), h * 0.0335, 0.05);
+  // A thinner and greyer line than the top tube lettering, as in both of the owner's photos.
+  outlined(g, w, h, (s) => strokeMone(s, w * 0.09, h * 0.33, w * 0.82, h * 0.52, h * 0.114), h * 0.0278, 0.05, '#d6cfbb');
 }
 
 // Blackletter glyphs as broad-nib strokes [x0, y0, x1, y1] in x-heights, y up from the baseline; adv = advance.
@@ -463,7 +465,7 @@ function drawHijole(g, w, h) {
   const xh = h * 0.4; // x-height in pixels
   const stretch = 1.32;
   const base = h * 0.7;
-  const nib = xh * 0.2;
+  const nib = xh * 0.143;
   const nx = (nib / 2) * Math.cos(0.7);
   const ny = (-nib / 2) * Math.sin(0.7);
   const text = 'Hijole';
@@ -487,7 +489,7 @@ function drawHijole(g, w, h) {
       }
       x += TEXTURA[ch].adv * xh * stretch;
     }
-  }, h * 0.0516, 0.2);
+  }, h * 0.0615, 0.2);
 }
 
 // Head badge relief, painted once in brass tones and once as a height map; rho(phi) is the outline in pixels.
@@ -996,7 +998,7 @@ export function build(ctx) {
   }
 
   // ----------------------------------------------------------- bottle cage
-  // Side-entry cage, open to the non-drive side, traced from the owner's side photo in unrolled bottle
+  // Cage that wraps the whole way round the bottle, its drive side traced from the owner's side photo in unrolled bottle
   // coordinates: x in mm along the tube from the boss midpoint, degrees round the bottle from the tube toward the drive side.
   {
     const g = new THREE.Group();
@@ -1055,11 +1057,16 @@ export function build(ctx) {
       return (t) => [-w(t) / 2, w(t) / 2];
     };
 
-    // Cradle: 20 degrees of it on the open side, and a wall on the drive side that climbs a little toward the top end.
+    // The owner's cage wraps the whole way round the bottle, so every arm is built on both sides.
+    const bothWays = (ctrl) => [ctrl, ctrl.map(([x, deg, lift = 0]) => [x, -deg, lift])];
+    // Cradle: a wall on each side that climbs a little toward the top end.
     const xLo = -73;
     const xHi = 72;
     const wallTop = curve1([[xLo, 36], [-54, 36], [-27, 40], [0, 44], [24, 43], [44, 46], [58, 48], [66, 45], [xHi, 39]]);
-    add(strap([[xLo, 0], [xHi, 0]], 48, (t) => [-20 * mmPerDeg, wallTop(xLo + (xHi - xLo) * t) * mmPerDeg], spine, 12), purple, cage);
+    add(strap([[xLo, 0], [xHi, 0]], 40, (t) => {
+      const w = wallTop(xLo + (xHi - xLo) * t) * mmPerDeg;
+      return [-w, w];
+    }, spine, 14), purple, cage);
     // Flat mounting pad under the cradle, with a pocket over each boss.
     const padHalf = 0.011;
     const padT = 0.0034;
@@ -1071,31 +1078,33 @@ export function build(ctx) {
     pad.position.y = yBase + 0.0017 - padT / 2;
     cage.add(pad);
     // Straps that cross sit a fraction of a millimetre apart in height so that their faces never coincide.
-    // Spar: from the stop up the drive side to the bottle's widest point, then over the top as a tongue whose tip lifts off under the shock's valve.
-    add(strap([
-      [-70, 58], [-59, 62], [-46.5, 67], [-34, 72], [-22, 76.5], [-10, 82.5], [-2, 91],
-      [4.1, 104], [10, 115], [16.2, 128], [21.3, 142], [25.5, 162, 1], [28.5, 181, 3],
-    ], 72, taper([[0, 17], [0.26, 13], [0.5, 13], [0.68, 12.5], [0.8, 11], [0.92, 7.5], [0.98, 4], [1, 1.5]])), purple, cage);
-    // Upper arm from the top end of the cradle to the spar, and a web from the spar back to the cradle.
-    add(strap([
+    // Hoop: from the stop up one side to the bottle's widest point, over the top under the shock's valve, and down the other side to the stop.
+    const rise = [[-70, 58], [-59, 62], [-46.5, 67], [-34, 72], [-22, 76.5], [-10, 82.5], [-2, 91], [4.1, 104], [10, 115], [16.2, 128], [21.3, 142], [25.5, 162, 1]];
+    add(strap(
+      [...rise, [28.5, 180, 3], ...rise.map(([x, deg, lift = 0]) => [x, 360 - deg, lift]).reverse()],
+      120,
+      taper([[0, 17], [0.13, 13], [0.25, 13], [0.34, 12.5], [0.4, 11], [0.46, 8.5], [0.5, 7], [0.54, 8.5], [0.6, 11], [0.66, 12.5], [0.75, 13], [0.87, 13], [1, 17]]),
+    ), purple, cage);
+    // Upper arm from the top end of the cradle to the hoop, and a web from the hoop back to the cradle.
+    for (const ctrl of bothWays([
       [69, 24, 0.4], [68.5, 38, 0.4], [66.5, 49, 0.2], [61, 58], [54, 66.5], [45.6, 74], [35, 81], [23.4, 87], [12, 89.5, -0.1], [2, 90, -0.25], [-4, 89, -0.25],
-    ], 44, taper([[0, 9], [0.1, 12], [0.25, 14], [1, 14]])), purple, cage);
-    add(strap([[-3, 86, -0.5], [-2, 84, -0.5], [0.5, 72, -0.5], [4.5, 57, -0.3], [8, 42, 0.4], [9.5, 30, 0.4]], 18, 18), purple, cage);
-    // Stop at the low end: a band across the drive side and a floor plate for the bottle to stand on.
-    add(strap([[-66, 22, 0.4], [-66, 40, 0.1], [-66, 55, -0.25], [-66, 68, -0.25]], 12, 13), purple, cage);
+    ])) add(strap(ctrl, 36, taper([[0, 9], [0.1, 12], [0.25, 14], [1, 14]])), purple, cage);
+    for (const ctrl of bothWays([[-3, 86, -0.5], [-2, 84, -0.5], [0.5, 72, -0.5], [4.5, 57, -0.3], [8, 42, 0.4], [9.5, 30, 0.4]])) add(strap(ctrl, 14, 18), purple, cage);
+    // Stop at the low end: a band across each side and a floor plate for the bottle to stand on.
+    for (const ctrl of bothWays([[-66, 22, 0.4], [-66, 40, 0.1], [-66, 55, -0.25], [-66, 68, -0.25]])) add(strap(ctrl, 10, 13), purple, cage);
     const floor = U.plate([
-      ...arcPoints(yAxis, 0, rBottle + wall, Math.PI + 0.35, Math.PI - 0.78, 10),
-      ...arcPoints(yAxis, 0, 0.024, Math.PI - 0.78, Math.PI + 0.35, 6),
+      ...arcPoints(yAxis, 0, rBottle + wall, Math.PI + 0.78, Math.PI - 0.78, 14),
+      ...arcPoints(yAxis, 0, 0.024, Math.PI - 0.78, Math.PI + 0.78, 8),
     ], 0.003, purple, [], 0.0006);
     floor.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), Z, new THREE.Vector3(1, 0, 0)).setPosition(xLo / 1000 + 0.0015, 0, 0));
     cage.add(floor);
-    // Moulded rib along the upper arm and along the lower half of the spar.
+    // Moulded rib along each upper arm and along the lower part of the hoop.
     const rib = (ctrl, count) => new THREE.CatmullRomCurve3(ctrl.map(([x, deg]) => new THREE.Vector3(x, deg, 0))).getSpacedPoints(count).map((q) => {
       const a = (q.y * Math.PI) / 180;
       return { p: wrap(q.x, q.y, rBottle + wall + 0.0002), n: new THREE.Vector3(0, -Math.cos(a), Math.sin(a)) };
     });
-    add(ribbonGeo(rib([[6, 89.5], [23, 86.6], [35.8, 82], [46.3, 75], [55.5, 66], [63.7, 54], [68, 44], [69, 36]], 32), 0.002, 0.0016), purple, cage);
-    add(ribbonGeo(rib([[-10, 86.5], [-22, 81], [-34, 76.5], [-46.5, 71.5], [-59, 67]], 24), 0.002, 0.0016), purple, cage);
+    for (const ctrl of bothWays([[6, 89.5], [23, 86.6], [35.8, 82], [46.3, 75], [55.5, 66], [63.7, 54], [68, 44], [69, 36]])) add(ribbonGeo(rib(ctrl, 24), 0.002, 0.0016), purple, cage);
+    for (const ctrl of bothWays([[-10, 86.5], [-22, 81], [-34, 76.5], [-46.5, 71.5], [-59, 67]])) add(ribbonGeo(rib(ctrl, 18), 0.002, 0.0016), purple, cage);
     for (const x of [-0.032, 0.032]) {
       const at = new THREE.Vector3(x, yBase + spine - 0.0018, 0);
       const up = new THREE.Vector3(0, 1, 0);

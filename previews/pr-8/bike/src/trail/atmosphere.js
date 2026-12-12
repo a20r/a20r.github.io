@@ -28,7 +28,7 @@ const SHAFTS = { sheets: 5, spacing: 7, first: 9, width: 60, length: 64, lift: 1
 // how strongly each place shows shafts; the bridge is added on top
 const SHAFT_PLACE = { sugarbush: 1, wall: 0.55, birch: 0.45, rocks: 0.55, ravine: 0.3, ledge: 0.12, flow: 1, field: 0 };
 const CARPET = 16; // m below the eye of the canopy the sky draws under the horizon
-const CARPET_FOG = 0.45; // share of the fog density that lies over that canopy: enough to melt it into the horizon, not enough to leave a pale band
+const CARPET_FOG = 0.65; // share of the fog density that lies over that canopy: enough to melt it into the horizon, not enough to leave a pale band
 
 // display values of a colour as GLSL, and its linear values as numbers
 const glsl = (hex) => `vec3( ${[16, 8, 0].map((n) => (((hex >> n) & 255) / 255).toFixed(4)).join(', ')} )`;
@@ -183,7 +183,7 @@ void main() {
 		float shade = texture2D( uNoise, p / 9.0 ).b;
 		col = mix( ${glsl(0xb1882b)}, ${glsl(0xa3652b)}, smoothstep( 0.38, 0.62, patches ) );
 		col = mix( col, ${glsl(0x475f3f)}, smoothstep( 0.6, 0.7, crowns ) * 0.85 );
-		col *= 0.72 + 0.56 * shade;
+		col *= 0.58 + 0.6 * shade;
 		float f = t * uSkyFog;
 		col = mix( col, haze, 1.0 - exp( - f * f ) );
 	}

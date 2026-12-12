@@ -17,8 +17,8 @@ const MIN_SHOT = 2.5; // s, the shortest shot the plan allows at cruise 9
 const CLEARANCE = 0.3; // m, the least height of a camera above the ground
 const RAIL_CLEAR = 0.5; // m, the least distance from the chase rail to a trunk
 const LENS_CLEAR = 0.05; // m kept between a camera and a collider: the near plane
-// measured on seed 7 at cruise 9 with the real rider: top speed 9.71 m/s, and 0.88 m/s^2 over the first 4 m
-const OVERSHOOT = 1.08;
+// measured with the real rider: top speed 9.71 m/s at cruise 9 and 7.57 m/s at cruise 7, and 0.88 m/s^2 over the first 4 m
+const OVERSHOOT = 1.1;
 const ACCEL = 1.2; // m/s^2, more than the bike gains from rest
 // points of the settled bike: m ahead of the axle midpoint, above the ground, to the right
 const GRIP = [0.2, 1.01, 0.35];
@@ -118,15 +118,14 @@ function gridOf(colliders) {
 
 // Every position the cameras take on a run and when held by name: fn(id, out, pose, aspect).
 // The director's rows are swept over their own span and 2 m more, since a cut waits while the bike is in the air.
-function eachCameraPosition(fn, { opening = true } = {}) {
+function eachCameraPosition(fn) {
   const out = evaluate('chase', poseAt(0), course, WIDE, 0);
   for (const row of DIRECTOR) {
     const from = Math.max(row.from, 0);
     const to = Math.min(row.to, course.finish) + 2;
     const kind = SHOTS[row.shot].kind;
-    if (kind === 'arc' && !opening) continue;
     // the opening is ridden from rest; every other shot at any speed up to the fastest measured
-    const speeds = kind === 'arc' ? [0, 2, 4] : [0, 5, 9.7];
+    const speeds = kind === 'pass' ? [0, 2.5, 5] : [0, 5, 9.7];
     for (const id of new Set([row.shot, withoutDrone(row.shot)])) {
       for (let s = from; s <= to; s += 0.25) {
         for (const v of speeds) {
@@ -205,7 +204,7 @@ test('trail shots: every director shot lasts 2.5 s or more at cruise 9', () => {
     // the first shot starts with the bike at rest at 0 m; the last one holds until the bike has stopped
     const a = Math.max(row.from, 0);
     const b = Math.min(row.to, course.finish);
-    for (const cruise of [5, 7, 9]) {
+    for (const cruise of [7, 9]) {
       const time = rideTime(a, b, cruise);
       assert.ok(time >= MIN_SHOT, `${row.shot} from ${a} to ${b} m lasts ${time.toFixed(2)} s at cruise ${cruise}`);
       if (cruise === 9) lines.push(`${row.shot} ${time.toFixed(2)}`);
@@ -288,12 +287,16 @@ test('trail shots: the chase rides the centre line 4.6 m and 0.35 s behind, 1.6 
   }
 });
 
-test('trail shots: the opening starts ahead and to the right of the standing bike and ends exactly on the chase', () => {
+test('trail shots: the opening stands ahead and to the right of the bike inside the cleared corridor, pans with it and ends exactly on the chase', () => {
+  const { ahead, right, up, hold, until } = SHOTS.opening;
+  assert.deepEqual([ahead, up, SHOTS.opening.fov, SHOTS.opening.portrait.fov], [3.2, 0.5, 38, 50], 'the first picture of the plan');
+  // push-out starts 0.25 m from a trunk, and no trunk surface is nearer the centre line than the corridor mask
+  assert.ok(right > 0.5 && right <= MASKS.corridor - 0.25 + 1e-9, `${right} m to the right`);
   const rest = poseAt(0, 0);
   const start = evaluate('opening', rest, course, WIDE, 0);
   const local = course.fromWorld(start.position[0], start.position[2]);
-  assert.ok(Math.abs(local[0] - 3.2) < 1e-6 && Math.abs(local[1] - 1.6) < 1e-6, `3.2 m ahead and 1.6 m to the right: ${fmt(local)}`);
-  assert.ok(Math.abs(start.position[1] - (railY(3.2) + 0.5)) < 1e-9, '0.5 m above the trail');
+  assert.ok(Math.abs(local[0] - ahead) < 1e-6 && Math.abs(local[1] - right) < 1e-6, `ahead and to the right: ${fmt(local)}`);
+  assert.ok(Math.abs(start.position[1] - (railY(ahead) + up)) < 1e-9, '0.5 m above the trail');
   assert.equal(start.fov, 38);
   assert.equal(evaluate('opening', rest, course, TALL, 0).fov, 50);
   const seen = project(start, WIDE, bikePoint(rest, MIDDLE));
@@ -303,34 +306,56 @@ test('trail shots: the opening starts ahead and to the right of the standing bik
   const view = [start.target[0] - start.position[0], start.target[1] - start.position[1], start.target[2] - start.position[2]];
   assert.ok(view[0] * sun[0] + view[1] * sun[1] + view[2] * sun[2] < -0.8 * Math.hypot(...view), 'the opening is front lit');
 
-  // as the bike covers the first 4 m the camera swings round its right side, rising, the lens opening
-  let last = start;
-  let lastAngle = Math.atan2(1.6, 3.2);
-  for (let s = 0.1; s <= 4; s += 0.1) {
-    const pose = poseAt(s, Math.sqrt(2 * 0.9 * s));
-    const out = evaluate('opening', pose, course, WIDE, 0);
-    const d = course.fromWorld(out.position[0], out.position[2]);
-    assert.ok(d[1] > -1e-6, `never to the left of the trail: ${d[1].toFixed(3)} at ${s.toFixed(1)}`);
-    const angle = Math.atan2(d[1], d[0] - s);
-    assert.ok(angle >= lastAngle - 1e-9, 'the swing never turns back');
-    assert.ok(out.fov >= last.fov - 1e-9 && out.fov <= 60 + 1e-9);
-    assert.ok(Math.hypot(out.position[0] - last.position[0], out.position[1] - last.position[1], out.position[2] - last.position[2]) < 1.2, 'no jump');
-    lastAngle = angle;
-    last = { position: [...out.position], fov: out.fov };
-  }
-  // at 4 m the director cuts to the chase: the cut shows nothing, at any speed and in both orientations
-  for (const v of [0, 2.8, 3.4, 5]) {
-    for (const aspect of [WIDE, TALL]) {
-      const a = evaluate('opening', poseAt(4, v), course, aspect, 3.4);
-      const b = evaluate('chase', poseAt(4, v), course, aspect, 0);
-      for (let k = 0; k < 3; k++) {
-        assert.ok(Math.abs(a.position[k] - b.position[k]) < 1e-9, `position ${k} at ${v} m/s`);
-        assert.ok(Math.abs(a.target[k] - b.target[k]) < 1e-9, `target ${k} at ${v} m/s`);
+  // the speed the bike has from rest: 0.9 m/s^2 at first, measured 4.4 m/s at 8.4 m
+  const speedAt = (s) => Math.sqrt(2 * 1.1 * Math.max(s, 0));
+  for (const aspect of [WIDE, TALL]) {
+    let last = null;
+    for (let s = 0; s <= until + 1e-9; s += 0.05) {
+      const pose = poseAt(s, speedAt(s));
+      const out = evaluate('opening', pose, course, aspect, 0);
+      const d = course.fromWorld(out.position[0], out.position[2]);
+      assert.ok(Math.abs(d[1]) <= right + 1e-6 && d[1] > -1e-6, `inside the corridor, never left of the centre line: ${d[1].toFixed(3)} at ${s.toFixed(2)}`);
+      const middle = bikePoint(pose, MIDDLE);
+      const gap = Math.hypot(out.position[0] - middle[0], out.position[1] - middle[1], out.position[2] - middle[2]);
+      assert.ok(gap > 0.6, `${gap.toFixed(2)} m from the middle of the bike at ${s.toFixed(2)}`);
+      if (s <= hold) {
+        assert.deepEqual(out.position, start.position, 'it stands still until the bike has gone by');
+        assert.equal(out.fov, aspect > 1 ? 38 : 50);
+        if (aspect > 1) {
+          const at = project(out, aspect, out.subject);
+          assert.ok(Math.abs(at.x) < 1e-6 && Math.abs(at.y) < 1e-6, 'the bike is dead centre');
+        }
+      } else {
+        const at = project(out, aspect, middle);
+        assert.ok(at.depth > 0.5 && Math.abs(at.x) < 0.3 && at.y > -0.85 && at.y < 0.3, `the bike stays in the picture: ${at.x.toFixed(2)}, ${at.y.toFixed(2)} at ${s.toFixed(2)}`);
       }
-      assert.ok(Math.abs(a.fov - b.fov) < 1e-9);
+      if (last) {
+        assert.ok(d[0] >= last.station - 1e-6, `it never rolls back: ${d[0].toFixed(3)} after ${last.station.toFixed(3)}`);
+        assert.ok(out.position[1] - railY(d[0]) >= last.height - 1e-6, 'it never sinks');
+        assert.ok(out.fov >= last.fov - 1e-9 && out.fov <= (aspect > 1 ? 60 : 75) + 1e-9, 'the lens only opens');
+        // the bike covers 0.05 m between samples: the camera never moves more than twice that
+        assert.ok(Math.hypot(out.position[0] - last.position[0], out.position[1] - last.position[1], out.position[2] - last.position[2]) < 0.1, `no jump at ${s.toFixed(2)}`);
+      }
+      last = { position: [...out.position], fov: out.fov, station: d[0], height: out.position[1] - railY(d[0]) };
     }
   }
-  assert.equal(directorRow(3.99).to, SHOTS.opening.until, 'the move is complete where the table cuts');
+  // where the director cuts to the chase the cut shows nothing, at any speed and in both orientations
+  for (const v of [0, 2.8, 4.6, 6, 9]) {
+    for (const aspect of [WIDE, TALL]) {
+      for (const s of [until, until + 0.5, 300]) {
+        const a = evaluate('opening', poseAt(s, v), course, aspect, 3.4);
+        const b = evaluate('chase', poseAt(s, v), course, aspect, 0);
+        for (let k = 0; k < 3; k++) {
+          assert.ok(Math.abs(a.position[k] - b.position[k]) < 1e-9, `position ${k} at ${v} m/s`);
+          assert.ok(Math.abs(a.target[k] - b.target[k]) < 1e-9, `target ${k} at ${v} m/s`);
+        }
+        assert.ok(Math.abs(a.fov - b.fov) < 1e-9);
+      }
+    }
+  }
+  assert.equal(directorRow(until - 0.01).shot, 'opening');
+  assert.equal(directorRow(until - 0.01).to, until, 'the move is complete where the table cuts');
+  assert.equal(directorRow(until).shot, SHOTS.opening.then);
 });
 
 test('trail shots: the bar camera shows the bar and the front tyre and rolls with 30 percent of the lean', () => {
@@ -545,7 +570,7 @@ function hostileForest() {
   return Float32Array.from(list);
 }
 
-test('trail shots: by the masks of the course alone, no rail, bar, wheel, lane or locked-off camera can stand in a trunk', () => {
+test('trail shots: by the masks of the course alone, no camera can stand in a trunk', () => {
   const forest = gridOf(hostileForest());
   assert.ok(forest.count > 20000, `${forest.count} trunks`);
   // the check itself: a trunk on the centre line is found
@@ -561,7 +586,7 @@ test('trail shots: by the masks of the course alone, no rail, bar, wheel, lane o
       where = `${id} at ${pose.sRef} m`;
     }
     count++;
-  }, { opening: false });
+  });
   assert.ok(count > 60000);
   assert.ok(least >= LENS_CLEAR, `nearest trunk surface: ${least.toFixed(3)} m, ${where}`);
   // the chase rail: the band the rail cameras ride, a quarter metre to either side of the centre line
@@ -683,7 +708,7 @@ test('trail shots, slow: on a real ride at cruise 9 every director shot lasts 2.
   const { createRider } = await import('../src/trail/rider.js');
   const { createSession } = await import('../src/trail/session.js');
   const { createPose } = await import('../src/trail/pose.js');
-  for (const cruise of [9, 7]) {
+  for (const cruise of [9, 7, 5]) {
     const sim = createBikeSim({ mode: 'upright', terrain: createProfileTerrain({ points: course.profilePoints(), features: course.features }) });
     sim.controls.riderMass = 80;
     const rider = createRider({ sim, course });
@@ -716,12 +741,14 @@ test('trail shots, slow: on a real ride at cruise 9 every director shot lasts 2.
     assert.equal(session.phase, 'finished', `cruise ${cruise}`);
     assert.equal(began.size, DIRECTOR.length, 'every shot was on');
     assert.ok(lowest >= CLEARANCE, `lowest camera of the run: ${lowest.toFixed(3)} m`);
-    assert.ok(fastest <= OVERSHOOT * cruise, `top speed ${fastest.toFixed(2)} m/s is inside the overshoot the quick test allows`);
+    // at cruise 5 the bike coasts faster than its cruise down the steep grades, so the quick test's schedule says nothing there
+    const scheduled = cruise >= 7;
+    if (scheduled) assert.ok(fastest <= OVERSHOOT * cruise, `cruise ${cruise}: top speed ${fastest.toFixed(2)} m/s is inside the overshoot the quick test allows`);
     for (let i = 0; i < DIRECTOR.length; i++) {
       const row = DIRECTOR[i];
       const lasted = (i + 1 < DIRECTOR.length ? began.get(DIRECTOR[i + 1]) : time) - began.get(row);
       assert.ok(lasted >= MIN_SHOT, `cruise ${cruise}: ${row.shot} from ${row.from} m lasted ${lasted.toFixed(2)} s`);
-      const least = rideTime(Math.max(row.from, 0), Math.min(row.to, course.finish), cruise);
+      const least = scheduled ? rideTime(Math.max(row.from, 0), Math.min(row.to, course.finish), cruise) : 0;
       assert.ok(lasted >= least - 0.05, `cruise ${cruise}: ${row.shot} lasted ${lasted.toFixed(2)} s, the quick test counted on ${least.toFixed(2)} s`);
     }
   }
