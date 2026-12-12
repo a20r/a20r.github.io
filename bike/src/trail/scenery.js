@@ -11,9 +11,9 @@ const ZENITH = 0xb4cbe0;
 const SKY_RADIUS = 350; // m, inside the far plane
 const SKY_TOP = 0.55; // share of the way up the dome where the sky reaches its zenith colour
 // one flat colour per weight of the ground data; windrow lies over the others
-const GROUND = { litter: 0x8a7a60, loam: 0x5e5248, leafDust: 0x6a5f54, moss: 0x80795c, rock: 0x807c74, needleDuff: 0x7d6c58, grass: 0x8f8c62, windrow: 0x94805a };
+const GROUND = { litter: 0x8c8272, loam: 0x5f564e, leafDust: 0x6c635a, moss: 0x848270, rock: 0x86837d, needleDuff: 0x7f7466, grass: 0x8f8e74, windrow: 0x968a72 };
 // the lights are set for the bike; under them a hillside burns out, so the ground takes this share of them
-const SHADE = 0.3;
+const SHADE = 0.48;
 const WINDROW_SHARE = 0.5;
 const BUMPS = [0x4a3f35, 0x85827c, 0x5a4a3a, 0x85827c, 0x5e5248]; // by kind: root, rock, log, sill, ripple
 const ROCK_KIND = 1;
