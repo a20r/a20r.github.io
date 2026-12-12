@@ -181,22 +181,28 @@ function drawBand(g, w, h) {
   ].forEach((line, i) => label(g, line, 0, (i - 1.5) * 1.28 + 0.4, 1.12, '700', 'center'));
   g.restore();
 
-  // Large slanted emblem on the non-drive side: two hollow squares toward the trunnion, the ring cropped by the eyelet edge.
-  // It runs from 32 deg short of the underside up to the top of the sleeve and must not wrap onto the drive side.
+  // Large Ö emblem on the non-drive side, at the size printed on the longer 185 mm sleeve: the two squares run off
+  // the trunnion edge of the band and the ring off the eyelet edge. It leans 15 deg and stops just short of the top
+  // of the sleeve, so nothing wraps onto the drive side. Local x runs across the letter, y down it from the ring's top edge.
   g.save();
-  g.translate(X((BAND[0] + BAND[1]) / 2), Y(-101));
-  g.rotate(-Math.PI / 2);
-  g.transform(1, 0, -0.24, 1, 0, 0);
+  g.translate(X(BAND[1] - 13.4), Y(-112));
+  g.rotate(-Math.PI / 2 - 15.4 * DEG);
   g.lineCap = 'butt';
   g.miterLimit = 4;
-  const ring = octagon(-16.6, 2.5, 16.6, 44, 8);
-  const squares = [octagon(-17, -13, -3.6, -6.6, 0), octagon(3.6, -13, 17, -6.6, 0)];
-  for (const [ringW, squareW, colour] of [[10, 4, YELLOW], [8.7, 2.9, INK], [8, 2.3, YELLOW]]) {
+  // Each shape is solid yellow with a black keyline set in from its edge.
+  const rim = 1.7;
+  const key = 1.3;
+  const fill = 10.6;
+  // The ring is stroked on its centre line: 41.8 wide over the outside, with 9.3 mm corner cuts.
+  const reach = fill / 2 + key + rim;
+  const ring = octagon(reach - 20.9, reach, 20.9 - reach, 80, 9.3 - 0.586 * reach);
+  for (const [extra, colour] of [[key + rim, YELLOW], [key, INK], [0, YELLOW]]) {
     g.strokeStyle = colour;
-    g.lineWidth = ringW;
+    g.lineWidth = fill + 2 * extra;
     poly(g, ring, true);
-    g.lineWidth = squareW;
-    for (const sq of squares) poly(g, sq, true);
+    g.fillStyle = colour;
+    const d = key + rim - extra;
+    for (const x of [-17.4, 1.8]) g.fillRect(x + d, d - 18, 15.6 - 2 * d, 15.6 - 2 * d);
   }
   g.restore();
 }
