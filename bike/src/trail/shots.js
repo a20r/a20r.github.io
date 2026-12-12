@@ -14,7 +14,7 @@ const FIXED_HOLD = 0.5; // share of the half width of the picture that a locked-
 
 // Distances in m, lenses in degrees of vertical field of view, times in s. portrait holds the values used when the view is taller than wide.
 // rail: on the centre line `back` behind the bike plus `lag` seconds of travel, `up` above the rail, `out` toward the outside of a bend; looks `ahead` of the bike, `look` above the rail
-// pass: stands `ahead` of the start and `right` of the centre line, `up` above the rail, and pans with the bike as it rolls by; from `hold` to `until` m it rises onto the shot named by `then`, and rolls off once that shot's place on the rail comes within `ease` m
+// pass: stands `ahead` of the start, `right` of the centre line and `up` above the rail, and pans with the bike; from `hold` to `until` m it rises onto the shot named by `then`, rolling off once that shot's place on the rail is within `ease` m
 // bar: `ahead` of the middle of the bike, `up` above the tread, pitched by `pitch` degrees, taking `follow` of the slope and the lean; `smooth`: the low-pass the caller gives both
 // wheel: `ahead` of the front axle and `out` to one side, `up` above the ground there and never under `level` above the tread; looks at the axle, `look` above the tread
 // side: `out` to one side (1 is downhill), `up` above the hillside there, level with the bike
