@@ -1,7 +1,5 @@
 // The contracts of the trail scene: which new modules stay free of three.js and the DOM, the shapes every
 // module returns, and the forwarding terrain that lets the one simulation change ground.
-// A module whose first line still says Placeholder is also called here; once it is real it may need a browser,
-// and the tests that call it are skipped.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,7 +36,7 @@ const { createProfileTerrain } = await load('trail/profile-terrain.js');
 const { createCourse } = await load('trail/course.js');
 const { createSpace } = await load('app/space.js');
 
-// False while every file is a placeholder, else the reason to skip a test that calls them in node.
+// A real drawing module may need a browser, so a test that calls one runs only while its first line says Placeholder.
 function real(...files) {
   const made = files.filter((file) => !/^\/\/ Owner: W\d+\. Placeholder/.test(readFileSync(new URL(file, SRC), 'utf8')));
   return made.length ? `${made.join(', ')} no longer a placeholder: checked in the browser` : false;
