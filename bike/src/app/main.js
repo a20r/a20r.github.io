@@ -34,6 +34,7 @@ const SPIN_OUT = 120; // rpm, cadence where it reaches zero
 const BRAKE_REAR = 0.6; // lever pull of the brake control
 const BRAKE_FRONT = [0.12, 0.4]; // without a rider, and with 60 kg or more aboard
 const ORIGIN = [0, 0, 0];
+const STEP_CAP = 320; // substeps the sim runs in one frame at most
 
 const query = new URLSearchParams(location.search);
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
@@ -411,8 +412,8 @@ function frame(now) {
   stats.substeps = 0;
   if (!settings.paused) {
     const t0 = performance.now();
-    // told the time the step below covers: the sim takes at most 0.05 s of a frame, times the time scale
-    scene.beforeStep(Math.min(dtReal, 0.05) * settings.timeScale);
+    // told the time the step below covers: at most 0.05 s of a frame times the time scale, and never more than the sim's cap
+    scene.beforeStep(Math.min(Math.min(dtReal, 0.05) * settings.timeScale, STEP_CAP * sim.fixedDt));
     stats.substeps = sim.step(dtReal);
     stats.stepMs += (performance.now() - t0 - stats.stepMs) * 0.1;
     actions.update();

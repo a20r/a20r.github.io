@@ -1,0 +1,13 @@
+import { fk, designQ, restBase, measureGeometry, shockState, swingarmAngleForStroke } from '/home/user/a20r.github.io/bike/src/kinematics.js';
+import { SPEC } from '/home/user/a20r.github.io/bike/src/spec.js';
+const d=180/Math.PI, mm=(x)=>(x*1000).toFixed(1);
+const q=designQ(); const base=restBase(q); const poses=fk(q,base); const g=measureGeometry(poses);
+console.log('design pose: HA',(g.headAngle*d).toFixed(2),'SA',(g.seatAngle*d).toFixed(2),'reach',mm(g.reach),'stack',mm(g.stack),'bbH',mm(g.bbHeight),'bbDrop',mm(g.bbDrop),'WB',mm(g.wheelbase),'FC',mm(g.frontCentre),'CS',mm(g.chainstay),'trail',mm(g.trail));
+console.log('base',base, 'front axle',poses.frontWheel.p.map(mm),'rear',poses.rearWheel.p.map(mm));
+console.log('shock design',shockState(0));
+const top=swingarmAngleForStroke(0), bot=swingarmAngleForStroke(SPEC.SHOCK.stroke);
+console.log('swingarm top-out deg',(top*d).toFixed(2),'bottom-out',(bot*d).toFixed(2));
+const y=(a)=>fk({swingarm:a}).rearWheel.p[1];
+console.log('rear axle vertical travel mm',mm(y(bot)-y(top)),'sag travel',mm(y(0)-y(top)));
+const q2={...q,forkLower:0,swingarm:top}; const b2=restBase(q2); const g2=measureGeometry(fk(q2,b2));
+console.log('topped out: HA',(g2.headAngle*d).toFixed(2),'SA',(g2.seatAngle*d).toFixed(2),'bbH',mm(g2.bbHeight),'WB',mm(g2.wheelbase),'reach',mm(g2.reach),'stack',mm(g2.stack));

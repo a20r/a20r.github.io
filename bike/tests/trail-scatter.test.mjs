@@ -8,7 +8,7 @@ import { MASKS, CAMERAS, BROOK, FEATURES } from '../src/trail/course-data.js';
 import { TIERS } from '../src/trail/tiers.js';
 import { CHUNK, CHUNKS, buildGroundChunk, chunksKept } from '../src/trail/ground-data.js';
 import {
-  RECORD, ARCHETYPES, SPECIES, TINTS, FLAGS, CELL, PROP, SIZES, TRIANGLES, DRAWN, BUDGET, STANDS, BAND, GATES, WALL, SUGARHOUSE, BOULDER_SINK, FIELDS,
+  RECORD, ARCHETYPES, SPECIES, TINTS, FLAGS, CELL, PROP, SIZES, TRIANGLES, DRAWN, BUDGET, STANDS, BAND, GATES, WALL, LOGS, SUGARHOUSE, BOULDER_SINK, FIELDS,
   buildScatter, eachCollider, countDrawn,
 } from '../src/trail/scatter.js';
 
@@ -696,12 +696,12 @@ test('trail scatter: boulders sit beside the tread in the rock places, and a fal
   // one fallen trunk to 50 m of trail in the woods
   const logs = cover.log.length / RECORD;
   const woods = FIELD - sMin;
-  assert.ok(Math.abs(logs - woods / 50) <= 1.5, `${logs} fallen trunks on ${woods} m`);
+  assert.ok(Math.abs(logs - woods / LOGS.every) <= 1.5, `${logs} fallen trunks on ${woods} m`);
   // every piece of every trunk is on one side of the trail, outside the corridor, and touches no standing trunk
   let piece = ranges.logs[0];
   for (const o of records(cover.log)) {
     const list = cover.log;
-    const pieces = Math.ceil(list[o + 4] / 0.5) + 1;
+    const pieces = Math.ceil(list[o + 4] / LOGS.pitch) + 1;
     let side = 0;
     for (let j = 0; j < pieces; j++, piece++) {
       const x = colliders[piece * 3];

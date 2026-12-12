@@ -519,6 +519,23 @@ function loop(ctx, scene, state, anchor) {
   return drawn;
 }
 
+test('trail scenes: the time main.js tells a scene before a step is the time the sim then advances', () => {
+  // main.js passes min(min(dtReal, 0.05) * timeScale, 320 * sim.fixedDt); the 320 is the sim's own cap on substeps per frame
+  const sim = createBikeSim({ mode: 'upright' });
+  for (const [scale, dtReal] of [[1, 1 / 60], [1, 0.25], [0.25, 1 / 60], [2, 0.05], [4, 1 / 60], [4, 0.05], [4, 0.25]]) {
+    sim.controls.timeScale = scale;
+    const told = Math.min(Math.min(dtReal, 0.05) * scale, 320 * sim.fixedDt);
+    let advanced = 0;
+    for (let i = 0; i < 30; i++) {
+      const t = sim.time;
+      sim.step(dtReal);
+      advanced += sim.time - t;
+    }
+    // whole substeps, so single frames differ by up to one of them; over many frames the two agree
+    assert.ok(Math.abs(advanced - 30 * told) <= sim.fixedDt + 1e-9, `time scale ${scale}, frame ${dtReal.toFixed(3)} s: told ${(30 * told).toFixed(4)} s, advanced ${advanced.toFixed(4)} s`);
+  }
+});
+
 test('trail scenes: the address names the scene and its options', () => {
   assert.deepEqual(readAddress(''), { name: 'studio', options: {} });
   assert.deepEqual(readAddress('?dpr=1&debug'), { name: 'studio', options: { debug: true } });
