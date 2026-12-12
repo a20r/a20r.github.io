@@ -1043,10 +1043,10 @@ export function build(ctx) {
       return (t) => [-w(t) / 2, w(t) / 2];
     };
 
-    // Cradle: 20 degrees of it on the open side, and a wall on the drive side that climbs toward the top end.
+    // Cradle: 20 degrees of it on the open side, and a wall on the drive side that climbs a little toward the top end.
     const xLo = -73;
     const xHi = 72;
-    const wallTop = curve1([[xLo, 36], [-54, 36], [-27, 40], [0, 44], [20, 43], [38, 51], [52, 57], [64, 50], [xHi, 40]]);
+    const wallTop = curve1([[xLo, 36], [-54, 36], [-27, 40], [0, 44], [24, 43], [44, 46], [58, 48], [66, 45], [xHi, 39]]);
     add(strap([[xLo, 0], [xHi, 0]], 48, (t) => [-20 * mmPerDeg, wallTop(xLo + (xHi - xLo) * t) * mmPerDeg], spine, 12), purple, cage);
     // Flat mounting pad under the cradle, with a pocket over each boss.
     const padHalf = 0.011;
