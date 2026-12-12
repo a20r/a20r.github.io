@@ -14,6 +14,7 @@ const MAX_STRETCH = 1.2; // m
 const FLASH_MS = 450;
 const CRANK_INERTIA = 0.02; // kg m^2, the cranks with both pedals about their axle: all that a hand on them has to move
 const CRANK_DAMPING = 1.5; // damping ratio of a drag on the cranks: above 1, so they do not swing back past a hand that stops
+const PEDAL_DAMPING = 0.5; // the part of it that stays at the grabbed point of a pedal, to steady the pedal's own tipping
 const PIN_DAMPING = 2; // damping ratio of a force left on the cranks, for their swing in that force
 const CRANK_REACH = 0.03; // m, closer to the axle than this a pull has no way round to choose
 const LEAD_MAX = (100 * Math.PI) / 180; // rad, the furthest round the axle that a pull on the cranks may run ahead of the grabbed point
@@ -89,12 +90,12 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
   }
 
   // ------------------------------------------------------------------ forces
-  // Distance of the world point `grab` from the crank axle; leaves the axle in `axle` and `axis`.
-  function crankRadius() {
+  // Distance of a world point from the crank axle; leaves the axle in `axle` and `axis`.
+  function crankRadius(p) {
     sim.pointWorld('crank', ORIGIN, axle);
     sim.pointWorld('crank', ALONG_AXLE, axis);
     for (let k = 0; k < 3; k++) axis[k] -= axle[k];
-    const x = grab.x - axle[0], y = grab.y - axle[1], z = grab.z - axle[2];
+    const x = p[0] - axle[0], y = p[1] - axle[1], z = p[2] - axle[2];
     const along = x * axis[0] + y * axis[1] + z * axis[2];
     return Math.sqrt(Math.max(0, x * x + y * y + z * z - along * along));
   }
@@ -114,6 +115,8 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
       damping: 2 * Math.sqrt(stiffness * REF_MASS),
       maxForce: force,
       relativeTo: g.reacted,
+      // a grabbed pedal tips about its own axle and would let the cranks coast past the hand: most of their damping acts at that axle
+      steadyPoint: g.reacted === 'frame' && g.hit.body !== 'crank' ? [0, 0, g.hit.local[2]] : undefined,
     });
     parts.setHovered(g.hit.part);
     emit('drag', { active: true, newtons: 0, ...describe(g.hit) });
@@ -150,7 +153,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     const s = g.spring;
     grab.fromArray(sim.pointWorld(g.hit.body, g.hit.local, w));
     camera.getWorldDirection(normal);
-    const radius = g.reacted === 'frame' ? crankRadius() : 0;
+    const radius = g.reacted === 'frame' ? crankRadius(w) : 0;
     // the cranks only move in their own plane: a pull out of it would stop going round the axle with the pointer, unless the view is nearly edge-on
     if (g.reacted === 'frame' && Math.abs(normal.x * axis[0] + normal.y * axis[1] + normal.z * axis[2]) > EDGE_ON) normal.set(axis[0], axis[1], axis[2]);
     plane.setFromNormalAndCoplanarPoint(normal, grab);
@@ -168,6 +171,10 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     target.toArray(s.target);
     s.maxForce = settings.force;
     s.stiffness = settings.force / REACH;
+    if (s.steadyPoint) {
+      ratio = PEDAL_DAMPING;
+      s.steadyDamping = 2 * (CRANK_DAMPING - PEDAL_DAMPING) * Math.sqrt(s.stiffness * crankMass(crankRadius(sim.pointWorld(g.hit.body, s.steadyPoint, w))));
+    }
     s.damping = 2 * ratio * Math.sqrt(s.stiffness * mass);
   }
 
@@ -184,10 +191,9 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
       let point = g.hit.local, damping = 0;
       if (g.reacted === 'frame') {
         // left on the edge of a pedal the force would be steered off its line while the pedal tips over: it goes through the pedal's axle, as a foot's does
-        if (g.hit.body !== 'crank') point = [0, 0, point[2]];
+        if (s.steadyPoint) point = s.steadyPoint;
         // a constant force would whirl the undamped cranks and drive the bike on every forward swing: the hand that leaves it also steadies them
-        grab.fromArray(sim.pointWorld(g.hit.body, point, w));
-        const radius = Math.max(crankRadius(), CRANK_REACH);
+        const radius = Math.max(crankRadius(sim.pointWorld(g.hit.body, point, w)), CRANK_REACH);
         damping = 2 * PIN_DAMPING * Math.sqrt((s.magnitude * crankMass(radius)) / radius);
       }
       const handle = sim.addForce({ body: g.hit.body, point, force: s.force, relativeTo: g.reacted, damping });

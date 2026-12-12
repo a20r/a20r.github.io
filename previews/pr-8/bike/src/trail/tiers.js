@@ -14,10 +14,10 @@ export function pickTier({ touch = false, minSide = Infinity, deviceMemory = 8, 
   return TIER_NAMES.includes(override) ? override : 'desktop';
 }
 
-// apply(state) installs the settings; locked: the ladder never steps (a tier forced from the address).
+// apply(state) is called with the new settings after every step; the caller installs ladder.state itself on entry.
+// locked: the ladder never steps (a tier forced from the address).
 export function createLadder({ tier = 'desktop', apply = () => {}, locked = false } = {}) {
   const state = { tier, ...TIERS[tier] };
-  apply(state);
   return {
     // 0 is the tier preset; each step down adds one
     get rung() { return 0; },
