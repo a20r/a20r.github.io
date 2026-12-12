@@ -548,7 +548,7 @@ function schwalbeArt(U, tyre) {
     g.strokeStyle = '#8f9292';
     drawBlockWord(g, 'SCHWALBE', 4, 4, 2040, 120, 40, 0, 0.26);
     g.strokeStyle = '#ecece8';
-    drawBlockWord(g, 'NOBBY NIC', 4, 132, 2040, 120, 36, 92, 0.36);
+    drawBlockWord(g, 'NOBBY NIC', 4, 132, 2040, 120, 36, 92, 0.3);
 
     // ADDIX compound label: blue for SpeedGrip.
     g.fillStyle = '#1d7fc6';
@@ -621,7 +621,8 @@ function schwalbeArt(U, tyre) {
     return [
       { at: logo, len: 0.267, r: [rLo, rHi], rect: [0, 1, 0, 0.25] },
       { at: logo - side * 29.6 * DEG, len: 0.040, r: [rLo - 0.0005, rHi + 0.0005], rect: [0, 320 / 2048, 0.5, 0.75] },
-      { at: name, len: 0.231, r: [rLo, rHi], rect: [0, 1, 0.25, 0.5], flip: true },
+      // The model name is printed a fifth taller than the brand, which also makes its strokes as heavy as in the photos.
+      { at: name, len: 0.231, r: [rLo - 0.0005, rHi + 0.0025], rect: [0, 1, 0.25, 0.5], flip: true },
       { at: name + side * 27.2 * DEG, len: 0.048, r: [rLo, rHi], rect: [352 / 2048, 752 / 2048, 0.5, 0.75], flip: true },
       { at: logo - side * 96 * DEG, len: 0.150, r: [0.3040, 0.3110], rect: side > 0 ? [0, 1, 400 / 512, 452 / 512] : [0, 1, 456 / 512, 508 / 512] },
     ];

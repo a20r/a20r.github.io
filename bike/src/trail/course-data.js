@@ -9,6 +9,11 @@ export const S_MAX = 800; // m, end of the level overshoot
 export const DS = 0.05; // m, spacing of every table
 export const PROFILE_END = 760; // m, the physics polyline is level from here to S_MAX
 export const G = 9.81;
+export const REACH = 8; // m to either side of the centre line where fromWorld is the exact inverse of toWorld
+
+// the physics polyline: point spacing in m, and how far the finer spacings reach around what needs them
+// fine around bumps and steps, DS on rollers, ramps and near a grade change, coarse elsewhere
+export const POLYLINE = { fine: 0.005, coarse: 0.25, bump: 0.02, step: 0.05, wave: 0.2, grade: 2 };
 
 // place: id, label, span in m, zone preset
 export const PLACES = [
@@ -91,36 +96,49 @@ export const LEAN_LIFT = 0.03;
 // tread and hillside
 export const TREAD_HALF = 0.3; // m, half width of the tread
 export const TREAD_SPANS = [[318, 380, 0.225], [200, 262, 0.45]]; // [s0, s1, half width]: rock section, berms
+export const TREAD_SMOOTH = 4; // m, moving average over the half width
+// bank: this share of the lean at the speed limit, capped in degrees; speed: the fastest the rider goes where no bend limits it, m/s
+export const BANK = { share: 0.6, max: 15, speed: 9.5, smooth: 3 };
+// berm wall on the outside of a bend: begins under `radius`, full height from `full` (m), rises over `run` m from the tread edge
+export const BERM = { radius: 14, full: 10, height: 0.6, run: 0.75 };
+// the tread is a bench: a cut bank uphill (height range, over cutRun m) and a fill slope downhill; wave: m between highs of the bank; none from `end`
+export const BENCH = { cut: [0.2, 0.4], cutRun: 0.35, fill: 0.2, fillRun: 0.6, wave: 9, end: [652, 664] };
 export const HILL_FALL = 0.2; // the hillside falls toward +Z at this grade
-export const BROOK = { s: 435, depth: 1.0, width: 3 };
+// blend: |d| over which the cross-section gives way to the hillside; noise: [amplitude, wavelength] in m, fading in over `fade` m from the trail
+// stepRun: the hillside takes the height of a step over this distance to either side of it
+export const HILL = { blend: [0.6, 2.5], noise: [[0.35, 18], [0.12, 5]], fade: [2.5, 6], stepRun: 3 };
+export const BROOK = { s: 435, depth: 1.0, width: 3, bed: 0.8 }; // bed: m of level floor in the middle of the channel
+// what the tread is made of, by feature type and for the pad before the start; leaf litter elsewhere, grass in the field zone
+export const SURFACES = { pad: 'loam', bridge: 'plank', slab: 'rock', drop: 'rock', berm: 'loam', rollers: 'loam', ripples: 'loam', dip: 'loam', rocks: 'loam' };
 export const ZONE_BLEND = 15; // m over which neighbouring zone presets blend
 
 // zone presets: stems per hectare, spacing, canopy height and first branch in m, openness, fog as [transmittance, at metres], exposure, species by stem share
 // null where the plan gives words and no number
+// cover: canopy density before the masks; with the masks applied it leaves about the zone's openness over the trail
 const SLOPE_MIX = { sugarMaple: 0.45, beech: 0.20, yellowBirch: 0.15, redMaple: 0.08, ash: 0.05, paperBirch: 0.04, hemlock: 0.03 };
 export const ZONES = {
   sugarbush: {
-    label: 'Sugarbush', stems: [300, 500], spacing: [4.5, 6], canopy: [22, 28], firstBranch: [9, 14], openness: 0.40, fog: [0.45, 70], exposure: 1.0,
+    label: 'Sugarbush', stems: [300, 500], spacing: [4.5, 6], canopy: [22, 28], firstBranch: [9, 14], openness: 0.40, cover: 0.60, fog: [0.45, 70], exposure: 1.0,
     species: { sugarMaple: 0.80, beech: 0.10, yellowBirch: 0.05, ash: 0.05 },
   },
   hardwood: {
-    label: 'Hardwood slope', stems: [800, 1500], spacing: [2.5, 3.5], canopy: [16, 22], firstBranch: null, openness: 0.35, fog: [0.45, 60], exposure: 1.0,
+    label: 'Hardwood slope', stems: [800, 1500], spacing: [2.5, 3.5], canopy: [16, 22], firstBranch: null, openness: 0.35, cover: 0.65, fog: [0.45, 60], exposure: 1.0,
     species: SLOPE_MIX,
   },
   birch: {
-    label: 'Birch stand', stems: [400, 400], spacing: null, canopy: null, firstBranch: null, openness: 0.55, fog: [0.45, 70], exposure: 0.95,
+    label: 'Birch stand', stems: [400, 400], spacing: null, canopy: null, firstBranch: null, openness: 0.55, cover: 0.65, fog: [0.45, 70], exposure: 0.95,
     species: { paperBirch: 0.50, redMaple: 0.20, sugarMaple: 0.10, aspen: 0.10, pine: 0.10 },
   },
   hemlock: {
-    label: 'Hemlock ravine', stems: null, spacing: null, canopy: null, firstBranch: null, openness: 0.12, fog: [0.45, 40], exposure: 1.15,
+    label: 'Hemlock ravine', stems: null, spacing: null, canopy: null, firstBranch: null, openness: 0.12, cover: 0.88, fog: [0.45, 40], exposure: 1.15,
     species: { hemlock: 0.60, yellowBirch: 0.15, sugarMaple: 0.10, beech: 0.10, spruce: 0.05 },
   },
   ledge: {
-    label: 'Ledge', stems: [800, 1500], spacing: [2.5, 3.5], canopy: [16, 22], firstBranch: null, openness: 0.80, fog: [0.80, 60], exposure: 0.90,
+    label: 'Ledge', stems: [800, 1500], spacing: [2.5, 3.5], canopy: [16, 22], firstBranch: null, openness: 0.80, cover: 0.65, fog: [0.80, 60], exposure: 0.90,
     species: SLOPE_MIX,
   },
   field: {
-    label: 'Field', stems: null, spacing: null, canopy: null, firstBranch: null, openness: 1.0, fog: [0.85, 60], exposure: 0.85,
+    label: 'Field', stems: null, spacing: null, canopy: null, firstBranch: null, openness: 1.0, cover: 0.5, fog: [0.85, 60], exposure: 0.85,
     species: null,
   },
 };
@@ -140,9 +158,10 @@ export const MASKS = {
   corridor: 0.9, // m from the centre line, plus the trunk radius
   cameraClear: 0.6, // m around every authored camera position
   lanes: [{ s0: 40, s1: 75, side: 1, reach: 7 }, { s0: 600, s1: 644, side: -1, reach: 7 }], // side 1 is downhill
+  // keep: the share of the canopy an opening leaves; reach: m to either side of the trail, the whole hillside without it
   openings: [
-    { id: 'vista', s0: 490, s1: 545, side: 1 }, // no trees on the downhill side
-    { id: 'field', s0: 662, s1: S_MAX, side: 0 },
-    { id: 'birch', s0: 190, s1: 300, side: 0 }, // thinned to the birch preset over the berms
+    { id: 'vista', s0: 490, s1: 545, side: 1, keep: 0 }, // no trees on the downhill side
+    { id: 'field', s0: 662, s1: S_MAX, side: 0, keep: 0 },
+    { id: 'birch', s0: 190, s1: 300, side: 0, keep: 0.7, reach: 20 }, // thinned to the birch preset over the berms
   ],
 };

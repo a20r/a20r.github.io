@@ -844,10 +844,13 @@ export function createBikeSim(opts = {}) {
     telemetry.contactCount = count;
   }
 
-  // A constant force (fx, fy, fz) and a damper c on the world point TX of a
-  // body. Reacted, the damper works against the same point carried by the
+  // A constant force TF[0..2] and a damper TF[3] (N s/m) on the world point TX
+  // of a body. Reacted, the damper works against the same point carried by the
   // frame and its implicit matrix is relJ^T w relJ; else against the world.
-  function dampedPoint(body, reacted, c, fx, fy, fz) {
+  // The numbers come in TF because a fraction passed as an argument is boxed.
+  function dampedPoint(body, reacted) {
+    const c = TF[3];
+    let fx = TF[0], fy = TF[1], fz = TF[2];
     let vx = 0, vy = 0, vz = 0;
     if (reacted) {
       relJac(body);
@@ -910,7 +913,9 @@ export function createBikeSim(opts = {}) {
         }
         // The damper steadies the point against whatever reacts the force. The
         // handle keeps showing the constant force alone.
-        dampedPoint(body, reacted, c, fx, fy, fz);
+        TF[0] = fx; TF[1] = fy; TF[2] = fz;
+        TF[3] = c;
+        dampedPoint(body, reacted);
         continue;
       }
       let vx = 0, vy = 0, vz = 0;
@@ -979,7 +984,9 @@ export function createBikeSim(opts = {}) {
         TX[0] = P[b3] + R[b9] * sx + R[b9 + 1] * sy + R[b9 + 2] * sz;
         TX[1] = P[b3 + 1] + R[b9 + 3] * sx + R[b9 + 4] * sy + R[b9 + 5] * sz;
         TX[2] = P[b3 + 2] + R[b9 + 6] * sx + R[b9 + 7] * sy + R[b9 + 8] * sz;
-        if (TX[0] - TX[0] === 0 && TX[1] - TX[1] === 0 && TX[2] - TX[2] === 0) dampedPoint(body, reacted, cs, 0, 0, 0);
+        TF[0] = 0; TF[1] = 0; TF[2] = 0;
+        TF[3] = cs;
+        if (TX[0] - TX[0] === 0 && TX[1] - TX[1] === 0 && TX[2] - TX[2] === 0) dampedPoint(body, reacted);
       }
     }
   }

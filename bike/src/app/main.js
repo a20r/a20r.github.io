@@ -535,6 +535,8 @@ export const app = {
   on, off, set,
   select, focusPart, view, setMode, reset, clearPins, cancel, stepOnce, pedalTorque, brakeLevers, applyTheme,
   drive: (control, down = true) => (keyboard ? keyboard.press(control, down) : false),
+  // let go of the bars: they ease back to straight first, then the steering target is cleared
+  releaseSteering: () => { if (keyboard) keyboard.straighten(); },
   removePin: (index) => interaction && interaction.removePin(index),
   pins: () => (interaction ? interaction.pinList() : []),
   setInsets: (insets) => rig && rig.setInsets(insets),

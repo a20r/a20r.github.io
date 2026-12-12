@@ -208,6 +208,9 @@ export function build(ctx) {
       d2.geometry.dispose();
       d2.material.dispose();
       d1.geometry = both;
+      // Etched marks are matt; with the decal's default gloss the logo catches the key light and reads white.
+      d1.material.roughness = 0.95;
+      d1.material.metalness = 0;
       d1.userData.noShadow = true;
       decals.push(d1);
       post.add(d1);

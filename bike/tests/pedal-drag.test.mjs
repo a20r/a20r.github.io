@@ -5,16 +5,19 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PerformanceObserver, constants, performance } from 'node:perf_hooks';
 import { createBikeSim } from '../src/physics/bike-sim.js';
 import { createTerrain } from '../src/physics/terrain.js';
 import { BODIES, DRIVE, MASS, WHEEL } from '../src/spec.js';
+import { stateNumbers } from './helpers.mjs';
 
 const DT = 1 / 60;
 const NAMES = BODIES.map((b) => b.name);
 const BIKE_MASS = NAMES.reduce((s, n) => s + MASS[n].m, 0);
 const CRANK = DRIVE.crankLength;
 const PAWL_PITCH = (2 * Math.PI) / 36;
-// the app's drag spring at its default 400 N setting (interact.js: REACH 0.25 m, REF_MASS 5 kg)
+// a drag spring at the app's default 400 N setting, damped as the app damps a pull on the whole bike (interact.js: REACH 0.25 m,
+// REF_MASS 5 kg); on the cranks the app now damps less, see interact.test.mjs
 const DRAG = { stiffness: 400 / 0.25, damping: 2 * Math.sqrt((400 / 0.25) * 5), maxForce: 400 };
 // a point on the right pedal's axle, so a force there turns the crank and not the pedal
 const ON_AXLE = [0, 0, 0.05];
@@ -238,16 +241,17 @@ function floating(substep, spin) {
   return sim;
 }
 
-// Worst change of the simulation's own momentum record over 2 s of a drag on one pedal and a push on the other.
-function momentumDrift(substep, spring) {
+// Worst change of the simulation's own momentum record over 2 s of a drag on one pedal and a push on the other,
+// with a second damper on the drag and a damper on the push if `steadied`.
+function momentumDrift(substep, spring, steadied = false) {
   const sim = floating(substep, true);
   const m = sim.debug.momentum;
   sim.step(sim.fixedDt);
   const m0 = m.slice();
   let s = null, impulse = 0;
   if (spring) {
-    s = sim.addSpring({ body: 'pedalR', point: [0.03, 0.01, 0.05], ...DRAG, ...spring });
-    sim.addForce({ body: 'pedalL', point: [0.02, 0, -0.05], force: [30, -80, 20], ...spring });
+    s = sim.addSpring({ body: 'pedalR', point: [0.03, 0.01, 0.05], ...DRAG, ...spring, ...(steadied ? { steadyPoint: [0, 0, 0.05], steadyDamping: 70 } : {}) });
+    sim.addForce({ body: 'pedalL', point: [0.02, 0, -0.05], force: [30, -80, 20], ...spring, ...(steadied ? { damping: 90 } : {}) });
   }
   let dP = 0, dL = 0;
   run(sim, 2, (t) => {
@@ -476,4 +480,187 @@ test('stand: pedalling by crank torque is unchanged', () => {
   const wasBack = [-24.637483, -8.359544, -0.915865, -0.573881];
   for (let i = 0; i < 4; i++) assert.ok(Math.abs(backward[i] - wasBack[i]) < 1e-5, `backward value ${i}: ${backward[i]}, was ${wasBack[i]}`);
   assert.equal(back.telemetry.freewheel.clicks - c0, 230);
+});
+
+// ------------------------------------------- dampers that steady the cranks
+// what a hand on the pedal axle feels of the cranks (interact.js: CRANK_INERTIA), and the damper the
+// pin tool gives a force left there: twice critical for the swing of the cranks in that force
+const CRANK_MASS = 0.02 / (CRANK * CRANK);
+const pinDamping = (newtons) => 2 * 2 * Math.sqrt((newtons * CRANK_MASS) / CRANK);
+
+test('a force left on a pedal with a damper swings the cranks to it and stops; without one they whirl and the bike rides away', () => {
+  const cases = [['up, 400 N', [0, 400, 0], 0], ['back and a little up, 100 N', [-100, 20, 0], 0], ['up, 400 N, rider aboard', [0, 400, 0], 80]];
+  for (const [name, force, riderMass] of cases) {
+    const sim = onFlat('upright', { riderMass }), bare = onFlat('upright', { riderMass });
+    const x0 = sim.base.p[0], crank0 = sim.q.crank;
+    const f = sim.addForce({ body: 'pedalR', point: ON_AXLE, force, ...FRAME, damping: pinDamping(norm(force)) });
+    bare.addForce({ body: 'pedalR', point: ON_AXLE, force, ...FRAME });
+    let maxShift = 0, peak = 0, forward = 0, was = crank0;
+    run(sim, 10, () => {
+      maxShift = Math.max(maxShift, Math.abs(sim.base.p[0] - x0));
+      peak = Math.max(peak, Math.abs(sim.qd.crank));
+      if (sim.q.crank > was) forward += sim.q.crank - was;
+      was = sim.q.crank;
+    });
+    run(bare, 10);
+    assert.ok(maxShift < 1e-3, `${name}: the bike moved ${(1000 * maxShift).toFixed(3)} mm in 10 s`);
+    assert.ok(sim.q.crank - crank0 < -1 && forward < 1e-3, `${name}: the cranks swung ${sim.q.crank - crank0} rad, ${forward} rad of it forward`);
+    assert.ok(peak < 20 && Math.abs(sim.qd.crank) < 1e-3, `${name}: the cranks reached ${peak} rad/s and end at ${sim.qd.crank} rad/s`);
+    // at rest the pedal hangs downstream of the axle in the force, as far as the crank bearing's friction lets it settle
+    const arm = sub(sim.pointWorld('pedalR', ON_AXLE), sim.pointWorld('crank', [0, 0, 0]));
+    const along = (arm[0] * force[0] + arm[1] * force[1]) / Math.hypot(arm[0], arm[1]) / norm(force);
+    assert.ok(along > 0.999, `${name}: the cranks rest ${(Math.acos(Math.min(1, along)) * 180) / Math.PI} degrees off the line of the force`);
+    // the handle goes on showing the force that was left, not what the damper adds to it
+    assert.deepEqual(f.force, force);
+    assert.equal(f.damping, pinDamping(norm(force)));
+    assert.ok(bare.base.p[0] - x0 > 1, `${name}: without the damper the bike went ${bare.base.p[0] - x0} m`);
+  }
+});
+
+test('a damped push down on the forward pedal still drives the bike through the chain', () => {
+  const sim = onFlat(), bare = onFlat();
+  const x0 = sim.base.p[0];
+  sim.addForce({ body: 'pedalR', point: ON_AXLE, force: [0, -200, 0], ...FRAME, damping: pinDamping(200) });
+  bare.addForce({ body: 'pedalR', point: ON_AXLE, force: [0, -200, 0], ...FRAME });
+  let tension = 0;
+  run(sim, 4, () => {
+    tension = Math.max(tension, sim.telemetry.chainTension);
+  });
+  run(bare, 4);
+  const dx = sim.base.p[0] - x0, was = bare.base.p[0] - x0;
+  assert.ok(tension > 100 && dx > 3, `chain tension ${tension} N, the bike went ${dx} m`);
+  // the damper takes some of the stroke's work, no more than a third of the distance
+  assert.ok(dx < was && dx > 0.67 * was, `${dx} m with the damper, ${was} m without`);
+});
+
+test('the damper of a constant force: none by default, and zero, a negative number, NaN, Infinity or text are none', () => {
+  for (const reaction of [FRAME, {}]) {
+    const runs = [{}, { damping: 0 }, { damping: -30 }, { damping: NaN }, { damping: Infinity }, { damping: 'much' }, { damping: null }, { damping: 55 }].map((extra) => {
+      const sim = onFlat();
+      sim.addForce({ body: 'pedalR', point: [0.03, 0.005, 0.05], force: [-60, 90, 0], ...reaction, ...extra });
+      run(sim, 1);
+      assert.equal(sim.faults, 0);
+      return stateNumbers(sim);
+    });
+    assert.ok(runs[0].every(Number.isFinite));
+    for (let i = 1; i < 7; i++) assert.deepEqual(runs[i], runs[0], `variant ${i} differs from a force with no damper`);
+    assert.notDeepEqual(runs[7], runs[0], 'a real damper changes the motion');
+  }
+});
+
+test('zero gravity: a damped force from outside brings its point to force over damping', () => {
+  const sim = floating(1 / 1800, false);
+  const at = [0.3, 0.45, 0.1], force = [20, 10, 5], damping = 40;
+  sim.addForce({ body: 'frame', point: at, force, damping });
+  run(sim, 12);
+  const v = sim.pointVelocity('frame', at);
+  for (let k = 0; k < 3; k++) assert.ok(Math.abs(v[k] - force[k] / damping) < 0.01 * norm(force) / damping, `the point moves at ${v}, force over damping is ${force.map((x) => x / damping)}`);
+});
+
+test('zero gravity: the dampers of frame-reacted forces leave linear and angular momentum alone', () => {
+  const plain = momentumDrift(1 / 1800, FRAME);
+  const damped = momentumDrift(1 / 1800, FRAME, true);
+  assert.ok(Math.abs(damped.crank - plain.crank) > 0.1, `the dampers changed the motion of the cranks: ${damped.crank} rad against ${plain.crank} rad`);
+  assert.ok(damped.dP < 2e-5 * damped.P, `linear momentum changed by ${damped.dP.toExponential(2)} of ${damped.P.toFixed(1)}`);
+  assert.ok(damped.dL < 2e-5 * damped.L, `angular momentum changed by ${damped.dL.toExponential(2)} of ${damped.L.toFixed(1)}`);
+  assert.ok(damped.dP < 1.5 * plain.dP && damped.dL < 1.5 * plain.dL, `drift ${damped.dP.toExponential(2)}, ${damped.dL.toExponential(2)} against ${plain.dP.toExponential(2)}, ${plain.dL.toExponential(2)} without dampers`);
+  // from rest, one step with everything moving off: no momentum at all
+  const sim = floating(1 / 1800, false);
+  sim.addSpring({ body: 'pedalR', point: [0.03, 0.01, 0.05], target: [0.6, 2.4, 0.5], ...DRAG, ...FRAME, steadyPoint: [0, 0, 0.05], steadyDamping: 70 });
+  sim.addForce({ body: 'pedalL', point: [0.02, 0, -0.05], force: [30, -80, 20], ...FRAME, damping: 90 });
+  for (let i = 0; i < 3; i++) sim.step(sim.fixedDt);
+  const m = sim.debug.momentum;
+  const P = Math.hypot(m[0], m[1], m[2]), L = Math.hypot(m[3], m[4], m[5]);
+  assert.ok(Math.abs(sim.qd.crank) > 0.1 && P < 1e-5 && L < 1e-5, `crank at ${sim.qd.crank} rad/s, momentum ${P}, angular momentum ${L}`);
+});
+
+test('the second damper of a spring steadies the cranks where the spring alone lets them bounce, and is no part of the pull shown', () => {
+  // a pull up on a corner of the pedal, damped where it acts only as much as steadies the pedal's own tipping (the app's numbers at 400 N)
+  const EDGE = [0.035, 0.006, 0.06], AXLE = [0, 0, 0.06], k = 1600, light = 0.5 * 2 * Math.sqrt(k * CRANK_MASS), atAxle = 2 * Math.sqrt(k * CRANK_MASS);
+  const pulled = (extra, seconds = 1.5) => {
+    const sim = onFlat();
+    const x0 = sim.base.p[0], crank0 = sim.q.crank;
+    const from = sim.pointWorld('pedalR', EDGE);
+    const s = sim.addSpring({ body: 'pedalR', point: EDGE, target: [from[0], from[1] + 0.1, from[2]], stiffness: k, damping: light, ...FRAME, ...extra });
+    const out = { s, maxShift: 0, forward: 0, tension: 0 };
+    let was = crank0;
+    run(sim, seconds, () => {
+      out.maxShift = Math.max(out.maxShift, Math.abs(sim.base.p[0] - x0));
+      out.tension = Math.max(out.tension, sim.telemetry.chainTension);
+      if (sim.q.crank > was) out.forward += sim.q.crank - was;
+      was = sim.q.crank;
+    });
+    out.crank = sim.q.crank - crank0;
+    out.stretch = k * norm(sub(s.target, sim.pointWorld('pedalR', EDGE)));
+    out.state = stateNumbers(sim);
+    return out;
+  };
+  // alone, the spring lets the cranks coast on while the pedal tips: they overshoot, swing back forward and drive the bike
+  const free = pulled({});
+  assert.ok(free.forward > 0.05 && free.tension > 50 && free.maxShift > 5e-3, `the spring alone: cranks back forward ${free.forward} rad, chain tension ${free.tension} N, bike moved ${free.maxShift} m`);
+  // with the cranks damped at the pedal axle they go to the pull and stop
+  const steadied = pulled({ steadyPoint: AXLE, steadyDamping: atAxle });
+  assert.ok(steadied.crank < -0.3 && steadied.forward < 1e-3, `steadied: the cranks turned ${steadied.crank} rad, ${steadied.forward} rad of it forward`);
+  assert.ok(steadied.maxShift < 1e-3 && steadied.tension < 1, `steadied: the bike moved ${(1000 * steadied.maxShift).toFixed(3)} mm, chain tension ${steadied.tension} N`);
+  // a very stiff one holds them, and the handle still shows the pull of the spring alone
+  const held = pulled({ steadyPoint: AXLE, steadyDamping: 2e4 }, 0.25);
+  assert.ok(Math.abs(held.crank) < 0.02, `held at the pedal axle the cranks turned ${held.crank} rad`);
+  assert.ok(held.stretch > 100 && Math.abs(held.s.magnitude - held.stretch) < 0.02 * held.stretch, `the handle shows ${held.s.magnitude} N, the spring is stretched to ${held.stretch} N`);
+  assert.ok(held.maxShift < 1e-3, 'and the frame takes it all: the bike stays');
+  assert.deepEqual(held.s.steadyPoint, AXLE);
+  assert.equal(free.s.steadyPoint, null);
+  assert.equal(free.s.steadyDamping, 0);
+  // a damper that is not a positive number, or that has no point, is none
+  const none = [{ steadyDamping: 500 }, { steadyPoint: AXLE }, { steadyPoint: AXLE, steadyDamping: -5 }, { steadyPoint: AXLE, steadyDamping: NaN },
+    { steadyPoint: AXLE, steadyDamping: Infinity }, { steadyPoint: [NaN, 0, 0.06], steadyDamping: 500 }];
+  for (const extra of none) assert.deepEqual(pulled(extra).state, free.state, `${JSON.stringify(extra)} changed the motion`);
+  // and the same run twice gives the same bits
+  assert.deepEqual(pulled({ steadyPoint: AXLE, steadyDamping: atAxle }).state, steadied.state);
+  // from outside, the second damper works against the world: it slows a bike that is pulled along by the saddle
+  const towed = (extra) => {
+    const sim = onFlat();
+    const x0 = sim.base.p[0], from = sim.pointWorld('saddle', [0, 0.1, 0]);
+    sim.addSpring({ body: 'saddle', point: [0, 0.1, 0], target: [from[0] + 0.5, from[1], from[2]], ...DRAG, ...extra });
+    run(sim, 0.25);
+    return sim.base.p[0] - x0;
+  };
+  const fast = towed({}), slow = towed({ steadyPoint: [0, 0, 0], steadyDamping: 400 });
+  assert.ok(fast > 0.2 && slow > 0.02 && slow < 0.6 * fast, `towed ${fast} m in a quarter second, with the second damper ${slow} m`);
+});
+
+// Young-generation collections while a simulation steps `frames` frames, after a warm-up that lets the engine compile the step.
+async function scavengesWhile(sim, frames) {
+  run(sim, 40);
+  const seen = [];
+  const observer = new PerformanceObserver((list) => seen.push(...list.getEntries()));
+  observer.observe({ entryTypes: ['gc'] });
+  const t0 = performance.now();
+  for (let i = 0; i < frames; i++) sim.step(DT);
+  const t1 = performance.now();
+  // the entries are delivered after the loop
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  observer.disconnect();
+  assert.equal(sim.faults, 0);
+  return seen.filter((e) => e.detail.kind === constants.NODE_PERFORMANCE_GC_MINOR && e.startTime >= t0 && e.startTime <= t1).length;
+}
+
+test('stepping with damped forces and second dampers allocates nothing', async () => {
+  // several of each kind, with fractions for numbers: one boxed number per element and substep would fill the nursery many times over
+  const loaded = (dampers) => {
+    const sim = onFlat();
+    const at = sim.pointWorld('pedalR', [0.035, 0.006, 0.06]);
+    for (let i = 0; i < 3; i++) {
+      const c = dampers ? 31.7 + 7.3 * i : 0;
+      sim.addForce({ body: 'pedalR', point: [0.01 * i, 0, 0.06], force: [-20.5 - i, 30.25, 0], ...FRAME, damping: c });
+      sim.addForce({ body: 'crank', point: [0.1, 0.01 * i, 0.07], force: [-3.3, 4.4 + i, 0], ...FRAME, damping: c });
+      sim.addForce({ body: 'saddle', point: [0, 0.1, 0.01 * i], force: [1.1, -2.2, 0.3 * i], damping: c });
+    }
+    sim.addSpring({ body: 'pedalL', point: [0.03, 0.005, -0.06], target: [at[0] - 0.1, at[1] + 0.05, -at[2]], stiffness: 300.5, damping: 12.25, maxForce: 80.5, ...FRAME,
+      ...(dampers ? { steadyPoint: [0, 0, -0.06], steadyDamping: 44.4 } : {}) });
+    return sim;
+  };
+  const plain = await scavengesWhile(loaded(false), 3000);
+  const damped = await scavengesWhile(loaded(true), 3000);
+  // a collection or two come from the engine's own bookkeeping of the handles either way
+  assert.ok(damped <= plain + 3, `${damped} collections in 3000 frames with the dampers, ${plain} without`);
 });
