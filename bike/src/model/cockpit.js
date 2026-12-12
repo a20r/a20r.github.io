@@ -1865,9 +1865,9 @@ export function build(ctx) {
     for (const [z0, z1] of [[-6.35, -2.95], [-2.85, 2.85], [2.95, 6.35]]) put(g, zCyl(3.75, z0, z1, 14).translate(-11, 11, 0), gold);
     put(g, zCyl(1.6, -6.5, 6.5, 8).translate(-11, 11, 0), steel);
     // split lugs kept short and narrow, so the brake's reach knob clears them at full pull
-    put(g, box(13, 19.2, 0.6, 6.6, -4.2, 4.2), gold);
-    put(g, box(13, 19.2, -6.6, -0.6, -4.2, 4.2), gold);
-    put(g, capScrew(3.5, 3.6, 12).translate(16, 10.2, 0), steel);
+    put(g, box(13, 18.8, 0.6, 6.6, -4, 4), gold);
+    put(g, box(13, 18.8, -6.6, -0.6, -4, 4), gold);
+    put(g, capScrew(3.5, 3.6, 12).translate(15.8, 10.2, 0), steel);
     // perch: pivot boss, the web down to the barrel arm, barrel boss
     put(g, cyl(5.5, 15.5, 18).translate(0, -20.5, TRIGGER.pivotZ), gold);
     const web = roundPoly([[-13.5, -5], [-1, -12.5], [5, -13.5], [5, -23], [-5.5, -30], [-6, -38], [-14, -38]], [1, 1, 2, 3, 3, 2, 2], 3);
@@ -1999,7 +1999,7 @@ export function build(ctx) {
     // placed so the sweep stays above a 25 mm bend radius through the whole travel
     { n: 5, free: { out: 0.014, bias: 0.5, toward: [{ body: 'frame', dir: new V3(0, -1, 0), weight: 1 }] } },
     node('swingarm', new V3(-0.0273, -0.0342, -0.0322), new V3(-0.929, 0.279, -0.245), 6),
-    node('swingarm', new V3(-0.06, -0.0185, -0.0398), null, 5),
+    node('swingarm', new V3(-0.06, -0.0187, -0.0398), null, 5),
     node('swingarm', new V3(-0.1, -0.0172, -0.0478), null, 4),
     // stay under the chainstay until the crank arm has swept past, then roll to the outside,
     // climb to the seat stay and go over a 30 mm arc into the caliper
