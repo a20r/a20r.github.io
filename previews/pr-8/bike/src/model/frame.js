@@ -853,8 +853,8 @@ export function build(ctx) {
     // cross sections in (z, distance below the tube surface), extruded along the tube
     const cradle = [[-0.007, -0.0014], [0.007, -0.0014], [0.007, 0.007], [0.0061, 0.007], [0.0061, 0.0024], [0.0008, 0.0024], [0.0008, 0.007],
       [-0.0008, 0.007], [-0.0008, 0.0024], [-0.0061, 0.0024], [-0.0061, 0.007], [-0.007, 0.007]];
-    const tieOuter = U.circlePoints(0, 0, 1, 20).map(([x, y]) => [x * 0.0083, 0.0049 + y * 0.0037]);
-    const tieInner = U.circlePoints(0, 0, 1, 20).map(([x, y]) => [x * 0.0075, 0.0049 + y * 0.0029]);
+    const tieOuter = U.circlePoints(0, 0, 1, 20).map(([x, y]) => [x * 0.0083, 0.0049 + y * 0.0039]);
+    const tieInner = U.circlePoints(0, 0, 1, 20).map(([x, y]) => [x * 0.0075, 0.0049 + y * 0.0031]);
     for (const along of SPEC.ROUTING.downTubeGuides) {
       const at = new THREE.Matrix4().makeBasis(Z, dtUnder, dtDir).setPosition(onDT(along, dtUnder, rDT));
       // no bevel here: it grows the outline and would close the channels onto the lines
