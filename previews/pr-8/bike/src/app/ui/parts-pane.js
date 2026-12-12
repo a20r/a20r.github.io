@@ -13,8 +13,8 @@ const CARD = {
   wheels: 'wheel', tires: 'wheel',
   dropper: 'post', saddle: 'post',
 };
-// Shown for the brass kit until the model can list its own pieces.
-const BRASS = ['Headset spacers', 'Top cap', 'Seat collar', 'Bar plugs', 'Valve caps', 'Dropout hardware'];
+// Shown for the brass kit when the model does not list its own pieces. The grips have closed ends, so no bar plugs.
+const BRASS = ['Headset spacers', 'Top cap', 'Seat collar', 'Valve caps', 'Dropout hardware'];
 
 export function createPartsPane({ app, kit, frame, unframe }) {
   const { PARTS, EXTRAS } = app.spec;
@@ -85,6 +85,7 @@ export function createPartsPane({ app, kit, frame, unframe }) {
     const build = cards[CARD[sel.part]];
     const done = button({ label: 'Close', icon: 'close', onClick: deselect });
     return h('div', { class: 'part-card' },
+      sel.part === 'brass' && chips ? h('p', { class: 'card-note' }, 'Brass pieces on this bike') : null,
       chips,
       build ? stack(build()) : null,
       buttons(button({ label: 'Zoom to part', onClick: () => frame(sel.part) }).el, done.el));

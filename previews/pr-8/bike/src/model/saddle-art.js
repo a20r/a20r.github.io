@@ -207,7 +207,7 @@ function paintRegions(c, regions, X, Y, dot, box) {
 }
 
 // SDG emblem: a disc with the two blades left open. `at(x, y)` maps blade units to pixels.
-function emblem(c, cx, cy, rx, ry, at) {
+function emblem(c, cx, cy, rx, ry, at, colour = ink(A.yellow)) {
   c.beginPath();
   c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
   for (const b of A.icon.blades) {
@@ -218,12 +218,13 @@ function emblem(c, cx, cy, rx, ry, at) {
     }
     c.closePath();
   }
-  c.fillStyle = ink(A.yellow);
+  c.fillStyle = colour;
   c.fill('evenodd');
 }
 
 // S D G as one path of heavy strokes with cap height h: x runs right from x0, y down, centred
 // on y = 0. The caller sets the forward lean and strokes it with `wordStroke(h)`.
+const LEAN = 0.364; // 20 degrees
 const wordStroke = (h) => 0.262 * h;
 function wordPath(c, x0, h) {
   const sw = wordStroke(h);
@@ -327,11 +328,25 @@ function paintWall(c, r) {
   const er = w.dia / 2;
   emblem(c, cx, cy, er * mmX, er * mmY, (x, y) => [cx + x * er * mmX, cy + y * er * mmY]);
   c.save();
-  c.transform(mmX, 0, -0.364 * mmX, mmY, cx, cy);
+  c.transform(mmX, 0, -LEAN * mmX, mmY, cx, cy);
   c.lineWidth = wordStroke(w.height);
   c.strokeStyle = ink(A.yellow);
   c.beginPath();
   wordPath(c, er + 1.6, w.height);
+  c.stroke();
+  c.restore();
+}
+
+// The moulded marks under the saddle in one flat colour: the emblem of radius er at (ex, ey)
+// and, on the same line, the wordmark of cap height h starting at wx.
+export function paintMark(c, ex, ey, er, wx, h, colour) {
+  emblem(c, ex, ey, er, er, (x, y) => [ex + x * er, ey + y * er], colour);
+  c.save();
+  c.transform(1, 0, -LEAN, 1, wx, ey);
+  c.lineWidth = wordStroke(h);
+  c.strokeStyle = colour;
+  c.beginPath();
+  wordPath(c, 0, h);
   c.stroke();
   c.restore();
 }

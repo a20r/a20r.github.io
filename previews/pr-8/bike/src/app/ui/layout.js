@@ -83,6 +83,8 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
     const pane = panes[name];
     const now = pane.el.classList.toggle('is-collapsed');
     pane.toggle.setAttribute('aria-expanded', now ? 'false' : 'true');
+    // with Controls folded away the Data pane may use the whole column
+    right.classList.toggle('is-solo', collapsed('controls'));
     measureSoon(true);
   }
   for (const name of order) panes[name].toggle.addEventListener('click', () => togglePane(name));

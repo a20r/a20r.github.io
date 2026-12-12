@@ -1,5 +1,6 @@
 // Data panel: suspension travel, speed, loads and the live geometry beside the builder's CAD sheet.
 
+import { fk, restBase, designQ, measureGeometry, shockState } from '../../kinematics.js';
 import { h, icon, setText, setVar, fixed, clamp } from './dom.js';
 
 const DEG = Math.PI / 180;
@@ -30,6 +31,14 @@ const ROWS = [
 ];
 
 const signed = (text) => (text.startsWith('-') ? `−${text.slice(1)}` : /^0(\.0+)?$/.test(text) ? text : `+${text}`);
+
+const degrees = (rad) => `${signed(fixed(rad / DEG, 1))}°`;
+
+// Head angle of this bike stood on level ground with the bars straight, for a shock and fork position.
+function headAngleAt(swingarm, forkLower) {
+  const q = { swingarm, forkLower, steer: 0 };
+  return measureGeometry(fk(q, restBase(q))).headAngle;
+}
 
 function meter(label) {
   const value = h('span', { class: 'num' });
@@ -92,15 +101,32 @@ export function createDataPane({ app }) {
   });
   const table = h('table', { class: 'geo' },
     h('thead', null, h('tr', null,
-      h('th', { scope: 'col' }, 'Geometry'), h('th', { scope: 'col' }, 'Now'), h('th', { scope: 'col' }, 'CAD'), h('th', { scope: 'col' }, 'Diff'))),
+      h('th', { scope: 'col' }, 'Geometry'), h('th', { scope: 'col' }, 'Now'), h('th', { scope: 'col' }, 'Sheet, 29/29'), h('th', { scope: 'col' }, 'Diff'))),
     h('tbody', null, cells.map((c) => c.tr)));
+
+  // Where the head angle difference comes from, so it does not read as an error: the sheet draws two 29 inch
+  // wheels with the fork at sag and the shock topped out. The wheel share is fixed, the other two follow the suspension.
+  const design = designQ();
+  const sheetStroke = fixed(shockState(design.swingarm).stroke * 1000);
+  const sheetTravel = fixed(design.forkLower * 1000);
+  const mullet = headAngleAt(design.swingarm, design.forkLower);
+  const whyTotal = h('th', { scope: 'col', class: 'num' });
+  const whyShock = { label: h('th', { scope: 'row' }), value: h('td', { class: 'num' }) };
+  const whyFork = { label: h('th', { scope: 'row' }), value: h('td', { class: 'num' }) };
+  const why = h('table', { class: 'geo geo-why' },
+    h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Head angle against the sheet'), whyTotal)),
+    h('tbody', null,
+      h('tr', null, h('th', { scope: 'row' }, 'Rear wheel, 27.5 in place of 29'), h('td', { class: 'num' }, degrees(mullet - sheet.headAngle))),
+      h('tr', null, whyShock.label, whyShock.value),
+      h('tr', null, whyFork.label, whyFork.value)));
 
   const body = h('div', { class: 'pane-body', id: 'pane-data' },
     h('section', { class: 'group' }, h('div', { class: 'stack' }, fork.el, shock.el)),
     h('section', { class: 'group' }, h('div', { class: 'stack' }, stats, load)),
     h('section', { class: 'group' },
       table,
-      h('p', { class: 'fine' }, 'Angles in degrees, lengths in mm. Now is the bike as it sits on its suspension, set on level ground with the bars straight. Italic sheet values are derived from the sheet, which draws two 29 inch wheels.')));
+      why,
+      h('p', { class: 'fine' }, "Angles in degrees, lengths in mm. Now is this bike as it sits on its suspension, set on level ground with the bars straight. Sheet is the builder's drawing: two 29 inch wheels, the fork at sag and the shock topped out. Italic values are not printed on it and follow from its other dimensions.")));
 
   const toggle = h('button', { type: 'button', class: 'pane-toggle', 'aria-expanded': 'true', 'aria-controls': 'pane-data' },
     h('span', { class: 'pane-title' }, 'Data'), icon('chevron', 16));
@@ -138,6 +164,13 @@ export function createDataPane({ app }) {
         setText(c.diff, signed(fixed((g[c.key] - sheet[c.key]) * 1000)));
       }
     }
+    // this bike with the shock where it is now and the fork still where the sheet draws it
+    const mid = headAngleAt(tick.q.swingarm, design.forkLower);
+    setText(whyTotal, degrees(g.headAngle - sheet.headAngle));
+    setText(whyShock.label, `Shock at ${fixed(t.shockStroke * 1000)} mm, sheet ${sheetStroke}`);
+    setText(whyShock.value, degrees(mid - mullet));
+    setText(whyFork.label, `Fork at ${fixed(tick.q.forkLower * 1000)} mm, sheet ${sheetTravel}`);
+    setText(whyFork.value, degrees(g.headAngle - mid));
   }
 
   return { el, toggle, body, title: 'Data', sync };
