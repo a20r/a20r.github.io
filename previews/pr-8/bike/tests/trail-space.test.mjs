@@ -635,6 +635,8 @@ test('trail scenes: into the trail and back, the studio is what it was, to the l
   assert.equal(studio.sink, null);
   assert.equal(lookOf(ctx), before, 'every number of the look, the camera, the settings and the bike root is back');
   assert.equal(sim.mode, 'stand', 'the mode of before the visit is back');
+  // at full speed, as the reference rode
+  app.set('timeScale', 1);
   assert.deepStrictEqual(studioRide(sim), ref, 'the studio rides exactly as it did before the visit');
 
   // a second visit reuses the prepared scene; a switch asked for during another waits its turn, and the last one asked wins
