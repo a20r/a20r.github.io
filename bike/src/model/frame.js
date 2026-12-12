@@ -369,17 +369,6 @@ function starPoints(cx, cy, R, r, rot = Math.PI / 2) {
   return out;
 }
 
-function bezier2(p0, pc, p1, n) {
-  const out = [];
-  for (let i = 0; i <= n; i++) {
-    const t = i / n;
-    const a = (1 - t) * (1 - t);
-    const b = 2 * t * (1 - t);
-    out.push([a * p0[0] + b * pc[0] + t * t * p1[0], a * p0[1] + b * pc[1] + t * t * p1[1]]);
-  }
-  return out;
-}
-
 function arcPoints(cx, cy, r, a0, a1, n) {
   const out = [];
   for (let i = 0; i <= n; i++) {
@@ -767,73 +756,77 @@ export function build(ctx) {
   }
 
   // ---------------------------------------------------------- shock gusset
-  // Twin plates brazed to the lower flanks of the top tube, flaring out to the 54 mm trunnion width.
+  // Twin flat plates lapped onto the flanks of the top tube. The shock's eye tab hangs between them on one
+  // bolt, in the hole farther from the swingarm; the nearer hole is spare.
   const mount = v3(f.shockMount);
-  const mountU = mount.clone().sub(ttA).dot(ttDir);
   const mountD = -mount.clone().sub(ttA).dot(ttUp); // distance below the top tube axis
-  const plateZ = 0.027;
+  const plateZ = f.gussetPlateZ;
   const plateT = 0.004;
-  const bendD = mountD - 0.0098;
-  const topD = 0.01;
-  const topZ = 0.0125;
-  const tilt = Math.atan2(plateZ - topZ, bendD - topD);
-  const cosT = Math.cos(tilt);
-  const sinT = Math.sin(tilt);
-  const plateRise = (d) => (bendD - d) / cosT; // in-plane height above the bend line
-  const frontEdge = bezier2([0.0195, bendD], [0.031, 0.0165], [0.074, 0.0135], 14);
-  const rearEdge = bezier2([-0.0075, 0.0085], [-0.0062, 0.027], [-0.0105, bendD], 8);
-  const upperOutline = [[-0.0105, bendD + 0.0006], [0.0195, bendD + 0.0006], ...frontEdge, [0.0755, 0.0085], ...rearEdge].map(([a, d]) => [a, plateRise(d)]);
-  const dOf = (a, d) => [a, plateRise(d)];
-  const dot = (a, d, r) => U.circlePoints(a, plateRise(d), r, 10);
-  const upperHoles = [
-    starPoints(...dOf(0.0135, mountD - 0.0203), 0.0064, 0.0026, Math.PI / 2 + 0.35),
-    starPoints(...dOf(0.0285, 0.0235), 0.003, 0.0013, Math.PI / 2 - 0.2),
-    starPoints(...dOf(0.0015, 0.0215), 0.0027, 0.0012, Math.PI / 2 + 0.6),
-    dot(0.0375, 0.0188, 0.0013), dot(0.0225, 0.0158, 0.0012), dot(0.0465, 0.0152, 0.001),
-    dot(0.0105, 0.0158, 0.0011), dot(0.0255, 0.0312, 0.0012), dot(-0.0025, 0.0318, 0.0011), dot(0.0575, 0.0138, 0.0009),
+  const holeR = 0.0032;
+  const tabHalf = 0.00635; // half thickness of the shock's eye tab
+  const topB = mountD - 0.005; // top edge, far enough up the flank for the inner face to touch the tube
+  // Plate coordinates: origin at the bolt, a along the top tube, b toward it.
+  const toPlate = (p) => {
+    const d = v3(p).sub(mount);
+    return [d.dot(ttDir), d.dot(ttUp)];
+  };
+  const spare = toPlate(f.shockSpareHole);
+  const star = toPlate(f.gussetStar);
+  const frontA = 0.0056 + (topB + 0.008) / 0.7; // front edge leaves the bolt lobe on a tangent
+  const gussetOutline = [
+    [0, topB], [-0.0005, topB - 0.011], [-0.003, 0.026], [-0.008, 0.0165], [-0.0125, 0.0095],
+    ...arcPoints(spare[0], spare[1], 0.007, 2.75, 4.9, 8),
+    ...arcPoints(0, 0, 0.0098, 4.45, 5.32, 6),
+    [frontA, topB],
   ];
-  const lowerOutline = [
-    [0.0195, -bendD + 0.0008], [-0.0105, -bendD + 0.0008],
-    ...arcPoints(-0.0088, -mountD - 0.0062, 0.0064, 2.6, 5.0, 8),
-    ...arcPoints(0, -mountD, 0.012, 4.55, TAU + 0.72, 16),
+  const dot = (a, b, r) => U.circlePoints(a, b, r, 10);
+  const gussetHoles = [
+    U.circlePoints(0, 0, holeR, 18), U.circlePoints(spare[0], spare[1], holeR, 18),
+    starPoints(star[0], star[1], 0.0064, 0.0026, 1.05),
+    starPoints(0.0329, 0.0387, 0.003, 0.0013, 1.3), starPoints(0.0289, 0.0305, 0.0027, 0.0012, 2.1),
+    dot(0.007, 0.0356, 0.0012), dot(0.0232, 0.041, 0.0012), dot(0.0434, 0.0399, 0.0011),
+    dot(0.0145, 0.012, 0.0012), dot(-0.0002, 0.0138, 0.0011),
   ];
-  const lowerHoles = [U.circlePoints(0, -mountD, 0.0052, 20), U.circlePoints(-0.0088, -mountD - 0.0062, 0.0024, 12)];
   const scaleUv = (g) => {
     const uv = g.attributes.uv.array;
     for (let i = 0; i < uv.length; i++) uv[i] *= UV_PER_M;
     return g;
   };
   for (const side of [1, -1]) {
-    const base = ttA.clone().addScaledVector(ttDir, mountU);
-    // lower lobe: vertical, in the (top tube direction, perpendicular) plane
-    const lower = U.plate(lowerOutline, plateT, steel, lowerHoles, 0.0005);
-    scaleUv(lower.geometry).applyMatrix4(new THREE.Matrix4().makeBasis(ttDir, ttUp, Z).setPosition(base.clone().addScaledVector(Z, side * plateZ)));
-    main.add(lower);
-    // upper fin: tilted in about the bend line
-    const rise = ttUp.clone().multiplyScalar(cosT).addScaledVector(Z, -side * sinT);
-    const face = new THREE.Vector3().crossVectors(ttDir, rise);
-    const upper = U.plate(upperOutline, plateT, steel, upperHoles, 0.0005);
-    scaleUv(upper.geometry).applyMatrix4(new THREE.Matrix4().makeBasis(ttDir, rise, face).setPosition(base.clone().addScaledVector(ttUp, -bendD).addScaledVector(Z, side * plateZ)));
-    main.add(upper);
-
-    // trunnion boss through the lobe and the bolt head outboard of it
     const zdir = Z.clone().multiplyScalar(side);
-    const boss = [[0.0056, 0], [0.0096, 0], [0.0096, 0], [0.0096, 0.0054], [0.0096, 0.0054], [0.0088, 0.006], [0.0056, 0.006]];
-    const bolt = [
-      [0.0086, 0], [0.0086, 0.0012], [0.0086, 0.0012], [0.0066, 0.0012], [0.0066, 0.0012],
-      [0.0066, 0.0042], [0.0066, 0.0042], [0.0058, 0.005], [0, 0.005],
-    ];
-    add(place(lathe(boss, 32), mount.clone().addScaledVector(zdir, plateZ - 0.0022), zdir), steel);
-    add(place(lathe(bolt, 28), mount.clone().addScaledVector(zdir, plateZ + 0.0038), zdir), mats.steel);
-    add(place(new THREE.CircleGeometry(0.0031, 6).rotateX(-Math.PI / 2), mount.clone().addScaledVector(zdir, plateZ + 0.00885), zdir), dark);
+    const plate = U.plate(gussetOutline, plateT, steel, gussetHoles, 0.0005);
+    scaleUv(plate.geometry).applyMatrix4(new THREE.Matrix4().makeBasis(ttDir, ttUp, Z).setPosition(mount.clone().addScaledVector(Z, side * plateZ)));
+    main.add(plate);
 
-    // ribbed run where the fin meets the tube, hooked round its rear corner
+    // Spacer filling the gap between the eye tab and the plate.
+    const inner = plateZ - plateT / 2;
+    const outer = plateZ + plateT / 2;
+    add(place(lathe([[0, tabHalf], [0.00875, tabHalf], [0.00875, tabHalf], [0.00875, inner]], 28), mount.clone(), zdir), mats.steel);
+    if (side > 0) {
+      // Drive side: a plain cylinder standing proud of the plate, its end dished down to a hex socket.
+      const nut = [
+        [0.007, outer], [0.007, outer + 0.0093], [0.007, outer + 0.0093], [0.0063, outer + 0.01], [0.0048, outer + 0.01],
+        [0.0048, outer + 0.01], [0.0027, outer + 0.0082], [0.0027, outer + 0.0082], [0.0027, outer + 0.0055], [0.0027, outer + 0.0055], [0, outer + 0.0055],
+      ];
+      add(place(lathe(nut, 28), mount.clone(), zdir), mats.steel);
+      add(place(new THREE.CircleGeometry(0.0026, 6).rotateX(-Math.PI / 2), mount.clone().addScaledVector(zdir, outer + 0.0056), zdir), dark);
+    } else {
+      // Non-drive side: low button head with a hex socket.
+      const button = [
+        [0.0065, outer], [0.0065, outer + 0.002], [0.0065, outer + 0.002], [0.0057, outer + 0.0041], [0.0036, outer + 0.005],
+        [0.0027, outer + 0.005], [0.0027, outer + 0.005], [0.0027, outer + 0.0026], [0.0027, outer + 0.0026], [0, outer + 0.0026],
+      ];
+      add(place(lathe(button, 24), mount.clone(), zdir), mats.steel);
+      add(place(new THREE.CircleGeometry(0.0026, 6).rotateX(-Math.PI / 2), mount.clone().addScaledVector(zdir, outer + 0.0027), zdir), dark);
+    }
+
+    // Ribbed run where the plate laps the tube, hooked round its rear corner.
     const outN = (dz, dv) => Z.clone().multiplyScalar(side * dz).addScaledVector(ttUp, dv).normalize();
-    const edge = (a, d, z, n) => ({ p: base.clone().addScaledVector(ttDir, a).addScaledVector(ttUp, -d).addScaledVector(Z, side * z), n });
-    const nRun = outN(1, -0.08);
+    const edge = (a, b, z, n) => ({ p: mount.clone().addScaledVector(ttDir, a).addScaledVector(ttUp, b).addScaledVector(Z, side * z), n });
+    const nRun = outN(0.85, 0.5);
     add(beadGeo([
-      edge(-0.0118, 0.0175, 0.0166, outN(cosT, sinT)), edge(-0.0102, 0.0125, 0.0149, outN(1, 0.2)), edge(-0.0062, 0.0092, 0.0142, nRun),
-      edge(0.03, 0.0092, 0.0142, nRun), edge(0.0752, 0.0092, 0.0142, nRun),
+      edge(-0.0042, topB - 0.0085, 0.0186, outN(1, -0.2)), edge(-0.003, topB - 0.003, 0.018, outN(1, 0.2)), edge(0.002, topB, 0.0172, nRun),
+      edge(frontA * 0.5, topB, 0.0172, nRun), edge(frontA + 0.003, topB, 0.0172, nRun),
     ], { width: 0.0092, height: 0.003, pitch: 0.0046, taper: [0.005, 0.008] }), braze);
   }
 

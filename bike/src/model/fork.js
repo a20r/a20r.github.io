@@ -341,7 +341,7 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   }
   finish('steer', stanchions, 'Stanchions, 35 mm');
 
-  // Top caps. Left: air spring valve cap. Right: high-speed ring and low-speed knob of the damper.
+  // Top caps. Left: air spring valve cap. Right: compression dial of the damper.
   const capBase = BOSS_TOP + 0.0028;
   const purple = mats.purpleAno;
   const airCap = group(
@@ -351,11 +351,29 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   airCap.position.set(sx, 0, -legZ);
   finish('steer', airCap, 'Air spring top cap');
 
+  // One low dial: scalloped rim, four curved spokes like a pinwheel on top, black centre screw.
+  const dialTop = capBase + 0.0062;
+  // The pockets between the spokes sit in shade on the owner's photo.
+  const pocket = mats.custom('fork.dialPocket', () => new THREE.MeshStandardMaterial({ color: 0x4a2a7c, metalness: 0.9, roughness: 0.5 }));
   const comp = group(
-    mesh(knurl(0.0170, 0.0007, 28, capBase, capBase + 0.0046, 0.0008), purple),
-    mesh(knurl(0.0108, 0.0008, 14, capBase + 0.0046, capBase + 0.0104, 0.001), purple),
-    mesh(new THREE.CircleGeometry(0.0028, 6).rotateX(-Math.PI / 2), mats.blackMatte, 0, capBase + 0.01045, 0),
+    mesh(new THREE.RingGeometry(0.004, 0.0126, 32).rotateX(-Math.PI / 2), pocket, 0, dialTop + 0.00005, 0),
+    mesh(knurl(0.0165, 0.0012, 12, capBase, dialTop, 0.0008), purple),
+    mesh(lathe([[0.0152, dialTop - 0.0003], [0.0152, dialTop + 0.0008], [0.0146, dialTop + 0.0012], [0.0128, dialTop + 0.0012], [0.0124, dialTop - 0.0003]], 36), purple),
+    mesh(lathe([[0.0042, dialTop - 0.0003], [0.0042, dialTop + 0.001], [0.0036, dialTop + 0.0013], [0, dialTop + 0.0013]], 16), purple),
+    mesh(new THREE.CircleGeometry(0.0021, 6).rotateX(-Math.PI / 2), mats.blackMatte, 0, dialTop + 0.00135, 0),
   );
+  for (let k = 0; k < 4; k++) {
+    const sections = [];
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6;
+      const r = lerp(0.0036, 0.013, t);
+      const a = k * TAU / 4 + 0.8 * t * t;
+      const w = lerp(0.0015, 0.0032, t);
+      const at = (side, y) => [r * Math.cos(a) - side * w * Math.sin(a), y, r * Math.sin(a) + side * w * Math.cos(a)];
+      sections.push([at(-1, dialTop - 0.0003), at(-1, dialTop + 0.0011), at(1, dialTop + 0.0011), at(1, dialTop - 0.0003)]);
+    }
+    comp.add(mesh(loft(sections, true), purple));
+  }
   comp.position.set(sx, 0, legZ);
   finish('steer', comp, 'Compression adjusters');
 

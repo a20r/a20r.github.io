@@ -1,5 +1,5 @@
-// Swingarm: pivot rings around the BB shell, twin uprights with the truss
-// brace, cross tube with the shock clevis, stays, hooded dropouts and IS tabs.
+// Swingarm: pivot rings around the BB shell, twin uprights with the truss brace, a trunnion
+// bearing housing on top of each upright, stays, hooded dropouts and IS tabs.
 // Built in swingarm-local coordinates, which coincide with the frame's at q = 0.
 
 const TAU = Math.PI * 2;
@@ -371,75 +371,50 @@ export function build(ctx) {
     }), mats.frameSteel);
     const dir = pts[n].clone().sub(pts[0]).normalize();
     const bz = new V3().crossVectors(dir, XAX);
-    bead(K.saddle(new V3(0, 0.24, sd * upZ(0.24)), dir, XAX, bz, upR, upR, EYE, ZAX, TUBE.crossTube / 2, 0.0014), 0.0044);
+    // The fillet stops short of the housing's inner face: an inboard arc would hang in the gap the shock head needs.
+    const top = K.saddle(new V3(0, 0.24, sd * upZ(0.24)), dir, XAX, bz, upR, upR, EYE, ZAX, TUBE.crossTube / 2, 0.0014);
+    const under = (i) => Math.abs(top.pts[i % top.pts.length].z) > S.trunnionHousingInnerZ + 0.003;
+    const start = top.pts.findIndex((_, i) => under(i + 1) && !under(i)) + 1;
+    const run = { pts: [], nrm: [] };
+    for (let i = start; under(i); i++) {
+      run.pts.push(top.pts[i % top.pts.length]);
+      run.nrm.push(top.nrm[i % top.nrm.length]);
+    }
+    bead(run, 0.0044, { closed: false });
     const down = dir.clone().negate();
     bead(K.saddle(new V3(0, 0.07, sd * upZ(0.07)), down, XAX, bz, upR, upRz(upY0), ORIGIN, ZAX, lugR, 0.001), 0.004);
   }
 
-  // ------------------------------------------------------------ cross tube
+  // ----------------------------------------------------- trunnion housings
+  // A bearing housing on top of each upright: an open tube stub lying across the bike. The shock's
+  // trunnion head sits in the gap between the two, which stays open all round for the head and its knobs.
   const ctR = TUBE.crossTube / 2;
-  const ctBore = ctR - 0.0026; // wall thick enough to hide the roots of the beads
+  const ctBore = 0.012;
   const ctHalf = S.crossTubeHalfLength;
-  const winHalf = 0.0125; // half width of the window the shock eyelet sits in
-  const winLo = -30 * DEG; // window edges as swingarm angles about the eye
-  const winHi = 96 * DEG;
-  const bungZ = 0.034;
-  const crossTube = new THREE.Group();
-  crossTube.position.copy(EYE);
-  steelParts.add(crossTube);
+  const ctInner = S.trunnionHousingInnerZ;
+  const seatZ = 0.044; // bearing seat, deep enough that the bolt head sits well inside the open end
+  const housings = new THREE.Group();
+  housings.position.copy(EYE);
+  steelParts.add(housings);
   for (const sd of [1, -1]) {
-    const shell = [[0, winHalf], [ctR, winHalf], [ctR, ctHalf - 0.0006], [ctR - 0.0006, ctHalf], [ctBore, ctHalf]];
-    add(mirrored(K.latheZ(shell, 56), sd), mats.frameSteel, crossTube);
-    // Unpainted bore and bung, dark so the open end does not mirror the sky.
-    add(mirrored(K.latheZ([[ctBore, ctHalf], [ctBore, bungZ], [0, bungZ]], 56), sd), mats.blackMatte, crossTube);
-    // Head of the shock bolt, seen down the open end of the tube.
-    const head = [[0, bungZ], [0.0062, bungZ], [0.0062, bungZ + 0.005], [0.0034, bungZ + 0.005], [0.0034, bungZ + 0.002], [0, bungZ + 0.002]];
-    add(mirrored(K.latheZ(head, 20), sd), mats.blackAno, crossTube);
-    // Collars either side of the window, forming the clevis.
-    const zb = winHalf + 0.0055;
-    const cr = 0.018;
-    const collar = [[ctR - 0.001, winHalf], [cr - 0.0006, winHalf], [cr, winHalf + 0.0006], [cr, zb - 0.0006], [cr - 0.0006, zb], [ctR - 0.001, zb]];
-    add(mirrored(K.latheZ(collar, 48), sd), mats.frameSteel, crossTube);
-    add(K.beadGeo(K.circle(new V3(0, 0, sd * (zb + 0.0006)), ZAX, ctR + 0.0006, sd), 0.0026, { pitch: 0.0036 }), mats.brassBraze, crossTube);
-  }
-  // Rear wall behind the eyelet. LatheGeometry angle phi maps to swingarm angle phi - 90 degrees.
-  const arc0 = winHi + Math.PI / 2;
-  const arcLen = TAU - (winHi - winLo);
-  add(K.latheZ([[ctR, -winHalf], [ctR, winHalf]], 40, arc0, arcLen), mats.frameSteel, crossTube);
-  add(K.latheZ([[ctBore, winHalf], [ctBore, -winHalf]], 40, arc0, arcLen), mats.frameSteel, crossTube);
-  const wallEdge = [[ctBore, -winHalf], [ctR, -winHalf], [ctR, winHalf], [ctBore, winHalf]];
-  add(K.sectorCap(wallEdge, winHi, -1), mats.frameSteel, crossTube);
-  add(K.sectorCap(wallEdge, winLo, 1), mats.frameSteel, crossTube);
-
-  // Clamp block on top of the clevis, behind the shock.
-  {
-    const ang = 124 * DEG;
-    const w = 0.010;
-    const h = 0.007;
-    const rc = 0.003;
-    const outline = [];
-    for (const [cx, cy, a0] of [[w - rc, h - rc, 0], [-w + rc, h - rc, 90], [-w + rc, -h + rc, 180], [w - rc, -h + rc, 270]]) {
-      for (let i = 0; i <= 5; i++) {
-        const a = (a0 + i * 18) * DEG;
-        outline.push([cx + rc * Math.cos(a), cy + rc * Math.sin(a)]);
-      }
-    }
-    const block = new THREE.Group();
-    block.position.set(Math.cos(ang) * 0.0205, Math.sin(ang) * 0.0205, 0);
-    block.rotation.z = ang - Math.PI / 2;
-    crossTube.add(block);
-    block.add(U.plate(outline, 0.028, mats.blackAno, [], 0.0012));
-    for (const x of [-0.005, 0.005]) {
-      block.add(U.tube([x, 0.001, 0.0138], [x, 0.001, 0.0168], 0.0032, 0.0032, mats.steel, { radial: 14 }));
-      block.add(U.tube([x, 0.001, -0.0138], [x, 0.001, -0.0162], 0.0036, 0.0036, mats.steel, { radial: 6 }));
-    }
+    const ch = 0.0007;
+    const shell = [
+      [0, ctInner], [ctR - ch, ctInner], [ctR, ctInner + ch], [ctR, ctHalf - ch], [ctR - ch, ctHalf],
+      [ctBore + ch, ctHalf], [ctBore, ctHalf - ch], [ctBore, seatZ],
+    ];
+    add(mirrored(K.latheZ(shell, 56), sd), mats.frameSteel, housings);
+    // Bearing face at the bottom of the bore, dark so the open end does not mirror the sky.
+    add(mirrored(K.latheZ([[ctBore, seatZ], [0, seatZ]], 40), sd), mats.blackMatte, housings);
+    // Recessed socket head of the trunnion bolt.
+    const bolt = [[0.008, seatZ], [0.008, seatZ + 0.0052], [0.0072, seatZ + 0.006], [0.0043, seatZ + 0.006], [0.0043, seatZ + 0.002], [0, seatZ + 0.002]];
+    add(mirrored(K.latheZ(bolt, 24), sd), mats.blackAno, housings);
   }
 
   // ------------------------------------------------------------ seat stays
   const ssR = TUBE.seatStay / 2;
-  const ssTopZ = 0.0465; // keeps the stay and its fillet inside the end of the cross tube
+  const ssTopZ = 0.0465; // keeps the stay and its fillet inside the outer end of the housing
   const ssEndZ = 0.0745; // outboard of the dropout plate centre, clear of the caliper
-  const ssDir2 = new V3(EYE.x - AX, EYE.y - AY, 0).normalize(); // axle -> cross tube, side view
+  const ssDir2 = new V3(EYE.x - AX, EYE.y - AY, 0).normalize(); // axle -> housing, side view
   for (const sd of [1, -1]) {
     const top = new V3(EYE.x, EYE.y, sd * ssTopZ);
     const end = new V3(AX + ssDir2.x * 0.0225, AY + ssDir2.y * 0.0225, sd * ssEndZ);

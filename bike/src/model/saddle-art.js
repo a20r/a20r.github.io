@@ -1,5 +1,5 @@
-// Cover artwork of the SDG Bel-Air V3 Terra Firma (Hasie Purple) as vector data, and the
-// canvas painter that turns it into the texture atlas seat.js maps onto the saddle.
+// Cover artwork of the SDG Bel-Air V3 Terra Firma (Hasie Purple) as vector data, the layout
+// of the texture atlas seat.js maps onto the saddle, and the canvas painter that fills it.
 //
 // Top view: u is the distance behind the nose tip and v the lateral offset (+v is the drive
 // side), in per-mille of the saddle length and width. Drive-side wall: u as above, t runs
@@ -9,7 +9,7 @@
 
 export const TERRA_FIRMA = {
   size: [260, 140], // mm, length and width the per-mille coordinates refer to
-  black: '#1d1d21',
+  black: '#23252b',
   yellow: '#f8e018',
   dotRadius: 3, // mm
   outline: [0,0,2,34,4,46,7,55,10,66,14,80,19,88,25,98,32,107,40,113,50,120,65,125,80,130,100,133,125,136,150,139,180,143,210,146,240,152,270,155,300,161,330,167,360,177,390,188,420,201,450,215,480,232,510,255,540,280,570,309,600,342,630,378,660,421,690,454,720,475,750,488,780,496,810,499,840,496,865,488,890,473,910,456,928,432,943,407,955,382,965,355,973,320,980,288,986,250,991,199,995,170,998,88,1000,72],
@@ -60,7 +60,6 @@ export const TERRA_FIRMA = {
       {c:[704,'#476fad',867,'#3a72ae'],p:[[711,293,740,295,768,370,814,417,837,454,864,507,867,525,842,545,812,494,759,457,704,315,704,303]]},
       {c:[34,'#a479a6',98,'#814a96'],p:[[40,3,64,5,64,25,59,23,63,65,66,92,76,135,97,298,98,323,92,344,91,378,92,442,78,356,72,275,62,197,54,116,44,67,37,51,33,29]]},
       {c:[414,'#4a509a',463,'#444b94'],p:[[414,599,434,852,438,876,464,978,464,999,430,995,430,978,426,946,421,845,413,650]]},
-      {c:[1,'#bca7c0',4,'#bca7c0'],p:[[1,80,3,82,5,105,3,686,4,991,2,1000,0,991]]},
     ],
     kevlar: {colour:'#18181b',p:[1000,817,985,67,973,32,962,73,928,406,910,481,868,529,831,554,789,617,752,661,726,744,699,840,673,1000,673,1000,1000,1000]},
     // emblem centre [u, t], emblem diameter and letter height in mm
@@ -69,6 +68,95 @@ export const TERRA_FIRMA = {
 };
 
 const A = TERRA_FIRMA;
+const [LEN, WID] = A.size;
+
+// Atlas layout in pixels. `top` is the top view with u along the length and v across, as
+// fractions of length and width; v runs past the non-drive outline into a margin that holds
+// that wall unrolled. `wall` is the drive-side wall as seen from that side, split at mid
+// length into two strips so the wordmark gets twice the texels.
+export const ATLAS = {
+  w: 2048,
+  h: 2048,
+  top: { x: 0, y: 0, w: 2048, h: 1340, v0: -0.7, v1: 0.514 },
+  wall: [{ x: 0, y: 1346, w: 2048, h: 348, u0: 0, u1: 0.5 }, { x: 0, y: 1700, w: 2048, h: 348, u0: 0.5, u1: 1 }],
+};
+
+// Texture coordinates of a top-view point, and of a point on strip k of the drive-side wall.
+export const topUV = (u, v) => {
+  const r = ATLAS.top;
+  return [(r.x + u * r.w) / ATLAS.w, 1 - (r.y + ((v - r.v0) / (r.v1 - r.v0)) * r.h) / ATLAS.h];
+};
+export const wallUV = (u, t, k) => {
+  const r = ATLAS.wall[k];
+  return [(r.x + (1 - (u - r.u0) / (r.u1 - r.u0)) * r.w) / ATLAS.w, 1 - (r.y + t * r.h) / ATLAS.h];
+};
+
+// The product images do not show the non-drive wall. Each region that runs off that outline is
+// continued down the unrolled wall, drifting toward the nose as the bands of the print do there.
+const WALL_DRIFT = 0.6; // mm toward the nose per mm down the wall
+const WALL_REACH = 60; // mm of wall painted below the outline
+const WALL_EDGE = 9; // a traced vertex this close inside the outline (per-mille of width) counts as on it
+
+const halfWidth = (u) => {
+  const o = A.outline;
+  if (u <= 0) return 0;
+  let i = 0;
+  while (i < o.length - 4 && o[i + 2] < u) i += 2;
+  return o[i + 1] + Math.min(1, (u - o[i]) / (o[i + 2] - o[i])) * (o[i + 3] - o[i + 1]);
+};
+
+function downWall(p) {
+  const n = p.length / 2;
+  const off = (i) => {
+    const k = ((i % n) + n) % n;
+    return p[2 * k + 1] + halfWidth(p[2 * k]) <= WALL_EDGE;
+  };
+  const q = [];
+  for (let i = 0; i < n; i++) {
+    const u = p[2 * i];
+    const v = p[2 * i + 1];
+    if (!off(i)) {
+      q.push(u, v);
+      continue;
+    }
+    if (!off(i - 1)) q.push(u, v);
+    const u1 = u - ((WALL_DRIFT * WALL_REACH) / LEN) * 1000;
+    q.push(u1, -halfWidth(u1) - (WALL_REACH / WID) * 1000);
+    if (!off(i + 1)) q.push(u, v);
+  }
+  return q;
+}
+
+// The stage renders through the ACES filmic curve of three.js, which bleaches bright tints.
+// The data above holds the colours of the product photos; ink() returns the albedo that comes
+// back out of that curve as the same colour under the stage's key light.
+const KEY_LIGHT = 2.0; // light on the sunlit cover, in units where a white card returns 1
+const UN_OUT = [0.64304, 0.31119, 0.04578, 0.05927, 0.93144, 0.00929, 0.00596, 0.06393, 0.93012];
+const UN_IN = [1.76474, -0.67578, -0.08896, -0.14703, 1.16025, -0.01322, -0.03634, -0.16244, 1.19877];
+const mul3 = (m, v) => [0, 3, 6].map((i) => m[i] * v[0] + m[i + 1] * v[1] + m[i + 2] * v[2]);
+const inks = new Map();
+function ink(hex) {
+  if (!inks.has(hex)) {
+    const lin = [1, 3, 5].map((i) => {
+      const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    // the curve is y = (x (x + 0.0245786) - 0.000090537) / (x (0.983729 x + 0.432951) + 0.238081)
+    const pre = mul3(UN_OUT, lin).map((y0) => {
+      const y = Math.min(Math.max(y0, 0), 0.99);
+      const a = 1 - 0.983729 * y;
+      const b = 0.0245786 - 0.432951 * y;
+      const k = -0.000090537 - 0.238081 * y;
+      return (-b + Math.sqrt(b * b - 4 * a * k)) / (2 * a);
+    });
+    const rgb = mul3(UN_IN, pre).map((x) => {
+      const v = Math.min(Math.max((x * 0.6) / KEY_LIGHT, 0), 1);
+      return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
+    });
+    inks.set(hex, `rgb(${rgb.join(',')})`);
+  }
+  return inks.get(hex);
+}
 
 const trace = (c, flat, X, Y) => {
   c.moveTo(X(flat[0]), Y(flat[1]));
@@ -78,13 +166,14 @@ const trace = (c, flat, X, Y) => {
 
 const ramp = (c, [u0, c0, u1, c1], X) => {
   const g = c.createLinearGradient(X(u0), 0, X(u1), 0);
-  g.addColorStop(0, c0);
-  g.addColorStop(1, c1);
+  g.addColorStop(0, ink(c0));
+  g.addColorStop(1, ink(c1));
   return g;
 };
 
-// Fills each region, then its dots through the region's own clip. `dot(c, u, w)` adds one dot to the path.
-function paintRegions(c, regions, X, Y, dot) {
+// Fills each region, then its dots through the region's own clip. `dot(c, u, w)` adds one dot
+// to the path; `box` is the [u0, w0, u1, w1] range worth covering with lattice dots.
+function paintRegions(c, regions, X, Y, dot, box) {
   for (const r of regions) {
     c.beginPath();
     for (const p of r.p) trace(c, p, X, Y);
@@ -94,20 +183,20 @@ function paintRegions(c, regions, X, Y, dot) {
     if (!d) continue;
     c.save();
     c.clip();
-    c.fillStyle = typeof d.c === 'string' ? d.c : ramp(c, d.c, X);
+    c.fillStyle = typeof d.c === 'string' ? ink(d.c) : ramp(c, d.c, X);
     c.beginPath();
     if (d.at) {
       for (const [u, w] of d.at) dot(c, u, w);
     } else {
-      let lo = [Infinity, Infinity];
-      let hi = [-Infinity, -Infinity];
+      const lo = [Infinity, Infinity];
+      const hi = [-Infinity, -Infinity];
       for (const p of r.p) {
         for (let i = 0; i < p.length; i++) {
           lo[i % 2] = Math.min(lo[i % 2], p[i]);
           hi[i % 2] = Math.max(hi[i % 2], p[i]);
         }
       }
-      const n = (k, v) => Math.round((v - d.o[k]) / d.pitch[k]);
+      const n = (k, v) => Math.round((Math.min(box[k + 2], Math.max(box[k], v)) - d.o[k]) / d.pitch[k]);
       for (let i = n(0, lo[0]) - 1; i <= n(0, hi[0]) + 1; i++) {
         for (let j = n(1, lo[1]) - 1; j <= n(1, hi[1]) + 1; j++) dot(c, d.o[0] + i * d.pitch[0], d.o[1] + j * d.pitch[1]);
       }
@@ -129,20 +218,57 @@ function emblem(c, cx, cy, rx, ry, at) {
     }
     c.closePath();
   }
-  c.fillStyle = A.yellow;
+  c.fillStyle = ink(A.yellow);
   c.fill('evenodd');
+}
+
+// S D G as one path of heavy strokes with cap height h: x runs right from x0, y down, centred
+// on y = 0. The caller sets the forward lean and strokes it with `wordStroke(h)`.
+const wordStroke = (h) => 0.262 * h;
+function wordPath(c, x0, h) {
+  const sw = wordStroke(h);
+  const e = sw / 2;
+  const y0 = (h - sw) / 2;
+  const r = 0.11 * h;
+  let x = x0;
+  let x1 = x + 1.34 * h;
+  c.moveTo(x1, -y0);
+  c.arcTo(x + e, -y0, x + e, 0, r);
+  c.arcTo(x + e, 0, x1 - e, 0, 0.6 * r);
+  c.arcTo(x1 - e, 0, x1 - e, y0, 0.6 * r);
+  c.arcTo(x1 - e, y0, x, y0, r);
+  c.lineTo(x, y0);
+  x = x1 + 0.21 * h;
+  x1 = x + 1.49 * h;
+  c.moveTo(x + e, -y0);
+  c.lineTo(x1 - 0.37 * h, -y0);
+  c.quadraticCurveTo(x1 - e, -y0, x1 - e, -y0 + 0.24 * h);
+  c.lineTo(x1 - e, y0 - 0.24 * h);
+  c.quadraticCurveTo(x1 - e, y0, x1 - 0.37 * h, y0);
+  c.lineTo(x + e, y0);
+  c.closePath();
+  x = x1 + 0.21 * h;
+  x1 = x + 1.42 * h;
+  c.moveTo(x1, -y0);
+  c.arcTo(x + e, -y0, x + e, y0, r);
+  c.arcTo(x + e, y0, x1 - e, y0, 0.6 * r);
+  c.arcTo(x1 - e, y0, x1 - e, 0.12 * h, 0.6 * r);
+  c.lineTo(x1 - e, 0.12 * h);
+  c.lineTo(x + 0.63 * h, 0.12 * h);
+  return x1;
 }
 
 function paintTop(c, r) {
   const X = (u) => r.x + (u / 1000) * r.w;
-  const Y = (v) => r.y + (0.5 + v / 1000) * r.h;
-  const mmX = r.w / A.size[0];
-  const mmY = r.h / A.size[1];
+  const Y = (v) => r.y + ((v / 1000 - r.v0) / (r.v1 - r.v0)) * r.h;
+  const mmX = r.w / LEN;
+  const mmY = r.h / ((r.v1 - r.v0) * WID);
   const rad = A.dotRadius;
-  paintRegions(c, A.regions, X, Y, (g, u, v) => {
+  const regions = A.regions.map((g) => ({ ...g, p: g.p.map(downWall) }));
+  paintRegions(c, regions, X, Y, (g, u, v) => {
     g.moveTo(X(u) + rad * mmX, Y(v));
     g.ellipse(X(u), Y(v), rad * mmX, rad * mmY, 0, 0, Math.PI * 2);
-  });
+  }, [0, r.v0 * 1000, 1000, r.v1 * 1000]);
 
   // binding: a stroke centred on the outline, kept to the rear and off the tail centre
   const b = A.binding;
@@ -158,7 +284,7 @@ function paintTop(c, r) {
   for (let i = 2; i < o.length; i += 2) c.lineTo(X(o[i]), Y(o[i + 1]));
   for (let i = o.length - 2; i >= 0; i -= 2) c.lineTo(X(o[i]), Y(-o[i + 1]));
   c.closePath();
-  c.strokeStyle = A.black;
+  c.strokeStyle = ink(A.black);
   c.lineWidth = 2 * b.width * mmX;
   c.stroke();
   c.restore();
@@ -170,10 +296,10 @@ function paintTop(c, r) {
 }
 
 // The wall is drawn as it looks from the drive side: nose to the right, rim at the bottom.
-function paintSide(c, r) {
-  const X = (u) => r.x + (1 - u / 1000) * r.w;
+function paintWall(c, r) {
+  const X = (u) => r.x + (1 - (u / 1000 - r.u0) / (r.u1 - r.u0)) * r.w;
   const Y = (t) => r.y + (t / 1000) * r.h;
-  const mmX = r.w / A.size[0];
+  const mmX = r.w / ((r.u1 - r.u0) * LEN);
   // wall height in mm at station u, which sets the vertical scale there
   const wall = (u) => {
     const p = A.profile;
@@ -187,64 +313,34 @@ function paintSide(c, r) {
     const ry = (rad / wall(u)) * r.h;
     g.moveTo(X(u) + rad * mmX, Y(t));
     g.ellipse(X(u), Y(t), rad * mmX, ry, 0, 0, Math.PI * 2);
-  });
+  }, [0, 0, 1000, 1000]);
   c.beginPath();
   trace(c, A.side.kevlar.p, X, Y);
-  c.fillStyle = A.side.kevlar.colour;
+  c.fillStyle = ink(A.side.kevlar.colour);
   c.fill();
 
-  // Wordmark: emblem, then S D G reading toward the nose. Laid out in millimetres from the
-  // emblem centre (x toward the nose, y down) as heavy strokes leaning 20 degrees forward.
+  // Wordmark: emblem, then S D G reading toward the nose, leaning 20 degrees forward.
   const w = A.side.wordmark;
   const cx = X(w.at[0]);
   const cy = Y(w.at[1]);
   const mmY = r.h / wall(w.at[0]);
   const er = w.dia / 2;
   emblem(c, cx, cy, er * mmX, er * mmY, (x, y) => [cx + x * er * mmX, cy + y * er * mmY]);
-  const h = w.height;
-  const sw = 0.262 * h;
-  const y0 = (h - sw) / 2;
-  const e = sw / 2;
   c.save();
   c.transform(mmX, 0, -0.364 * mmX, mmY, cx, cy);
-  c.lineWidth = sw;
-  c.lineJoin = 'round';
-  c.strokeStyle = A.yellow;
+  c.lineWidth = wordStroke(w.height);
+  c.strokeStyle = ink(A.yellow);
   c.beginPath();
-  let x = er + 1.6;
-  let x1 = x + 7.9;
-  c.moveTo(x1, -y0);
-  c.lineTo(x + e, -y0);
-  c.lineTo(x + e, 0);
-  c.lineTo(x1 - e, 0);
-  c.lineTo(x1 - e, y0);
-  c.lineTo(x, y0);
-  x = x1 + 1.25;
-  x1 = x + 8.8;
-  c.moveTo(x + e, -y0);
-  c.lineTo(x1 - 2.2, -y0);
-  c.quadraticCurveTo(x1 - e, -y0, x1 - e, -y0 + 1.4);
-  c.lineTo(x1 - e, y0 - 1.4);
-  c.quadraticCurveTo(x1 - e, y0, x1 - 2.2, y0);
-  c.lineTo(x + e, y0);
-  c.closePath();
-  x = x1 + 1.25;
-  x1 = x + 8.4;
-  c.moveTo(x1, -y0);
-  c.lineTo(x + e, -y0);
-  c.lineTo(x + e, y0);
-  c.lineTo(x1 - e, y0);
-  c.lineTo(x1 - e, 0.12 * h);
-  c.lineTo(x + 3.7, 0.12 * h);
+  wordPath(c, er + 1.6, w.height);
   c.stroke();
   c.restore();
 }
 
-// Paints the atlas: `top` and `side` are the pixel rectangles { x, y, w, h } of the two artworks.
-export function paintCover(c, top, side) {
-  c.fillStyle = A.black;
-  c.fillRect(0, 0, c.canvas.width, c.canvas.height);
-  for (const [paint, r] of [[paintTop, top], [paintSide, side]]) {
+// Paints the whole atlas into a 2D context of ATLAS.w by ATLAS.h pixels.
+export function paintCover(c) {
+  c.fillStyle = ink(A.black);
+  c.fillRect(0, 0, ATLAS.w, ATLAS.h);
+  for (const [paint, r] of [[paintTop, ATLAS.top], [paintWall, ATLAS.wall[0]], [paintWall, ATLAS.wall[1]]]) {
     c.save();
     c.beginPath();
     c.rect(r.x, r.y, r.w, r.h);

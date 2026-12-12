@@ -2,11 +2,24 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { WHEEL, MASS } from '../src/spec.js';
 import { designQ, restBase } from '../src/kinematics.js';
 import { makeSim, run, norm, maxJointRate, createWatch, isFiniteState, BIKE_MASS } from './helpers.mjs';
 
 // World y component of the frame's up axis: 1 upright, 0 lying flat.
 const upright = (sim) => 1 - 2 * (sim.base.q[0] ** 2 + sim.base.q[2] ** 2);
+
+// Kinetic energy without the spin of a wheel that touches nothing: it coasts on its bearings for longer than a test runs.
+function energyApartFromCoasting(sim) {
+  const t = sim.telemetry;
+  let energy = t.energy.kinetic;
+  for (const [name, load] of [['frontWheel', t.wheelLoad.front], ['rearWheel', t.wheelLoad.rear]]) {
+    let touching = load > 0;
+    for (let i = 0; i < t.contactCount; i++) touching ||= t.contacts[i].body === name;
+    if (!touching) energy -= 0.5 * MASS[name].I[2] * sim.qd[name] ** 2;
+  }
+  return energy;
+}
 
 function fallOver(controls, nudge) {
   const sim = makeSim('upright', controls);
@@ -56,7 +69,10 @@ test('a sideways nudge decides which way it falls', () => {
     assert.ok(watch.finite);
     assert.ok(upright(sim) < 0.6);
     assert.ok(Math.sign(sim.poses.saddle.p[2] - sim.poses.rearWheel.p[2]) === Math.sign(nudge), `saddle ends on the side it was pushed to (${nudge})`);
-    assert.ok(sim.telemetry.energy.kinetic < 1e-4, `kinetic energy ${sim.telemetry.energy.kinetic}`);
+    // falling to the left the pedal strikes end-on and kicks the cranks; the rear wheel, held clear of the ground, keeps turning
+    assert.ok(energyApartFromCoasting(sim) < 1e-4, `kinetic energy ${sim.telemetry.energy.kinetic}`);
+    assert.ok(norm(sim.base.v) < 1e-3 && norm(sim.base.w) < 1e-3, 'the frame is at rest');
+    assert.ok(Math.abs(sim.qd.rearWheel) < 1 && Math.abs(sim.qd.frontWheel) < 1, `a coasting wheel has slowed to ${sim.qd.rearWheel} rad/s`);
   }
 });
 
@@ -132,7 +148,8 @@ test('to stand: teleports to the stand pose at the current x; from stand: back o
   assert.equal(sim.base.p[0], x);
   assert.ok(norm(sim.base.v) === 0 && norm(sim.base.w) === 0 && maxJointRate(sim) === 0, 'placed at rest');
   const front = sim.poses.frontWheel.p, rear = sim.poses.rearWheel.p;
-  assert.ok(Math.abs(front[1] - 0.376) < 2e-3 && Math.abs(rear[1] - 0.373) < 2e-3, 'tyres touch the ground');
+  // each axle sits one radius of its own tyre above the ground
+  assert.ok(Math.abs(front[1] - WHEEL.front.tyreRadius) < 1e-6 && Math.abs(rear[1] - WHEEL.rear.tyreRadius) < 1e-6, 'tyres touch the ground');
   sim.step(1 / 60);
   assert.ok(sim.telemetry.wheelLoad.front + sim.telemetry.wheelLoad.rear > 0);
 
