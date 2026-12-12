@@ -13,6 +13,10 @@ const REF_MASS = 5; // kg, the drag spring is critically damped for this much ma
 const MAX_STRETCH = 1.2; // m
 const FLASH_MS = 450;
 
+// A hand on the cranks or a pedal works like a rider's foot: it pushes off the bike, so the frame takes the
+// reaction and the pull turns the cranks without towing the bike. Every other part is pulled from outside.
+const reactedBy = (body) => (body === 'crank' || body === 'pedalR' || body === 'pedalL' ? 'frame' : 'world');
+
 export function createInteraction({ canvas, camera, sim, bike, rig, parts, settings, emit, onTap, onDoubleTap }) {
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
@@ -84,6 +88,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
       stiffness,
       damping: 2 * Math.sqrt(stiffness * REF_MASS),
       maxForce: force,
+      relativeTo: reactedBy(g.hit.body),
     });
     parts.setHovered(g.hit.part);
     emit('drag', { active: true, newtons: 0, ...describe(g.hit) });
@@ -118,7 +123,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     const s = g.spring;
     g.spring = null;
     if (keep && settings.tool === 'pin' && s.magnitude > 1) {
-      const handle = sim.addForce({ body: g.hit.body, point: g.hit.local, force: s.force });
+      const handle = sim.addForce({ body: g.hit.body, point: g.hit.local, force: s.force, relativeTo: reactedBy(g.hit.body) });
       pins.push({ handle, ...describe(g.hit) });
       emit('pins', pinList());
     }
@@ -146,7 +151,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     aim(x, y);
     const d = raycaster.ray.direction;
     const j = settings.impulse;
-    sim.applyImpulse(hit.body, hit.local, [d.x * j, d.y * j, d.z * j]);
+    sim.applyImpulse(hit.body, hit.local, [d.x * j, d.y * j, d.z * j], { relativeTo: reactedBy(hit.body) });
     flashes.push({ body: hit.body, local: hit.local, dir: [d.x, d.y, d.z], j, until: performance.now() + FLASH_MS });
     emit('impulse', { newtonSeconds: j, ...describe(hit) });
   }

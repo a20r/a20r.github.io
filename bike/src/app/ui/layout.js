@@ -207,7 +207,7 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
   // the bottom sheet stands on the dock, whose height can change with the safe-area inset and no resize of the page
   new ResizeObserver(() => {
     if (mode === 'sheet') sheet.refresh();
-  }).observe(toolbar.el);
+  }).observe(toolbar.el, { box: 'border-box' });
   apply();
 
   return {

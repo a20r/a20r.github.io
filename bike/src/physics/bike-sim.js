@@ -63,9 +63,10 @@ export const PARAMS = {
   // above about 8e6 N/m the 0.5 kg saddle chatters on its top stop at this substep
   dropperStop: { k: 5e6, c: 5000 },
   // k20 is the front tyre at 20 psi; the rim strikes once rimPen of the tyre's height above the rim is used up
+  // rolling resistance holds a standing wheel: it yields over crrAngle (rad) and acts as a damper below crrSpeed (rad/s)
   tyre: {
     k20: 110e3, c: 250, rimPen: 0.8, kRim: 1.5e6,
-    kt: 1.3e5, ct: 250, mu: 0.9, crr: 0.006, crrSpeed: 0.05,
+    kt: 1.3e5, ct: 250, mu: 0.9, crr: 0.006, crrSpeed: 0.006, crrAngle: 0.001,
   },
   contact: { k: 1.5e5, c: 600, kt: 1e5, ct: 300 },
   aero: { cdaBike: 0.15, cdaRider: 0.4, rho: 1.2, point: [0.1, 0.5, 0] },
@@ -114,7 +115,7 @@ export function createBikeSim(opts = {}) {
   const prm = mergeParams(opts.params);
   const H = prm.substep;
   const tree = createTree();
-  const { pos, quat, q, u, R, P, V, W } = tree;
+  const { pos, quat, q, u, R, P, V, W, AX } = tree;
   const TX = tree.X, TF = tree.F;
   tree.par[1] = H;
   const tyreProbe = createTyreProbe(terrain);
@@ -143,10 +144,18 @@ export function createBikeSim(opts = {}) {
   const K_X = 0, K_N = 3, K_PEN = 6, K_KN = 7, K_CN = 8, K_KEXTRA = 9, K_PENEXTRA = 10, K_SCALE = 11, K_KT = 12, K_CT = 13, K_MU = 14;
   const cout = new Float64Array(4); // pointContact output: normal force, total force
   const clock = new Float64Array(2); // simulated time, unsimulated remainder
+  // joint columns of a point or spin Jacobian with the base columns left out, see relJac and spinJac
+  const relJ = new Float64Array(NB * 3);
+  const relDof = new Int32Array(NB);
+  let relN = 0;
+  const spinS = new Float64Array(3 + NB);
+  const spinDof = new Int32Array(3 + NB);
+  let spinN = 0;
 
   // ---- element state
   const frictionZ = new Float64Array(4); // bristle angles: front brake, rear brake, crank, headset
   const tyreS = new Float64Array(6); // tyre bristle deflection, front then rear
+  const rollZ = new Float64Array(2); // rolling resistance bristle angle, front then rear
   const fwState = new Float64Array(1); // freewheel: cog angle at which the pawls engage
   const spheres = contactSpheres();
   const NS = spheres.length;
@@ -587,6 +596,74 @@ export function createBikeSim(opts = {}) {
     tau[dSD] += reg[3];
   }
 
+  // ---------------------------------------------------- reduced Jacobians
+  // Joint columns of the point Jacobian of `body` at the world point TX, the
+  // base columns left out. That is the Jacobian of the point relative to the
+  // frame point it coincides with: J_body - J_frame, since J_frame is exactly
+  // the six base columns of J_body. A force F on the body with -F on the frame
+  // at the same point therefore has the generalized force relJ^T F: nothing on
+  // the base rows, so it adds no net force and no net moment to the bike.
+  function relJac(body) {
+    const x = TX[0], y = TX[1], z = TX[2];
+    const n = tree.chainLen[body], o = body * NB;
+    for (let c = 0; c < n; c++) {
+      const b = tree.chain[o + c], b3 = b * 3, c3 = c * 3;
+      const ax = AX[b3], ay = AX[b3 + 1], az = AX[b3 + 2];
+      if (tree.jtype[b] === 1) {
+        const dx = x - P[b3], dy = y - P[b3 + 1], dz = z - P[b3 + 2];
+        relJ[c3] = ay * dz - az * dy;
+        relJ[c3 + 1] = az * dx - ax * dz;
+        relJ[c3 + 2] = ax * dy - ay * dx;
+      } else {
+        relJ[c3] = ax; relJ[c3 + 1] = ay; relJ[c3 + 2] = az;
+      }
+      relDof[c] = 5 + b;
+    }
+    relN = n;
+  }
+
+  // out += relJ^T TF[0..2] for the last relJac.
+  function relApply(out) {
+    const fx = TF[0], fy = TF[1], fz = TF[2];
+    for (let c = 0; c < relN; c++) {
+      const c3 = c * 3;
+      out[relDof[c]] += relJ[c3] * fx + relJ[c3 + 1] * fy + relJ[c3 + 2] * fz;
+    }
+  }
+
+  // A += TF[3] relJ^T relJ for the last relJac.
+  function relAddJWJ() {
+    const w = TF[3];
+    for (let a = 0; a < relN; a++) {
+      const a3 = a * 3, row = relDof[a] * ND;
+      const jx = w * relJ[a3], jy = w * relJ[a3 + 1], jz = w * relJ[a3 + 2];
+      for (let c = 0; c < relN; c++) {
+        const c3 = c * 3;
+        A[row + relDof[c]] += jx * relJ[c3] + jy * relJ[c3 + 1] + jz * relJ[c3 + 2];
+      }
+    }
+  }
+
+  // A += TF[3] s s^T, where s is the gradient of the spin of `body` about the
+  // unit world axis TF[0..2] with respect to u (the row tree.applyTorque uses).
+  function spinJac(body) {
+    const nx = TF[0], ny = TF[1], nz = TF[2], w = TF[3];
+    spinS[0] = nx; spinS[1] = ny; spinS[2] = nz;
+    spinDof[0] = 3; spinDof[1] = 4; spinDof[2] = 5;
+    spinN = 3;
+    const n = tree.chainLen[body], o = body * NB;
+    for (let c = 0; c < n; c++) {
+      const b = tree.chain[o + c], b3 = b * 3;
+      if (tree.jtype[b] !== 1) continue;
+      spinS[spinN] = AX[b3] * nx + AX[b3 + 1] * ny + AX[b3 + 2] * nz;
+      spinDof[spinN++] = 5 + b;
+    }
+    for (let a = 0; a < spinN; a++) {
+      const row = spinDof[a] * ND, sa = w * spinS[a];
+      for (let c = 0; c < spinN; c++) A[row + spinDof[c]] += sa * spinS[c];
+    }
+  }
+
   // ---------------------------------------------------------------- contact
   // Normal and friction force at one contact point of a body, described in
   // cin. s holds the bristle deflection (3 numbers at offset so). Writes the
@@ -685,12 +762,31 @@ export function createBikeSim(opts = {}) {
     if (!gripped) {
       tyreS[slot * 3] = 0; tyreS[slot * 3 + 1] = 0; tyreS[slot * 3 + 2] = 0;
     }
-    if (load > 0) {
-      // rolling resistance: a moment about the axle opposing the spin
+    // Rolling resistance: a moment about the axle opposing the spin. It is a
+    // bristle that saturates at the rolling value crr * load * radius, so a
+    // standing wheel holds against a small torque such as the freewheel's drag
+    // instead of creeping, and a rolling wheel feels what it always did.
+    const cap = pt.crr * load * dims.tyreRadius;
+    if (cap > 0 && pt.crrAngle > 0 && pt.crrSpeed > 0) {
       const spin = W[b3] * ax + W[b3 + 1] * ay + W[b3 + 2] * az;
-      const m = (-pt.crr * load * dims.tyreRadius * spin) / Math.sqrt(spin * spin + pt.crrSpeed * pt.crrSpeed);
+      const k = cap / pt.crrAngle, c = cap / pt.crrSpeed;
+      // the bristle yields only by rolling past crrAngle, so a quick rock within it springs back to where it was
+      let z = rollZ[slot] + H * spin;
+      if (z > pt.crrAngle) z = pt.crrAngle;
+      else if (z < -pt.crrAngle) z = -pt.crrAngle;
+      rollZ[slot] = z;
+      let m = -k * (z + H * spin) - c * spin;
+      if (m > cap) m = cap;
+      else if (m < -cap) m = -cap;
+      else {
+        TF[0] = ax; TF[1] = ay; TF[2] = az;
+        TF[3] = H * (H * k + c);
+        spinJac(body);
+      }
       TF[0] = m * ax; TF[1] = m * ay; TF[2] = m * az;
       tree.applyTorque(tau, body);
+    } else {
+      rollZ[slot] = 0;
     }
     tel.force[0] = fx; tel.force[1] = fy; tel.force[2] = fz;
     if (isFront) telemetry.wheelLoad.front = load;
@@ -749,6 +845,9 @@ export function createBikeSim(opts = {}) {
     telemetry.contactCount = count;
   }
 
+  // Forces from the user. One with relativeTo 'frame' is reacted by the frame
+  // at the point where it acts, as a rider's push on a pedal is: it goes
+  // through relJac instead of the full point Jacobian.
   function userForceElements() {
     for (let i = 0; i < userForces.length; i++) {
       const f = userForces[i];
@@ -759,20 +858,38 @@ export function createBikeSim(opts = {}) {
       const z = P[b3 + 2] + R[b9 + 6] * lx + R[b9 + 7] * ly + R[b9 + 8] * lz;
       if (!(x - x === 0 && y - y === 0 && z - z === 0)) continue;
       TX[0] = x; TX[1] = y; TX[2] = z;
+      const reacted = f.relativeTo === 'frame';
       if (f.kind === 'force') {
         const fx = +f.force[0], fy = +f.force[1], fz = +f.force[2];
         if (!(fx - fx === 0 && fy - fy === 0 && fz - fz === 0)) continue;
-        tree.pointJac(body);
         TF[0] = fx; TF[1] = fy; TF[2] = fz;
-        tree.applyJ(tau);
+        if (reacted) {
+          relJac(body);
+          relApply(tau);
+        } else {
+          tree.pointJac(body);
+          tree.applyJ(tau);
+        }
         continue;
       }
       const k = f.stiffness > 0 ? +f.stiffness : 0;
       const c = f.damping > 0 ? +f.damping : 0;
-      const rx = x - P[b3], ry = y - P[b3 + 1], rz = z - P[b3 + 2];
-      const vx = V[b3] + W[b3 + 1] * rz - W[b3 + 2] * ry;
-      const vy = V[b3 + 1] + W[b3 + 2] * rx - W[b3] * rz;
-      const vz = V[b3 + 2] + W[b3] * ry - W[b3 + 1] * rx;
+      let vx = 0, vy = 0, vz = 0;
+      if (reacted) {
+        // The spring is carried by the frame, so it stretches and damps at the
+        // velocity of the point relative to the frame. The force then depends
+        // on the joint rates alone and its implicit matrix is relJ^T w relJ.
+        relJac(body);
+        for (let j = 0; j < relN; j++) {
+          const j3 = j * 3, rate = u[relDof[j]];
+          vx += relJ[j3] * rate; vy += relJ[j3 + 1] * rate; vz += relJ[j3 + 2] * rate;
+        }
+      } else {
+        const rx = x - P[b3], ry = y - P[b3 + 1], rz = z - P[b3 + 2];
+        vx = V[b3] + W[b3 + 1] * rz - W[b3 + 2] * ry;
+        vy = V[b3 + 1] + W[b3 + 2] * rx - W[b3] * rz;
+        vz = V[b3 + 2] + W[b3] * ry - W[b3 + 1] * rx;
+      }
       // The pull of the spring is capped first and the damping acts on top,
       // so a saturated spring still brakes the body it is hauling in.
       const cap = f.maxForce >= 0 ? +f.maxForce : Infinity;
@@ -800,11 +917,17 @@ export function createBikeSim(opts = {}) {
         w *= r;
         mag = cap;
       }
-      tree.pointJac(body);
       TF[0] = fx; TF[1] = fy; TF[2] = fz;
-      tree.applyJ(tau);
-      TF[3] = w; TF[4] = w; TF[5] = 0; TF[6] = 1; TF[7] = 0;
-      tree.addJWJ(A);
+      TF[3] = w;
+      if (reacted) {
+        relApply(tau);
+        relAddJWJ();
+      } else {
+        tree.pointJac(body);
+        tree.applyJ(tau);
+        TF[4] = w; TF[5] = 0; TF[6] = 1; TF[7] = 0;
+        tree.addJWJ(A);
+      }
       f.force[0] = fx; f.force[1] = fy; f.force[2] = fz;
       f.magnitude = mag;
     }
@@ -978,6 +1101,7 @@ export function createBikeSim(opts = {}) {
   function clearElementState() {
     frictionZ.fill(0);
     tyreS.fill(0);
+    rollZ.fill(0);
     sphS.fill(0);
     sphOn.fill(0);
     syncFreewheel(0.3 * pawlPitch);
@@ -1098,6 +1222,7 @@ export function createBikeSim(opts = {}) {
       u[2] = 0; u[3] = 0; u[4] = 0;
       liftClear();
       tyreS.fill(0);
+      rollZ.fill(0);
       sphS.fill(0);
     }
     refresh();
@@ -1218,13 +1343,24 @@ export function createBikeSim(opts = {}) {
     refresh();
   }
 
-  function addForce({ body, point = [0, 0, 0], force = [0, 0, 0] }) {
-    const h = { kind: 'force', body, index: bodyIndex(body), point: [point[0], point[1], point[2]], force: [force[0], force[1], force[2]] };
+  // What reacts a user force: 'world' (the default) is a hand from outside the
+  // bike; 'frame' is a rider on the bike, who pushes back on the frame.
+  function reaction(relativeTo) {
+    if (relativeTo === undefined || relativeTo === null || relativeTo === 'world') return 'world';
+    if (relativeTo === 'frame') return 'frame';
+    throw new Error(`unknown relativeTo "${relativeTo}"`);
+  }
+
+  function addForce({ body, point = [0, 0, 0], force = [0, 0, 0], relativeTo }) {
+    const h = {
+      kind: 'force', body, index: bodyIndex(body), point: [point[0], point[1], point[2]], force: [force[0], force[1], force[2]],
+      relativeTo: reaction(relativeTo),
+    };
     userForces.push(h);
     return h;
   }
 
-  function addSpring({ body, point = [0, 0, 0], target, stiffness = 2000, damping, maxForce = Infinity }) {
+  function addSpring({ body, point = [0, 0, 0], target, stiffness = 2000, damping, maxForce = Infinity, relativeTo }) {
     const index = bodyIndex(body);
     const p = [point[0], point[1], point[2]];
     const h = {
@@ -1235,6 +1371,7 @@ export function createBikeSim(opts = {}) {
       maxForce,
       force: [0, 0, 0],
       magnitude: 0,
+      relativeTo: reaction(relativeTo),
     };
     userForces.push(h);
     return h;
@@ -1249,8 +1386,9 @@ export function createBikeSim(opts = {}) {
     userForces.length = 0;
   }
 
-  function applyImpulse(body, point, impulse) {
+  function applyImpulse(body, point, impulse, { relativeTo } = {}) {
     const i = bodyIndex(body);
+    const reacted = reaction(relativeTo) === 'frame';
     if (!(impulse[0] - impulse[0] === 0 && impulse[1] - impulse[1] === 0 && impulse[2] - impulse[2] === 0)) return;
     if (!(point[0] - point[0] === 0 && point[1] - point[1] === 0 && point[2] - point[2] === 0)) return;
     readControls(sim.controls);
@@ -1259,10 +1397,15 @@ export function createBikeSim(opts = {}) {
     tree.kinematics();
     tree.massMatrix(A);
     pointWorld(body, point, TX);
-    tree.pointJac(i);
     tau.fill(0);
     TF[0] = impulse[0]; TF[1] = impulse[1]; TF[2] = impulse[2];
-    tree.applyJ(tau);
+    if (reacted) {
+      relJac(i);
+      relApply(tau);
+    } else {
+      tree.pointJac(i);
+      tree.applyJ(tau);
+    }
     if (!tree.factor(A, act, nact)) return;
     tree.solve(tau, du, act, nact);
     for (let k = 0; k < ND; k++) u[k] += du[k];
