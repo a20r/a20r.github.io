@@ -12,6 +12,8 @@ const CARD = {
   brakes: 'brake', rotors: 'brake', brakeAdapter: 'brake',
   wheels: 'wheel', tires: 'wheel',
   dropper: 'post', saddle: 'post',
+  brass: 'brass',
+  extras: 'fixed',
 };
 // Shown for the brass kit when the model does not list its own pieces. The grips have closed ends, so no bar plugs.
 const BRASS = ['Headset spacers', 'Top cap', 'Seat collar', 'Valve caps', 'Dropout hardware'];
@@ -28,6 +30,8 @@ export function createPartsPane({ app, kit, frame, unframe }) {
   const stack = (...els) => h('div', { class: 'stack' }, els);
   const buttons = (...els) => h('div', { class: 'btn-row' }, els);
   const add = (widget) => scope.add(widget);
+  // a line that says what a piece moves with, set close above the control for it
+  const moved = (text, control) => h('div', { class: 'stack is-tight' }, h('p', { class: 'card-note' }, text), control);
 
   const cards = {
     frame: () => [
@@ -50,6 +54,14 @@ export function createPartsPane({ app, kit, frame, unframe }) {
     brake: () => [add(kit.brakeFront()), add(kit.brakeRear()), buttons(add(kit.brakeHold())), add(kit.brakeTorque())],
     wheel: () => [buttons(add(kit.spinFront()), add(kit.spinRear())), add(kit.tirePressure()), add(kit.wheelSpeed())],
     post: () => [buttons(add(kit.dropperHold()), add(kit.dropperToggle())), add(kit.dropperHeight()), add(kit.riderMass())],
+    // the brass pieces have no joint of their own: each group gets the control of the body that carries it
+    brass: () => [
+      moved('Spacers and top cap turn with the bars', add(kit.steer())),
+      moved('Valve caps go round with the wheels', buttons(add(kit.spinFront()), add(kit.spinRear()))),
+      moved('Dropout and axle hardware move with the swingarm', buttons(add(kit.bounceShock()))),
+    ],
+    // bolted to the down tube: whatever moves the frame moves it
+    fixed: () => [moved('Fixed to the frame, moves with it', buttons(add(kit.bounceFork()), add(kit.bounceShock())))],
   };
 
   function deselect() {

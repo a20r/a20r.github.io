@@ -58,7 +58,9 @@ export function createToolbar({ app, describe, showParts }) {
   const pinChip = h('span', { class: 'chip glass', hidden: true }, pinText, pinClear);
   const resume = h('button', { type: 'button' }, 'Resume');
   resume.addEventListener('click', () => app.set('paused', false));
-  const pauseChip = h('span', { class: 'chip glass', hidden: true }, 'Paused', resume);
+  const step = h('button', { type: 'button', title: 'Advance one frame, 1/60 s' }, 'Step');
+  step.addEventListener('click', () => app.stepOnce());
+  const pauseChip = h('span', { class: 'chip glass', hidden: true }, 'Paused', step, resume);
   const note = h('div', { class: 'note' }, text, selChip, pinChip, pauseChip);
 
   let message = 'Building the model.';

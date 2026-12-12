@@ -238,7 +238,7 @@ export function createCourse({ seed = SEED } = {}) {
   for (const [a, b, half] of TREAD_SPANS) widthRaw.fill(half, Math.round((a - S_MIN) / DS), Math.round((b - S_MIN) / DS));
   const halfWidth = box(widthRaw, TREAD_SMOOTH);
   const bankRaw = new Float64Array(n);
-  const wallT = new Float64Array(n); // berm wall height, signed like the curvature: positive when the outside is the right
+  const wallRaw = new Float64Array(n); // berm wall height, signed like the curvature: positive when the outside is the right
   const fallT = new Float64Array(n); // fall of the hillside per metre to the right of the trail
   const cutT = new Float64Array(n);
   const fillT = new Float64Array(n);
@@ -251,7 +251,7 @@ export function createCourse({ seed = SEED } = {}) {
     const v = limit[i] < speed ? limit[i] : speed;
     const b = share * Math.atan((v * v * k) / G);
     bankRaw[i] = b > bankMax ? bankMax : b < -bankMax ? -bankMax : b;
-    if (k > tight || -k > tight) wallT[i] = Math.sign(k) * BERM.height * smoothstep(tight, 1 / BERM.full, Math.abs(k));
+    if (k > tight || -k > tight) wallRaw[i] = Math.sign(k) * BERM.height * smoothstep(tight, 1 / BERM.full, Math.abs(k));
   }
   // HILL_FALL / cos psi + grade * tan psi, with the heading taken from the step of the centre line
   const drop = HILL_FALL * DS;
@@ -277,6 +277,7 @@ export function createCourse({ seed = SEED } = {}) {
     for (let i = Math.max(0, Math.floor((st.s - HILL.stepRun - S_MIN) / DS)); i < n; i++) hillT[i] -= st.h * smoothstep(st.s - HILL.stepRun, st.s + HILL.stepRun, station(i));
   }
   const bank = box(bankRaw, BANK.smooth);
+  const wallT = box(wallRaw, BERM.taper); // the ends of a wall run out along the trail
 
   // ---- plan
   const heading = (s) => lerp(psi, s);

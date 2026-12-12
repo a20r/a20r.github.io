@@ -32,7 +32,10 @@ const ROWS = [
 
 const signed = (text) => (text.startsWith('-') ? `−${text.slice(1)}` : /^0(\.0+)?$/.test(text) ? text : `+${text}`);
 
-const degrees = (rad) => `${signed(fixed(rad / DEG, 1))}°`;
+// Angles and lengths as the tables print them, so a difference is taken between the numbers that are on screen.
+const shownDeg = (rad) => +fixed(rad / DEG, 1);
+const shownMm = (m) => +fixed(m * 1000);
+const degrees = (deg) => `${signed(fixed(deg, 1))}°`;
 
 // Head angle of this bike stood on level ground with the bars straight, for a shock and fork position.
 function headAngleAt(swingarm, forkLower) {
@@ -91,13 +94,13 @@ export function createDataPane({ app }) {
   const cells = ROWS.map((r) => {
     const now = h('td', { class: 'num' });
     const diff = h('td', { class: 'num geo-diff' });
-    const cad = r.angle ? `${fixed(sheet[r.key] / DEG, 1)}°` : fixed(sheet[r.key] * 1000);
+    const cad = r.angle ? shownDeg(sheet[r.key]) : shownMm(sheet[r.key]);
     const tr = h('tr', null,
       h('th', { scope: 'row' }, r.label),
       now,
-      h('td', { class: `num${r.derived ? ' is-derived' : ''}` }, cad),
+      h('td', { class: `num${r.derived ? ' is-derived' : ''}` }, r.angle ? `${fixed(cad, 1)}°` : fixed(cad)),
       diff);
-    return { ...r, now, diff, tr };
+    return { ...r, now, diff, tr, cad };
   });
   const table = h('table', { class: 'geo' },
     h('thead', null, h('tr', null,
@@ -110,13 +113,14 @@ export function createDataPane({ app }) {
   const sheetStroke = fixed(shockState(design.swingarm).stroke * 1000);
   const sheetTravel = fixed(design.forkLower * 1000);
   const mullet = headAngleAt(design.swingarm, design.forkLower);
+  const wheelShare = shownDeg(mullet - sheet.headAngle);
   const whyTotal = h('th', { scope: 'col', class: 'num' });
   const whyShock = { label: h('th', { scope: 'row' }), value: h('td', { class: 'num' }) };
   const whyFork = { label: h('th', { scope: 'row' }), value: h('td', { class: 'num' }) };
   const why = h('table', { class: 'geo geo-why' },
     h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Head angle against the sheet'), whyTotal)),
     h('tbody', null,
-      h('tr', null, h('th', { scope: 'row' }, 'Rear wheel, 27.5 in place of 29'), h('td', { class: 'num' }, degrees(mullet - sheet.headAngle))),
+      h('tr', null, h('th', { scope: 'row' }, 'Rear wheel, 27.5 in place of 29'), h('td', { class: 'num' }, degrees(wheelShare))),
       h('tr', null, whyShock.label, whyShock.value),
       h('tr', null, whyFork.label, whyFork.value)));
 
@@ -157,20 +161,25 @@ export function createDataPane({ app }) {
     if (!g) return;
     for (const c of cells) {
       if (c.angle) {
-        setText(c.now, `${fixed(g[c.key] / DEG, 1)}°`);
-        setText(c.diff, signed(fixed((g[c.key] - sheet[c.key]) / DEG, 1)));
+        const now = shownDeg(g[c.key]);
+        setText(c.now, `${fixed(now, 1)}°`);
+        setText(c.diff, signed(fixed(now - c.cad, 1)));
       } else {
-        setText(c.now, fixed(g[c.key] * 1000));
-        setText(c.diff, signed(fixed((g[c.key] - sheet[c.key]) * 1000)));
+        const now = shownMm(g[c.key]);
+        setText(c.now, fixed(now));
+        setText(c.diff, signed(fixed(now - c.cad)));
       }
     }
     // this bike with the shock where it is now and the fork still where the sheet draws it
     const mid = headAngleAt(tick.q.swingarm, design.forkLower);
-    setText(whyTotal, degrees(g.headAngle - sheet.headAngle));
+    const total = shownDeg(g.headAngle) - shownDeg(sheet.headAngle);
+    const shockShare = shownDeg(mid - mullet);
+    setText(whyTotal, degrees(total));
     setText(whyShock.label, `Shock at ${fixed(t.shockStroke * 1000)} mm, sheet ${sheetStroke}`);
-    setText(whyShock.value, degrees(mid - mullet));
+    setText(whyShock.value, degrees(shockShare));
     setText(whyFork.label, `Fork at ${fixed(tick.q.forkLower * 1000)} mm, sheet ${sheetTravel}`);
-    setText(whyFork.value, degrees(g.headAngle - mid));
+    // the last row takes the rounding, so the three add up to the total as printed
+    setText(whyFork.value, degrees(total - wheelShare - shockShare));
   }
 
   return { el, toggle, body, title: 'Data', sync };

@@ -183,7 +183,10 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
   white-space: nowrap;
   cursor: pointer;
 }
-.btn:hover { background: var(--control-hover); }
+/* hover looks only where the pointer can hover: a touch screen would leave them on after a tap */
+@media (hover: hover) {
+  .btn:hover { background: var(--control-hover); }
+}
 .btn:active { background: var(--selection); }
 .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn:disabled { opacity: 0.45; cursor: default; background: transparent; }
@@ -208,7 +211,10 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
   white-space: nowrap;
   cursor: pointer;
 }
-.seg > button:hover { background: var(--control-hover); }
+@media (hover: hover) {
+  .seg > button:hover { background: var(--control-hover); }
+}
+.seg > button:active { background: var(--control-hover); }
 .seg > button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .seg .lbl-short { display: none; }
 #ui[data-touch] .seg > button { min-height: var(--hit); min-width: 44px; }
@@ -340,7 +346,9 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
 .group-inline { display: flex; align-items: center; gap: 6px; }
 .topbar .views { gap: 0; }
 .topbar .views .btn { padding: 0 8px; border-color: transparent; color: var(--body); }
-.topbar .views .btn:hover { color: var(--ink); }
+@media (hover: hover) {
+  .topbar .views .btn:hover { color: var(--ink); }
+}
 
 .menu {
   position: absolute;
@@ -459,7 +467,10 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
   text-align: left;
   cursor: pointer;
 }
-.part-row:hover { background: var(--control); }
+@media (hover: hover) {
+  .part-row:hover { background: var(--control); }
+}
+.part-row:active { background: var(--control); }
 .part-name { display: block; color: var(--ink); font-weight: 600; }
 /* three lines hold every description in the narrowest panel; the open row shows whatever a later one adds */
 .part-desc {
@@ -506,6 +517,7 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
 .group { padding: 12px 0 10px; border-top: 1px solid var(--line-soft); }
 .group:first-child { padding-top: 4px; border-top: 0; }
 .stack { display: grid; gap: 8px; }
+.stack.is-tight { gap: 3px; }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 14px; align-items: start; }
 .cols > .stack > .sub { margin: 0; color: var(--ink); font-weight: 600; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -619,7 +631,10 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
   font-weight: 500;
   cursor: pointer;
 }
-.chip > button:hover { background: var(--selection); }
+@media (hover: hover) {
+  .chip > button:hover { background: var(--selection); }
+}
+.chip > button:active { background: var(--selection); }
 button.chip { padding: 0 12px; cursor: pointer; }
 #ui[data-touch] .chip { min-height: 44px; }
 #ui[data-touch] .chip > button { min-height: 44px; margin: 0 -4px 0 0; padding: 0 14px; }
@@ -646,7 +661,9 @@ button.chip { padding: 0 12px; cursor: pointer; }
   touch-action: none;
 }
 .grip::before { content: ""; border-radius: 3px; background: var(--line); }
-.grip:hover::before { background: var(--muted); }
+@media (hover: hover) {
+  .grip:hover::before { background: var(--muted); }
+}
 /* the bar stays slim; the touch target reaches past it over the view */
 .grip::after { content: ""; position: absolute; }
 .tabs { display: flex; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); touch-action: none; }

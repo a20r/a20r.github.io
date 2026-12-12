@@ -62,7 +62,11 @@ export function createTopbar({ app, view }) {
   reset.addEventListener('click', () => app.reset());
 
   const pause = h('button', { type: 'button', class: 'btn', 'aria-pressed': 'false' }, icon('pause', 16), 'Pause');
-  pause.addEventListener('click', () => app.set('paused', !app.settings.paused));
+  pause.addEventListener('click', () => {
+    app.set('paused', !app.settings.paused);
+    // in the compact layouts this button is in the menu, which would cover the Paused chip and its Resume
+    close();
+  });
 
   const speed = segmented({
     label: 'Simulation speed',

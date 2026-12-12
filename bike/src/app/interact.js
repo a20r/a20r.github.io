@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { forceWeight, forceLength } from './overlays.js';
 
 const TAP_PX = 6;
-const TAP_MS = 300;
+const TAP_MS = 300; // a press this long on a part starts to hold it
+const HOLD_SLACK = 0.05; // share of the force cap that such a hold may reach and still end as a tap
 const DOUBLE_MS = 350;
 const HOVER_MS = 60; // least time between hover raycasts while the mouse moves
 const HOVER_IDLE_MS = 250; // and while it rests, since the bike can move under it
@@ -301,8 +302,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     }
     if (pointers.size > 2) return;
     const mouse = e.pointerType === 'mouse';
-    // event time stamps, not handler times: a slow frame must not turn a tap into a hold
-    const base = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, seen: performance.now(), far: false, hit: null, spring: null, touch: e.pointerType === 'touch' };
+    const base = { id: e.pointerId, x0: e.clientX, y0: e.clientY, seen: performance.now(), far: false, peak: 0, hit: null, spring: null, touch: e.pointerType === 'touch' };
     if (mouse && (e.button === 2 || e.shiftKey || e.ctrlKey || e.metaKey)) {
       gesture = { ...base, kind: 'pan', far: true };
       return;
@@ -358,14 +358,16 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
       // the finger that stays down carries on as an orbit
       const rest = g.ids.find((id) => pointers.has(id));
       const p = rest === undefined ? null : pointers.get(rest);
-      gesture = p ? { kind: 'orbit', id: rest, x0: p.x, y0: p.y, t0: 0, far: true, hit: null, spring: null, touch: true } : null;
+      gesture = p ? { kind: 'orbit', id: rest, x0: p.x, y0: p.y, far: true, peak: 0, hit: null, spring: null, touch: true } : null;
       return;
     }
     if (e.pointerId !== g.id) return;
     gesture = null;
     const completed = e.type === 'pointerup';
-    if (g.spring) endDrag(g, completed);
-    else if (completed && !g.far && g.kind !== 'pan' && e.timeStamp - g.t0 < TAP_MS) tap(g.hit, e.clientX, e.clientY, e.timeStamp);
+    // a press that stayed in place is a tap however long it lasted, unless it held the part against a load meanwhile
+    const tapped = completed && !g.far && g.kind !== 'pan' && !(g.peak > HOLD_SLACK * settings.force);
+    if (g.spring) endDrag(g, completed && !tapped);
+    if (tapped) tap(g.hit, e.clientX, e.clientY, e.timeStamp);
     if (e.pointerType === 'mouse') {
       mouse = { x: e.clientX, y: e.clientY };
       hoverDue = true;
@@ -414,7 +416,10 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     if (g && g.kind === 'grab') {
       // press and hold grabs without moving; timed from when the press was handled, since after a slow frame its release may still be queued
       if (!g.spring && now - g.seen >= TAP_MS) startDrag(g);
-      if (g.spring) steerDrag(g);
+      if (g.spring) {
+        steerDrag(g);
+        if (g.spring.magnitude > g.peak) g.peak = g.spring.magnitude;
+      }
     }
     if (mouse && !gesture && now - hoverAt >= (hoverDue ? HOVER_MS : HOVER_IDLE_MS)) {
       hoverAt = now;

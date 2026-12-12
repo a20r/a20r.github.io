@@ -35,6 +35,8 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
   const origin = vx[0];
   const length = vx[nv - 1] - origin;
   const last = length - 1e-9;
+  // the same three for the IO queries: read from an array they stay unboxed, which a closure variable only does while one terrain exists
+  const ends = Float64Array.of(origin, length, last);
 
   // ---- segments, x measured from the origin
   const nseg = nv - 1;
@@ -102,14 +104,6 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
     const m = x - origin;
     return m < 0 ? 0 : m < length ? m : last;
   };
-  const bucket = (x) => {
-    const b = Math.floor((x - origin) / BW);
-    return b < 0 ? 0 : b < nb ? b : nb - 1;
-  };
-  const cell = (x) => {
-    const c = Math.floor((x - origin) / CW);
-    return c < 0 ? 0 : c < nc ? c : nc - 1;
-  };
 
   function segmentAt(xm) {
     let i = hFirst[Math.min(nb - 1, (xm / BW) | 0)];
@@ -138,10 +132,13 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
   const tio = io || new Float64Array(8);
 
   // Only exact within rq (<= 0.1 m) of the surface, like the studio terrain; a large distance means further above than rq.
+  // The three IO queries call no helper that takes or returns a fraction, because V8 boxes those on the heap.
   function sdfIO() {
     const x = tio[0], y = tio[1], rq = tio[2];
-    const xm = local(x);
-    const b = Math.min(nb - 1, (xm / BW) | 0);
+    let xm = x - ends[0];
+    xm = xm < 0 ? 0 : xm < ends[1] ? xm : ends[2];
+    let b = (xm / BW) | 0;
+    if (b >= nb) b = nb - 1;
     const fy = flatY[b];
     if (fy === fy) {
       tio[3] = y - fy;
@@ -205,8 +202,10 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
 
   // Common height if the ground is level over [x0, x1], else NaN.
   function flatOverIO() {
-    const a = bucket(tio[0]);
-    const e = bucket(tio[1]);
+    const fa = (tio[0] - ends[0]) / BW;
+    const fe = (tio[1] - ends[0]) / BW;
+    const a = fa < 0 ? 0 : fa < nb ? fa | 0 : nb - 1;
+    const e = fe < 0 ? 0 : fe < nb ? fe | 0 : nb - 1;
     const y = flatY[a];
     tio[3] = NaN;
     for (let i = a + 1; i <= e; i++) if (flatY[i] !== y) return;
@@ -215,8 +214,10 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
 
   // Highest ground within [x0, x1] (to about 0.35 m either side).
   function ceilingIO() {
-    const a = cell(tio[0]);
-    const e = cell(tio[1]);
+    const fa = (tio[0] - ends[0]) / CW;
+    const fe = (tio[1] - ends[0]) / CW;
+    const a = fa < 0 ? 0 : fa < nc ? fa | 0 : nc - 1;
+    const e = fe < 0 ? 0 : fe < nc ? fe | 0 : nc - 1;
     let top = cellMax[a];
     for (let i = a + 1; i <= e; i++) if (cellMax[i] > top) top = cellMax[i];
     tio[3] = top;

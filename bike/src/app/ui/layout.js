@@ -7,13 +7,14 @@ import { createSheet } from './sheet.js';
 const SIDE = '(orientation: landscape) and (max-height: 540px)';
 const DESKTOP = '(min-width: 900px)';
 const WIDE = '(min-width: 1240px)';
+const ROOMY = '(min-width: 1100px)'; // narrower than this, three open panels leave the bike a strip a third of the window wide
 const GRIP = 28; // px of the sheet that stays in view when it is collapsed
 const SIDE_GRIP = 26;
 const TABS = 45;
 
 export function createLayout({ root, app, topbar, panes, toolbar }) {
   const order = ['parts', 'controls', 'data'];
-  const mq = { side: window.matchMedia(SIDE), desktop: window.matchMedia(DESKTOP), wide: window.matchMedia(WIDE), coarse: window.matchMedia('(pointer: coarse)') };
+  const mq = { side: window.matchMedia(SIDE), desktop: window.matchMedia(DESKTOP), wide: window.matchMedia(WIDE), roomy: window.matchMedia(ROOMY), coarse: window.matchMedia('(pointer: coarse)') };
   const left = h('aside', { class: 'panel panel-left' });
   const right = h('aside', { class: 'panel panel-right' });
   const grip = h('button', { type: 'button', class: 'grip', 'aria-label': 'Parts, controls and data', 'aria-expanded': 'false', 'aria-controls': 'sheet-body' });
@@ -35,6 +36,7 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
   let active = 'parts';
   let pending = 0;
   let auto = null; // the last framing asked for from here: { part, distance once the camera has settled }
+  const chosen = {}; // panes the user has opened or closed, which then keep their state
 
   const collapsed = (name) => panes[name].el.classList.contains('is-collapsed');
   const height = () => root.clientHeight;
@@ -85,14 +87,20 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
     else measureSoon(false);
   }
 
-  function togglePane(name) {
+  function setCollapsed(name, now) {
+    if (collapsed(name) === now) return;
     const pane = panes[name];
-    const now = pane.el.classList.toggle('is-collapsed');
+    pane.el.classList.toggle('is-collapsed', now);
     pane.toggle.setAttribute('aria-expanded', now ? 'false' : 'true');
     // with Controls folded away the Data pane may use the whole column
     right.classList.toggle('is-solo', collapsed('controls'));
     if (!now) shown(name);
     measureSoon(true);
+  }
+
+  function togglePane(name) {
+    chosen[name] = true;
+    setCollapsed(name, !collapsed(name));
   }
   for (const name of order) panes[name].toggle.addEventListener('click', () => togglePane(name));
 
@@ -198,6 +206,8 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
       }
       selectTab(active);
     }
+    // in a narrow window the right-hand panes start folded away, so the bike has more than a strip between the panels
+    if (mode === 'desktop') for (const n of ['controls', 'data']) if (!chosen[n]) setCollapsed(n, !mq.roomy.matches);
     topbar.setLayout(mode === 'desktop' ? (mq.wide.matches ? 'wide' : 'desktop') : 'compact', touch);
     if (mode === 'desktop') measureSoon(true);
     else sheet.refresh();
