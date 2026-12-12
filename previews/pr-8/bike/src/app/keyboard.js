@@ -9,6 +9,9 @@ const DRIVE = {
 const MODE_KEYS = { Digit1: 'stand', Digit2: 'upright', Digit3: 'free', Numpad1: 'stand', Numpad2: 'upright', Numpad3: 'free' };
 const STEER_MAX = 0.6; // rad
 const STEER_RATE = 2.4; // rad/s
+const STRAIGHT = 0.035; // rad, the bars count as straight within about 2 degrees
+const STRAIGHT_RATE = 0.5; // rad/s, and as settled below this
+const STRAIGHT_WAIT = 1.5; // s of simulated time to wait for them before letting go anyway
 
 // True when a key press belongs to the focused control and not to the bike.
 function claimed(target, code) {
@@ -30,6 +33,17 @@ export function createKeyboard({ sim, app }) {
   const on = { pedal: false, brake: false, left: false, right: false };
   let steer = 0;
   let steering = false;
+  let wrote = null; // the steering target as this module last set it
+  let waitFrom = -1; // simulated time since which the target has been straight ahead
+
+  // Take the bars where they are: at the angle they are held at, or else where they have come to rest.
+  function takeBars() {
+    const target = sim.controls.steerTarget;
+    steer = typeof target === 'number' ? target : sim.q.steer;
+    wrote = sim.controls.steerTarget = steer;
+    waitFrom = -1;
+    steering = true;
+  }
 
   function refresh() {
     const next = { pedal: false, brake: false, left: false, right: false };
@@ -43,7 +57,7 @@ export function createKeyboard({ sim, app }) {
       c.brakeFront = next.brake ? levers.front : 0;
       c.brakeRear = next.brake ? levers.rear : 0;
     }
-    if (next.left || next.right) steering = true;
+    if ((next.left || next.right) && !steering) takeBars();
     Object.assign(on, next);
   }
 
@@ -95,24 +109,37 @@ export function createKeyboard({ sim, app }) {
 
   // Steering eases to the held side and back to centre, then lets go of the bars.
   function update(dt) {
+    const c = sim.controls;
     // the torque follows the cadence while the pedal is held, so the rider spins out
-    if (on.pedal) sim.controls.crankTorque = app.pedalTorque();
+    if (on.pedal) c.crankTorque = app.pedalTorque();
     if (!steering) return;
+    // the steering slider or a reset has set the bars since the last frame: they are no longer this module's to straighten
+    if (!on.left && !on.right && c.steerTarget !== wrote) {
+      steering = false;
+      return;
+    }
     const goal = ((on.left ? 1 : 0) - (on.right ? 1 : 0)) * STEER_MAX;
     const step = STEER_RATE * dt;
     steer += Math.max(-step, Math.min(step, goal - steer));
-    if (goal === 0 && Math.abs(steer) < 1e-4) {
-      steer = 0;
-      steering = false;
-      sim.controls.steerTarget = null;
+    if (goal !== 0 || Math.abs(steer) > 1e-4) {
+      waitFrom = -1;
     } else {
-      sim.controls.steerTarget = steer;
+      steer = 0;
+      if (waitFrom < 0) waitFrom = sim.time;
+      // the bars lag the target, and let go while still turned the front wheel flops over to the steering stop
+      if ((Math.abs(sim.q.steer) < STRAIGHT && Math.abs(sim.qd.steer) < STRAIGHT_RATE) || sim.time - waitFrom > STRAIGHT_WAIT) {
+        steering = false;
+        wrote = c.steerTarget = null;
+        return;
+      }
     }
+    wrote = c.steerTarget = steer;
   }
 
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
   window.addEventListener('blur', release);
 
-  return { update, release, press };
+  // straighten: let go of the bars the way a released steer key does, back to straight first
+  return { update, release, press, straighten: takeBars };
 }

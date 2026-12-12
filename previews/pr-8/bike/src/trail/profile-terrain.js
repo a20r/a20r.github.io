@@ -1,21 +1,43 @@
-// Owner: W1. Placeholder: a working port of the prototype polyline terrain, not yet hardened or tested against the course.
-// A terrain for createBikeSim({ terrain }) from one polyline that is not periodic, with the interface of src/physics/terrain.js.
+// Owner: W1. A terrain for createBikeSim({ terrain }) from one polyline that is not periodic, with the interface of src/physics/terrain.js.
 
 const BW = 1 / 16; // bucket width of the spatial index
 const MARGIN = 0.1; // largest query radius the index supports
 const FAR = 1e3;
 const CW = 0.25; // cell width of the ceiling index
+const PAD = 1; // level run added at each end, longer than a bucket and its margin
 
 // points: interleaved [x, y, x, y, ...] with x never decreasing; two points with the same x make a vertical face.
 // Beyond either end the ground continues level. io: the array of the studio terrain, so one sim can use both.
 export function createProfileTerrain({ points, features = [], period = 1e9, io = null }) {
-  const np = points.length / 2;
-  const xa = points[0];
-  const xb = points[(np - 1) * 2];
-  const length = xb - xa;
+  const count = points ? points.length >> 1 : 0;
+  if (count < 2 || points.length % 2 !== 0) throw new Error('createProfileTerrain: points must hold at least two [x, y] pairs');
+  if (io && !(io.length >= 8)) throw new Error('createProfileTerrain: io needs eight numbers');
 
-  // ---- segments, x measured from xa
-  const nseg = np - 1;
+  // ---- corners, with a repeated point dropped because a segment of no length has no normal
+  const vx = new Float64Array(count + 2);
+  const vy = new Float64Array(count + 2);
+  let nv = 1;
+  for (let i = 0; i < count; i++) {
+    const x = points[i * 2];
+    const y = points[i * 2 + 1];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error(`createProfileTerrain: point ${i} is not finite`);
+    if (i > 0 && x < points[i * 2 - 2]) throw new Error(`createProfileTerrain: x decreases at point ${i}`);
+    if (nv > 1 && x === vx[nv - 1] && y === vy[nv - 1]) continue;
+    vx[nv] = x;
+    vy[nv] = y;
+    nv++;
+  }
+  vx[0] = vx[1] - PAD;
+  vy[0] = vy[1];
+  vx[nv] = vx[nv - 1] + PAD;
+  vy[nv] = vy[nv - 1];
+  nv++;
+  const origin = vx[0];
+  const length = vx[nv - 1] - origin;
+  const last = length - 1e-9;
+
+  // ---- segments, x measured from the origin
+  const nseg = nv - 1;
   const sx0 = new Float64Array(nseg);
   const sy0 = new Float64Array(nseg);
   const sx1 = new Float64Array(nseg);
@@ -25,13 +47,13 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
   const snx = new Float64Array(nseg); // outward unit normal
   const sny = new Float64Array(nseg);
   for (let i = 0; i < nseg; i++) {
-    const x0 = points[i * 2] - xa;
-    const x1 = points[i * 2 + 2] - xa;
+    const x0 = vx[i] - origin;
+    const x1 = vx[i + 1] - origin;
     const dx = x1 - x0;
-    const dy = points[i * 2 + 3] - points[i * 2 + 1];
+    const dy = vy[i + 1] - vy[i];
     const len = Math.hypot(dx, dy);
     sx0[i] = x0;
-    sy0[i] = points[i * 2 + 1];
+    sy0[i] = vy[i];
     sx1[i] = x1;
     sdx[i] = dx;
     sdy[i] = dy;
@@ -75,17 +97,18 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
     cellMax[c] = top;
   }
 
+  // a station past either end is held inside the level run there, so the ground carries on level
   const local = (x) => {
-    const m = x - xa;
-    return m < 0 ? 0 : m < length ? m : length - 1e-9;
+    const m = x - origin;
+    return m < 0 ? 0 : m < length ? m : last;
   };
   const bucket = (x) => {
-    const b = Math.floor((x - xa) / BW);
-    return b < 0 ? 0 : b >= nb ? nb - 1 : b;
+    const b = Math.floor((x - origin) / BW);
+    return b < 0 ? 0 : b < nb ? b : nb - 1;
   };
   const cell = (x) => {
-    const c = Math.floor((x - xa) / CW);
-    return c < 0 ? 0 : c >= nc ? nc - 1 : c;
+    const c = Math.floor((x - origin) / CW);
+    return c < 0 ? 0 : c < nc ? c : nc - 1;
   };
 
   function segmentAt(xm) {
@@ -94,6 +117,7 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
     return i;
   }
 
+  // at a vertical face this is the height of its foot
   function height(x) {
     const xm = local(x);
     const i = segmentAt(xm);
@@ -113,6 +137,7 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
   //   ceilingIO:  in [0] x0, [1] x1         out [3] height
   const tio = io || new Float64Array(8);
 
+  // Only exact within rq (<= 0.1 m) of the surface, like the studio terrain; a large distance means further above than rq.
   function sdfIO() {
     const x = tio[0], y = tio[1], rq = tio[2];
     const xm = local(x);
@@ -173,11 +198,12 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
       tio[4] = nx / nl;
       tio[5] = ny / nl;
     }
-    tio[6] = qx + xa;
+    tio[6] = qx + (x - xm);
     tio[7] = qy;
     tio[3] = sign * d;
   }
 
+  // Common height if the ground is level over [x0, x1], else NaN.
   function flatOverIO() {
     const a = bucket(tio[0]);
     const e = bucket(tio[1]);
@@ -187,6 +213,7 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
     tio[3] = y;
   }
 
+  // Highest ground within [x0, x1] (to about 0.35 m either side).
   function ceilingIO() {
     const a = cell(tio[0]);
     const e = cell(tio[1]);
@@ -195,6 +222,7 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
     tio[3] = top;
   }
 
+  // sdf writes out = [nx, ny, qx, qy] and returns the distance.
   function sdf(x, y, rq, out) {
     tio[0] = x;
     tio[1] = y;
@@ -211,6 +239,7 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
     return tio[3];
   }
 
+  // n heights at evenly spaced x from x0 to x1 inclusive.
   function sample(x0, x1, n) {
     const out = new Float32Array(n);
     for (let i = 0; i < n; i++) out[i] = height(n > 1 ? x0 + ((x1 - x0) * i) / (n - 1) : x0);
@@ -220,10 +249,14 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
   // every corner between x0 and x1; a vertical face appears as two points with the same x
   function profile(x0, x1) {
     const pts = [x0, height(x0)];
-    for (let i = 1; i < np - 1; i++) {
-      const x = points[i * 2];
-      if (x > x0 && x < x1) pts.push(x, points[i * 2 + 1]);
+    let lo = 1;
+    let hi = nv - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (vx[mid] > x0) hi = mid;
+      else lo = mid + 1;
     }
+    for (let i = lo; i < nv - 1 && vx[i] < x1; i++) pts.push(vx[i], vy[i]);
     pts.push(x1, height(x1));
     return Float32Array.from(pts);
   }

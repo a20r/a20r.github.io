@@ -54,6 +54,20 @@ export function runBench(frames = 600) {
     drag.target[1] = back.base.p[1] - 0.165 * Math.sin(a);
   });
 
+  // the same circle on a corner of the pedal with the app's dampers on the cranks, and a force pinned on the other pedal
+  const steadied = createBikeSim({ mode: 'upright' });
+  steadied.settle(1);
+  const pull = steadied.addSpring({
+    body: 'pedalR', point: [0.035, 0.006, 0.06], stiffness: 1600, damping: 34.3, maxForce: 400, relativeTo: 'frame',
+    steadyPoint: [0, 0, 0.06], steadyDamping: 68.6,
+  });
+  steadied.addForce({ body: 'pedalL', point: [0, 0, -0.05], force: [-30, 60, 0], relativeTo: 'frame', damping: 70.5 });
+  out['upright, steadied drag and a pin'] = timeFrames(steadied, frames, (i) => {
+    const a = (-4 * i) / 60;
+    pull.target[0] = steadied.base.p[0] + 0.165 * Math.cos(a);
+    pull.target[1] = steadied.base.p[1] - 0.165 * Math.sin(a);
+  });
+
   return { substepsPerFrame: Math.round(1 / 60 / sim.fixedDt), results: out };
 }
 

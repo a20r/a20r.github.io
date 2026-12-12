@@ -7,7 +7,6 @@ import { h, fixed, setText } from './dom.js';
 
 const DEG = Math.PI / 180;
 const RPM = 60 / (2 * Math.PI);
-const STEER_MAX = 60; // degrees either way on the steering slider
 const TORQUE_MAX = 60; // N m at the crank
 const POST_PUSH = 500; // N, a hand leaning on the saddle; the gas spring pushes back with 250 to 300
 const POST_TIMEOUT = 2.5; // s of simulated time before a post move gives up
@@ -27,7 +26,9 @@ const mm = (x) => fixed(x * 1000);
 export function createKit(app) {
   const sim = app.sim;
   const c = sim.controls;
-  const { FORK, SHOCK, DROPPER } = app.spec;
+  const { FORK, SHOCK, DROPPER, BODIES } = app.spec;
+  // the steering slider reaches both joint stops, so it can show any angle the bars come to rest at
+  const steerStop = BODIES.find((b) => b.name === 'steer').joint;
   // torque the pedal slider asks for; the cadence fade of app.pedalTorque() is applied on top every tick
   const ride = { torque: 0 };
   const w = [0, 0, 0];
@@ -91,10 +92,10 @@ export function createKit(app) {
     c.dropperLever = 0;
   }
 
-  // ---- steering: the slider holds the bars at an angle until released
+  // ---- steering: the slider holds the bars at an angle until released; let go, it shows where they are
   function steer() {
     const s = slider({
-      label: 'Steering', min: -STEER_MAX, max: STEER_MAX, step: 1, centred: true,
+      label: 'Steering', min: -Math.round(steerStop.max / DEG), max: -Math.round(steerStop.min / DEG), step: 1, centred: true,
       // slider to the left turns the bars to the left, which is the positive joint direction
       get: () => -Math.round((typeof c.steerTarget === 'number' ? c.steerTarget : sim.q.steer) / DEG),
       set: (v) => { c.steerTarget = -v * DEG; },
@@ -102,7 +103,8 @@ export function createKit(app) {
       restore: (target) => { c.steerTarget = target; },
       format: (v) => (v === 0 ? 'straight' : `${Math.abs(v)}° ${v < 0 ? 'left' : 'right'}`),
     });
-    const free = button({ label: 'Release', onClick: () => { c.steerTarget = null; } });
+    // straight first and then let go: bars let go while turned flop over to the stop, where the front wheel blocks the bike
+    const free = button({ label: 'Release', onClick: () => app.releaseSteering() });
     const el = h('div', { class: 'inline' }, s.el, free.el);
     return {
       el,
