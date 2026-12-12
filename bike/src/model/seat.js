@@ -760,9 +760,10 @@ export function build(ctx) {
     // ---- rails: 7 mm round bars from the nose piece down the incline, along the clamp
     // section and up and out into the bumper sockets
     const RAIL_R = 3.5;
-    // Corner points of the centre line; the 15 mm bends put the ends of the straight at s = 117 and 178.
-    const railKnots = [[47, 23, 6], [70, 20, 11], [114.3, 0, 22], [182, 0, 22], [205, 10, 31]].map(([s, h, z]) => [s * ks, h, z]);
-    const railBends = [0, 12, 15, 15, 0];
+    // Corner points of the centre line and the bend radius at each, fitted to the rail's
+    // lower edge in the side view; the straight runs from about s = 117 to 179.
+    const railKnots = [[47, 23, 6], [69.5, 20, 11], [110.2, 0, 22], [183.5, 0, 22], [205, 10, 31]].map(([s, h, z]) => [s * ks, h, z]);
+    const railBends = [0, 12, 30, 15, 0];
     for (const sgn of [1, -1]) {
       const pts = railKnots.map(([s, h, z]) => new V3(...P(s, h, sgn * z)));
       const path = [pts[0]];
@@ -872,7 +873,7 @@ export function build(ctx) {
     // ---- print on the outward face of each rail: clamp scale on the straight, name on the incline
     const printMat = mats.custom('saddleRailPrint', (T) => new T.MeshStandardMaterial({
       map: U.artTexture(1024, 128, (c) => {
-        c.fillStyle = c.strokeStyle = '#b8b8b8';
+        c.fillStyle = c.strokeStyle = '#8d949c';
         c.textBaseline = 'middle';
         c.textAlign = 'center';
         c.lineWidth = 3;
@@ -896,8 +897,11 @@ export function build(ctx) {
         ['0 . 5', '10 . 15', '20 . 25'].forEach((txt, i) => c.fillText(txt, 300 + i * 196, 34, 170));
         for (let i = 0; i <= 3; i++) c.fillRect(200 + i * 196, 10, 3, 48);
         c.fillRect(200, 55, 591, 3);
-        c.font = 'bold 50px "Helvetica Neue", Helvetica, Arial, sans-serif';
-        [...'LUX-ALLOY'].forEach((ch, i) => c.fillText(ch, 30 + i * 52.5, 98));
+        // the name is set tight and wide: stretched to fill its patch whatever sans the browser picks
+        c.font = 'bold 54px "Helvetica Neue", Helvetica, Arial, sans-serif';
+        c.translate(240, 98);
+        c.scale(464 / c.measureText('LUX-ALLOY').width, 1);
+        c.fillText('LUX-ALLOY', 0, 0);
       }),
       transparent: true, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false,
     }));
@@ -933,7 +937,7 @@ export function build(ctx) {
       };
       const flip = ([s, h, z]) => [s, h, -z];
       const scale = [[170.6 * ks, 0, 22], [120.6 * ks, 0, 22]];
-      const name = [inc(100.8 * ks), inc(79.2 * ks)];
+      const name = [inc(100.1 * ks), inc(83.2 * ks)];
       const out = new V3(0, 0, 1);
       railPrint(scale[0], scale[1], out, 996 / 1024, 0.5, 1, 3.2);
       railPrint(name[0], name[1], out, 480 / 1024, 0, 0.5, 3.2);
