@@ -344,9 +344,11 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   // Top caps. Left: air spring valve cap. Right: compression dial of the damper.
   const capBase = BOSS_TOP + 0.0028;
   const purple = mats.purpleAno;
+  // The owner's caps are a paler pink lilac than the other anodised parts, close to the grips.
+  const capPurple = mats.custom('fork.capPurple', () => new THREE.MeshStandardMaterial({ color: 0x9a5fb8, metalness: 0.9, roughness: 0.4 }));
   const airCap = group(
-    mesh(knurl(0.0172, 0.0006, 30, capBase, capBase + 0.0058, 0.0012), purple),
-    mesh(lathe([[0, capBase + 0.0058], [0.0095, capBase + 0.0058], [0.0095, capBase + 0.0068], [0.0085, capBase + 0.0076], [0, capBase + 0.0076]], 32), purple),
+    mesh(knurl(0.0172, 0.0006, 30, capBase, capBase + 0.0058, 0.0012), capPurple),
+    mesh(lathe([[0, capBase + 0.0058], [0.0095, capBase + 0.0058], [0.0095, capBase + 0.0068], [0.0085, capBase + 0.0076], [0, capBase + 0.0076]], 32), capPurple),
   );
   airCap.position.set(sx, 0, -legZ);
   finish('steer', airCap, 'Air spring top cap');
@@ -354,12 +356,12 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   // One low dial: scalloped rim, four curved spokes like a pinwheel on top, black centre screw.
   const dialTop = capBase + 0.0062;
   // The pockets between the spokes sit in shade on the owner's photo.
-  const pocket = mats.custom('fork.dialPocket', () => new THREE.MeshStandardMaterial({ color: 0x4a2a7c, metalness: 0.9, roughness: 0.5 }));
+  const pocket = mats.custom('fork.dialPocket', () => new THREE.MeshStandardMaterial({ color: 0x6a3f86, metalness: 0.9, roughness: 0.5 }));
   const comp = group(
     mesh(new THREE.RingGeometry(0.004, 0.0126, 32).rotateX(-Math.PI / 2), pocket, 0, dialTop + 0.00005, 0),
-    mesh(knurl(0.0165, 0.0012, 12, capBase, dialTop, 0.0008), purple),
-    mesh(lathe([[0.0152, dialTop - 0.0003], [0.0152, dialTop + 0.0008], [0.0146, dialTop + 0.0012], [0.0128, dialTop + 0.0012], [0.0124, dialTop - 0.0003]], 36), purple),
-    mesh(lathe([[0.0042, dialTop - 0.0003], [0.0042, dialTop + 0.001], [0.0036, dialTop + 0.0013], [0, dialTop + 0.0013]], 16), purple),
+    mesh(knurl(0.0165, 0.0012, 12, capBase, dialTop, 0.0008), capPurple),
+    mesh(lathe([[0.0152, dialTop - 0.0003], [0.0152, dialTop + 0.0008], [0.0146, dialTop + 0.0012], [0.0128, dialTop + 0.0012], [0.0124, dialTop - 0.0003]], 36), capPurple),
+    mesh(lathe([[0.0042, dialTop - 0.0003], [0.0042, dialTop + 0.001], [0.0036, dialTop + 0.0013], [0, dialTop + 0.0013]], 16), capPurple),
     mesh(new THREE.CircleGeometry(0.0021, 6).rotateX(-Math.PI / 2), mats.blackMatte, 0, dialTop + 0.00135, 0),
   );
   for (let k = 0; k < 4; k++) {
@@ -372,10 +374,10 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
       const at = (side, y) => [r * Math.cos(a) - side * w * Math.sin(a), y, r * Math.sin(a) + side * w * Math.cos(a)];
       sections.push([at(-1, dialTop - 0.0003), at(-1, dialTop + 0.0011), at(1, dialTop + 0.0011), at(1, dialTop - 0.0003)]);
     }
-    comp.add(mesh(loft(sections, true), purple));
+    comp.add(mesh(loft(sections, true), capPurple));
   }
   comp.position.set(sx, 0, legZ);
-  finish('steer', comp, 'Compression adjusters');
+  finish('steer', comp, 'Compression dial');
 
   // Travel indicator O-ring on the damper-side stanchion; the wiper pushes it up and it stays there.
   const oring = mesh(new THREE.TorusGeometry(rSt + 0.0009, 0.0011, 8, 32).rotateX(Math.PI / 2), mats.rubber, sx, 0, legZ);

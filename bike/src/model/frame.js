@@ -857,7 +857,8 @@ export function build(ctx) {
     const tieInner = U.circlePoints(0, 0, 1, 20).map(([x, y]) => [x * 0.0075, 0.0049 + y * 0.0029]);
     for (const along of SPEC.ROUTING.downTubeGuides) {
       const at = new THREE.Matrix4().makeBasis(Z, dtUnder, dtDir).setPosition(onDT(along, dtUnder, rDT));
-      add(U.plate(cradle, 0.01, steel, [], 0.0004).geometry.applyMatrix4(at), steel);
+      // no bevel here: it grows the outline and would close the channels onto the lines
+      add(U.plate(cradle, 0.01, steel).geometry.applyMatrix4(at), steel);
       add(new THREE.SphereGeometry(1, 14, 8).scale(0.0092, 0.0024, 0.0074).applyMatrix4(at), braze);
       add(U.plate(tieOuter, 0.0025, dark, [tieInner]).geometry.applyMatrix4(at), dark);
       add(new THREE.BoxGeometry(0.005, 0.0036, 0.005).translate(0.0012, 0.0101, 0.0008).applyMatrix4(at), dark);
