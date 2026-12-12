@@ -13,6 +13,7 @@ const RELEASE = 0.4; // s from a spawn to the brakes letting go
 const FINISH_ZONE = 12; // m before course.finish where stalls end and the finish test begins
 const REST_SPEED = 0.3; // m/s
 const REST_TIME = 0.5; // s under REST_SPEED that ends the run
+const PEDAL_TIME = 2; // s instead, while the rider is pedalling
 const STALL_TIME = 2; // s under REST_SPEED that count as a stall
 const OWNER_LEVER = 0.02; // a lever above this with the rider off is the owner braking
 const PUSH_FIRST = 300; // N along the trail
@@ -111,6 +112,8 @@ export function createSession({ sim, course, rider }) {
       mem[TOTAL] = 0;
       mem[TROUBLE] = -Infinity;
       respawns = 0;
+      // a new run announces its place again
+      place = null;
     }
     emit('spawn', { station: stations[index], ahead: skipped });
   }
@@ -286,7 +289,9 @@ export function createSession({ sim, course, rider }) {
       // a bike the owner has stopped short of the line has not finished
       const stopped = Math.abs(v) < REST_SPEED && !intent.held && !(rider.auto && intent.brake);
       mem[REST] = stopped ? mem[REST] + dt : 0;
-      if (mem[REST] >= REST_TIME) {
+      // nor has one the rider is pedalling away from such a stop, unless it gets nowhere
+      const pedalling = rider.auto && rider.state.pedal > 0;
+      if (mem[REST] >= (pedalling ? PEDAL_TIME : REST_TIME)) {
         phase = 'finished';
         emit('finish', { s, time: mem[CLOCK], total: mem[TOTAL], respawns });
       }

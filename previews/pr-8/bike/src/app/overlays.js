@@ -4,6 +4,8 @@ import * as THREE from 'three';
 
 const MAX_ARROWS = 64;
 const MAX_LABELS = 12;
+const LABEL_HALF = [35, 14]; // px, half the size of the widest label and a margin
+const LABEL_REACH = 90; // px past the free area from which a label is still pulled back into view
 // yellow, orange, red: one hue sweep, so the middle of the ramp does not turn grey
 const LOW = new THREE.Color(0xffd21f);
 const MID = new THREE.Color(0xff8a1f);
@@ -45,6 +47,7 @@ export function createOverlays({ scene, camera, layer, rig }) {
   const m4 = new THREE.Matrix4();
   const color = new THREE.Color();
   const ndc = new THREE.Vector3();
+  const free = rig.insets;
   let count = 0;
   let labelCount = 0;
 
@@ -84,6 +87,14 @@ export function createOverlays({ scene, camera, layer, rig }) {
     count++;
   }
 
+  // Keep a label out from under the panels: that of a drag always, the others only when they are just past the edge.
+  function inView(v, lo, hi, always) {
+    if (hi <= lo) return v;
+    if (v < lo) return always || lo - v < LABEL_REACH ? lo : v;
+    if (v > hi) return always || v - hi < LABEL_REACH ? hi : v;
+    return v;
+  }
+
   // Text `gap` pixels from world point a on the side away from b, so it never sits on the arrow between them.
   function label(ax, ay, az, bx, by, bz, text, kind, gap) {
     if (labelCount >= MAX_LABELS) return;
@@ -102,6 +113,8 @@ export function createOverlays({ scene, camera, layer, rig }) {
     // with nothing to point away from, sit above
     px += ul > 2 ? (ux / ul) * gap : 0;
     py += ul > 2 ? (uy / ul) * gap : -gap;
+    px = inView(px, free.left + LABEL_HALF[0], lw - free.right - LABEL_HALF[0], kind === 'drag');
+    py = inView(py, free.top + LABEL_HALF[1], lh - free.bottom - LABEL_HALF[1], kind === 'drag');
     const l = labels[labelCount++];
     l.el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(-50%, -50%)`;
     if (l.text !== text) {

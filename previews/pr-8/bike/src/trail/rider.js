@@ -37,15 +37,12 @@ const COUPLE_MAX = 250; // N m
 const ARM = 0.5; // m from the frame origin to each force of the couple
 const FADE = 0.3; // s for the couple to let go and to come back
 
-// integrators and filters live in one array: a number kept in a closure variable is boxed at every write.
-// For the same reason every clamp below is written out with Math.min and Math.max: a helper that the engine does
-// not inline boxes its arguments, which it does as soon as a page or a test makes a second rider.
+// integrators and filters live in one array, and every clamp is written out: a closure variable or a helper call would box the number
 const INTEG = 0, DRIVE = 1, REST = 2, GAIN = 3, STEP = 4, SLOPE = 5;
 
 const IDLE = { brake: false, pedal: false, held: false };
 
-// The grade at every knot of the course grid, made once per course. Rider, session and pose read it by hand
-// every frame, because a call that the engine does not inline boxes the number it is given and the one it returns.
+// The grade at every knot of the course grid, made once per course: rider, session and pose read it by hand, where a call would box.
 const grades = new WeakMap();
 export function gradeTable(course) {
   let table = grades.get(course);

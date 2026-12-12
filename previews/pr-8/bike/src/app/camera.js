@@ -235,6 +235,8 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
     update, resize, setInsets, orbit, pan, dolly, view, frame, frameBike, retarget, snap, worldPerPixel,
     views: Object.keys(VIEWS),
     target,
+    // the object setInsets fills, for placing things in the area the panels leave free
+    insets: inset,
     get azimuth() { return cur.az; },
     get elevation() { return cur.el; },
     get distance() { return cur.dist; },

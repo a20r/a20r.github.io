@@ -18,7 +18,6 @@ const LEAN = 0, STEER = 1, EASE = 2, LEAN_GOAL = 3, STEER_GOAL = 4;
 // what the course tables give at sRef, read by hand: a call that is not inlined would box the number
 const KAPPA = 5, PSI = 6, X0 = 7, Z0 = 8, SLOPE = 9;
 
-
 export function createPose({ sim, course }) {
   const t = sim.telemetry;
   const rear = sim.poses.rearWheel.p;
@@ -109,7 +108,8 @@ export function createPose({ sim, course }) {
     const dt = dtReal > 0 ? dtReal : 0;
     mem[LEAN] += (mem[LEAN_GOAL] - mem[LEAN]) * (1 - Math.exp(-dt / LEAN_TIME));
     mem[STEER] += (mem[STEER_GOAL] - mem[STEER]) * (1 - Math.exp(-dt / STEER_TIME));
-    mem[EASE] = Math.min(Math.max(mem[EASE] + (hold ? -dt : dt) / STEER_TIME, 0), 1);
+    // the sign as a whole number: a choice between -dt and dt would be boxed
+    mem[EASE] = Math.min(Math.max(mem[EASE] + (hold ? -1 : 1) * (dt / STEER_TIME), 0), 1);
     fill();
     return pose;
   }

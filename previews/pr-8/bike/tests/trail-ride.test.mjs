@@ -3,6 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createBikeSim } from '../src/physics/bike-sim.js';
 import { FORK } from '../src/spec.js';
 import { createCourse } from '../src/trail/course.js';
@@ -264,27 +265,66 @@ test('trail ride: with Auto off the rider hands the controls over free and leave
   assert.ok(rider.state.limit > 0 && rider.state.s > 0, 'the readout still gets the schedule');
 });
 
-test('trail ride: rider.update allocates nothing after warm-up', () => {
-  const w = setup({ at: 300 });
-  const { sim, rider, session, intent } = w;
-  for (let i = 0; i < 1500; i++) {
-    session.beforeStep(FRAME_DT, intent);
-    sim.step(FRAME_DT);
-  }
-  assert.equal(session.phase, 'riding');
-  // the state is frozen between calls, so a tiny step keeps every branch of a riding frame in play
-  for (let i = 0; i < 20000; i++) rider.update(1e-6, intent);
-  const calls = 4000;
-  let least = Infinity;
-  for (let run = 0; run < 7; run++) {
-    const before = process.memoryUsage().heapUsed;
-    for (let i = 0; i < calls; i++) rider.update(1e-6, intent);
-    const grown = process.memoryUsage().heapUsed - before;
-    // a collection in the middle of a run makes it negative; such a run says nothing
-    if (grown >= 0 && grown < least) least = grown;
-  }
+// What a frame of the ride leaves on the heap, counted in a process of its own: in a shared one other tests store
+// text in sim.controls, after which every number written there is boxed, whoever writes it.
+function heapPerCall() {
+  const src = (path) => JSON.stringify(new URL(path, import.meta.url).href);
+  const code = `
+    import { createBikeSim } from ${src('../src/physics/bike-sim.js')};
+    import { createCourse } from ${src('../src/trail/course.js')};
+    import { createProfileTerrain } from ${src('../src/trail/profile-terrain.js')};
+    import { createRider } from ${src('../src/trail/rider.js')};
+    import { createSession } from ${src('../src/trail/session.js')};
+    import { createPose } from ${src('../src/trail/pose.js')};
+    const DT = 1 / 60;
+    const course = createCourse({ seed: 7 });
+    const points = course.profilePoints();
+    // every input the owner has: riding alone, Brake, Pedal, a hand on the bike
+    const intents = [[false, false, false], [true, false, false], [false, true, false], [false, false, true]].map(([brake, pedal, held]) => ({ brake, pedal, held }));
+    function make(at) {
+      const sim = createBikeSim({ mode: 'upright', terrain: createProfileTerrain({ points, features: course.features }) });
+      sim.controls.riderMass = 80;
+      const rider = createRider({ sim, course });
+      const session = createSession({ sim, course, rider });
+      const pose = createPose({ sim, course });
+      session.spawn({ at });
+      for (let i = 0; i < 600; i++) {
+        session.beforeStep(DT, intents[0]);
+        sim.step(DT);
+        pose.update(DT, false);
+      }
+      return { rider, session, pose };
+    }
+    // three of each: with a single one the closures are compiled for that one alone and hide what would be boxed
+    const made = [make(114), make(300), make(496)];
+    const w = made[1];
+    // the state is frozen between calls, so a tiny step keeps every branch of a riding frame in play
+    function count(fn) {
+      for (let i = 0; i < 20000; i++) fn(i);
+      const calls = 4000;
+      let least = Infinity;
+      for (let run = 0; run < 7; run++) {
+        const before = process.memoryUsage().heapUsed;
+        for (let i = 0; i < calls; i++) fn(i);
+        const grown = process.memoryUsage().heapUsed - before;
+        // a collection in the middle of a run makes it negative; such a run says nothing
+        if (grown >= 0 && grown < least) least = grown;
+      }
+      return least / calls;
+    }
+    const rider = count((i) => w.rider.update(1e-6, intents[i & 3]));
+    const session = count((i) => w.session.beforeStep(1e-6, intents[i & 3]));
+    const pose = count((i) => w.pose.update(1e-6, (i & 3) === 3));
+    console.log(JSON.stringify({ phase: w.session.phase, rider, session, pose }));
+  `;
+  return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' }));
+}
+
+test('trail ride: rider.update, session.beforeStep and pose.update allocate nothing after warm-up', () => {
+  const bytes = heapPerCall();
+  assert.equal(bytes.phase, 'riding');
   // one boxed number per call would be 16 bytes; reading the heap size itself costs a few hundred bytes per run
-  assert.ok(least / calls < 2, `${(least / calls).toFixed(2)} bytes per call`);
+  for (const name of ['rider', 'session', 'pose']) assert.ok(bytes[name] < 2, `${name}: ${bytes[name].toFixed(2)} bytes per call`);
 });
 
 // ------------------------------------------------------------------- slow

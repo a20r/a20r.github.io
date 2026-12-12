@@ -99,8 +99,8 @@ export const TREAD_SPANS = [[318, 380, 0.225], [200, 262, 0.45]]; // [s0, s1, ha
 export const TREAD_SMOOTH = 4; // m, moving average over the half width
 // bank: this share of the lean at the speed limit, capped in degrees; speed: the fastest the rider goes where no bend limits it, m/s
 export const BANK = { share: 0.6, max: 15, speed: 9.5, smooth: 3 };
-// berm wall on the outside of a bend: begins under `radius`, full height from `full` (m), rises over `run` m from the tread edge
-export const BERM = { radius: 14, full: 10, height: 0.6, run: 0.75 };
+// berm wall on the outside of a bend: begins under `radius`, full height from `full` (m), rises over `run` m from the tread edge; taper: m of moving average along the trail
+export const BERM = { radius: 14, full: 10, height: 0.6, run: 0.75, taper: 3 };
 // the tread is a bench: a cut bank uphill (height range, over cutRun m) and a fill slope downhill; wave: m between highs of the bank; none from `end`
 export const BENCH = { cut: [0.2, 0.4], cutRun: 0.35, fill: 0.2, fillRun: 0.6, wave: 9, end: [652, 664] };
 export const HILL_FALL = 0.2; // the hillside falls toward +Z at this grade
