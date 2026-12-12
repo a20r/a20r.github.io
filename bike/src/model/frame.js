@@ -796,8 +796,10 @@ export function build(ctx) {
   const plateSteel = mats.custom('frame.gussetSteel', () => {
     const m = steel.clone();
     m.name = 'frame.gussetSteel';
-    m.roughness = 0.62;
-    m.envMapIntensity = 0.5;
+    m.roughness = 0.7;
+    m.clearcoat = 0.2;
+    m.clearcoatRoughness = 0.6;
+    m.envMapIntensity = 0.4;
     return m;
   });
   // Mid-grey steel details: the socket floor of the drive-side bolt and the dressed edge of the spare hole.

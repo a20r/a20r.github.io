@@ -431,24 +431,26 @@ function drawMaxxis(g, x, y, w, h) {
 
 // Sidewall artwork: a texture atlas plus the strips that show parts of it. Each strip is centred at angle `at`,
 // spans `len` along the sidewall between radii r, and shows the atlas rectangle [x0, x1, y0, y1] (canvas fractions).
-// Maxxis atlas: three 1024 x 128 rows (logo, model name, spec labels), logo at the valve.
+// Maxxis atlas: three 1024 x 128 rows (logo, model name, spec labels), logo at the valve. The logo is the big one:
+// about 190 mm long with 19 mm letters in the owner's photos, most of the sidewall height.
 function maxxisArt(U, tyre) {
   const texture = U.artTexture(1024, 384, (g) => {
     g.clearRect(0, 0, 1024, 384);
-    g.fillStyle = '#f4c31c';
-    g.strokeStyle = '#f4c31c';
-    drawMaxxis(g, 14, 18, 996, 92);
+    g.fillStyle = '#dcae1c';
+    g.strokeStyle = '#dcae1c';
+    drawMaxxis(g, 14, 10, 996, 108);
 
     const sans = '"Arial Black", "Helvetica Neue", Arial, sans-serif';
-    g.font = `italic 900 96px ${sans}`;
+    g.font = `italic 900 130px ${sans}`;
     g.textBaseline = 'middle';
     g.textAlign = 'center';
     g.lineJoin = 'round';
     g.save();
     g.translate(512, 128 + 66);
-    g.scale(Math.min(1.5, 960 / g.measureText(tyre.model).width), 1);
+    // Fixed width, so the word is about 115 mm long whichever fallback font the browser picks.
+    g.scale(Math.min(1.6, 790 / g.measureText(tyre.model).width), 1);
     g.strokeStyle = '#f2f2ee';
-    g.lineWidth = 5;
+    g.lineWidth = 8;
     g.strokeText(tyre.model, 0, 0);
     g.fillStyle = 'rgba(242, 242, 238, 0.22)';
     g.fillText(tyre.model, 0, 0);
@@ -486,8 +488,8 @@ function maxxisArt(U, tyre) {
     }
   });
   const strips = (valve, side) => [
-    { at: valve, len: 0.165, r: [0.3232, 0.3382], rect: [0, 1, 0, 1 / 3] },
-    { at: valve + Math.PI, len: 0.150, r: [0.3236, 0.3376], rect: [0, 1, 1 / 3, 2 / 3] },
+    { at: valve, len: 0.193, r: [0.3195, 0.3400], rect: [0, 1, 0, 1 / 3] },
+    { at: valve + Math.PI, len: 0.150, r: [0.3200, 0.3400], rect: [0, 1, 1 / 3, 2 / 3] },
     { at: valve + Math.PI - side * 0.62, len: 0.108, r: [0.3252, 0.3352], rect: [0, 1, 2 / 3, 1] },
   ];
   return { texture, strips };
@@ -546,7 +548,7 @@ function schwalbeArt(U, tyre) {
     g.strokeStyle = '#8f9292';
     drawBlockWord(g, 'SCHWALBE', 4, 4, 2040, 120, 40, 0, 0.26);
     g.strokeStyle = '#ecece8';
-    drawBlockWord(g, 'NOBBY NIC', 4, 132, 2040, 120, 36, 92, 0.3);
+    drawBlockWord(g, 'NOBBY NIC', 4, 132, 2040, 120, 36, 92, 0.36);
 
     // ADDIX compound label: blue for SpeedGrip.
     g.fillStyle = '#1d7fc6';
@@ -743,7 +745,8 @@ export function build(ctx) {
   // Small or flat parts that are left out of the shadow pass.
   const noShadow = [];
 
-  const hubMetal = mats.custom('wheels.hubPolished', (T) => new T.MeshStandardMaterial({ color: 0xdfe2e6, metalness: 1, roughness: 0.2 }));
+  // Polished silver shells read as mid grey with dark reflections in the owner's photos, not white.
+  const hubMetal = mats.custom('wheels.hubPolished', (T) => new T.MeshStandardMaterial({ color: 0x9da1a8, metalness: 1, roughness: 0.3 }));
   // One casing material per bump map: the Maxxis map carries buttress blocks, the Schwalbe map does not.
   const casingMat = (n) => mats.custom(`wheels.casing.${n}`, (T) => new T.MeshStandardMaterial({ color: 0x151515, metalness: 0, roughness: 0.88, bumpMap: casingBump(mats, n), bumpScale: 1.5 }));
 
