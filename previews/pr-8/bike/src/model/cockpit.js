@@ -630,6 +630,13 @@ const TRIGGER = {
 const LINE_PASS = { cable: [0.004, 0.007, -0.035], hose: [0.008, 0.016, -0.038] };
 // How far a line hangs away from the down tube midway between two guides.
 const GUIDE_BOW = 0.002;
+// The loops ahead of the bar, in steer coordinates with the bars straight: `lead` is where the line
+// leaves the bar's shadow and which way it runs there, `hang` is where the free loop hangs.
+const LOOPS = {
+  rear: { lead: [0.105, 0.128, 0.060], leadDir: [0.55, -0.40, -0.73], hang: [0.150, 0.085, -0.005] },
+  front: { lead: [0.130, 0.125, -0.060], leadDir: [0.62, -0.40, 0.67], hang: [0.175, 0.045, -0.050] },
+  cable: { lead: [0.045, 0.156, -0.105], leadDir: [0.60, -0.50, 0.62], hang: [0.100, 0.060, -0.065] },
+};
 
 // Closed outline [[x, y], ...] with each corner replaced by an arc of `seg` steps, so outlines built
 // from the same number of corners always have the same number of points.
@@ -1869,17 +1876,28 @@ export function build(ctx) {
   const cableR = ROUTING.cableDia / 2;
   const sw = PT.swingarm;
   const fl = PT.forkLower;
+  // Reference pose of the lines: bars straight, fork fully extended.
+  const rel = { frame: new THREE.Matrix4(), steer: steerRest.clone(), swingarm: new THREE.Matrix4(), forkLower: new THREE.Matrix4() };
+  rel.forkLower.multiplyMatrices(steerRest, new THREE.Matrix4().makeTranslation(FORK.offset, -FORK.axleToCrownExtended, 0));
+  const steerRestInverse = steerRest.clone().invert();
   const node = (body, p, t, n) => ({ body, p, t: t ? t.clone().normalize() : null, n });
-  // Free node of a loop: `out` metres off the chord in the reference pose, toward a blend
-  // of a direction that turns with the bars and one fixed to the frame.
-  const loop = (out, n, withBars, withFrame, bias = 0.5) => ({
-    n,
-    free: {
-      out,
-      bias,
-      toward: [{ body: 'steer', dir: withBars.clone().normalize(), weight: withBars.length() }, { body: 'frame', dir: withFrame.clone().normalize(), weight: withFrame.length() }],
-    },
-  });
+  // Free node of a loop, given by where it hangs in the reference pose (head tube coordinates)
+  // between two fixed nodes. Its bulge direction turns with the bars by the share `withBars` and
+  // stays with the frame for the rest, so the loop swings about half as far as the bars do.
+  const loopAt = (prev, x, y, z, next, n, withBars = 0.5) => {
+    const from = prev.p.clone().applyMatrix4(rel[prev.body]);
+    const chord = next.p.clone().applyMatrix4(rel[next.body]).sub(from);
+    const off = headPoint(x, y, z).sub(from);
+    const bias = off.dot(chord) / chord.lengthSq();
+    off.addScaledVector(chord, -bias);
+    const out = off.length();
+    off.normalize();
+    const toward = [
+      { body: 'steer', dir: off.clone().transformDirection(steerRestInverse), weight: withBars },
+      { body: 'frame', dir: off, weight: 1 - withBars },
+    ];
+    return { n, free: { out, bias, toward } };
+  };
   // The caliper's hose neck points straight out from the axle, so the hose runs in toward it.
   const intoCaliper = (caliper, axle) => new V3(axle[0] - caliper[0], axle[1] - caliper[1], 0);
   // A line zip-tied into the three double guides under the down tube, bowing a little between them.
@@ -1895,14 +1913,18 @@ export function build(ctx) {
     ];
   };
 
-  // Rear brake: right lever, a low loop ahead of the stem, past the non-drive side of the lower
-  // headset cup, the drive-side slots of the guides, under the shell and the non-drive chainstay.
+  // Rear brake: right lever, inboard under the bar, a loop that hangs ahead of the head tube and
+  // comes back past the non-drive side of the lower headset cup, the drive-side slots of the
+  // guides, under the shell and the non-drive chainstay.
   const riserDir = new V3(-0.54, 0.84, -0.1);
+  const rearStart = node('steer', leverR.hoseAt, leverR.hoseDir, 12);
+  const rearFront = node('steer', new V3(...LOOPS.rear.lead), new V3(...LOOPS.rear.leadDir), 18);
+  const rearCup = node('frame', headPoint(...LINE_PASS.hose), new V3(-0.64, -0.74, -0.05), 12);
   const rearNodes = [
-    node('steer', leverR.hoseAt, leverR.hoseDir, 10),
-    node('steer', new V3(0.112, 0.152, 0.088), new V3(0.5, -0.8, -0.3), 16),
-    loop(0.085, 16, new V3(0.4, 0, 0), new V3(1, -0.3, 0)),
-    node('frame', headPoint(...LINE_PASS.hose), new V3(-0.64, -0.74, -0.05), 12),
+    rearStart,
+    rearFront,
+    loopAt(rearFront, ...LOOPS.rear.hang, rearCup, 18),
+    rearCup,
     ...guided(ROUTING.hoseStandOff, ROUTING.guideSlotZ, 6),
     node('frame', onDT(0.075, rDT + 0.0037, -0.008), null, 6),
     node('frame', new V3(0.027, -0.0215, -0.017), new V3(-0.74, -0.65, -0.19), 5),
@@ -1925,13 +1947,17 @@ export function build(ctx) {
     node('swingarm', new V3(...sw.caliperPort), intoCaliper(sw.caliper, sw.rearAxle), 0),
   ];
 
-  // Front brake: left lever, one long arc ahead of the fork that takes up the fork's travel,
-  // round the outside of the non-drive lower leg to the clip on its back, down to the caliper.
+  // Front brake: left lever, inboard under the bar, one long arc ahead of the fork that takes up
+  // the fork's travel, round the outside of the non-drive lower leg to the clip on its back, down
+  // to the caliper.
+  const frontStart = node('steer', leverL.hoseAt, leverL.hoseDir, 12);
+  const frontLead = node('steer', new V3(...LOOPS.front.lead), new V3(...LOOPS.front.leadDir), 20);
+  const frontLeg = node('forkLower', new V3(0.01, 0.335, -0.094), new V3(-0.45, -0.89, 0), 6);
   const frontNodes = [
-    node('steer', leverL.hoseAt, leverL.hoseDir, 10),
-    node('steer', new V3(0.12, 0.128, -0.085), new V3(0.82, -0.45, 0.33), 20),
-    loop(0.05, 20, new V3(1, 0, -0.15), new V3(0, 0, 0)),
-    node('forkLower', new V3(0.01, 0.335, -0.094), new V3(-0.45, -0.89, 0), 6),
+    frontStart,
+    frontLead,
+    loopAt(frontLead, ...LOOPS.front.hang, frontLeg, 22, 1),
+    frontLeg,
     node('forkLower', new V3(-0.028, 0.298, -0.092), null, 6),
     node('forkLower', new V3(-0.0411, 0.262, -FORK.stanchionSpacing / 2), new V3(0, -1, 0), 16),
     node('forkLower', new V3(...fl.caliperPort), intoCaliper(fl.caliper, fl.axle), 0),
@@ -1942,11 +1968,14 @@ export function build(ctx) {
   // and across to the port on the front of the seat tube.
   const portDirIn = new V3(...PT.frame.dropperPortDir);
   const portMouth = new V3(...PT.frame.dropperPort).addScaledVector(portDirIn, -0.004);
+  const cableStart = node('steer', triggerFrame.point(barrelX * 0.001, barrelY * 0.001, TRIGGER.housingFrom * 0.001), triggerFrame.dir(0, 0, -1), 12);
+  const cableLead = node('steer', new V3(...LOOPS.cable.lead), new V3(...LOOPS.cable.leadDir), 16);
+  const cableCup = node('frame', headPoint(...LINE_PASS.cable), new V3(-0.62, -0.78, 0), 12);
   const cableNodes = [
-    node('steer', triggerFrame.point(barrelX * 0.001, barrelY * 0.001, TRIGGER.housingFrom * 0.001), triggerFrame.dir(0, 0, -1), 12),
-    node('steer', new V3(0.09, 0.165, -0.06), new V3(0.45, -0.85, 0.2), 16),
-    loop(0.06, 16, new V3(0.3, 0, 0), new V3(1, -0.2, 0)),
-    node('frame', headPoint(...LINE_PASS.cable), new V3(-0.62, -0.78, 0), 12),
+    cableStart,
+    cableLead,
+    loopAt(cableLead, ...LOOPS.cable.hang, cableCup, 18),
+    cableCup,
     ...guided(ROUTING.cableStandOff, -ROUTING.guideSlotZ, 5),
     node('frame', new V3(0.098, 0.0842, -0.0158), null, 5),
     node('frame', new V3(0.0765, 0.0832, -0.0235), null, 5),
@@ -1968,8 +1997,6 @@ export function build(ctx) {
   world.add(hoseRoot);
   for (const h of hoses) hoseRoot.add(U.tag(h.hose.mesh, h.part, h.label));
 
-  const rel = { frame: new THREE.Matrix4(), steer: steerRest.clone(), swingarm: new THREE.Matrix4(), forkLower: new THREE.Matrix4() };
-  rel.forkLower.multiplyMatrices(steerRest, new THREE.Matrix4().makeTranslation(FORK.offset, -FORK.axleToCrownExtended, 0));
   for (const h of hoses) h.hose.setReference(rel);
 
   // ================================================================= update

@@ -53,11 +53,23 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
     up.set(-se * Math.sin(az), ce, -se * Math.cos(az));
   }
 
-  // Distance at which a box of the given half extents fills the free view.
+  // Distance at which a box of the given half extents fills the free view: the nearest that keeps all eight corners in it.
   function fitDistance(half, az, el) {
     basis(az, el);
-    const ext = (v) => Math.abs(v.x) * half[0] + Math.abs(v.y) * half[1] + Math.abs(v.z) * half[2];
-    return clamp(Math.max(ext(up) / tanV(), ext(right) / tanH()) * 1.06 + ext(dir), MIN_DIST, MAX_DIST);
+    const th = tanH();
+    const tv = tanV();
+    let d = 0;
+    for (let i = 0; i < 8; i++) {
+      const x = i & 1 ? half[0] : -half[0];
+      const y = i & 2 ? half[1] : -half[1];
+      const z = i & 4 ? half[2] : -half[2];
+      // a corner nearer the camera than the centre needs the camera that much further back
+      const depth = x * dir.x + y * dir.y + z * dir.z;
+      const across = Math.abs(x * right.x + y * right.y + z * right.z) / th;
+      const upward = Math.abs(x * up.x + y * up.y + z * up.z) / tv;
+      d = Math.max(d, depth + Math.max(across, upward) * 1.06);
+    }
+    return clamp(d, MIN_DIST, MAX_DIST);
   }
 
   function applyShift() {
