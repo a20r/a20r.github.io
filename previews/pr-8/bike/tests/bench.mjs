@@ -44,6 +44,16 @@ export function runBench(frames = 600) {
   sim.addSpring({ body: 'pedalR', point: [0.04, 0, 0.05], target: [0.4, 0.8, 0.5], stiffness: 2e5, maxForce: 3000 });
   out['free, 3 kN drag spring on a pedal'] = timeFrames(sim, frames);
 
+  // the app's drag on a pedal: reacted by the frame, here tracing a backward circle
+  const back = createBikeSim({ mode: 'upright' });
+  back.settle(1);
+  const drag = back.addSpring({ body: 'pedalR', point: [0, 0, 0.05], stiffness: 1600, damping: 180, maxForce: 400, relativeTo: 'frame' });
+  out['upright, back-pedal drag on a pedal'] = timeFrames(back, frames, (i) => {
+    const a = (-4 * i) / 60;
+    drag.target[0] = back.base.p[0] + 0.165 * Math.cos(a);
+    drag.target[1] = back.base.p[1] - 0.165 * Math.sin(a);
+  });
+
   return { substepsPerFrame: Math.round(1 / 60 / sim.fixedDt), results: out };
 }
 

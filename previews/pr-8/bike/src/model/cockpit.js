@@ -626,16 +626,17 @@ const TRIGGER = {
   housingFrom: -40, // z where the cable housing leaves the ferrule
   maxPush: 0.38,
 };
-// Where the lines pass the lower headset cup, in the steer frame at rest (routing sheet).
-const LINE_PASS = { cable: [0.004, 0.007, -0.035], hose: [0.008, 0.016, -0.038] };
+// Where the lines pass the lower headset cup, in the steer frame at rest. The routing sheet's two
+// points with the lines swapped: the hose takes the low inboard one so the loops nest at left lock.
+const LINE_PASS = { cable: [0.008, 0.016, -0.038], hose: [0.004, 0.007, -0.035] };
 // How far a line hangs away from the down tube midway between two guides.
 const GUIDE_BOW = 0.002;
 // The loops ahead of the bar, in steer coordinates with the bars straight: `lead` is where the line
 // leaves the bar's shadow and which way it runs there, `hang` is where the free loop hangs.
 const LOOPS = {
-  rear: { lead: [0.105, 0.128, 0.060], leadDir: [0.55, -0.40, -0.73], hang: [0.150, 0.085, -0.005] },
-  front: { lead: [0.130, 0.125, -0.060], leadDir: [0.62, -0.40, 0.67], hang: [0.175, 0.045, -0.050] },
-  cable: { lead: [0.045, 0.156, -0.105], leadDir: [0.60, -0.50, 0.62], hang: [0.100, 0.060, -0.065] },
+  rear: { lead: [0.105, 0.128, 0.060], leadDir: [0.55, -0.40, -0.73], hang: [0.135, 0.045, 0.010] },
+  front: { lead: [0.120, 0.128, -0.080], leadDir: [0.50, -0.60, 0.62], hang: [0.150, -0.030, -0.060] },
+  cable: { lead: [0.045, 0.156, -0.105], leadDir: [0.60, -0.50, 0.62], hang: [0.090, 0.040, -0.065] },
 };
 
 // Closed outline [[x, y], ...] with each corner replaced by an arc of `seg` steps, so outlines built
@@ -1604,10 +1605,10 @@ export function build(ctx) {
     c.fillStyle = '#ecece8';
     c.strokeStyle = '#ecece8';
     c.textBaseline = 'alphabetic';
-    const word = (text, px, x, baseline, maxW, outline) => {
+    const word = (text, px, x, baseline, maxW, outline, extended) => {
       c.font = `italic 900 ${px}px ${HEAVY}`;
       const w = c.measureText(text).width;
-      const k = Math.min(1, maxW / w);
+      const k = extended ? maxW / w : Math.min(1, maxW / w);
       c.save();
       c.translate(x, baseline);
       c.scale(k, 1);
@@ -1622,7 +1623,7 @@ export function build(ctx) {
     };
     const ws = word('SLATE', 60, 6, 55, 268);
     word('EVO', 36, 6 + ws + 12, 38, 106, 2.2);
-    word('TRP', 60, 8, 64 + 55, 256, 3);
+    word('TRP', 74, 8, 64 + 59, 256, 3, true);
     word('5Nm', 44, 404, 48, 104);
   });
   const leverArtMat = decalMat('cockpit.leverArt', leverArt, { metalness: 0.1, roughness: 0.5 });
@@ -1662,8 +1663,8 @@ export function build(ctx) {
   const port = new V3(...LEVER.port);
   const portDir = new V3(Math.sin(LEVER.portYaw), 0, -Math.cos(LEVER.portYaw));
   // Blade centre-line in (x, z) and its section, thickness in x by height in y, at each point.
-  const BLADE = [[35, 6], [43, 18], [42, 34], [40.5, 48], [40.5, 68], [41.5, 82], [46, 90], [51, 93]];
-  const BLADE_SEC = [[10, 9.4], [14, 9.5], [11, 11], [9, 13], [9, 13], [9, 13], [8.5, 11.5], [8, 10]];
+  const BLADE = [[35, 6], [44, 17], [42, 34], [40.5, 48], [40.5, 68], [40.2, 82], [43.5, 91], [50, 94.5]];
+  const BLADE_SEC = [[10, 9.4], [17, 9.5], [11.5, 11], [9, 13], [9, 13], [9, 13], [9.5, 12], [9.5, 11]];
   const bladeCurve = new THREE.CatmullRomCurve3(BLADE.map(([x, z]) => new V3(x, 0, z)), false, 'centripetal');
   const bladeSec = (t) => {
     const s = sat(t) * (BLADE.length - 1);
@@ -1706,7 +1707,7 @@ export function build(ctx) {
     put(g, aim(cyl(2, 3, 8), onBolt(5.25, 0), bd), boltBlack);
 
     // clevis for the blade: two plates, the top one with the triangular recess round the pin head
-    const clevis = roundPoly([[30, 9], [35, 14.5], [46, 11], [51, 4], [51, -4], [30, -4]], [1.5, 2.5, 3, 3, 1, 1], 3);
+    const clevis = roundPoly([[30, 9], [35, 14.5], [46, 11], [51, 4], [51, -4], [30, -4]], [2.5, 4, 4, 4, 1, 1], 4);
     const recess = roundPoly([[31.8, 1.5], [35.2, 12.2], [42.6, 3.4]], 2, 3);
     const flat = (outline, thick, y, holes = []) => U.plate(outline, thick, cast, holes, 0.4).geometry.rotateX(Math.PI / 2).translate(0, y, 0);
     put(g, flat(clevis, 3.4, 6.7), cast);
@@ -1723,7 +1724,7 @@ export function build(ctx) {
     put(g, aim(lathe([[4, -1.6], [4, -1.1], [2.4, 0], [1.5, 0], [1.5, -1], [0, -1]], 12), cap1, capAxis), boltBlack);
     put(g, aim(cyl(6, 9, 18), cap2.clone().addScaledVector(capAxis, -5.3), capAxis), cast);
     put(g, aim(cyl(4.25, 0.8, 16), cap2.clone().addScaledVector(capAxis, -0.4), capAxis), boltBlack);
-    put(g, aim(new THREE.RingGeometry(4.3, 4.9, 20).rotateX(-Math.PI / 2), cap2.clone().addScaledVector(capAxis, -0.7), capAxis), steel);
+    put(g, aim(new THREE.RingGeometry(4.35, 4.7, 20).rotateX(-Math.PI / 2), cap2.clone().addScaledVector(capAxis, -0.7), capAxis), steel);
 
     // strain relief boot; the hose starts inside its tip
     put(g, aim(lathe([[0, 0], [5.5, 0], [5.5, 13], [4.7, 13.2], [4.7, 14], [5, 14.2], [5, 23, true], [3.5, LEVER.bootLength], [2.6, LEVER.bootLength]], 14), port, portDir), boltBlack);
@@ -1733,8 +1734,8 @@ export function build(ctx) {
     put(g, onLeverArt(decalGrid((u, v) => topFront(lerp(42.3, 37.7, v), lerp(-15, -42, u)), 4), LART.slate, side < 0), leverArtMat);
     const rearN = new V3(-0.9, 0, -0.436);
     put(g, onLeverArt(decalGrid((u, v) => {
-      const z = lerp(-31.4, -12.6, u);
-      return [new V3(along(REAR, z) - 0.12, lerp(-5.3, -0.9, v), z), rearN];
+      const z = lerp(-37, -14, u);
+      return [new V3(along(REAR, z) - 0.12, lerp(-6.2, 0.6, v), z), rearN];
     }, 6), LART.trp, side < 0), leverArtMat);
     const lugN = bn.clone().negate();
     put(g, onLeverArt(decalGrid((u, v) => [onBolt(lerp(1.5, -1.5, v), -4.62, lerp(-2.6, 2.6, u)), lugN], 1), LART.torque, side < 0), leverArtMat);
@@ -1759,7 +1760,7 @@ export function build(ctx) {
       return roundPoly([[-a, -hb], [a, -hb], [a, hb], [-a, hb], [-a, 3], [-a + deep, 3], [-a + deep, -3], [-a, -3]], [r, r, r, r, 0, 0, 0, 0], 2)
         .map(([u, y]) => new V3(c.x + nx.x * u, y, c.z + nx.z * u));
     };
-    put(b, loft([...ts.map((t) => station(t)), station(1, 0.82, 2.6), station(1, 0.45, 4)]), boltBlack);
+    put(b, loft([...ts.map((t) => station(t)), station(1, 0.85, 2.6), station(1, 0.5, 4.2)]), boltBlack);
     put(b, cyl(5.6, 9.4, 16).translate(pivot.x, 0, pivot.z), boltBlack);
     // two staggered rows of dimples down the front of the finger section
     const len = bladeCurve.getLength();
@@ -1919,7 +1920,7 @@ export function build(ctx) {
   const riserDir = new V3(-0.54, 0.84, -0.1);
   const rearStart = node('steer', leverR.hoseAt, leverR.hoseDir, 12);
   const rearFront = node('steer', new V3(...LOOPS.rear.lead), new V3(...LOOPS.rear.leadDir), 18);
-  const rearCup = node('frame', headPoint(...LINE_PASS.hose), new V3(-0.64, -0.74, -0.05), 12);
+  const rearCup = node('frame', headPoint(...LINE_PASS.hose), new V3(-0.64, -0.74, 0.06), 12);
   const rearNodes = [
     rearStart,
     rearFront,
@@ -1929,7 +1930,7 @@ export function build(ctx) {
     node('frame', onDT(0.075, rDT + 0.0037, -0.008), null, 6),
     node('frame', new V3(0.027, -0.0215, -0.017), new V3(-0.74, -0.65, -0.19), 5),
     // slack under the shell for the swingarm to take up as it turns
-    { n: 5, free: { out: 0.0095, bias: 0.5, toward: [{ body: 'frame', dir: new V3(0, -1, 0), weight: 1 }] } },
+    { n: 5, free: { out: 0.0115, bias: 0.5, toward: [{ body: 'frame', dir: new V3(0, -1, 0), weight: 1 }] } },
     node('swingarm', new V3(-0.018, -0.0335, -0.03), new V3(-0.967, 0.033, -0.253), 6),
     node('swingarm', new V3(-0.06, -0.0185, -0.0398), null, 5),
     node('swingarm', new V3(-0.1, -0.0172, -0.0478), null, 4),
@@ -1970,7 +1971,7 @@ export function build(ctx) {
   const portMouth = new V3(...PT.frame.dropperPort).addScaledVector(portDirIn, -0.004);
   const cableStart = node('steer', triggerFrame.point(barrelX * 0.001, barrelY * 0.001, TRIGGER.housingFrom * 0.001), triggerFrame.dir(0, 0, -1), 12);
   const cableLead = node('steer', new V3(...LOOPS.cable.lead), new V3(...LOOPS.cable.leadDir), 16);
-  const cableCup = node('frame', headPoint(...LINE_PASS.cable), new V3(-0.62, -0.78, 0), 12);
+  const cableCup = node('frame', headPoint(...LINE_PASS.cable), new V3(-0.62, -0.78, -0.03), 12);
   const cableNodes = [
     cableStart,
     cableLead,

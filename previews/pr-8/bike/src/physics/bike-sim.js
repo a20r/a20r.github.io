@@ -63,7 +63,7 @@ export const PARAMS = {
   // above about 8e6 N/m the 0.5 kg saddle chatters on its top stop at this substep
   dropperStop: { k: 5e6, c: 5000 },
   // k20 is the front tyre at 20 psi; the rim strikes once rimPen of the tyre's height above the rim is used up
-  // rolling resistance holds a standing wheel: it yields over crrAngle (rad) and acts as a damper below crrSpeed (rad/s)
+  // rolling resistance is a bristle so that a standing wheel holds: full after crrAngle (rad) of rolling, damping crr * load * radius / crrSpeed
   tyre: {
     k20: 110e3, c: 250, rimPen: 0.8, kRim: 1.5e6,
     kt: 1.3e5, ct: 250, mu: 0.9, crr: 0.006, crrSpeed: 0.006, crrAngle: 0.001,
@@ -144,13 +144,12 @@ export function createBikeSim(opts = {}) {
   const K_X = 0, K_N = 3, K_PEN = 6, K_KN = 7, K_CN = 8, K_KEXTRA = 9, K_PENEXTRA = 10, K_SCALE = 11, K_KT = 12, K_CT = 13, K_MU = 14;
   const cout = new Float64Array(4); // pointContact output: normal force, total force
   const clock = new Float64Array(2); // simulated time, unsimulated remainder
-  // joint columns of a point or spin Jacobian with the base columns left out, see relJac and spinJac
+  // scratch of relJac (point Jacobian without its base columns) and of addSpinWeight (spin gradient)
   const relJ = new Float64Array(NB * 3);
   const relDof = new Int32Array(NB);
   let relN = 0;
   const spinS = new Float64Array(3 + NB);
   const spinDof = new Int32Array(3 + NB);
-  let spinN = 0;
 
   // ---- element state
   const frictionZ = new Float64Array(4); // bristle angles: front brake, rear brake, crank, headset
@@ -646,21 +645,21 @@ export function createBikeSim(opts = {}) {
 
   // A += TF[3] s s^T, where s is the gradient of the spin of `body` about the
   // unit world axis TF[0..2] with respect to u (the row tree.applyTorque uses).
-  function spinJac(body) {
+  function addSpinWeight(body) {
     const nx = TF[0], ny = TF[1], nz = TF[2], w = TF[3];
     spinS[0] = nx; spinS[1] = ny; spinS[2] = nz;
     spinDof[0] = 3; spinDof[1] = 4; spinDof[2] = 5;
-    spinN = 3;
+    let m = 3;
     const n = tree.chainLen[body], o = body * NB;
     for (let c = 0; c < n; c++) {
       const b = tree.chain[o + c], b3 = b * 3;
       if (tree.jtype[b] !== 1) continue;
-      spinS[spinN] = AX[b3] * nx + AX[b3 + 1] * ny + AX[b3 + 2] * nz;
-      spinDof[spinN++] = 5 + b;
+      spinS[m] = AX[b3] * nx + AX[b3 + 1] * ny + AX[b3 + 2] * nz;
+      spinDof[m++] = 5 + b;
     }
-    for (let a = 0; a < spinN; a++) {
+    for (let a = 0; a < m; a++) {
       const row = spinDof[a] * ND, sa = w * spinS[a];
-      for (let c = 0; c < spinN; c++) A[row + spinDof[c]] += sa * spinS[c];
+      for (let c = 0; c < m; c++) A[row + spinDof[c]] += sa * spinS[c];
     }
   }
 
@@ -781,7 +780,7 @@ export function createBikeSim(opts = {}) {
       else {
         TF[0] = ax; TF[1] = ay; TF[2] = az;
         TF[3] = H * (H * k + c);
-        spinJac(body);
+        addSpinWeight(body);
       }
       TF[0] = m * ax; TF[1] = m * ay; TF[2] = m * az;
       tree.applyTorque(tau, body);
@@ -1386,9 +1385,9 @@ export function createBikeSim(opts = {}) {
     userForces.length = 0;
   }
 
-  function applyImpulse(body, point, impulse, { relativeTo } = {}) {
+  function applyImpulse(body, point, impulse, options) {
     const i = bodyIndex(body);
-    const reacted = reaction(relativeTo) === 'frame';
+    const reacted = reaction(options ? options.relativeTo : undefined) === 'frame';
     if (!(impulse[0] - impulse[0] === 0 && impulse[1] - impulse[1] === 0 && impulse[2] - impulse[2] === 0)) return;
     if (!(point[0] - point[0] === 0 && point[1] - point[1] === 0 && point[2] - point[2] === 0)) return;
     readControls(sim.controls);

@@ -17,18 +17,18 @@ const CRANK = {
   pedalBossWidth: 22, // 24 on the sheet; narrowed to clear the chainstay
   tubeWidth: [28, 22], // side view, spindle end to pedal end
   tubeThickness: [19, 17],
-  boltHeadDia: 22,
+  boltHeadDia: 26, // 22 on the sheet; the owner's side photo shows the grey face 26 across
   boltHeadHeight: 2.2,
   boltHeadProud: 0.5, // flush mount: the head sits in the boss end
   sprocketBoltRadius: 30,
   markAt: 45,
 };
 const RING = {
-  thickness: 4.5,
+  faces: [-1.25, 2.25], // back and front face from the tooth plane; the back is relieved to clear the swingarm upright
   positions: 14, // 13 teardrop slots and the drive bolt hole
-  slotInner: [35.0, 2.9], // centre radius and end radius of the narrow end
-  slotOuter: [46.4, 4.7],
-  countersink: [2.8, 1.6], // width and depth
+  slotInner: [33.0, 3.2], // centre radius and end radius of the narrow end
+  slotOuter: [46.3, 5.4],
+  countersink: [2.3, 1.5], // width and depth
   bodyRadius: 55.2,
 };
 const MALLET = {
@@ -41,7 +41,10 @@ const MALLET = {
   band: [-2.1, 3.3],
   padHeight: 1.0,
   pinTip: 11.2,
+  pinBore: 4.7, // counterbore each pin sits in
   wingBar: 13.5, // |x| and |y| of the four wing bars
+  wingLean: 2.5, // the wing end members pass the spindle axis this far off centre
+  spring: { coilDia: 16.5, wire: 3.6, pitch: 3.8, turns: 2.5, start: -3.45 }, // start: w of the first wire centre
   spindleShaftDia: 10.3,
   spindleFlangeDia: 17.6,
 };
@@ -61,7 +64,7 @@ const FINISH = {
   socket: ['#050505', 0.9, 0],
   arm: ['#0d0d0e', 0.22, 0.3],
   axle: ['#1a1a1b', 0.5, 0.8],
-  bolt: ['#7d7b76', 0.45, 0.9],
+  bolt: ['#4f4d49', 0.6, 0.4], // renders near the sheet's #7d7b76 under the stage lighting
   boltBlack: ['#141414', 0.4, 0.8],
 };
 const ATLAS_SIZE = 1024;
@@ -331,9 +334,10 @@ function faceter() {
   return { tri, quad, band, polygon, geometry: () => geometryFrom(pos, nor, uv) };
 }
 
-// Bar of chamfered square section swept round a closed planar path. `path` is [[p, q], ...] in
-// the plane spanned by the unit vectors e1 and e2; `half` is half the bar thickness. Each
-// section face keeps its own normal so the bar reads as flat stock.
+// Bar of chamfered square section swept round a closed path. `path` is [[p, q, o], ...] in the
+// plane spanned by the unit vectors e1 and e2, with an optional offset o out of that plane;
+// `half` is half the bar thickness. Each section face keeps its own normal so the bar reads as
+// flat stock.
 function barLoop(path, e1, e2, half) {
   const e3 = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
   const k = half * 0.72;
@@ -350,10 +354,11 @@ function barLoop(path, e1, e2, half) {
     // in-plane normal to the path, pointing outward for a counter-clockwise loop
     const np = (b[1] - a[1]) / tl;
     const nq = -(b[0] - a[0]) / tl;
+    const o = path[i][2] || 0;
     const lift = (s, t) => [
-      (path[i][0] + s * np) * e1[0] + (path[i][1] + s * nq) * e2[0] + t * e3[0],
-      (path[i][0] + s * np) * e1[1] + (path[i][1] + s * nq) * e2[1] + t * e3[1],
-      (path[i][0] + s * np) * e1[2] + (path[i][1] + s * nq) * e2[2] + t * e3[2],
+      (path[i][0] + s * np) * e1[0] + (path[i][1] + s * nq) * e2[0] + (t + o) * e3[0],
+      (path[i][0] + s * np) * e1[1] + (path[i][1] + s * nq) * e2[1] + (t + o) * e3[1],
+      (path[i][0] + s * np) * e1[2] + (path[i][1] + s * nq) * e2[2] + (t + o) * e3[2],
     ];
     for (let j = 0; j < m; j++) {
       const [s0, t0] = section[j];
@@ -395,6 +400,17 @@ function roundedRect(hp, q0, q1, r, steps = 4) {
     }
   }
   return pts;
+}
+
+// Wing loop path for barLoop: a rounded rectangle whose two end members lean out of the loop
+// plane toward the hub, one half to each side, so they pass the spindle off centre.
+function wingPath(hp, q0, q1, r, lean) {
+  const pts = roundedRect(hp, q0, q1, r);
+  const n = pts.length / 4;
+  // the step between the two halves sits inside the sleeve
+  pts.splice(4 * n, 0, [-1.5, q0], [1.5, q0]);
+  pts.splice(2 * n, 0, [1.5, q1], [-1.5, q1]);
+  return pts.map(([p, q]) => [p, q, -Math.sign(p) * lean * (1 - Math.abs(p) / hp)]);
 }
 
 // Mirror a non-indexed geometry in the XY plane, keeping the faces outward.
@@ -626,7 +642,7 @@ function drawAtlas(c, data) {
   // Profile arm mark: small tone-on-tone winged P under "PROFILE RACING".
   {
     const [x, y, w, h] = REGION.mark;
-    const tone = ['#333335', 0.6, 0.2];
+    const tone = ['#18181a', 0.4, 0.3];
     c.save();
     c.beginPath();
     c.rect(x, y, w, h);
@@ -897,34 +913,39 @@ function malletGeometry(A, U, size, right) {
       const tip = MALLET.pinTip;
       parts.push(A.paint(new THREE.CylinderGeometry(1.9, 1.9, tip - hy + 0.4, 10).translate(x, (tip + hy - 0.4) / 2, w).rotateZ(turn), 'pin'));
       parts.push(A.paint(new THREE.CircleGeometry(1.05, 6).rotateX(-Math.PI / 2).translate(x, tip + 0.02, w).rotateZ(turn), 'socket'));
+      // dark gap of the counterbore round the pin
+      parts.push(A.paint(new THREE.RingGeometry(1.9, MALLET.pinBore / 2, 14).rotateX(-Math.PI / 2).translate(x, hy + 0.03, w).rotateZ(turn), 'socket'));
     }
   }
 
   // Eggbeater: sleeve on the spindle, two wing loops crossed at 45 degrees, hubs and the spring.
+  // Seen along the spindle the loop ends run flatter than 45 degrees because they lean past the hub.
   const [blockIn, blockOut] = [-16.3, 17.6];
   parts.push(A.paint(new THREE.CylinderGeometry(6.4, 6.4, blockOut - blockIn, 18, 1, true).rotateX(Math.PI / 2).translate(0, 0, (blockOut + blockIn) / 2), 'sleeve'));
   const reach = MALLET.wingBar * Math.SQRT2;
   const s = Math.SQRT1_2;
   const wings = [
-    { e1: [s, s, 0], span: [-15.3, 16.0] },
-    { e1: [s, -s, 0], span: [-12.0, 13.4] },
+    { e1: [s, s, 0], span: [-15.3, 16.0], lean: MALLET.wingLean },
+    { e1: [s, -s, 0], span: [-12.0, 13.4], lean: -MALLET.wingLean },
   ];
-  for (const { e1, span } of wings) {
+  for (const { e1, span, lean } of wings) {
     const q0 = span[0] + 1.9;
     const q1 = span[1] - 1.9;
-    parts.push(A.paint(barLoop(roundedRect(reach, q0, q1, 2.8), e1, [0, 0, 1], 1.9), 'wing'));
+    parts.push(A.paint(barLoop(wingPath(reach, q0, q1, 2.8, lean), e1, [0, 0, 1], 1.9), 'wing'));
     for (const q of [q0, q1]) parts.push(A.paint(latheZ([[6.4, q - 1.6], [7.6, q - 1.6], [7.6, q + 1.6], [6.4, q + 1.6]], 16), 'wing'));
   }
   {
-    const turns = 3;
+    // the helix starts at the side so that three coils cross the upper face
+    const { coilDia, wire, pitch, turns, start } = MALLET.spring;
+    const steps = Math.round(turns * 14);
     const pts = [];
-    for (let i = 0; i <= turns * 14; i++) {
+    for (let i = 0; i <= steps; i++) {
       const a = (i / 14) * TAU;
-      pts.push([8.15 * Math.cos(a), 8.15 * Math.sin(a), -3.4 + (9.4 * i) / (turns * 14)]);
+      pts.push([(coilDia / 2) * Math.cos(a), (coilDia / 2) * Math.sin(a), start + (pitch * i) / 14]);
     }
     // the wire closes down at both ends in place of flat end caps
-    const wire = (t) => 1.7 * Math.sqrt(Math.min(1, t / 0.03, (1 - t) / 0.03) * 0.97 + 0.03);
-    parts.push(A.paint(U.tubePath(pts, wire, null, { tubular: turns * 16, radial: 8 }).geometry, 'spring'));
+    const wireAt = (t) => (wire / 2) * Math.sqrt(Math.min(1, t / 0.03, (1 - t) / 0.03) * 0.97 + 0.03);
+    parts.push(A.paint(U.tubePath(pts, wireAt, null, { tubular: Math.round(turns * 16), radial: 8 }).geometry, 'spring'));
   }
   // End cap in the outboard notch and the seal collar on the inboard end.
   {
@@ -946,15 +967,14 @@ export function build(ctx) {
   const zLine = DRIVE.chainline;
   const zShell = DRIVE.bbShellWidth / 2;
   const zCup = zShell + 0.011;
-  const ringT = RING.thickness * MM;
-  const zRingIn = zLine - ringT / 2;
-  const zRingOut = zLine + ringT / 2;
+  const zRingIn = zLine + RING.faces[0] * MM;
+  const zRingOut = zLine + RING.faces[1] * MM;
   const zArm = DRIVE.pedalSpindleZ;
   const armLen = DRIVE.crankLength;
 
   const A = makeAtlas(mats, U);
   const chainMat = mats.custom('drivetrain.chain', (T) => new T.MeshStandardMaterial({ color: 0x2a2b2e, metalness: 0.6, roughness: 0.5 }));
-  const chainPinMat = mats.custom('drivetrain.chainPins', (T) => new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.85, roughness: 0.42 }));
+  const chainPinMat = mats.custom('drivetrain.chainPins', (T) => new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.6, roughness: 0.5 }));
   const freewheelMat = mats.custom('drivetrain.freewheel', (T) => new T.MeshStandardMaterial({ color: 0x7c8086, metalness: 1, roughness: 0.36 }));
 
   // Meshes that must not cast shadows (switched off on the first update): decals, and parts
@@ -1133,10 +1153,18 @@ export function build(ctx) {
       const geos = [];
       // spindle boss, proud of the tube on both faces, with the flush bolt seated in its end
       geos.push(A.paint(latheZ([[9.6, zIn], [bossR - 0.8, zIn], [bossR, zIn + 0.8], [bossR, zBoss - 1], [bossR - 1, zBoss], [9.6, zBoss]], 48), 'arm'));
-      const bolt = socketHead(CRANK.boltHeadDia / 2, CRANK.boltHeadHeight, 6, 4.5);
-      orient([...bolt.metal, ...bolt.dark], [0, 0, zBoss + CRANK.boltHeadProud], [0, 0, 1]);
-      for (const g of bolt.metal) geos.push(A.paint(g, 'bolt'));
-      for (const g of bolt.dark) geos.push(A.paint(g, 'socket'));
+      // broad grey head with a turned ring groove and a 6 mm hex socket; 32 segments keep the rim round
+      const rb = CRANK.boltHeadDia / 2;
+      const zb = zBoss + CRANK.boltHeadProud;
+      const hexR = 6 / Math.sqrt(3);
+      geos.push(
+        A.paint(latheZ([
+          [rb, zb - CRANK.boltHeadHeight], [rb, zb - 0.6], [rb - 0.6, zb], [rb - 1.9, zb],
+          [rb - 2.2, zb - 0.35], [rb - 2.9, zb - 0.35], [rb - 3.2, zb], [6, zb],
+        ], 32), 'bolt'),
+        A.paint(extrudeZ(circlePts(0, 0, 6, 32), [circlePts(0, 0, hexR, 6)], zb - 4.5, zb), 'bolt'),
+        A.paint(new THREE.CircleGeometry(hexR * 1.05, 6).translate(0, 0, zb - 4), 'socket'),
+      );
       // pedal boss, threaded through
       const zPb = zSeat - CRANK.pedalBossWidth;
       geos.push(A.paint(latheZ([
@@ -1291,7 +1319,8 @@ export function build(ctx) {
 
   // -------------------------------------------------------------------- chain
   const plateGeo = U.mergeGeometries([halfLinkPlate(pitch, 1), halfLinkPlate(pitch, -1)]);
-  // rollers and pins share one mesh; vertex colours keep the pin ends lighter than the rollers
+  // rollers and pins share one mesh; vertex colours keep the pin ends a little lighter than the rollers
+  // both tints sit below the sheet colours because the stage lighting lifts mid greys
   const tint = (geo, hex) => {
     const col = new THREE.Color(hex);
     const n = geo.attributes.position.count;
@@ -1301,8 +1330,8 @@ export function build(ctx) {
     return geo;
   };
   const rollerGeo = U.mergeGeometries([
-    tint(new THREE.CylinderGeometry(rollerR, rollerR, 0.0023, 14, 1, true).rotateX(Math.PI / 2), 0x3a3b3e),
-    tint(new THREE.CylinderGeometry(0.0022, 0.0022, 0.0078, 10).rotateX(Math.PI / 2), 0x55585c),
+    tint(new THREE.CylinderGeometry(rollerR, rollerR, 0.0023, 14, 1, true).rotateX(Math.PI / 2), 0x28292c),
+    tint(new THREE.CylinderGeometry(0.0022, 0.0022, 0.0078, 14).rotateX(Math.PI / 2), 0x303236),
   ]);
   const plates = new THREE.InstancedMesh(plateGeo, chainMat, links);
   const rollers = new THREE.InstancedMesh(rollerGeo, chainPinMat, links);
