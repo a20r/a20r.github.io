@@ -212,7 +212,7 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
     tio[3] = y;
   }
 
-  // Highest ground within [x0, x1] (to about 0.35 m either side).
+  // Highest ground within [x0, x1], and up to a cell, the margin and one chord (about 0.6 m) to either side of it.
   function ceilingIO() {
     const fa = (tio[0] - ends[0]) / CW;
     const fe = (tio[1] - ends[0]) / CW;
