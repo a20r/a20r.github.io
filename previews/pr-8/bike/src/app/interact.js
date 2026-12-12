@@ -27,7 +27,8 @@ const ALONG_AXLE = [0, 0, 1]; // the crank turns about its own z
 // A hand on the cranks or a pedal acts like a rider's foot: the frame takes the reaction, so the pull turns the cranks without towing the bike.
 const reactedBy = (body) => (body === 'crank' || body === 'pedalR' || body === 'pedalL' ? 'frame' : 'world');
 
-export function createInteraction({ canvas, camera, sim, bike, rig, parts, settings, emit, onTap, onDoubleTap }) {
+// space: the transform from simulation space to the scene the pointer works in; without one they are the same
+export function createInteraction({ canvas, camera, sim, bike, rig, parts, settings, emit, onTap, onDoubleTap, space = null }) {
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const plane = new THREE.Plane();
@@ -56,6 +57,14 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     raycaster.setFromCamera(ndc, camera);
   }
 
+  // The same ray in simulation space, where the forces act.
+  function aimSim(x, y) {
+    aim(x, y);
+    if (!space) return;
+    space.toSim(raycaster.ray.origin);
+    space.dirToSim(raycaster.ray.direction);
+  }
+
   function shown(o) {
     for (; o; o = o.parent) if (!o.visible) return false;
     return true;
@@ -70,7 +79,8 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
       if (!shown(h.object)) continue;
       const id = parts.info(h.object);
       const body = id.body || parts.nearestBody(h.point);
-      const local = sim.worldToLocal(body, [h.point.x, h.point.y, h.point.z]);
+      // under a scene's transform the drawn body places the point in its own frame; the simulation's pose knows nothing of the transform
+      const local = space && !space.identity ? bike.bodies[body].worldToLocal(h.point.clone()).toArray() : sim.worldToLocal(body, [h.point.x, h.point.y, h.point.z]);
       return { part: id.part, label: id.label, body, local, point: h.point.clone() };
     }
     return null;
@@ -155,11 +165,12 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     const s = g.spring;
     grab.fromArray(sim.pointWorld(g.hit.body, g.hit.local, w));
     camera.getWorldDirection(normal);
+    if (space) space.dirToSim(normal);
     const radius = g.reacted === 'frame' ? crankRadius(w) : 0;
     // the cranks only move in their own plane: a pull out of it would stop going round the axle with the pointer, unless the view is nearly edge-on
     if (g.reacted === 'frame' && Math.abs(normal.x * axis[0] + normal.y * axis[1] + normal.z * axis[2]) > EDGE_ON) normal.set(axis[0], axis[1], axis[2]);
     plane.setFromNormalAndCoplanarPoint(normal, grab);
-    aim(p.x, p.y);
+    aimSim(p.x, p.y);
     if (!raycaster.ray.intersectPlane(plane, target)) target.copy(grab);
     const stretch = target.distanceTo(grab);
     if (stretch > MAX_STRETCH) target.sub(grab).multiplyScalar(MAX_STRETCH / stretch).add(grab);
@@ -238,7 +249,7 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
   }
 
   function strike(hit, x, y) {
-    aim(x, y);
+    aimSim(x, y);
     const d = raycaster.ray.direction;
     const j = settings.impulse;
     sim.applyImpulse(hit.body, hit.local, [d.x * j, d.y * j, d.z * j], { relativeTo: reactedBy(hit.body) });
@@ -475,6 +486,8 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
   return {
     update, draw, pick, cancel, forget, clearPins, removePin, pinList,
     get dragging() { return !!(gesture && gesture.spring); },
+    // true while the user's hand is on the bike: a drag in progress or a force left on it
+    get holding() { return !!(gesture && gesture.spring) || pins.length > 0; },
     get pinCount() { return pins.length; },
     get hover() { return hover; },
   };

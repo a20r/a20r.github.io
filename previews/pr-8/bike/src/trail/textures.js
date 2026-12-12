@@ -221,15 +221,19 @@ function* drawAtlas(g, size, rnd) {
     }
   });
   cluster(0, 0, 'maple', 38, 1.0, 0.15);
+  yield;
   cluster(1, 0, 'maple', 44, 0.95, 0.14);
   yield;
   cluster(2, 0, 'maple', 20, 1.0, 0.14);
+  yield;
   cluster(3, 0, 'maple', 80, 1.0, 0.16);
   yield;
   cluster(0, 1, 'birch', 56, 1.0, 0.105);
+  yield;
   cluster(1, 1, 'beech', 46, 0.95, 0.12);
   yield;
   cluster(2, 1, 'birch', 26, 1.0, 0.105);
+  yield;
   cluster(3, 1, 'birch', 110, 1.0, 0.115);
   yield;
 
@@ -392,7 +396,7 @@ function padAtlas(d, size) {
 
 // Albedo of the leaf floor: mostly tan and brown, with yellow, orange, wet dark and a little red. [weight, colours]
 const LITTER = [
-  [0.30, ['#ab7440', '#b57f4a', '#a06a3a', '#bd8a55', '#b08455'].map(hex)],
+  [0.30, ['#aa7746', '#b48250', '#a06c3e', '#bd8e5c', '#b0865a'].map(hex)],
   [0.29, ['#6f4a2e', '#7f5a3a', '#5c3e28', '#765034', '#674836'].map(hex)],
   [0.13, ['#c99f44', '#c2983c', '#d0ae62', '#bf9c4c'].map(hex)],
   [0.09, ['#bb7634', '#c3843f', '#b26c32'].map(hex)],
@@ -451,7 +455,7 @@ function* drawLitter(g, size, rnd) {
       veins(g, kind, s);
       g.restore();
     });
-    if (i % 200 === 199) yield;
+    if (i % 150 === 149) yield;
   }
   // a few twigs on top
   g.lineCap = 'round';
@@ -827,13 +831,51 @@ function* computeCookie(size, rnd) {
     }
   };
   // a broad swell under everything, so no two places tie and the lit share grows smoothly with the openness
-  stamp(26, [size * 0.2, size * 0.36], [0.5, 0.9], 0.1);
-  stamp(46, [size * 0.045, size * 0.15], [0.4, 0.7], 1);
-  yield;
-  stamp(90, [size * 0.012, size * 0.04], [0.5, 0.9], 0.55);
+  for (let k = 0; k < 26; k++) {
+    stamp(1, [size * 0.2, size * 0.36], [0.5, 0.9], 0.1);
+    if (k % 2 === 1) yield;
+  }
+  for (let k = 0; k < 4; k++) {
+    stamp(k < 3 ? 12 : 10, [size * 0.045, size * 0.15], [0.4, 0.7], 1);
+    yield;
+  }
+  stamp(70, [size * 0.014, size * 0.045], [0.5, 0.9], 0.5);
   // leaf clusters inside the gaps
-  stamp(300, [size * 0.008, size * 0.026], [0.6, 1], -0.3);
+  stamp(220, [size * 0.01, size * 0.03], [0.6, 1], -0.26);
   yield;
+  // bend the round stamps into the ragged shapes of gaps between crowns; the trunks come after, so they stay straight
+  const round = Float32Array.from(f);
+  const seed = Math.floor(rnd() * 1e6);
+  const ease = (t) => t * t * (3 - 2 * t);
+  const drift = (x, y, cells, s) => {
+    const fx = (x / size) * cells;
+    const fy = (y / size) * cells;
+    const ix = Math.floor(fx);
+    const iy = Math.floor(fy);
+    const tx = ease(fx - ix);
+    const ty = ease(fy - iy);
+    const a = hash2(ix % cells, iy % cells, s);
+    const b = hash2((ix + 1) % cells, iy % cells, s);
+    const c = hash2(ix % cells, (iy + 1) % cells, s);
+    const d = hash2((ix + 1) % cells, (iy + 1) % cells, s);
+    return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty - 0.5;
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const sx = x + size * (0.075 * drift(x, y, 9, seed) + 0.03 * drift(x, y, 26, seed + 1)) + size;
+      const sy = y + size * (0.075 * drift(x, y, 9, seed + 2) + 0.03 * drift(x, y, 26, seed + 3)) + size;
+      const ix = Math.floor(sx);
+      const iy = Math.floor(sy);
+      const tx = sx - ix;
+      const ty = sy - iy;
+      const r0 = (iy % size) * size;
+      const r1 = ((iy + 1) % size) * size;
+      const c0 = ix % size;
+      const c1 = (ix + 1) % size;
+      f[y * size + x] = (round[r0 + c0] * (1 - tx) + round[r0 + c1] * tx) * (1 - ty) + (round[r1 + c0] * (1 - tx) + round[r1 + c1] * tx) * ty;
+    }
+    if (y % 12 === 11) yield;
+  }
   // trunks between the sun and the ground: soft-edged bars with soft ends, darker for the near ones
   let low = 0;
   for (let i = 0; i < n; i++) if (f[i] < low) low = f[i];
@@ -873,7 +915,7 @@ function* computeCookie(size, rnd) {
 }
 
 // Four independent channels of tiling value noise, three octaves each. Shaders read this and never compute noise.
-function computeNoise(size, cells, seed) {
+function* computeNoise(size, cells, seed) {
   const data = new Uint8Array(size * size * 4);
   const ease = (t) => t * t * (3 - 2 * t);
   for (let ch = 0; ch < 4; ch++) {
@@ -900,6 +942,7 @@ function computeNoise(size, cells, seed) {
         }
         data[(y * size + x) * 4 + ch] = Math.max(0, Math.min(255, (sum / 1.05) * 255));
       }
+      if (y % 64 === 63) yield;
     }
   }
   return data;
@@ -919,6 +962,12 @@ function computeGlow(size) {
 }
 
 // ---------------------------------------------------------------- the set
+
+// A canvas keeps a list of what was drawn and paints it when the pixels are needed. Reading one pixel paints now,
+// so the cost of a slice is paid inside the slice and not in the first frame that uploads the texture.
+function settle(g) {
+  g.getImageData(0, 0, 1, 1);
+}
 
 function mipped(texture, { colour = true, repeat = true, anisotropy = 4 } = {}) {
   texture.colorSpace = colour ? SRGBColorSpace : NoColorSpace;
@@ -940,7 +989,7 @@ function dataTexture(w, h, format, options) {
 // size: side in texels of the atlas and the litter, from the tier (1024, or 512 on the low tier).
 // lazy: nothing is drawn until prepare() runs; the texture objects exist at once, so materials can be built before it.
 export function createTextures({ size = 1024, seed = 7, lazy = false } = {}) {
-  const timings = {}; // ms per texture, and total
+  const timings = {}; // ms per texture, total, and slice: [ms, texture] of the longest step of prepare()
   const jobs = [];
   const all = [];
   // every texture draws from its own stream, so adding one does not change the others
@@ -958,8 +1007,16 @@ export function createTextures({ size = 1024, seed = 7, lazy = false } = {}) {
     const c = canvas(w, h);
     const texture = keep(mipped(new CanvasTexture(c), options));
     jobs.push([name, function* () {
-      const steps = draw(c.getContext('2d'), stream(name));
-      if (steps && steps.next) yield* steps;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      const steps = draw(g, stream(name));
+      if (steps && steps.next) {
+        for (const step of steps) {
+          void step;
+          settle(g);
+          yield;
+        }
+      }
+      settle(g);
       texture.needsUpdate = true;
     }]);
     return texture;
@@ -969,7 +1026,11 @@ export function createTextures({ size = 1024, seed = 7, lazy = false } = {}) {
   jobs.push(['atlas', function* () {
     const c = canvas(size, size);
     const g = c.getContext('2d', { willReadFrequently: true });
-    yield* drawAtlas(g, size, stream('atlas'));
+    for (const step of drawAtlas(g, size, stream('atlas'))) {
+      void step;
+      settle(g);
+      yield;
+    }
     const img = g.getImageData(0, 0, size, size);
     yield;
     padAtlas(img.data, size);
@@ -986,7 +1047,7 @@ export function createTextures({ size = 1024, seed = 7, lazy = false } = {}) {
   }]);
   const noise = keep(dataTexture(128, 128, RGBAFormat, { colour: false, anisotropy: 1 }));
   jobs.push(['noise', function* () {
-    noise.image.data = computeNoise(128, 16, seed + 41);
+    noise.image.data = yield* computeNoise(128, 16, seed + 41);
     noise.needsUpdate = true;
   }]);
   const glow = keep(dataTexture(128, 128, RedFormat, { colour: false, repeat: false, anisotropy: 1 }));
@@ -1019,6 +1080,7 @@ export function createTextures({ size = 1024, seed = 7, lazy = false } = {}) {
       const count = jobs.length;
       const clock = () => (typeof performance === 'undefined' ? 0 : performance.now());
       let total = 0;
+      let longest = 0;
       while (jobs.length) {
         const [name, job] = jobs.shift();
         let spent = 0;
@@ -1026,7 +1088,12 @@ export function createTextures({ size = 1024, seed = 7, lazy = false } = {}) {
         for (;;) {
           const t0 = clock();
           const step = steps.next();
-          spent += clock() - t0;
+          const dt = clock() - t0;
+          spent += dt;
+          if (dt > longest) {
+            longest = dt;
+            timings.slice = [Math.round(dt * 10) / 10, name];
+          }
           if (step.done) break;
           yield (count - jobs.length - 1) / count;
         }
@@ -1036,6 +1103,13 @@ export function createTextures({ size = 1024, seed = 7, lazy = false } = {}) {
       }
       if (!set.ready) timings.total = Math.round(total * 10) / 10;
       set.ready = true;
+    },
+    // Sends one texture a step to the GPU, so the first frame does not upload them all at once.
+    * upload(renderer) {
+      for (let i = 0; i < all.length; i++) {
+        renderer.initTexture(all[i]);
+        yield (i + 1) / all.length;
+      }
     },
     // bytes on the GPU with full mip chains
     bytes() {

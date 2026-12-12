@@ -18,12 +18,16 @@ const FAST = 0.07; // s, smoothing while the user drives the camera
 const SLOW = 0.2; // s, smoothing of view() and focus() moves
 const MIN_DIST = 0.25;
 const MAX_DIST = 16;
-const MAX_EL = 88.5 * DEG;
+const MAX_EL_DEG = 88.5;
+const MAX_EL = MAX_EL_DEG * DEG;
 const MAX_PAN = 2.5;
+const HEADING_TIME = 0.4; // s, low-pass of the heading a scene adds to the azimuth
+const TURN = 2 * Math.PI;
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 
-export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
+// groundRef: height of the ground under the follow point, for the elevation and pan limits on ground that is not at y = 0
+export function createCameraRig(camera, { groundHeight = () => 0, groundRef = () => 0 } = {}) {
   const cur = { az: 0, el: 6 * DEG, dist: 3, pan: new THREE.Vector3() };
   const goal = { az: 0, el: 6 * DEG, dist: 3, pan: new THREE.Vector3() };
   const anchor = new THREE.Vector3();
@@ -39,6 +43,11 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
   let tau = FAST;
   let started = false;
   let retargeted = false;
+  let maxDist = MAX_DIST;
+  let maxEl = MAX_EL;
+  let head = 0; // heading of the scene's frame, added to the azimuth; stays 0 while update() is given no frame
+  let headed = false;
+  let inputs = 0; // commands taken so far, so a scene can tell that the user or the app asked for a view
 
   const tanHalf = () => Math.tan((camera.fov * DEG) / 2);
   // tangent of the half angles of the part of the view the insets leave free
@@ -69,7 +78,7 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
       const upward = Math.abs(x * up.x + y * up.y + z * up.z) / tv;
       d = Math.max(d, depth + Math.max(across, upward) * 1.06);
     }
-    return clamp(d, MIN_DIST, MAX_DIST);
+    return clamp(d, MIN_DIST, maxDist);
   }
 
   function applyShift() {
@@ -95,30 +104,33 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
   }
 
   function minElevation() {
-    const y = anchor.y + goal.pan.y;
+    const y = anchor.y + goal.pan.y - groundRef();
     return Math.max(-20 * DEG, Math.asin(clamp((0.06 - y) / goal.dist, -1, 1)));
   }
 
   function orbit(dx, dy) {
     const k = (2 * Math.PI) / size.h;
     goal.az -= dx * k;
-    goal.el = clamp(goal.el + dy * k, minElevation(), MAX_EL);
+    goal.el = clamp(goal.el + dy * k, minElevation(), maxEl);
     tau = FAST;
+    inputs++;
   }
 
   function pan(dx, dy) {
-    basis(cur.az, cur.el);
+    basis(cur.az + head, cur.el);
     const k = (2 * cur.dist * tanHalf()) / size.h;
     goal.pan.addScaledVector(right, -dx * k).addScaledVector(up, dy * k);
     if (goal.pan.length() > MAX_PAN) goal.pan.setLength(MAX_PAN);
-    goal.pan.y = Math.max(goal.pan.y, 0.03 - anchor.y);
+    goal.pan.y = Math.max(goal.pan.y, 0.03 - (anchor.y - groundRef()));
     tau = FAST;
+    inputs++;
   }
 
   function dolly(scale) {
-    goal.dist = clamp(goal.dist * scale, MIN_DIST, MAX_DIST);
+    goal.dist = clamp(goal.dist * scale, MIN_DIST, maxDist);
     goal.el = Math.max(goal.el, minElevation());
     tau = FAST;
+    inputs++;
   }
 
   function turnTo(az) {
@@ -136,6 +148,7 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
     goal.dist = fitDistance(BIKE_HALF, goal.az, goal.el);
     goal.pan.set(0, 0, 0);
     tau = SLOW;
+    inputs++;
     if (instant) snap();
     return true;
   }
@@ -143,16 +156,18 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
   // Frame a sphere of the given radius around the follow point, keeping the view direction.
   function frame(radius) {
     const r = Math.max(radius, 0.03);
-    goal.dist = clamp((r / Math.sin(Math.atan(Math.min(tanV(), tanH())))) * 1.15, MIN_DIST, MAX_DIST);
+    goal.dist = clamp((r / Math.sin(Math.atan(Math.min(tanV(), tanH())))) * 1.15, MIN_DIST, maxDist);
     goal.pan.set(0, 0, 0);
     goal.el = Math.max(goal.el, minElevation());
     tau = SLOW;
+    inputs++;
   }
 
   function frameBike() {
     goal.dist = fitDistance(BIKE_HALF, goal.az, goal.el);
     goal.pan.set(0, 0, 0);
     tau = SLOW;
+    inputs++;
   }
 
   function snap() {
@@ -167,7 +182,8 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
     retargeted = true;
   }
 
-  function follow(dt, point) {
+  // vy: vertical speed of the ground under the point, so a steady descent leaves no lag. Returns true when the point jumped.
+  function follow(dt, point, vy) {
     if (!started) {
       anchor.copy(point);
       lastTarget.copy(point);
@@ -176,7 +192,8 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
     const dx = point.x - lastTarget.x;
     const dy = point.y - lastTarget.y;
     const dz = point.z - lastTarget.z;
-    if (dx * dx + dy * dy + dz * dz > 2.25) {
+    const jumped = dx * dx + dy * dy + dz * dz > 2.25;
+    if (jumped) {
       // a teleport (reset): move with it and forget the speed
       anchor.x += dx;
       anchor.y += dy;
@@ -194,14 +211,34 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
       const b = 1 - Math.exp(-dt / 0.3);
       anchor.x += (point.x - anchor.x) * b;
       anchor.z += (point.z - anchor.z) * b;
+      if (vy) anchor.y += vy * dt;
       anchor.y += (point.y - anchor.y) * (1 - Math.exp(-dt / 0.55));
     }
     retargeted = false;
     lastTarget.copy(point);
+    return jumped;
   }
 
-  function update(dt, point) {
-    follow(dt, point);
+  // The heading eases along the shortest arc; the first one, and one after a jump of the point, is taken as it is.
+  function turnHead(dt, heading, now) {
+    if (now || !headed || !(dt > 0)) {
+      head = heading;
+    } else {
+      const d = heading - head;
+      head += (d - Math.round(d / TURN) * TURN) * (1 - Math.exp(-dt / HEADING_TIME));
+    }
+    headed = true;
+  }
+
+  // frame: { heading, vy } of a scene whose ground turns and falls away; without it the rig works in the axes of the studio.
+  function update(dt, point, frame) {
+    const jumped = follow(dt, point, frame ? +frame.vy || 0 : 0);
+    if (frame) {
+      turnHead(dt, +frame.heading || 0, jumped);
+    } else if (headed) {
+      head = 0;
+      headed = false;
+    }
     const k = dt > 0 ? 1 - Math.exp(-dt / tau) : 1;
     cur.az += (goal.az - cur.az) * k;
     cur.el += (goal.el - cur.el) * k;
@@ -219,7 +256,7 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
     }
 
     target.copy(anchor).add(cur.pan);
-    basis(cur.az, cur.el);
+    basis(cur.az + head, cur.el);
     camera.position.copy(target).addScaledVector(dir, cur.dist);
     // never under the ground, also over a raised part of the track
     const floor = groundHeight(camera.position.x, camera.position.z) + 0.05;
@@ -231,8 +268,61 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
   // World size of one CSS pixel at a given distance from the camera.
   const worldPerPixel = (distance) => (2 * distance * tanHalf()) / size.h;
 
+  // Furthest distance and highest elevation (degrees) the user can reach; no argument gives the studio's.
+  function limits({ maxDist: d = MAX_DIST, maxEl: e = MAX_EL_DEG } = {}) {
+    maxDist = Math.max(MIN_DIST, +d || MAX_DIST);
+    maxEl = clamp(+e || 0, 0, 90) * DEG;
+    goal.dist = clamp(goal.dist, MIN_DIST, maxDist);
+    goal.el = Math.min(goal.el, maxEl);
+  }
+
+  // Take over from a camera something else has placed: the orbit starts where the camera stands and its look eases onto the follow point.
+  function adopt() {
+    camera.updateMatrixWorld();
+    camera.getWorldDirection(dir);
+    // the point of the view line nearest the follow point is the one the camera is taken to look at
+    const along = (anchor.x - camera.position.x) * dir.x + (anchor.y - camera.position.y) * dir.y + (anchor.z - camera.position.z) * dir.z;
+    cur.pan.copy(camera.position).addScaledVector(dir, Math.max(along, MIN_DIST)).sub(anchor);
+    if (cur.pan.length() > MAX_PAN) cur.pan.setLength(MAX_PAN);
+    // from that point back to the camera, which keeps its place whatever the pan limit did to the point
+    dir.copy(camera.position).sub(anchor).sub(cur.pan);
+    cur.dist = dir.length();
+    if (cur.dist > 1e-9) dir.multiplyScalar(1 / cur.dist);
+    else dir.set(0, 0, 1);
+    cur.el = Math.asin(clamp(dir.y, -1, 1));
+    cur.az = Math.atan2(dir.x, dir.z) - head;
+    goal.az = cur.az;
+    goal.dist = clamp(cur.dist, MIN_DIST, maxDist);
+    goal.pan.set(0, 0, 0);
+    goal.el = clamp(cur.el, minElevation(), maxEl);
+    tau = SLOW;
+  }
+
+  // The view as it stands, for a scene that takes the camera away and gives it back.
+  function save() {
+    return { az: cur.az, el: cur.el, dist: cur.dist, pan: cur.pan.clone(), goalAz: goal.az, goalEl: goal.el, goalDist: goal.dist, goalPan: goal.pan.clone(), tau };
+  }
+
+  // Back to a saved view; the follow point starts afresh at the next update.
+  function restore(v) {
+    cur.az = v.az;
+    cur.el = v.el;
+    cur.dist = v.dist;
+    cur.pan.copy(v.pan);
+    goal.az = v.goalAz;
+    goal.el = v.goalEl;
+    goal.dist = v.goalDist;
+    goal.pan.copy(v.goalPan);
+    tau = v.tau;
+    anchorVel.set(0, 0, 0);
+    started = false;
+    retargeted = false;
+    head = 0;
+    headed = false;
+  }
+
   return {
-    update, resize, setInsets, orbit, pan, dolly, view, frame, frameBike, retarget, snap, worldPerPixel,
+    update, resize, setInsets, orbit, pan, dolly, view, frame, frameBike, retarget, snap, worldPerPixel, limits, adopt, save, restore,
     views: Object.keys(VIEWS),
     target,
     // the object setInsets fills, for placing things in the area the panels leave free
@@ -240,5 +330,8 @@ export function createCameraRig(camera, { groundHeight = () => 0 } = {}) {
     get azimuth() { return cur.az; },
     get elevation() { return cur.el; },
     get distance() { return cur.dist; },
+    // heading of the frame the azimuth is counted from, as update() last eased it
+    get heading() { return head; },
+    get inputs() { return inputs; },
   };
 }
