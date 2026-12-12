@@ -1,7 +1,7 @@
 // Owner: W3 until W10 assembles the drawing layers. The plain look of the first checkpoint: the ground in flat colours, a pale sky and the light, as a list of layers.
 
 import {
-  ACESFilmicToneMapping, BackSide, BufferAttribute, BufferGeometry, Color, Fog, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, SphereGeometry, Vector3,
+  ACESFilmicToneMapping, BackSide, BufferAttribute, BufferGeometry, Color, Fog, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, SphereGeometry, Vector3,
 } from 'three';
 import { FEATURES } from './course-data.js';
 import { buildGroundChunk, bumpFrames, planks, CHUNKS, WEIGHTS, PLANKS } from './ground-data.js';
@@ -11,7 +11,9 @@ const ZENITH = 0xb4cbe0;
 const SKY_RADIUS = 350; // m, inside the far plane
 const SKY_TOP = 0.55; // share of the way up the dome where the sky reaches its zenith colour
 // one flat colour per weight of the ground data; windrow lies over the others
-const GROUND = { litter: 0x8d7b5b, loam: 0x5e5248, leafDust: 0x74675a, moss: 0x7d7a55, rock: 0x85827c, needleDuff: 0x6f5e4b, grass: 0x9c9868, windrow: 0xa58a55 };
+const GROUND = { litter: 0x8a7a60, loam: 0x5e5248, leafDust: 0x6a5f54, moss: 0x80795c, rock: 0x807c74, needleDuff: 0x7d6c58, grass: 0x8f8c62, windrow: 0x94805a };
+// the lights are set for the bike; under them a hillside burns out, so the ground takes this share of them
+const SHADE = 0.3;
 const WINDROW_SHARE = 0.5;
 const BUMPS = [0x4a3f35, 0x85827c, 0x5a4a3a, 0x85827c, 0x5e5248]; // by kind: root, rock, log, sill, ripple
 const ROCK_KIND = 1;
@@ -35,9 +37,10 @@ function geometryOf(position, color, index) {
 function plainGround({ course }) {
   const group = new Group();
   group.name = 'trail-ground';
-  const material = new MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  // lit by the sun and the sky only: the studio's room is no light for a hillside, and the plain shading is cheap where the ground fills the screen
+  const material = new MeshLambertMaterial({ vertexColors: true, color: new Color(SHADE, SHADE, SHADE) });
   // a bump ends in the ground; drawn a little nearer it does not flicker there
-  const raised = new MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const raised = new MeshLambertMaterial({ vertexColors: true, color: new Color(SHADE, SHADE, SHADE), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const palette = WEIGHTS.map((name) => new Color(GROUND[name] || GROUND.litter));
   const over = WEIGHTS.indexOf('windrow');
   const spot = [0, 0, 0];

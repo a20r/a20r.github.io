@@ -1,30 +1,149 @@
-// Owner: W10. Placeholder: the tier presets as data, a tier picker that only honours the override, and a ladder that never steps.
+// Owner: W10. The tier a device starts on, the settings of each tier as data, and the ladder that takes settings away while frames stay slow.
 
 export const TIER_NAMES = ['desktop', 'phone', 'low'];
 
 // pixelRatio is a cap on the device ratio; far and lod in m; density, cards, cardSize and cover are factors; leaves, spray and dust are counts;
-// shadow is the map size (0 for none); casters: 'all' | 'reduced' | 'none'
+// shadow is the map size (0 for none, contact ellipses only); casters: 'all' | 'reduced' | 'none'; drone false: the high chase stands in for it
 export const TIERS = {
-  desktop: { pixelRatio: 2, far: 125, lod: 30, density: 1, cards: 1, cardSize: 1, cover: 1, shafts: true, leaves: 140, spray: 96, dust: 12, shadow: 2048, casters: 'all', drone: true, textureSize: 1024 },
-  phone: { pixelRatio: 2, far: 80, lod: 28, density: 1, cards: 0.6, cardSize: 1, cover: 1, shafts: true, leaves: 100, spray: 64, dust: 8, shadow: 1024, casters: 'reduced', drone: true, textureSize: 1024 },
-  low: { pixelRatio: 1.25, far: 60, lod: 24, density: 0.7, cards: 0.5, cardSize: 1.15, cover: 0.6, shafts: false, leaves: 60, spray: 32, dust: 0, shadow: 0, casters: 'none', drone: false, textureSize: 512 },
+  desktop: { pixelRatio: 2, far: 125, lod: 30, density: 1, cards: 1, cardSize: 1, cover: 1, shafts: true, mist: true, leaves: 140, spray: 96, dust: 12, shadow: 2048, casters: 'all', drone: true, textureSize: 1024 },
+  phone: { pixelRatio: 2, far: 80, lod: 28, density: 1, cards: 0.6, cardSize: 1, cover: 1, shafts: true, mist: true, leaves: 100, spray: 64, dust: 8, shadow: 1024, casters: 'reduced', drone: true, textureSize: 1024 },
+  low: { pixelRatio: 1.25, far: 60, lod: 24, density: 0.7, cards: 0.5, cardSize: 1.15, cover: 0.6, shafts: false, mist: false, leaves: 60, spray: 32, dust: 0, shadow: 0, casters: 'none', drone: false, textureSize: 512 },
 };
 
-export function pickTier({ touch = false, minSide = Infinity, deviceMemory = 8, hardwareConcurrency = 8, override = null } = {}) {
-  return TIER_NAMES.includes(override) ? override : 'desktop';
+const PHONE_SIDE = 600; // CSS px: a touch device whose shorter side is under this is a phone
+const LOW_MEMORY = 4; // GB, as the browser reports it
+const LOW_CORES = 4;
+
+// touch: the device has a touch screen. shortSide: the shorter side of the window in CSS px (minSide is the same). android: the platform.
+// A value the browser does not report counts for nothing. override: a tier name from the address, which wins.
+export function pickTier({ touch = false, shortSide, minSide, android = false, deviceMemory, hardwareConcurrency, override = null } = {}) {
+  if (TIER_NAMES.includes(override)) return override;
+  // a weak Android phone is both; the low tier is the one made for it
+  if (android && ((deviceMemory > 0 && deviceMemory <= LOW_MEMORY) || (hardwareConcurrency > 0 && hardwareConcurrency <= LOW_CORES))) return 'low';
+  const side = shortSide === undefined ? minSide : shortSide;
+  if (touch && side > 0 && side < PHONE_SIDE) return 'phone';
+  return 'desktop';
 }
 
-// apply(state) is called with the new settings after every step; the caller installs ladder.state itself on entry.
+// the detector of src/app/quality.js
+const WINDOW = 30; // frames per measurement
+const WINDOW_S = 3; // s, a measurement also ends here so a very slow device is not kept waiting
+const MIN_FRAMES = 6;
+const SLOW = 1 / 42; // s, average frame time that counts as slow
+const HICCUP = 0.2; // s, a frame this long is a stall unless several come in a row
+const STALLS = 3;
+const GAIN = 0.08; // a step that shortens the frame by less than this share is undone, and the ladder stops
+const FLOOR = 1 / 30; // s, slower than this on the last rung and the readout says so
+const NEAR = 0.05; // a step that would lower the pixel ratio by no more than this is not worth taking
+
+// The rungs of the plan in order; a rung the plan takes in two steps has two rows.
+// done: the settings already hold what the step would bring, so it is skipped. set: the step. device: the pixel ratio of the screen.
+const RUNGS = [
+  { rung: 1, done: (s) => s.pixelRatio <= 1.5 + NEAR, set: (s) => { s.pixelRatio = 1.5; } },
+  { rung: 2, done: (s) => !s.shafts && !s.mist && s.dust === 0, set: (s) => { s.shafts = false; s.mist = false; s.dust = 0; } },
+  { rung: 3, done: (s) => s.cards <= 0.6 && s.far <= 80, set: (s) => { s.cards = Math.min(s.cards, 0.6); s.far = Math.min(s.far, 80); s.lod = Math.min(s.lod, 28); } },
+  { rung: 4, done: (s) => s.casters !== 'all', set: (s) => { s.casters = 'reduced'; } },
+  { rung: 5, done: (s) => s.pixelRatio <= 1.25 + NEAR, set: (s) => { s.pixelRatio = 1.25; } },
+  // falling leaves are halved, never switched off
+  { rung: 6, done: (s) => s.cover <= 0.6, set: (s) => { s.cover = 0.6; s.spray = Math.ceil(s.spray / 2); s.leaves = Math.ceil(s.leaves / 2); } },
+  { rung: 7, done: (s) => s.far <= 60 && s.density <= 0.7 && s.cards <= 0.5, set: (s) => { s.far = 60; s.lod = 24; s.density = 0.7; s.cards = 0.5; s.cardSize = 1.15; } },
+  { rung: 8, done: (s) => s.shadow <= 512, set: (s) => { s.shadow = 512; } },
+  { rung: 8, done: (s) => s.shadow === 0, set: (s) => { s.shadow = 0; s.casters = 'none'; } },
+  { rung: 9, done: (s) => s.pixelRatio <= 1 + NEAR, set: (s) => { s.pixelRatio = 1; } },
+  { rung: 9, done: (s, device) => s.pixelRatio <= 0.75 * Math.min(1, device) + NEAR, set: (s, device) => { s.pixelRatio = 0.75 * Math.min(1, device); } },
+];
+
+// apply(state) is called with the new settings after every step down or back, never at creation; the caller installs ladder.state itself on entry.
 // locked: the ladder never steps (a tier forced from the address).
-export function createLadder({ tier = 'desktop', apply = () => {}, locked = false } = {}) {
-  const state = { tier, ...TIERS[tier] };
+// deviceRatio: the pixel ratio of the screen. With it state.pixelRatio is the ratio to render at and steps that would not lower it are skipped;
+// without it state.pixelRatio is a cap.
+export function createLadder({ tier = 'desktop', apply = () => {}, locked = false, deviceRatio = Infinity } = {}) {
+  const name = TIER_NAMES.includes(tier) ? tier : 'desktop';
+  const device = deviceRatio > 0 ? deviceRatio : Infinity;
+  // every state the ladder can be in, worked out once: states[0] is the tier preset
+  const states = [{ tier: name, ...TIERS[name] }];
+  states[0].pixelRatio = Math.min(states[0].pixelRatio, device);
+  const numbers = [0];
+  for (const r of RUNGS) {
+    const last = states[states.length - 1];
+    if (r.done(last, device)) continue;
+    const next = { ...last };
+    r.set(next, device);
+    states.push(next);
+    numbers.push(r.rung);
+  }
+  let at = 0;
+  let frames = 0;
+  let sum = 0;
+  let stalls = 0;
+  let skip = 2; // windows to ignore: start-up and the frames right after a change
+  let slow = 0;
+  let trial = null; // { from, before } while the effect of a step down is measured
+  let stopped = !!locked;
+  let tooSlow = false;
+
+  function move(next) {
+    at = next;
+    skip = 1;
+    apply(states[at]);
+  }
+
+  // elapsed: real seconds since the last frame
+  function sample(elapsed) {
+    if (stopped || states.length < 2 || !(elapsed >= 0) || elapsed === Infinity) return;
+    if (elapsed > HICCUP) {
+      // one long frame is a shader compile or a collected heap; a run of them is the frame rate
+      if (++stalls < STALLS) return;
+    } else {
+      stalls = 0;
+    }
+    sum += elapsed;
+    if (++frames < WINDOW && (sum < WINDOW_S || frames < MIN_FRAMES)) return;
+    const avg = sum / frames;
+    frames = 0;
+    sum = 0;
+    if (skip > 0) {
+      skip--;
+      return;
+    }
+    tooSlow = at === states.length - 1 && avg > FLOOR;
+    if (trial) {
+      if (avg > trial.before * (1 - GAIN)) {
+        move(trial.from);
+        stopped = true;
+      }
+      trial = null;
+      slow = 0;
+      return;
+    }
+    slow = avg > SLOW ? slow + 1 : 0;
+    if (slow >= 2 && at < states.length - 1) {
+      trial = { from: at, before: avg };
+      move(at + 1);
+    }
+  }
+
+  // After the tab was hidden or the scene entered, the next frames say nothing about speed.
+  function rest() {
+    frames = 0;
+    sum = 0;
+    stalls = 0;
+    skip = Math.max(skip, 1);
+  }
+
   return {
     // 0 is the tier preset; each step down adds one
-    get rung() { return 0; },
-    state,
-    // elapsed: real seconds since the last frame
-    sample(elapsed) {},
-    // after the tab was hidden or the scene entered: the next frames say nothing about speed
-    rest() {},
+    get rung() { return at; },
+    // the number the plan gives the last step taken, 1 to 9; 0 on the tier preset
+    get planRung() { return numbers[at]; },
+    get state() { return states[at]; },
+    // no step is left below this one
+    get bottom() { return at === states.length - 1; },
+    // forced from the address, or a step bought nothing and was undone
+    get locked() { return stopped; },
+    // on the last rung and still under 30 frames per second
+    get tooSlow() { return tooSlow; },
+    sample,
+    rest,
   };
 }

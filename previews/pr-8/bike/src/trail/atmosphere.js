@@ -28,7 +28,7 @@ const SHAFTS = { sheets: 5, spacing: 7, first: 9, width: 60, length: 64, lift: 1
 // how strongly each place shows shafts; the bridge is added on top
 const SHAFT_PLACE = { sugarbush: 1, wall: 0.55, birch: 0.45, rocks: 0.55, ravine: 0.3, ledge: 0.12, flow: 1, field: 0 };
 const CARPET = 16; // m below the eye of the canopy the sky draws under the horizon
-const CARPET_FOG = 0.65; // share of the fog density that lies over that canopy: enough to melt it into the horizon, not enough to leave a pale band
+const CARPET_FOG = 0.65; // share of the fog density that lies over that canopy
 
 // display values of a colour as GLSL, and its linear values as numbers
 const glsl = (hex) => `vec3( ${[16, 8, 0].map((n) => (((hex >> n) & 255) / 255).toFixed(4)).join(', ')} )`;
@@ -152,6 +152,7 @@ void main() {
 	float toSun = max( dot( d, uSunDir ), 0.0 );
 	float glow = toSun * toSun * toSun;
 	vec3 haze = mix( ${glsl(FOG)}, ${glsl(FOG_TINT)}, glow * glow );
+	float thick = smoothstep( ${(0.009 * CARPET_FOG).toFixed(5)}, ${(0.02 * CARPET_FOG).toFixed(5)}, uSkyFog );
 	vec3 col;
 	if ( d.y >= 0.0 ) {
 		float el = asin( d.y );
@@ -169,8 +170,8 @@ void main() {
 		col = mix( col, mix( ${glsl(0x9fafbe)}, haze, 0.45 ), smoothstep( far + aa, far - aa, el ) );
 		col = mix( col, mix( ${glsl(0x797c8d)}, haze, 0.32 ), smoothstep( mid + aa, mid - aa, el ) );
 		col = mix( col, mix( ${glsl(0xb58d6d)}, haze, 0.2 ), smoothstep( near + aa, near - aa, el ) );
-		// valley haze swallows the feet of the ridges
-		col = mix( haze, col, smoothstep( 0.0, 0.024, el ) );
+		// valley haze swallows the feet of the ridges where the air is thick, and is a thin line where it is clear
+		col = mix( col, haze, mix( 0.5, 1.0, thick ) * ( 1.0 - smoothstep( 0.0, mix( 0.012, 0.024, thick ), el ) ) );
 		float disc = smoothstep( 0.99986, 0.99996, dot( d, uSunDir ) );
 		vec3 sun = min( vec3( 1.0, 0.95, 0.84 ) * ( disc + 0.5 * pow( toSun, 400.0 ) + 0.3 * pow( toSun, 50.0 ) + 0.15 * pow( toSun, 8.0 ) ), 1.0 );
 		col = 1.0 - ( 1.0 - col ) * ( 1.0 - sun );
@@ -185,7 +186,10 @@ void main() {
 		col = mix( col, ${glsl(0x475f3f)}, smoothstep( 0.6, 0.7, crowns ) * 0.85 );
 		col *= 0.58 + 0.6 * shade;
 		float f = t * uSkyFog;
-		col = mix( col, haze, 1.0 - exp( - f * f ) );
+		// far canopy takes the colour of the near ridge; it turns to fog only where the air is thick
+		vec3 distant = mix( mix( ${glsl(0xb58d6d)}, haze, 0.2 ), haze, thick );
+		col = mix( col, distant, 1.0 - exp( - f * f ) );
+		col = mix( col, haze, 0.5 * exp( d.y / 0.01 ) );
 	}
 	gl_FragColor = vec4( col, 1.0 );
 }`;

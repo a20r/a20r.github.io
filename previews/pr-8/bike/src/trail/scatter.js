@@ -12,14 +12,17 @@ export const FLAGS = { snag: 1, gate: 2, sapPost: 4, blaze: 8, board: 16 }; // b
 export const CELL = 4; // m, side of a collider grid cell
 export const PROP = 5; // floats per sap post, blaze or board: X, Y, Z of the foot of the trunk, its radius, and the index of its tree
 
-// What the fields of a record mean, kind by kind. X, Y, Z is always the point on the ground, Y being course.groundY there; yaw turns about +Y;
-// a tint is an index into TINTS plus a shade in [0, 1); priority is in [0, 1) and a density keeps the records under it.
-// tree: scale is its height over SIZES[kind].height, lean the angle in rad its trunk tips toward its own +X; its trunk radius is in treeRadius
-// fern and sapling: scale is the height in m. leafPile: scale is the size of the leaf in m
-// boulder: scale is the radius in m, lean its height over that radius; it is drawn sunk by BOULDER_SINK of the radius
-// log: scale is the length in m, lean the radius in m; yaw is the direction of its axis
-// wall stone: Y is the centre of the stone, scale its size in m, lean a tilt in rad, tint the share of moss on it
-export const BOULDER_SINK = 0.35;
+// what scale and lean hold, by kind of record; X, Y, Z is the point on the ground with Y = course.groundY, yaw turns about +Y, and a density keeps the priorities under it
+export const FIELDS = {
+  tree: ['height over SIZES[kind].height', 'rad, the trunk tips toward (cos yaw, 0, -sin yaw)'],
+  fern: ['height in m', 0],
+  sapling: ['height in m', 0],
+  leafPile: ['size of the leaf in m', 0],
+  boulder: ['radius in m', 'height over the radius'],
+  log: ['length in m, along (cos yaw, 0, -sin yaw)', 'radius in m'],
+  wallStone: ['size in m', 'tilt in rad'], // and Y is the centre of the stone, tint the share of moss on it
+};
+export const BOULDER_SINK = 0.35; // share of its radius a boulder is drawn sunk into the ground
 
 // each archetype at scale 1: height in m; then the range of trunk radius at chest height and of scale that records are drawn from
 export const SIZES = [
@@ -30,23 +33,21 @@ export const SIZES = [
   { height: 18, radius: [0.08, 0.25], scale: [0.5, 1.2] },
 ];
 
-// Triangles a record draws, and so the most its mesh may hold. wood and cards are per archetype at the near and the far level of detail;
-// a card is two triangles and a tier's card share is a draw range, so it draws ceil(cards * share) of them. A snag draws its wood only.
+// The count of a record without its mesh, and so the most a mesh may hold: triangles of wood, and leaf cards of two triangles each, per archetype at [near, far] level.
+// A tier's card share is a draw range, so a crown draws ceil(cards * share) cards; a snag draws its wood only.
 export const TRIANGLES = {
   wood: [[336, 40], [280, 40], [304, 40], [264, 40], [100, 24]],
   cards: [[96, 21], [78, 17], [84, 19], [56, 12], [120, 28]],
   cover: { fern: 56, sapling: 48, leafPile: 2, boulder: 120, log: 80 },
 };
-// What a refill with the bike at a point puts in the instance buffers: the trees with X from `behind` m behind it to the tier's far distance ahead,
-// at the near level within the tier's lod distance of it, and the cover within its range of it times the tier's cover factor.
-export const DRAWN = { behind: 60, range: { fern: 42, sapling: 50, leafPile: 24, boulder: 90, log: 90 } };
-// Triangles the trees, the cover and the ground may draw together in a frame: the total the count test enforces, less the bike in the main and
-// shadow passes, less the row for features and props (plan 10.2: 1,050,000 - 467,000 - 305,000 - 24,000 and so on).
+// A refill with the bike at a point draws the trees with X from `behind` m behind it to the tier's far distance ahead, at the near level within the tier's lod distance,
+// and the cover within its range in m; the tier's cover factor shortens the ranges of the kinds in `scaled`.
+export const DRAWN = { behind: 60, range: { fern: 42, sapling: 50, leafPile: 24, boulder: 90, log: 90 }, scaled: ['fern', 'sapling', 'leafPile'] };
+// triangles the trees, the cover and the ground may draw in one frame: the enforced total of plan 10.2 less the bike in both passes and the row for features and props
 export const BUDGET = { desktop: 254000, phone: 163000, low: 121000 };
 
-// stems per hectare where the canopy is whole; open: stems where an opening keeps part of it, planted in clumps that share `block` cells;
-// vary: clump sizes spread around the mean; reach: m from the centre of a clump to its stems; gaps: share of the gap lattice that opens here;
-// mature: share of the sugar maples that are the maple archetype
+// stems: per hectare where the canopy is whole; open: per hectare where an opening keeps part of it, planted as one clump to `block` cells; vary: clump sizes spread around the mean;
+// reach: m from the centre of a clump to its stems; gaps: share of the gap lattice that opens here; mature: share of the sugar maples that are the maple archetype
 export const STANDS = {
   sugarbush: { stems: 400, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0.25, mature: 1 },
   hardwood: { stems: 850, block: 1, vary: 1, reach: [0.9, 2.2], gaps: 1, mature: 0.12 },
@@ -83,9 +84,8 @@ const CONIFER_CLEAR = 5; // m from the centre line with no conifer: its boughs c
 const LEANERS = [0.08, 0.08, 0.08, 0.25, 0.03]; // share of each archetype that leans 5 to 15 degrees
 const UPRIGHT = 6; // m from the centre line within which nothing leans
 const SNAGS = 0.04; // one standing dead tree in 25
-// trunk gates: a pair of large stems the trail passes between. first: m of trail to the first, gap: m between gates, edge: m from the tread edge to the trunk,
-// stagger: m the two stems are apart along the trail, clear: m between the corridor and the bark,
-// camera: m of trail before a locked-off camera turns on and after its position that stay open on its side
+// trunk gates, pairs of large stems the trail passes between. first: m of trail to the first; gap: m between gates; edge: m from the tread edge to the trunk; stagger: m between the two along the trail;
+// clear: m from the corridor to the bark; camera: m before a locked-off camera turns on and after its position that stay open on its side
 export const GATES = { first: 3, gap: [12, 20], edge: [1.2, 2], stagger: 1.5, clear: 0.15, camera: [2, 8], avoid: ['berm', 'bridge', 'slab', 'drop'] };
 // sap lines: posts are mature maples of the first place within `reach` m of the trail; a line runs to the nearest post further downhill within `span` m
 const SAP = { reach: 25, span: 14, crossing: 46, keep: 1.2 };
@@ -175,8 +175,8 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   const atHouse = (x, z, by) => Math.hypot(x - house[0], z - house[2]) < SUGARHOUSE.clear + by;
   const inBrook = (x, by) => Math.abs(x - brookX) < BROOK.width / 2 + by;
 
-  // True where something of radius r may not stand: where no canopy is allowed (if it needs one), inside the corridor plus `margin`,
-  // or with its edge within MASKS.cameraClear of a camera lane or an authored camera. Leaves s and d in `near` when it is near the trail, else d = Infinity.
+  // true where a circle may not stand: no canopy allowed (if it needs one), inside the corridor plus `margin`, or within MASKS.cameraClear of a lane or an authored camera
+  // leaves s and d in `near` when the point is near the trail, else d = Infinity
   function masked(x, z, r, margin, canopy) {
     near[1] = Infinity;
     if (canopy && !(course.density(x, z) > 0)) return true;
@@ -309,20 +309,31 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     }
   }
 
-  // one stem of the stand, drawn from the cell (qx, qz)
-  function plant(x, z, qx, qz) {
+  // the share of the canopy the openings leave at a station, dz m downhill of the trail
+  const opening = (sx, dz) => {
+    let keep = 1;
+    for (const o of MASKS.openings) if (sx >= o.s0 && sx <= o.s1 && dz * o.side >= 0 && Math.abs(dz) <= (o.reach || Infinity)) keep *= o.keep;
+    return keep;
+  };
+
+  // one stem of the stand, drawn from the cell (qx, qz); open: the cell was planted at the rate of an opening
+  function plant(x, z, qx, qz, open) {
     if (x < xMin || x > xMax) return;
     const sx = stationOfX(x);
-    const a = Math.abs(z - lerp(TZ, sx));
+    const dz = z - lerp(TZ, sx);
+    const a = Math.abs(dz);
     if (a > BAND.end[0] || inGap(x, z) || inBrook(x, 0.5) || onWall(x, z, WALL.clear) || atHouse(x, z, 0)) return;
     course.zoneAt(sx, ZONE);
     const id = H(qx, qz, 20) < ZONE.t ? ZONE.b : ZONE.a;
     const stand = STANDS[id] || STANDS.hardwood;
+    // a stem of the whole stand that lands in an opening is thinned to the opening's rate
+    const keep = opening(sx, dz);
+    if (!open && keep < 1 && H(qx, qz, 32) >= (stand.open || stand.stems * keep) / stand.stems) return;
     let species = pick(mixOf(id), H(qx, qz, 21));
     let kind = KIND_OF[SPECIES[species]];
     if (species === 0 && H(qx, qz, 22) < stand.mature) kind = 0;
-    // sized as the largest it could be until the masks have placed it
-    if (masked(x, z, 0, SPACING, true)) return;
+    // where it stands, before its size is known
+    if (masked(x, z, 0, MASKS.cameraClear, true)) return;
     const d = Math.abs(near[1]);
     if (kind === 4 && d < CONIFER_CLEAR) {
       species = SPECIES.indexOf('yellowBirch');
@@ -340,8 +351,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     addTree(x, z, kind, species, radius, scale, lean, yaw, tint, H(qx, qz, 30), H(qx, qz, 31) < SNAGS ? FLAGS.snag : 0);
   }
 
-  // The stand: every cell owes a number of stems by its zone, and plants them as one clump.
-  // An opening that keeps part of the canopy is planted in fewer, fuller clumps, so the stems stand in groups with open ground between.
+  // the stand: every cell owes a number of stems by its zone and plants them as one clump; an opening that keeps part of the canopy gets fewer, fuller clumps
   const cell = GRID * GRID * 1e-4;
   for (let ix = Math.floor(xMin / GRID); ix <= Math.floor(xMax / GRID); ix++) {
     const sx = stationOfX((ix + 0.5) * GRID);
@@ -355,8 +365,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
       const dz = (iz + 0.5) * GRID - zc;
       const share = thin(Math.abs(dz));
       if (share <= 0) continue;
-      let keep = 1;
-      for (const o of MASKS.openings) if (sx >= o.s0 && sx <= o.s1 && dz * o.side >= 0 && Math.abs(dz) <= (o.reach || Infinity)) keep *= o.keep;
+      const keep = opening(sx, dz);
       if (keep <= 0) continue;
       const open = keep < 1;
       const stemsA = open ? standA.open || standA.stems * keep : standA.stems;
@@ -378,7 +387,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
         const q = ix * 8 + j;
         const angle = TAU * (turn + (j + 0.5 * H(q, iz, 46)) / count);
         const reach = count === 1 ? stand.reach[0] * H(q, iz, 47) : stand.reach[0] + (stand.reach[1] - stand.reach[0]) * H(q, iz, 47);
-        plant(ox + reach * Math.cos(angle), oz + reach * Math.sin(angle), q, iz);
+        plant(ox + reach * Math.cos(angle), oz + reach * Math.sin(angle), q, iz, open);
       }
     }
   }
@@ -422,8 +431,9 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   const posts = [];
   const postAt = []; // s, d of each post
   let board = -1;
+  const sapX = [lerp(TX, firstPlace.s0) - SAP.reach, lerp(TX, firstPlace.s1) + SAP.reach];
   for (let i = 0; i < count; i++) {
-    if (treeKind[i] !== 0 || treeSpecies[i] !== 0) continue;
+    if (treeKind[i] !== 0 || treeSpecies[i] !== 0 || treeX(i) < sapX[0] || treeX(i) > sapX[1]) continue;
     course.fromWorld(treeX(i), treeZ(i), near);
     if ((treeFlags[i] & FLAGS.gate) && board < 0 && near[1] > 0) board = i;
     if (near[0] < firstPlace.s0 || near[0] > firstPlace.s1 || Math.abs(near[1]) > SAP.reach || (treeFlags[i] & FLAGS.snag)) continue;
@@ -689,7 +699,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
 
   // boulders beside the tread in the rock places, a few erratics elsewhere; a boulder keeps a camera out like a trunk does
   const rb = stream(90);
-  const rocks = []; // x, z, r
+  const rocks = []; // x, z, r, to keep them apart
   for (let s0 = sMin + 5; s0 < fieldEdge - 2; s0++) {
     const placeId = (course.places.find((p) => s0 >= p.s0 && s0 < p.s1) || firstPlace).id;
     const close = BOULDERS.places.includes(placeId);
@@ -709,38 +719,35 @@ export function buildScatter(course, { seed = course.seed } = {}) {
       if (x < xMin || x > xMax || onWall(x, z, r + 0.6) || atHouse(x, z, r) || masked(x, z, r, 0.2, false)) continue;
       if (barkGap(x, z, r) < 0.15 || rocks.some((q, j) => j % 3 === 0 && Math.hypot(x - rocks[j], z - rocks[j + 1]) < 0.8 * (r + rocks[j + 2]))) continue;
       put('boulder', x, z, yaw, r, squash, moss, priority);
-      rocks.push(Math.fround(x), Math.fround(z), r);
+      rocks.push(x, z, r);
     }
   }
 
   // fallen trunks: one to LOGS.every metres of trail, never across the corridor, a lane, a camera or a standing trunk
   const rg = stream(100);
-  const lying = []; // x, z, r of the circles that cover each log
+  // the circles that cover a fallen trunk, LOGS.pitch apart along its axis: fn(x, z, r)
+  const alongLog = (cx, cz, yaw, length, r, fn) => {
+    const pieces = Math.ceil(length / LOGS.pitch);
+    const cover = Math.hypot(r, length / pieces / 2);
+    for (let j = 0; j <= pieces; j++) fn(cx + (j / pieces - 0.5) * length * Math.cos(yaw), cz - (j / pieces - 0.5) * length * Math.sin(yaw), cover);
+  };
   for (let s0 = sMin + 10; s0 < fieldEdge - 10; s0 += LOGS.every) {
     for (let k = 0; k < LOGS.tries; k++) {
       const s = s0 + LOGS.every * rg();
       const side = rg() < 0.5 ? -1 : 1;
       const out = LOGS.out[0] + (LOGS.out[1] - LOGS.out[0]) * rg();
-      const yaw = TAU * rg();
-      const length = LOGS.length[0] + (LOGS.length[1] - LOGS.length[0]) * rg();
-      const r = LOGS.radius[0] + (LOGS.radius[1] - LOGS.radius[0]) * rg();
+      const yaw = Math.fround(TAU * rg());
+      const length = Math.fround(LOGS.length[0] + (LOGS.length[1] - LOGS.length[0]) * rg());
+      const r = Math.fround(LOGS.radius[0] + (LOGS.radius[1] - LOGS.radius[0]) * rg());
       const shade = 0.999 * rg();
       const priority = rg();
       beside(s, side * out);
-      const cx = Math.fround(P3[0]);
-      const cz = Math.fround(P3[2]);
-      const pieces = Math.ceil(length / LOGS.pitch);
       let free = true;
-      for (let j = 0; j <= pieces && free; j++) {
-        const x = cx + (j / pieces - 0.5) * length * Math.cos(yaw);
-        const z = cz - (j / pieces - 0.5) * length * Math.sin(yaw);
-        free = x > xMin && x < xMax && !inBrook(x, r + 0.3) && !onWall(x, z, r + 0.6) && !atHouse(x, z, r) && !masked(x, z, r, 0.3, true) && barkGap(x, z, r) > 0.1;
-      }
+      alongLog(Math.fround(P3[0]), Math.fround(P3[2]), yaw, length, r, (x, z, cover) => {
+        free = free && x > xMin && x < xMax && !inBrook(x, r + 0.3) && !onWall(x, z, r + 0.6) && !atHouse(x, z, r) && !masked(x, z, cover, 0.2, true) && barkGap(x, z, r) > 0.1;
+      });
       if (!free) continue;
-      put('log', cx, cz, yaw, length, r, 5 + shade, priority);
-      for (let j = 0; j <= pieces; j++) {
-        lying.push(cx + (j / pieces - 0.5) * length * Math.cos(yaw), cz - (j / pieces - 0.5) * length * Math.sin(yaw), Math.hypot(r, length / pieces / 2));
-      }
+      put('log', P3[0], P3[2], yaw, length, r, 5 + shade, priority);
       break;
     }
   }
@@ -756,12 +763,15 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     packed[kind] = out;
   }
 
-  // ---- colliders and their grid: trees first, in the order of the records, then boulders, fallen trunks and the sugarhouse
-  const ranges = { trees: [0, count], boulders: [count, count + rocks.length / 3] };
-  collide.push(...rocks);
-  ranges.logs = [collide.length / 3, (collide.length + lying.length) / 3];
-  collide.push(...lying);
-  ranges.props = [collide.length / 3, collide.length / 3 + 1];
+  // ---- colliders and their grid: trees, then boulders, then the pieces of the fallen trunks, each in the order of its records, then the sugarhouse
+  const ranges = { trees: [0, count] };
+  for (let o = 0; o < packed.boulder.length; o += RECORD) collide.push(packed.boulder[o], packed.boulder[o + 2], packed.boulder[o + 4]);
+  ranges.boulders = [count, collide.length / 3];
+  for (let o = 0; o < packed.log.length; o += RECORD) {
+    alongLog(packed.log[o], packed.log[o + 2], packed.log[o + 3], packed.log[o + 4], packed.log[o + 5], (x, z, cover) => collide.push(x, z, cover));
+  }
+  ranges.logs = [ranges.boulders[1], collide.length / 3];
+  ranges.props = [ranges.logs[1], ranges.logs[1] + 1];
   collide.push(house[0], house[2], SUGARHOUSE.radius);
   const colliders = Float32Array.from(collide);
   const total = colliders.length / 3;
@@ -833,15 +843,16 @@ function firstFrom(list, x) {
   return lo;
 }
 
-// What the scenery draws from the records with the bike at (x, z) under a tier state { far, lod, density, cards, cover }, counted with TRIANGLES and DRAWN.
+// What a refill with the bike at (x, z) draws under a tier state { far, lod, density, cards, cover }, by TRIANGLES and DRAWN; kinds: trees per archetype at [near, far] level.
 export function countDrawn(scatter, state, x, z) {
   const { trees, treeKind, treeFlags } = scatter;
-  const out = { trees: 0, near: 0, wood: 0, cards: 0, cover: {}, treeTriangles: 0, coverTriangles: 0, triangles: 0 };
+  const out = { trees: 0, near: 0, wood: 0, cards: 0, kinds: ARCHETYPES.map(() => [0, 0]), cover: {}, treeTriangles: 0, coverTriangles: 0, triangles: 0 };
   for (let i = firstFrom(trees, x - DRAWN.behind), e = firstFrom(trees, x + state.far); i < e; i++) {
     const o = i * RECORD;
     if (!(trees[o + 7] < state.density)) continue;
     const level = Math.hypot(trees[o] - x, trees[o + 2] - z) < state.lod ? 0 : 1;
     out.trees++;
+    out.kinds[treeKind[i]][level]++;
     if (level === 0) out.near++;
     out.wood += TRIANGLES.wood[treeKind[i]][level];
     if (!(treeFlags[i] & FLAGS.snag)) out.cards += Math.ceil(TRIANGLES.cards[treeKind[i]][level] * state.cards);
@@ -849,7 +860,7 @@ export function countDrawn(scatter, state, x, z) {
   out.treeTriangles = out.wood + 2 * out.cards;
   for (const kind in DRAWN.range) {
     const list = scatter.cover[kind];
-    const range = DRAWN.range[kind] * state.cover;
+    const range = DRAWN.range[kind] * (DRAWN.scaled.includes(kind) ? state.cover : 1);
     let items = 0;
     for (let i = firstFrom(list, x - range), e = firstFrom(list, x + range); i < e; i++) {
       if (Math.hypot(list[i * RECORD] - x, list[i * RECORD + 2] - z) <= range) items++;
