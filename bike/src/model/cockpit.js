@@ -612,6 +612,156 @@ function filletBead(pts, radiusAt, outAt, pitch, around = 6) {
   return g;
 }
 
+// Values from the levers and routing build sheets that spec.js does not carry. Lengths in the
+// control frames are millimetres, as the sheets give them.
+const DEG = Math.PI / 180;
+const LEVER = {
+  pitch: 45 * DEG, // blade plane below the horizontal on this bike
+  pivot: [35, 0, 6],
+  port: [45, 0, -60],
+  portYaw: 13 * DEG, // the hose leaves this far forward of the bar direction
+  bootLength: 31,
+  maxPull: 0.175, // the 92 mm blade meets the grip at about 14 degrees
+};
+const TRIGGER = {
+  pitch: 45 * DEG, // perch hangs down and back by this much
+  pivotZ: 2.5,
+  barrel: [-10, -32], // barrel adjuster axis, x and y
+  housingFrom: -40, // z where the cable housing leaves the ferrule
+  maxPush: 0.38,
+};
+// Where the lines pass the lower headset cup, in the steer frame at rest (routing sheet).
+const LINE_PASS = { cable: [0.004, 0.007, -0.035], hose: [0.008, 0.016, -0.038] };
+
+// Closed outline [[x, y], ...] with each corner replaced by an arc of `seg` steps, so outlines built
+// from the same number of corners always have the same number of points.
+function roundPoly(corners, radii, seg = 3) {
+  const n = corners.length;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const p = corners[i];
+    const a = corners[(i + n - 1) % n];
+    const b = corners[(i + 1) % n];
+    const la = Math.hypot(p[0] - a[0], p[1] - a[1]) || 1;
+    const lb = Math.hypot(b[0] - p[0], b[1] - p[1]) || 1;
+    const d1 = [(p[0] - a[0]) / la, (p[1] - a[1]) / la];
+    const d2 = [(b[0] - p[0]) / lb, (b[1] - p[1]) / lb];
+    const turn = Math.acos(Math.min(1, Math.max(-1, d1[0] * d2[0] + d1[1] * d2[1])));
+    const r = Array.isArray(radii) ? radii[i] : radii;
+    const tl = Math.min(r * Math.tan(turn / 2), 0.45 * Math.min(la, lb));
+    if (turn < 1e-3 || tl < 1e-6) {
+      for (let k = 0; k <= seg; k++) out.push([p[0], p[1]]);
+      continue;
+    }
+    const rr = tl / Math.tan(turn / 2);
+    const dot = d1[0] * d2[0] + d1[1] * d2[1];
+    let nx = d2[0] - d1[0] * dot;
+    let ny = d2[1] - d1[1] * dot;
+    const nl = Math.hypot(nx, ny);
+    nx /= nl;
+    ny /= nl;
+    const sx = p[0] - d1[0] * tl;
+    const sy = p[1] - d1[1] * tl;
+    for (let k = 0; k <= seg; k++) {
+      const th = (turn * k) / seg;
+      out.push([sx + nx * rr * (1 - Math.cos(th)) + d1[0] * rr * Math.sin(th), sy + ny * rr * (1 - Math.cos(th)) + d1[1] * rr * Math.sin(th)]);
+    }
+  }
+  return out;
+}
+
+// Skin through rings of points, every ring a closed loop with the same count. A repeated point
+// makes a hard edge. Winds outward whichever way the rings were listed.
+function loft(rings, capA = true, capB = true) {
+  const n = rings[0].length;
+  const pos = [];
+  const idx = [];
+  for (const ring of rings) for (const p of ring) pos.push(p.x, p.y, p.z);
+  for (let i = 0; i < rings.length - 1; i++) {
+    for (let j = 0; j < n; j++) {
+      const a = i * n + j;
+      const b = i * n + ((j + 1) % n);
+      idx.push(a, b, a + n, b, b + n, a + n);
+    }
+  }
+  const cap = (ring, flip) => {
+    const base = pos.length / 3;
+    const c = new V3();
+    for (const p of ring) c.add(p);
+    c.multiplyScalar(1 / n);
+    pos.push(c.x, c.y, c.z);
+    for (const p of ring) pos.push(p.x, p.y, p.z);
+    for (let j = 0; j < n; j++) {
+      const a = base + 1 + j;
+      const b = base + 1 + ((j + 1) % n);
+      if (flip) idx.push(base, b, a);
+      else idx.push(base, a, b);
+    }
+  };
+  if (capA) cap(rings[0], true);
+  if (capB) cap(rings[rings.length - 1], false);
+  let vol = 0;
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i] * 3;
+    const b = idx[i + 1] * 3;
+    const c = idx[i + 2] * 3;
+    vol += pos[a] * (pos[b + 1] * pos[c + 2] - pos[b + 2] * pos[c + 1])
+      + pos[a + 1] * (pos[b + 2] * pos[c] - pos[b] * pos[c + 2])
+      + pos[a + 2] * (pos[b] * pos[c + 1] - pos[b + 1] * pos[c]);
+  }
+  if (vol < 0) for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+// Solid arc of a ring about +Z from angle a0 to a1 (measured from +X toward +Y), square edged.
+function ringSeg(rIn, rOut, z0, z1, a0, a1, seg) {
+  const rings = [];
+  for (let i = 0; i <= seg; i++) {
+    const a = lerp(a0, a1, i / seg);
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    const at = (r, z) => new V3(r * c, r * s, z);
+    rings.push([at(rIn, z0), at(rIn, z0), at(rOut, z0), at(rOut, z0), at(rOut, z1), at(rOut, z1), at(rIn, z1), at(rIn, z1)]);
+  }
+  return loft(rings);
+}
+
+// Shallow dish: a disc whose rim normals lean inward, so it lights like a dimple in the surface.
+function dimple(at, normal, radius, seg = 8) {
+  const u = new V3().crossVectors(normal, Math.abs(normal.y) < 0.9 ? Y_AXIS : new V3(1, 0, 0)).normalize();
+  const v = new V3().crossVectors(normal, u);
+  const pos = [at.x, at.y, at.z];
+  const nor = [normal.x, normal.y, normal.z];
+  const idx = [];
+  for (let i = 0; i < seg; i++) {
+    const a = (i / seg) * TAU;
+    const d = u.clone().multiplyScalar(Math.cos(a)).addScaledVector(v, Math.sin(a));
+    pos.push(at.x + d.x * radius, at.y + d.y * radius, at.z + d.z * radius);
+    const n = normal.clone().addScaledVector(d, -1.1).normalize();
+    nor.push(n.x, n.y, n.z);
+    idx.push(0, 1 + i, 1 + ((i + 1) % seg));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+// Piecewise-linear lookup through [[x, y], ...] sorted by descending or ascending x.
+function along(table, x) {
+  for (let i = 0; i < table.length - 1; i++) {
+    const [x0, y0] = table[i];
+    const [x1, y1] = table[i + 1];
+    if ((x - x0) * (x - x1) <= 0) return lerp(y0, y1, x1 === x0 ? 0 : (x - x0) / (x1 - x0));
+  }
+  return Math.abs(x - table[0][0]) < Math.abs(x - table[table.length - 1][0]) ? table[0][1] : table[table.length - 1][1];
+}
+
 export function build(ctx) {
   const { SPEC, mats, U, bodies, world } = ctx;
   const { PT, TUBE, CAD, FORK, AXES, BODIES, GRIP, CONTROLS } = SPEC;
