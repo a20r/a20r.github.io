@@ -38,6 +38,10 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
 
   const collapsed = (name) => panes[name].el.classList.contains('is-collapsed');
   const height = () => root.clientHeight;
+  // tells a pane that it has just come into view
+  const shown = (name) => {
+    if (panes[name].onShow) panes[name].onShow();
+  };
 
   const sheet = createSheet({
     root, sheet: sheetEl, grip, handles: [grip, tabs],
@@ -54,6 +58,7 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
       tabs.inert = sheet.index === 0;
       sheetBody.inert = sheet.index === 0;
       root.dataset.sheet = sheet.index === 0 ? 'closed' : sheet.index === sheet.count - 1 ? 'full' : 'half';
+      if (sheet.index > 0) shown(active);
       measureSoon(true);
     },
   });
@@ -66,6 +71,7 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
       tabOf[n].tabIndex = on ? 0 : -1;
       if (mode !== 'desktop') panes[n].el.hidden = !on;
     }
+    if (mode !== 'desktop' && sheet.index > 0) shown(name);
   }
 
   // Bring a pane into view: its tab in the sheet, opened if need be, or its panel on a desktop.
@@ -85,6 +91,7 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
     pane.toggle.setAttribute('aria-expanded', now ? 'false' : 'true');
     // with Controls folded away the Data pane may use the whole column
     right.classList.toggle('is-solo', collapsed('controls'));
+    if (!now) shown(name);
     measureSoon(true);
   }
   for (const name of order) panes[name].toggle.addEventListener('click', () => togglePane(name));
@@ -197,6 +204,10 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
 
   for (const key in mq) mq[key].addEventListener('change', apply);
   new ResizeObserver(() => (mode === 'desktop' ? measureSoon(true) : sheet.refresh())).observe(root);
+  // the bottom sheet stands on the dock, whose height can change with the safe-area inset and no resize of the page
+  new ResizeObserver(() => {
+    if (mode === 'sheet') sheet.refresh();
+  }).observe(toolbar.el);
   apply();
 
   return {

@@ -623,7 +623,8 @@ button.chip { padding: 0 12px; cursor: pointer; }
 #ui[data-touch] .chip > button { min-height: 44px; margin: 0 -4px 0 0; padding: 0 14px; }
 
 /* ------------------------------------------------------------------ sheet */
-.sheet-clip { position: absolute; overflow: hidden; pointer-events: none; }
+/* clip where supported: unlike hidden it leaves nothing that a focus move or a script could scroll */
+.sheet-clip { position: absolute; overflow: hidden; overflow: clip; pointer-events: none; }
 .sheet {
   position: absolute;
   display: grid;

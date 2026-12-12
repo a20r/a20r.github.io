@@ -63,6 +63,7 @@ export function createToolbar({ app, describe, showParts }) {
 
   let message = 'Building the model.';
   let sticky = true; // the loading line stays until the bike is there
+  let intro = false; // the first-load hint is up
   let hover = '';
   let selection = null;
   let partsShown = true;
@@ -79,9 +80,11 @@ export function createToolbar({ app, describe, showParts }) {
   // Show a line until the next interaction with the scene.
   function say(msg, keep = false) {
     clearTimeout(fadeTimer);
+    fadeTimer = 0;
     text.classList.remove('is-fading');
     message = msg;
     sticky = keep;
+    intro = false;
     render();
   }
 
@@ -127,7 +130,14 @@ export function createToolbar({ app, describe, showParts }) {
 
   return {
     el, note, dismiss, onDrag, setPins, syncTool,
-    ready: () => say(HINT),
+    ready() {
+      say(HINT);
+      intro = true;
+    },
+    // The first-load hint goes with the first interaction of any kind; a tool's hint waits for the scene.
+    dismissIntro() {
+      if (intro) dismiss();
+    },
     setPaused: (paused) => { pauseChip.hidden = !paused; },
     setSelection(sel) {
       selection = sel;
