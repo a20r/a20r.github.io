@@ -392,7 +392,7 @@ function padAtlas(d, size) {
 
 // Albedo of the leaf floor: mostly tan and brown, with yellow, orange, wet dark and a little red. [weight, colours]
 const LITTER = [
-  [0.30, ['#a97a4c', '#b48657', '#a07044', '#bd9263', '#b08860'].map(hex)],
+  [0.30, ['#ab7440', '#b57f4a', '#a06a3a', '#bd8a55', '#b08455'].map(hex)],
   [0.29, ['#6f4a2e', '#7f5a3a', '#5c3e28', '#765034', '#674836'].map(hex)],
   [0.13, ['#c99f44', '#c2983c', '#d0ae62', '#bf9c4c'].map(hex)],
   [0.09, ['#bb7634', '#c3843f', '#b26c32'].map(hex)],
@@ -624,9 +624,9 @@ function drawDuff(g, size, rnd) {
 
 // Mown hayfield in October: green going to straw.
 function drawGrass(g, size, rnd) {
-  g.fillStyle = '#566c34';
+  g.fillStyle = '#4a6a3c';
   g.fillRect(0, 0, size, size);
-  blobs(g, rnd, size, size, 50, [12, 50], (r) => (r() < 0.5 ? [70, 96, 44, 0.4] : [128, 132, 62, 0.35]));
+  blobs(g, rnd, size, size, 50, [12, 50], (r) => (r() < 0.5 ? [58, 90, 46, 0.4] : [112, 122, 62, 0.3]));
   g.lineCap = 'round';
   for (let i = 0; i < 6000; i++) {
     const x = rnd() * size;
@@ -634,7 +634,7 @@ function drawGrass(g, size, rnd) {
     const a = -Math.PI / 2 + (rnd() - 0.5) * 1.6;
     const len = 4 + rnd() * 7;
     const t = rnd();
-    g.strokeStyle = t < 0.45 ? 'rgba(104,138,62,0.6)' : t < 0.75 ? 'rgba(58,84,36,0.6)' : t < 0.93 ? 'rgba(158,150,78,0.55)' : 'rgba(196,180,112,0.5)';
+    g.strokeStyle = t < 0.5 ? 'rgba(86,124,62,0.6)' : t < 0.8 ? 'rgba(48,78,40,0.6)' : t < 0.94 ? 'rgba(150,142,80,0.5)' : 'rgba(188,172,110,0.45)';
     g.lineWidth = 1;
     wrap(size, size, x, y, len, (qx, qy) => {
       g.beginPath();
@@ -832,33 +832,40 @@ function* computeCookie(size, rnd) {
   yield;
   stamp(90, [size * 0.012, size * 0.04], [0.5, 0.9], 0.55);
   // leaf clusters inside the gaps
-  stamp(300, [size * 0.008, size * 0.026], [0.6, 1], -0.4);
+  stamp(300, [size * 0.008, size * 0.026], [0.6, 1], -0.3);
   yield;
-  // trunks between the sun and the ground: soft-edged bars, darker for the near ones
-  const bar = new Float32Array(size).fill(1);
+  // trunks between the sun and the ground: soft-edged bars with soft ends, darker for the near ones
+  let low = 0;
+  for (let i = 0; i < n; i++) if (f[i] < low) low = f[i];
+  const taper = size * 0.04;
   for (let x = rnd() * size * 0.08; x < size - size * 0.03;) {
     const half = size * (0.004 + rnd() * rnd() * 0.011);
     const dark = 0.55 + rnd() * 0.45;
-    for (let k = Math.floor(x - half * 2); k <= x + half * 2; k++) {
-      const t = Math.abs(k - x) / half;
-      const shade = t < 1 ? 1 : Math.max(0, 2 - t);
-      const col = ((k % size) + size) % size;
-      bar[col] = Math.min(bar[col], 1 - dark * shade * shade * (3 - 2 * shade));
+    const y0 = rnd() * size;
+    const len = size * (0.3 + rnd() * 0.45);
+    for (let j = 0; j < len; j++) {
+      const end = Math.min(1, j / taper, (len - j) / taper);
+      const row = (Math.floor(y0 + j) % size) * size;
+      for (let k = Math.floor(x - half * 2); k <= x + half * 2; k++) {
+        const t = Math.abs(k - x) / half;
+        const shade = t < 1 ? 1 : Math.max(0, 2 - t);
+        const o = row + (((k % size) + size) % size);
+        f[o] = low + (f[o] - low) * (1 - dark * end * shade * shade * (3 - 2 * shade));
+      }
     }
     x += size * (0.07 + rnd() * 0.17);
   }
-  for (let i = 0; i < n; i++) f[i] = Math.max(0, f[i]) * bar[i % size] + bar[i % size] * 1e-3;
   yield;
   // rank of every texel through a histogram: the result is uniform on 0 to 1
   let top = 0;
-  for (let i = 0; i < n; i++) if (f[i] > top) top = f[i];
+  for (let i = 0; i < n; i++) if (f[i] - low > top) top = f[i] - low;
   const BINS = 8192;
   const hist = new Uint32Array(BINS + 1);
-  for (let i = 0; i < n; i++) hist[1 + Math.min(BINS - 1, Math.floor((f[i] / top) * BINS))]++;
+  for (let i = 0; i < n; i++) hist[1 + Math.min(BINS - 1, Math.floor(((f[i] - low) / top) * BINS))]++;
   for (let b = 1; b <= BINS; b++) hist[b] += hist[b - 1];
   const out = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
-    const t = (f[i] / top) * BINS;
+    const t = ((f[i] - low) / top) * BINS;
     const b = Math.min(BINS - 1, Math.floor(t));
     out[i] = Math.round((255 * (hist[b] + (hist[b + 1] - hist[b]) * (t - b))) / n);
   }

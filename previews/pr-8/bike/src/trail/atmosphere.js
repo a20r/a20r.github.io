@@ -28,6 +28,7 @@ const SHAFTS = { sheets: 5, spacing: 7, first: 9, width: 60, length: 64, lift: 1
 // how strongly each place shows shafts; the bridge is added on top
 const SHAFT_PLACE = { sugarbush: 1, wall: 0.55, birch: 0.45, rocks: 0.55, ravine: 0.3, ledge: 0.12, flow: 1, field: 0 };
 const CARPET = 16; // m below the eye of the canopy the sky draws under the horizon
+const CARPET_FOG = 0.6; // share of the fog density that lies over that canopy
 
 // display values of a colour as GLSL, and its linear values as numbers
 const glsl = (hex) => `vec3( ${[16, 8, 0].map((n) => (((hex >> n) & 255) / 255).toFixed(4)).join(', ')} )`;
@@ -138,6 +139,7 @@ void main() {
 const SKY_FRAGMENT = `
 uniform vec3 uSunDir;
 uniform vec3 uSkyEye;
+uniform float uSkyFog;
 uniform sampler2D uNoise;
 varying vec3 vDir;
 float skyline( float az, float row, float turns ) {
@@ -162,8 +164,8 @@ void main() {
 		col = mix( col, mix( ${glsl(0xb58d6d)}, haze, 0.2 ), smoothstep( near + aa, near - aa, el ) );
 		// valley haze swallows the feet of the ridges
 		col = mix( haze, col, smoothstep( 0.0, 0.024, el ) );
-		float disc = smoothstep( 0.99962, 0.99982, dot( d, uSunDir ) );
-		vec3 sun = min( vec3( 1.0, 0.95, 0.84 ) * ( disc + 0.6 * pow( toSun, 70.0 ) + 0.2 * pow( toSun, 9.0 ) ), 1.0 );
+		float disc = smoothstep( 0.99986, 0.99996, dot( d, uSunDir ) );
+		vec3 sun = min( vec3( 1.0, 0.95, 0.84 ) * ( disc + 0.5 * pow( toSun, 400.0 ) + 0.3 * pow( toSun, 50.0 ) + 0.15 * pow( toSun, 8.0 ) ), 1.0 );
 		col = 1.0 - ( 1.0 - col ) * ( 1.0 - sun );
 	} else {
 		// a canopy seen from above on a plane below the eye, so no pale band lies under the horizon
@@ -175,7 +177,7 @@ void main() {
 		col = mix( ${glsl(0xb1882b)}, ${glsl(0xa3652b)}, smoothstep( 0.38, 0.62, patches ) );
 		col = mix( col, ${glsl(0x475f3f)}, smoothstep( 0.6, 0.7, crowns ) * 0.85 );
 		col *= 0.72 + 0.56 * shade;
-		float f = t * 0.0042;
+		float f = t * uSkyFog;
 		col = mix( col, haze, 1.0 - exp( - f * f ) );
 	}
 	gl_FragColor = vec4( col, 1.0 );
@@ -211,7 +213,7 @@ void main() {
 	float edge = mix( 1.15, - 0.15, open.x );
 	c = smoothstep( edge - 0.12, edge + 0.3, c ) * 4.0 * open.x * ( 1.0 - open.x );
 	float border = ( 1.0 - smoothstep( 0.4, 1.0, abs( vSheet.x ) ) ) * ( 1.0 - smoothstep( 0.4, 1.0, abs( vSheet.y ) ) );
-	float height = smoothstep( 0.2, 4.5, open.y ) * ( 1.0 - smoothstep( 14.0, 22.0, open.y ) );
+	float height = smoothstep( 0.2, 4.5, open.y ) * ( 1.0 - smoothstep( 11.0, 20.0, open.y ) );
 	vec3 view = vWorld - cameraPosition;
 	// seen only when looking toward the sun
 	float toward = max( dot( normalize( view ), uSunDir ), 0.0 );
@@ -371,6 +373,7 @@ export function createAtmosphere(env) {
       uSunDir: uniforms.uSunDir,
       uNoise: { value: textures.noise },
       uSkyEye: { value: new Vector3() },
+      uSkyFog: { value: zone.fogDensity * CARPET_FOG },
       uSkyProjection: { value: new Matrix4() },
       uSkyCamera: { value: new Matrix4() },
     },
@@ -584,9 +587,10 @@ export function createAtmosphere(env) {
       const above = camera.position.y - course.groundY(camera.position.x, camera.position.z) - EYE;
       fog.density = now.fog * Math.exp(-FALLOFF * Math.min(40, Math.max(-2, above)));
       look.exposure = now.exposure;
+      sky.material.uniforms.uSkyFog.value = now.fog * CARPET_FOG;
       shafts.visible = shaftsOn && now.shaft > 0.01;
       if (shafts.visible) {
-        shafts.material.uniforms.uShaft.value = 0.3 * now.shaft;
+        shafts.material.uniforms.uShaft.value = 0.2 * now.shaft;
         // the stack follows the camera in steps of one sheet, so a sheet never leaves its plane
         const stepV = SHAFTS.spacing * rise;
         const camV = camera.position.dot(axisV);
