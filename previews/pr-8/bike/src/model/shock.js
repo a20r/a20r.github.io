@@ -16,6 +16,9 @@ const SLEEVE_R = 18.65;
 const BAND = [49.1, 81.5]; // printed band on the air sleeve
 const VALVE_PHI = 35 * DEG;
 const VALVE_LEAN = 12 * DEG;
+const BOSS_R = 5.0; // valve boss, a round lobe about the valve axis
+// Mode lever in its lock-out detent, swung toward the non-drive side. Straight ahead (0) its tip meets the bottle cage at bottom-out.
+const LEVER_SWING = 43 * DEG;
 const RING_R = 0.75;
 const RING_REST_ZS = 13.0; // sag ring against the collar
 const YELLOW = '#d8a700';
@@ -179,15 +182,16 @@ function drawBand(g, w, h) {
   g.restore();
 
   // Large slanted emblem on the non-drive side: two hollow squares toward the trunnion, the ring cropped by the eyelet edge.
+  // It runs from 32 deg short of the underside up to the top of the sleeve and must not wrap onto the drive side.
   g.save();
-  g.translate(X((BAND[0] + BAND[1]) / 2), Y(-113));
+  g.translate(X((BAND[0] + BAND[1]) / 2), Y(-101));
   g.rotate(-Math.PI / 2);
   g.transform(1, 0, -0.24, 1, 0, 0);
   g.lineCap = 'butt';
   g.miterLimit = 4;
-  const ring = octagon(-20, 2.5, 20, 44, 9);
-  const squares = [octagon(-20.6, -13.2, -4.2, -6.4, 0), octagon(4.2, -13.2, 20.6, -6.4, 0)];
-  for (const [ringW, squareW, colour] of [[12, 2.8, YELLOW], [10.5, 1.7, INK], [9.7, 1.1, YELLOW]]) {
+  const ring = octagon(-16.6, 2.5, 16.6, 44, 8);
+  const squares = [octagon(-17, -13, -3.6, -6.6, 0), octagon(3.6, -13, 17, -6.6, 0)];
+  for (const [ringW, squareW, colour] of [[10, 4, YELLOW], [8.7, 2.9, INK], [8, 2.3, YELLOW]]) {
     g.strokeStyle = colour;
     g.lineWidth = ringW;
     poly(g, ring, true);
@@ -333,14 +337,17 @@ export function build(ctx) {
     const tabGeo = new THREE.ExtrudeGeometry(tab, { depth: 11.5, bevelEnabled: true, bevelThickness: 0.6, bevelSize: 0.6, bevelOffset: -0.6, bevelSegments: 2, curveSegments: 20 });
     capParts.push(bake(tabGeo, basis(AX, UP, new V3(0, 0, -1), new V3(0, 0, 5.75))));
 
-    // Valve rib growing out of the end cap, with the Schrader stem leaning away from the sleeve.
+    // Valve boss: a rounded forged lobe that rises out of the end cap onto the valve axis and ends in a machined face.
     const er = radial(VALVE_PHI);
-    const et = new V3().crossVectors(AX, er);
-    const rib = new THREE.Shape([[30, 17], [30, 21.2], [33, 27], [49, 29], [49, 17]].map(([s, r]) => new THREE.Vector2(s, r)));
-    const ribGeo = new THREE.ExtrudeGeometry(rib, { depth: 4.6, bevelEnabled: true, bevelThickness: 2.2, bevelSize: 2.2, bevelOffset: -2.2, bevelSegments: 3 });
-    capParts.push(bake(ribGeo, basis(AX, er, et, et.clone().multiplyScalar(-2.3))));
     const valveDir = AX.clone().multiplyScalar(Math.cos(VALVE_LEAN)).addScaledVector(er, Math.sin(VALVE_LEAN));
     const valveAt = (s) => AX.clone().multiplyScalar(s).addScaledVector(er, 27.7 + (s - 58) * Math.tan(VALVE_LEAN));
+    const bossPath = new THREE.CatmullRomCurve3([
+      ...[[30, 15.5], [34, 20.4]].map(([s, r]) => AX.clone().multiplyScalar(s).addScaledVector(er, r)), valveAt(38.5), valveAt(44), valveAt(49),
+    ]);
+    const bossEdge = 0.6;
+    capParts.push(bake(U.sweep(bossPath, (t) => BOSS_R - bossEdge * smooth((t - 0.93) / 0.07), 22, 20)));
+    capParts.push(bake(lathe([[BOSS_R - bossEdge, 0], [0, 0]], 20), aim(valveDir, valveAt(49))));
+    // Schrader stem leaning away from the sleeve.
     capParts.push(bake(lathe([[3, 0], [3, 5]], 14), aim(valveDir, valveAt(47.5))));
     // The owner's brass valve cap, centred 58 mm from the bolt.
     const valveCap = lathe([
@@ -466,13 +473,20 @@ export function build(ctx) {
     // Blue low speed compression knob: five lobes, facing straight down, 5 mm to the non-drive side.
     const lobes = (t) => 7.6 + 3.9 * Math.pow(0.5 + 0.5 * Math.cos(5 * (t - Math.PI / 2)), 1.15);
     headTrim.push(bake(prism(lobes, 70, 5.7, 0.8), below(25.3, 3, -5), BLUE));
-    // Mode lever: gloss hub in the middle of the knob and a blade lying under the damper body.
+    // Mode lever: gloss hub in the middle of the knob and a blade under the damper body, turned about the knob axis to its detent.
     headGloss.push(bake(lathe([[6.25, 0], [6.25, 2.2], [5.7, 2.7], [0, 2.7]], 28), aim(DOWN, new V3(-30.5, 3, -5))));
     const blade = new THREE.Shape([
       [2, 31.2], [2, 33.4], [8, 34], [11, 36], [19, 36], [19.6, 34], [19, 30.5], [10.5, 30.5], [9.2, 31.6], [8, 31.2],
     ].map(([zs, dd]) => new THREE.Vector2(zs, dd)));
     const bladeGeo = new THREE.ExtrudeGeometry(blade, { depth: 5.6, bevelEnabled: true, bevelThickness: 0.7, bevelSize: 0.7, bevelOffset: -0.7, bevelSegments: 2 });
-    headGloss.push(bake(bladeGeo, basis(new V3(0, -1, 0), DOWN, new V3(0, 0, -1), new V3(0, 0, -2.2))));
+    // In plan the blade narrows from 9 mm at the hub to 5 mm at the tip.
+    const bp = bladeGeo.attributes.position;
+    for (let i = 0; i < bp.count; i++) {
+      const t = Math.min(1, Math.max(0, (bp.getX(i) - 2) / 17.6));
+      bp.setZ(i, 2.8 + (bp.getZ(i) - 2.8) * (9 - 4 * t) / 7);
+    }
+    const swing = new M4().makeTranslation(0, 3, -5).multiply(new M4().makeRotationX(LEVER_SWING)).multiply(new M4().makeTranslation(0, -3, 5));
+    headGloss.push(bake(bladeGeo, swing.multiply(basis(new V3(0, -1, 0), DOWN, new V3(0, 0, -1), new V3(0, 0, -2.2)))));
 
     // Gold rebound knob on the drive side of the centreline, with its hex insert.
     const flutes = (t) => 5.4 - 0.6 * Math.max(0, Math.cos(8 * t));
@@ -515,7 +529,8 @@ export function build(ctx) {
     }
     markParts.push(bake(custom(pos, nor, uv, idx)));
   };
-  mark(MARK.logo, new V3(-33.25, 3, -5), DS, AX, 9, 9, false);
+  // The hub logo turns with the lever.
+  mark(MARK.logo, new V3(-33.25, 3, -5), DS.clone().applyAxisAngle(UP, LEVER_SWING), AX.clone().applyAxisAngle(UP, LEVER_SWING), 9, 9, false);
   mark(MARK.part, new V3(20, 6.5, 0), new V3(0, 0, -1), AX, 20, 4.4, true);
   mark(MARK.reb, new V3(-17, -2, 16), new V3(0, -1, 0), UP, 9, 2.8, true);
   mark(MARK.comp, new V3(-21, 5.5, -16), AX, UP, 9, 2.8, true);
@@ -531,12 +546,10 @@ export function build(ctx) {
   head.name = 'shock-head';
   const headMesh = mesh(headParts, matte);
   head.add(headMesh, mesh(headGloss, gloss), mesh(headTrim, ano), mesh(markParts, markMat));
-  // Sag ring: pushed along the damper body by the wiper, then left at the deepest point reached.
+  // Sag ring, parked against the collar where a full stroke leaves it.
   const ring = new THREE.Mesh(new THREE.TorusGeometry((BODY_R + RING_R) * MM, RING_R * MM, 8, 40).rotateX(Math.PI / 2), sagRubber);
+  ring.position.y = -RING_REST_ZS * MM;
   head.add(ring);
-  const RING_REST = RING_REST_ZS * MM;
-  const RING_BEHIND_BOLT = (WIPER_S + 0.3 + RING_R) * MM; // ring centre sits this far short of the trunnion-to-bolt length
-  let ringZs = Infinity;
 
   const root = U.tag(new THREE.Group(), 'frame', 'Öhlins TXC2Air shock');
   root.name = 'shock';
@@ -564,14 +577,11 @@ export function build(ctx) {
       ex = SHOCK.swingarmEye[0] * Math.cos(a) - SHOCK.swingarmEye[1] * Math.sin(a);
       ey = SHOCK.swingarmEye[0] * Math.sin(a) + SHOCK.swingarmEye[1] * Math.cos(a);
     }
-    const len = Math.hypot(ex - mx, ey - my);
     const half = (Math.atan2(ey - my, ex - mx) - Math.PI / 2) / 2;
     can.position.set(mx, my, 0);
     can.quaternion.set(0, 0, Math.sin(half), Math.cos(half));
     head.position.set(ex, ey, 0);
     head.quaternion.copy(can.quaternion);
-    ringZs = Math.max(RING_REST, Math.min(ringZs, len - RING_BEHIND_BOLT));
-    ring.position.y = -ringZs;
     if (first) {
       first = false;
       root.traverse((o) => {
