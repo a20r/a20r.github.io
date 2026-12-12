@@ -380,7 +380,7 @@ function arcPoints(cx, cy, r, a0, a1, n) {
 
 // ------------------------------------------------------------------ artwork
 
-// Paints `paint` as outline lettering with a faint tint inside, like the cut-vinyl frame decals.
+// Paints `paint` as outline lettering with a faint tint inside, like the cut-vinyl frame decals: hollow letters, cream outline.
 function outlined(g, w, h, paint, line, fill = 0.2) {
   const solid = document.createElement('canvas');
   solid.width = w;
@@ -440,7 +440,7 @@ function strokeMone(s, x, y, w, h, wt) {
 }
 
 function drawMone(g, w, h) {
-  outlined(g, w, h, (s) => strokeMone(s, w * 0.09, h * 0.33, w * 0.82, h * 0.52, h * 0.108), h * 0.02, 0.26);
+  outlined(g, w, h, (s) => strokeMone(s, w * 0.09, h * 0.33, w * 0.82, h * 0.52, h * 0.108), h * 0.04, 0.05);
 }
 
 // Blackletter glyphs as broad-nib strokes [x0, y0, x1, y1] in x-heights, y up from the baseline; adv = advance.
@@ -463,7 +463,7 @@ function drawHijole(g, w, h) {
   const xh = h * 0.4; // x-height in pixels
   const stretch = 1.42;
   const base = h * 0.7;
-  const nib = xh * 0.3;
+  const nib = xh * 0.22;
   const nx = (nib / 2) * Math.cos(0.7);
   const ny = (-nib / 2) * Math.sin(0.7);
   const text = 'Hijole';
@@ -487,7 +487,7 @@ function drawHijole(g, w, h) {
       }
       x += TEXTURA[ch].adv * xh * stretch;
     }
-  }, h * 0.014, 0.7);
+  }, h * 0.036, 0.2);
 }
 
 // Head badge relief, painted once in brass tones and once as a height map; rho(phi) is the outline in pixels.
@@ -792,11 +792,19 @@ export function build(ctx) {
     for (let i = 0; i < uv.length; i++) uv[i] *= UV_PER_M;
     return g;
   };
+  // A flat plate mirrors the whole stage at once and flashes silver, so the plates get a duller copy of the frame finish.
+  const plateSteel = mats.custom('frame.gussetSteel', () => {
+    const m = steel.clone();
+    m.name = 'frame.gussetSteel';
+    m.roughness = 0.62;
+    m.envMapIntensity = 0.5;
+    return m;
+  });
   // Mid-grey steel details: the socket floor of the drive-side bolt and the dressed edge of the spare hole.
   const greyParts = [];
   for (const side of [1, -1]) {
     const zdir = Z.clone().multiplyScalar(side);
-    const plate = U.plate(gussetOutline, plateT, steel, gussetHoles, 0.0005);
+    const plate = U.plate(gussetOutline, plateT, plateSteel, gussetHoles, 0.0005);
     scaleUv(plate.geometry).applyMatrix4(new THREE.Matrix4().makeBasis(ttDir, ttUp, Z).setPosition(mount.clone().addScaledVector(Z, side * plateZ)));
     main.add(plate);
 
@@ -970,16 +978,17 @@ export function build(ctx) {
     bodies.frame.add(mesh);
     unlit.push(mesh);
   };
+  // Sizes and positions measured on the owner's side photo: MONĒ is 66 mm long, Hijole 56 mm.
   {
-    const len = 0.1;
-    const high = 0.036;
-    const a = onDT(0.345, dtTop, 0);
+    const len = 0.081;
+    const high = 0.029;
+    const a = onDT(0.359, dtTop, 0);
     bothSides(a, a.clone().addScaledVector(dtDir, len), rDT, U.artTexture(1024, Math.round((1024 * high) / len), drawMone), high / rDT);
   }
   {
-    const len = 0.076;
-    const high = 0.0223;
-    const a = ttA.clone().addScaledVector(ttDir, 0.04);
+    const len = 0.086;
+    const high = 0.0252;
+    const a = ttA.clone().addScaledVector(ttDir, 0.063);
     bothSides(a, a.clone().addScaledVector(ttDir, len), rTT, U.artTexture(1024, Math.round((1024 * high) / len), drawHijole), high / rTT);
   }
 
