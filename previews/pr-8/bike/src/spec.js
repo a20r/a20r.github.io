@@ -161,7 +161,7 @@ export const PT = {
     rearAxle,
     shockEye: SHOCK.swingarmEye,
     uprightZ: 0.036, // |z| of the two uprights at the pivot rings
-    uprightTopZ: 0.040,
+    uprightTopZ: 0.0405,
     crossTubeHalfLength: 0.058,
     trunnionHousingInnerZ: 0.0275, // |z| of the inner face of each trunnion bearing housing
     dropoutZ: 0.0725, // |z| of the dropout plate centre
@@ -196,8 +196,8 @@ export const PT = {
   saddle: {
     // saddle frame: origin on the seat-tube axis at the collar when fully dropped,
     // +Y up the seat tube, +X forward. The body slides along +Y by the dropper travel.
-    sealHeadTop: [0, 0.057, 0], // top of the fixed lower post (frame side) at q = 0
-    railClamp: [0, 0.092, 0],
+    sealHeadTop: [0, 0.087, 0], // top of the fixed lower post (frame side) at q = 0; owner photo shows about 85 mm of post
+    railClamp: [0, 0.122, 0],
     // nominal saddle extents in the saddle frame (before levelling), for contact points
     saddleLength: 0.260,
     saddleWidth: 0.140,
