@@ -111,7 +111,18 @@ export function createPartsPane({ app, kit, frame, unframe }) {
     card = buildCard(current);
     r.li.append(card);
     scope.sync(lastTick);
-    r.li.scrollIntoView({ block: 'nearest' });
+    reveal();
+  }
+
+  // Bring the selected row into view by scrolling the list alone. scrollIntoView would also scroll the clipped
+  // sheet around a row that is out of sight, and leave it shifted.
+  function reveal() {
+    if (!current) return;
+    const view = body.getBoundingClientRect();
+    if (view.height < 1) return;
+    const r = rows.get(current.part).li.getBoundingClientRect();
+    if (r.top < view.top || r.height > view.height) body.scrollTop += r.top - view.top;
+    else if (r.bottom > view.bottom) body.scrollTop += r.bottom - view.bottom;
   }
 
   function onHover(hit) {
@@ -139,6 +150,8 @@ export function createPartsPane({ app, kit, frame, unframe }) {
   return {
     el, toggle, body, onSelect, onHover,
     title: 'Parts',
+    // the pane came into view: a row selected in the 3D view meanwhile may be out of sight
+    onShow: reveal,
     sync(tick) {
       lastTick = tick;
       scope.sync(tick);

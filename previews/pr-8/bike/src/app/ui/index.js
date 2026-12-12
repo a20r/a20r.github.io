@@ -51,7 +51,7 @@ function createUI(root) {
   app.on('drag', (d) => toolbar.onDrag(d));
   app.on('reset', () => kit.release());
 
-  // the first touch of the scene or the first ride key retires the hint
+  // a touch of the scene or a ride key retires the line of hints
   const scene = document.getElementById('scene');
   scene.addEventListener('pointerdown', toolbar.dismiss);
   scene.addEventListener('wheel', toolbar.dismiss, { passive: true });
@@ -63,6 +63,7 @@ function createUI(root) {
   app.ready.then(() => {
     layout.ready();
     toolbar.ready();
+    for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, toolbar.dismissIntro, { capture: true, once: true });
   }, () => {
     // main.js shows the reason; leave only the way home
     root.classList.add('is-off');
