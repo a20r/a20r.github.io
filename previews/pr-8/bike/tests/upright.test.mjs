@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WHEEL, MASS, FORK, SHOCK } from '../src/spec.js';
+import { WHEEL, MASS, FORK, SHOCK, DRIVE } from '../src/spec.js';
 import { makeSim, run, createWatch, BIKE_MASS } from './helpers.mjs';
 
 const LIMIT_SLACK = 0.002;
@@ -39,7 +39,55 @@ test('a constant push accelerates the bike at F / m_eff within 5 %', () => {
     assert.ok(Math.abs(sim.qd.rearWheel * WHEEL.rear.tyreRadius - sim.base.v[0]) < 0.03 * sim.base.v[0]);
     assert.ok(Math.abs(sim.telemetry.speed - sim.base.v[0]) < 1e-9);
     assert.ok(Math.abs(sim.qd.crank) < 0.1, 'the freewheel leaves the cranks alone');
+    // mullet: the 27.5 rear wheel turns faster than the 29 front by the ratio of the tyre radii
+    const spinRatio = sim.qd.rearWheel / sim.qd.frontWheel, radiusRatio = WHEEL.front.tyreRadius / WHEEL.rear.tyreRadius;
+    assert.ok(radiusRatio > 1.04 && Math.abs(spinRatio - radiusRatio) < 0.015 * radiusRatio, `rear turns ${spinRatio.toFixed(3)} times as fast`);
   }
+});
+
+test('pedalling: one turn of the cranks moves the bike one gear development of the rear wheel', () => {
+  const sim = makeSim('upright', { riderMass: 80 });
+  sim.settle(2);
+  sim.controls.crankTorque = 40;
+  run(sim, 1);
+  const x0 = sim.base.p[0], crank0 = sim.q.crank;
+  run(sim, 3, () => assert.ok(sim.telemetry.freewheel.engaged, 'the chain stays tight'));
+  const turns = (sim.q.crank - crank0) / (2 * Math.PI);
+  assert.ok(turns > 1, `${turns.toFixed(2)} crank turns`);
+  // development with the 27.5 rear tyre; the loaded tyre rolls on a slightly smaller radius
+  const development = 2 * Math.PI * DRIVE.ratio * WHEEL.rear.tyreRadius;
+  const ratio = (sim.base.p[0] - x0) / (turns * development);
+  assert.ok(ratio > 0.97 && ratio < 1.0, `moved ${ratio.toFixed(3)} of ${development.toFixed(2)} m per crank turn`);
+  assert.ok(Math.abs(sim.telemetry.speed / (sim.qd.crank * DRIVE.ratio * WHEEL.rear.tyreRadius) - ratio) < 0.01, 'speed follows the cadence the same way');
+});
+
+test('a hard push on either axle squashes that tyre onto its own rim, not through it', () => {
+  const squash = {};
+  for (const [wheel, dims] of [['frontWheel', WHEEL.front], ['rearWheel', WHEEL.rear]]) {
+    const sim = makeSim('upright', { brakeFront: 1, brakeRear: 1 });
+    sim.settle(2);
+    const push = sim.addForce({ body: wheel, point: [0, 0, 0], force: [0, 0, 0] });
+    const height = dims.tyreRadius - dims.rimOuterRadius;
+    const at = {};
+    for (const kN of [2, 4, 8, 12]) {
+      for (let i = 0; i < 30; i++) {
+        push.force[1] += (-1000 * kN - push.force[1]) / (30 - i);
+        sim.step(1 / 60);
+      }
+      run(sim, 1);
+      at[kN] = dims.tyreRadius - sim.poses[wheel].p[1];
+      const load = wheel === 'frontWheel' ? sim.telemetry.wheelLoad.front : sim.telemetry.wheelLoad.rear;
+      assert.ok(Math.abs(load - 1000 * kN) < 150, `${wheel}: tyre load ${load.toFixed(0)} N under a ${kN} kN push`);
+    }
+    // on air the tyre gives about 17 mm for 2 kN; on the rim it barely moves
+    assert.ok(at[4] - at[2] > 0.012 && at[4] < 0.75 * height, `${wheel}: ${(at[4] * 1e3).toFixed(1)} mm at 4 kN`);
+    assert.ok(at[8] > 0.75 * height && at[8] < 0.9 * height, `${wheel}: ${(at[8] * 1e3).toFixed(1)} mm of ${(height * 1e3).toFixed(1)} mm at 8 kN`);
+    assert.ok(at[12] - at[8] < 0.004 && at[12] < height, `${wheel}: ${(at[12] * 1e3).toFixed(1)} mm at 12 kN`);
+    assert.equal(sim.faults, 0);
+    squash[wheel] = at[8];
+  }
+  // the 27.5 x 2.4 has less height above its rim than the 29 x 2.5
+  assert.ok(squash.rearWheel < squash.frontWheel - 5e-4, `rear ${(squash.rearWheel * 1e3).toFixed(1)} mm, front ${(squash.frontWheel * 1e3).toFixed(1)} mm`);
 });
 
 test('a braked bike holds against a 150 N push', () => {
@@ -101,6 +149,25 @@ test('0.5 m drop: suspension stays within its travel and the bike settles', () =
     assert.ok(Math.abs(t.wheelLoad.front + t.wheelLoad.rear - weight) < 0.01 * weight);
     assert.equal(sim.faults, 0);
   }
+});
+
+test('0.5 m drop with an 80 kg rider: the shock uses nearly all of its stroke and stays off the bottom-out stop', () => {
+  const sim = makeSim('upright', { riderMass: 80 });
+  sim.debug.setBase([0, sim.base.p[1] + 0.5, 0], sim.base.q);
+  const t = sim.telemetry;
+  let peakShock = 0, peakRear = 0;
+  // every substep of the first landing, so that a spike cannot hide between frames
+  const steps = Math.round(0.8 / sim.fixedDt);
+  for (let i = 0; i < steps; i++) {
+    sim.step(sim.fixedDt);
+    peakShock = Math.max(peakShock, t.shockStroke);
+    peakRear = Math.max(peakRear, t.wheelLoad.rear);
+  }
+  assert.ok(peakShock > 0.9 * SHOCK.stroke, `uses ${(100 * peakShock / SHOCK.stroke).toFixed(1)} % of the stroke`);
+  assert.ok(peakShock < SHOCK.stroke, `the air spring catches it ${((SHOCK.stroke - peakShock) * 1e3).toFixed(2)} mm before the stop`);
+  // a strike on the stop showed as a rear tyre load of more than 12 times the all-up weight
+  const weight = (BIKE_MASS + 80) * 9.81;
+  assert.ok(peakRear > 4 * weight && peakRear < 10 * weight, `peak rear tyre load ${(peakRear / weight).toFixed(1)} times the weight`);
 });
 
 // Pedal up to a target speed and hold it roughly, as a rider would.

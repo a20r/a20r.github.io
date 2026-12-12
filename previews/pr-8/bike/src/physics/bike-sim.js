@@ -36,9 +36,10 @@ export const PARAMS = {
     lockC: 5e4, lockBlowoff: 1500,
   },
   forkStop: { k: 2e7, c: 3e4 },
+  // short Lp (volume spacers): the leverage rises from 1.64 to 2.21, so the spring has to ramp up to hold the end of the travel
   shock: {
-    F0: 1356, Lp: 0.058, Ln: 0.02, gamma: 1.2,
-    cComp: 1300, cReb: 2500, knee: 0.2, hi: 0.45, knobRange: 3,
+    F0: 1420, Lp: 0.051, Ln: 0.04, gamma: 1.2,
+    cComp: 1650, cReb: 3100, knee: 0.2, hi: 0.45, knobRange: 3,
     friction: 15, frictionSpeed: 0.01,
     lockC: 3e5, lockBlowoff: 4000,
   },
@@ -61,8 +62,9 @@ export const PARAMS = {
   dropper: { gas: 250, gasRise: 0.2, c: 600 },
   // above about 8e6 N/m the 0.5 kg saddle chatters on its top stop at this substep
   dropperStop: { k: 5e6, c: 5000 },
+  // k20 is the front tyre at 20 psi; the rim strikes once rimPen of the tyre's height above the rim is used up
   tyre: {
-    k20: 110e3, c: 250, rimPen: 0.75, kRim: 1.5e6,
+    k20: 110e3, c: 250, rimPen: 0.8, kRim: 1.5e6,
     kt: 1.3e5, ct: 250, mu: 0.9, crr: 0.006, crrSpeed: 0.05,
   },
   contact: { k: 1.5e5, c: 600, kt: 1e5, ct: 300 },
@@ -170,6 +172,11 @@ export function createBikeSim(opts = {}) {
   let mode = 'upright';
   let faults = 0;
   let dropperWasLocked = true;
+
+  // the air share of a tyre's stiffness grows with its contact patch, as sqrt(wheel radius * section); front, then rear
+  const patchScale = new Float64Array(2);
+  patchScale[0] = 1;
+  patchScale[1] = Math.sqrt((WHEEL.rear.tyreRadius * WHEEL.rear.tyreSection) / (WHEEL.front.tyreRadius * WHEEL.front.tyreSection));
 
   const qTop = swingarmAngleForStroke(0);
   const axleYTop = -PT.swingarm.rearAxle[0] * Math.sin(qTop) + PT.swingarm.rearAxle[1] * Math.cos(qTop);
@@ -308,7 +315,8 @@ export function createBikeSim(opts = {}) {
     ctl[C_SC] = ps.cComp * Math.pow(ps.knobRange, 2 * clampRange(c.shockCompression, 0, 1, 0.5) - 1);
     ctl[C_FLOCK] = c.forkLockout ? 1 : 0;
     ctl[C_SLOCK] = c.shockLockout ? 1 : 0;
-    ctl[C_KTYRE] = prm.tyre.k20 * (0.3 + 0.035 * clampRange(c.tirePressure, 5, 60, 22));
+    // air share of the tyre stiffness as a multiple of k20; tyreContact adds the casing share
+    ctl[C_KTYRE] = 0.035 * clampRange(c.tirePressure, 5, 60, 22);
     ctl[C_G] = clampRange(c.gravity, -50, 50, 9.81);
   }
 
@@ -653,8 +661,8 @@ export function createBikeSim(opts = {}) {
       const n = tyreProbe.probe();
       // hand over to the sidewall spheres as the wheel lies down
       const fade = (Math.sqrt(1 - ay * ay) - 0.1) / 0.15;
-      cin[K_KN] = ctl[C_KTYRE]; cin[K_CN] = pt.c;
-      cin[K_KEXTRA] = pt.kRim; cin[K_PENEXTRA] = pt.rimPen * dims.tyreSection;
+      cin[K_KN] = pt.k20 * (0.3 + ctl[C_KTYRE] * patchScale[slot]); cin[K_CN] = pt.c;
+      cin[K_KEXTRA] = pt.kRim; cin[K_PENEXTRA] = pt.rimPen * (dims.tyreRadius - dims.rimOuterRadius);
       cin[K_SCALE] = fade > 0 ? (fade < 1 ? fade : 1) : 0;
       cin[K_KT] = pt.kt; cin[K_CT] = pt.ct; cin[K_MU] = pt.mu;
       for (let k = 0; k < n; k++) {

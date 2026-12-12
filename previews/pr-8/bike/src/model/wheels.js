@@ -165,8 +165,8 @@ function circleMM(cx, cy, r, n, start = 0) {
 
 // ------------------------------------------------------------ tyre section
 // Casing half section from the crown (s = 0) to the bead, with lookup by arc length s.
-// A superellipse tread cap ends at a shoulder; the sidewall swells below it and tucks into the rim hook.
-function makeSection(crownR, capHalfW, capR, halfW, widestR, squareness) {
+// A superellipse tread cap ends at a shoulder; the sidewall swells below it and tucks into the rim hook at rimR.
+function makeSection(crownR, capHalfW, capR, halfW, widestR, squareness, rimR) {
   const pts = [];
   const e = 2 / squareness;
   const N = 96;
@@ -190,8 +190,8 @@ function makeSection(crownR, capHalfW, capR, halfW, widestR, squareness) {
   const wide = [widestR, halfW];
   const d = Math.hypot(sh[0] - wide[0], sh[1] - wide[1]) * 0.4;
   bezier(sh, [sh[0] + tan[0] * d, sh[1] + tan[1] * d], [wide[0] + d, wide[1]], wide, 12);
-  bezier(wide, [wide[0] - 0.0085, wide[1]], [0.3228, 0.0218], [0.3180, 0.0153], 18);
-  pts.push([0.3120, 0.0149]);
+  bezier(wide, [wide[0] - 0.0085, wide[1]], [rimR + 0.0053, 0.0218], [rimR + 0.0005, 0.0153], 18);
+  pts.push([rimR - 0.0055, 0.0149]);
   const S = [0];
   for (let i = 1; i < pts.length; i++) S.push(S[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
   const nrm = pts.map((p, i) => {
@@ -342,27 +342,44 @@ function assegaiKnobs(P) {
   ];
 }
 
-// Maxxis Dissector: a ramped centre block with two angled wings, then a
-// centre pair with U sipes; side knobs alternate a stepped and a square block.
-function dissectorKnobs(P) {
-  const side = { w: 11.5, h: 5.6, lead: 1.5, trail: 1.5, inner: 3.0, outer: 0.8, depth: 1.6 };
+// Schwalbe Nobby Nic (HS 602, 2021 on): four rows per repeat (narrow pair, wide pair, trio, wide pair), each
+// block ramped at the front with two closed cross sipes; shoulder knobs alternate a long and a square block
+// and stand on a stepped, ribbed buttress.
+const NN_ROW_LAG = 3; // mm that each centre row trails the shoulder knob beside it
+function nobbyNicKnobs(P) {
+  const R = P / 4;
+  const u0 = R / 2 + NN_ROW_LAG;
+  const centre = { l: 9, h: 4.5, lead: 3.6, trail: 0.8, inner: 1.2, outer: 1.2, a: [0, 0.26, 0.36, 0.64, 0.74, 1], b: [0, 0.16, 0.84, 1], cells: ['###', '#.#', '###', '#.#', '###'], depth: 1.8 };
+  const wide = { ...centre, s: 9.6, w: 9.8 };
+  const side = { h: 5.5, lead: 1.4, trail: 1.4, inner: 2.6, outer: 0.6, depth: 1.6 };
+  const long = { ...side, s: 28.6, l: 12, w: 11.5, a: [0, 0.15, 0.85, 1], b: [0, 0.44, 0.56, 1], cells: ['###', '#.#', '###'] };
+  const square = { ...side, s: 28.1, l: 10, w: 12.5, a: [0, 0.17, 0.83, 1], b: [0, 0.28, 0.38, 0.62, 0.72, 1], cells: ['#####', '#.#.#', '#####'] };
   return [
-    { u: 6, s: 0, l: 9.5, w: 11, h: 4.2, lead: 5.0, trail: 0.8, inner: 1.0, outer: 1.0, a: [0, 0.3, 1], b: [0, 0.45, 0.55, 1], cells: ['###', '#.#'], depth: 1.8 },
-    { u: 4.5, s: 10.6, l: 9.5, w: 6.8, h: 4.2, rot: -14 * DEG, lead: 3.0, trail: 1.0, inner: 0.6, outer: 1.5, a: [0, 0.25, 0.8, 1], b: [0, 0.43, 0.57, 1], cells: ['###', '#.#', '###'], depth: 1.8 },
-    { u: 6 + P * 0.5, s: 8.2, l: 10.5, w: 10.5, h: 4.2, lead: 4.5, trail: 1.0, inner: 1.0, outer: 1.5, a: [0, 0.3, 0.7, 0.8, 1], b: [0, 0.24, 0.33, 0.67, 0.76, 1], cells: ['#####', '#.#.#', '#...#', '#####'], depth: 1.8 },
-    { ...side, u: 5, s: 29.8, l: 12.5, a: [0, 0.28, 0.72, 1], b: [0, 0.3, 0.5, 0.6, 1], cells: ['####', '##.#', 'h###'] },
-    { ...side, u: 5 + P * 0.5, s: 28.7, l: 11, a: [0, 0.25, 0.75, 1], b: [0, 0.45, 0.55, 1], cells: ['###', '#.#', '###'] },
+    { ...centre, u: u0, s: 4.5, l: 8.6, w: 8.2, inner: 0.1 },
+    { ...wide, u: u0 + R },
+    { ...centre, u: u0 + 2 * R, s: 0, w: 11 },
+    { ...centre, u: u0 + 2 * R + 0.8, s: 14.6, w: 8.4 },
+    { ...wide, u: u0 + 3 * R },
+    ...[long, square, long, square].flatMap((k, j) => {
+      const u = R * (j + 0.5);
+      const edge = k.s + k.w / 2 + k.outer;
+      const rib = { u, l: k.l - 0.6, w: 0.9, lead: 0.3, trail: 0.3, inner: 0.25, outer: 0.45 };
+      return [{ ...k, u }, { ...rib, s: edge + 0.9, h: 2.4 }, { ...rib, s: edge + 2.7, h: 1.6 }, { ...rib, s: edge + 4.5, h: 0.9 }];
+    }),
   ];
 }
 
+// Section radii are absolute: the front sits on the 29 in rim, the rear on the 27.5 in rim.
 const TYRES = {
   front: {
-    label: 'Maxxis Assegai 29x2.5 (front)', model: 'ASSEGAI', size: '29x2.50WT', compound: 'MAXXGRIP', casing: 'EXO+',
+    label: 'Maxxis Assegai 29 x 2.5 (front)', model: 'ASSEGAI', size: '29x2.50WT', compound: 'MAXXGRIP', casing: 'EXO+',
     knobH: 0.0050, repeats: 50, capHalfW: 0.0258, capR: 0.3480, halfW: 0.0300, widestR: 0.3385, squareness: 2.5, knobs: assegaiKnobs,
+    buttresses: 8, art: maxxisArt,
   },
   rear: {
-    label: 'Maxxis Dissector 29x2.4 (rear)', model: 'DISSECTOR', size: '29x2.40WT', compound: 'MAXXTERRA', casing: 'EXO',
-    knobH: 0.0042, repeats: 56, capHalfW: 0.0244, capR: 0.3470, halfW: 0.0288, widestR: 0.3380, squareness: 2.5, knobs: dissectorKnobs,
+    label: 'Schwalbe Nobby Nic 27.5 x 2.4 (rear)', size: '62-584 (27.5 x 2.40)', compound: 'SPEEDGRIP', casing: 'SUPER GROUND',
+    knobH: 0.0045, repeats: 28, capHalfW: 0.0250, capR: 0.3285, halfW: 0.0297, widestR: 0.3195, squareness: 2.4, knobs: nobbyNicKnobs,
+    buttresses: 0, art: schwalbeArt,
   },
 };
 
@@ -412,9 +429,11 @@ function drawMaxxis(g, x, y, w, h) {
   }
 }
 
-// Sidewall artwork atlas: three 1024 x 128 rows (logo, model name, spec labels).
-function hotPatchTexture(U, tyre) {
-  return U.artTexture(1024, 384, (g) => {
+// Sidewall artwork: a texture atlas plus the strips that show parts of it. Each strip is centred at angle `at`,
+// spans `len` along the sidewall between radii r, and shows the atlas rectangle [x0, x1, y0, y1] (canvas fractions).
+// Maxxis atlas: three 1024 x 128 rows (logo, model name, spec labels), logo at the valve.
+function maxxisArt(U, tyre) {
+  const texture = U.artTexture(1024, 384, (g) => {
     g.clearRect(0, 0, 1024, 384);
     g.fillStyle = '#f4c31c';
     g.strokeStyle = '#f4c31c';
@@ -466,10 +485,151 @@ function hotPatchTexture(U, tyre) {
       x += tw + 24 + 20;
     }
   });
+  const strips = (valve, side) => [
+    { at: valve, len: 0.165, r: [0.3232, 0.3382], rect: [0, 1, 0, 1 / 3] },
+    { at: valve + Math.PI, len: 0.150, r: [0.3236, 0.3376], rect: [0, 1, 1 / 3, 2 / 3] },
+    { at: valve + Math.PI - side * 0.62, len: 0.108, r: [0.3252, 0.3352], rect: [0, 1, 2 / 3, 1] },
+  ];
+  return { texture, strips };
 }
 
-// Height map for the casing: crown at v = 0, bead at v = 1, tiled around.
-function casingBump(mats) {
+// Square block capitals of the Schwalbe sidewall print, as stroked centre lines: [closed, [x, y], ...] in a
+// W x h box with stroke width t. N is the arch form used in the 2021 model names.
+const BLOCK_GLYPHS = {
+  S: (W, h, t) => [[false, [W, t / 2], [t / 2, t / 2], [t / 2, h / 2], [W - t / 2, h / 2], [W - t / 2, h - t / 2], [0, h - t / 2]]],
+  C: (W, h, t) => [[false, [W, t / 2], [t / 2, t / 2], [t / 2, h - t / 2], [W, h - t / 2]]],
+  H: (W, h, t) => [[false, [t / 2, 0], [t / 2, h]], [false, [W - t / 2, 0], [W - t / 2, h]], [false, [t / 2, h / 2], [W - t / 2, h / 2]]],
+  W: (W, h, t) => [[false, [t / 2, 0], [t / 2, h - t / 2], [W - t / 2, h - t / 2], [W - t / 2, 0]], [false, [W / 2, h * 0.2], [W / 2, h - t / 2]]],
+  A: (W, h, t) => [[false, [t / 2, h], [t / 2, t / 2], [W - t / 2, t / 2], [W - t / 2, h]], [false, [t / 2, h * 0.66], [W - t / 2, h * 0.66]]],
+  L: (W, h, t) => [[false, [t / 2, 0], [t / 2, h - t / 2], [W, h - t / 2]]],
+  B: (W, h, t) => [[true, [t / 2, t / 2], [W - t / 2, t / 2], [W - t / 2, h - t / 2], [t / 2, h - t / 2]], [false, [t / 2, h / 2], [W - t / 2, h / 2]]],
+  E: (W, h, t) => [[false, [W, t / 2], [t / 2, t / 2], [t / 2, h - t / 2], [W, h - t / 2]], [false, [t / 2, h / 2], [W * 0.88, h / 2]]],
+  N: (W, h, t) => [[false, [t / 2, h], [t / 2, t / 2], [W - t / 2, t / 2], [W - t / 2, h]]],
+  O: (W, h, t) => [[true, [t / 2, t / 2], [W - t / 2, t / 2], [W - t / 2, h - t / 2], [t / 2, h - t / 2]]],
+  Y: (W, h, t) => [[false, [t * 0.55, 0], [W / 2, h * 0.5], [W - t * 0.55, 0]], [false, [W / 2, h * 0.46], [W / 2, h]]],
+  I: (W, h, t) => [[false, [W / 2, 0], [W / 2, h]]],
+};
+
+// Draws `word` to fill the width w: letters share the space left after the gaps, I takes one stroke width.
+function drawBlockWord(g, word, x, y, w, h, gap, space, weight) {
+  const t = h * weight;
+  const chars = [...word];
+  const wide = chars.filter((c) => c !== ' ' && c !== 'I').length;
+  const fixed = chars.reduce((sum, c) => sum + (c === ' ' ? space - gap : c === 'I' ? t : 0), 0) + gap * (chars.length - 1);
+  const W = (w - fixed) / wide;
+  g.lineWidth = t;
+  g.lineJoin = 'miter';
+  g.lineCap = 'butt';
+  let ox = x;
+  for (const c of chars) {
+    if (c === ' ') {
+      ox += space;
+      continue;
+    }
+    const cw = c === 'I' ? t : W;
+    for (const [closed, ...pts] of BLOCK_GLYPHS[c](cw, h, t)) {
+      g.beginPath();
+      pts.forEach(([px, py], i) => (i ? g.lineTo(ox + px, y + py) : g.moveTo(ox + px, y + py)));
+      if (closed) g.closePath();
+      g.stroke();
+    }
+    ox += cw + gap;
+  }
+}
+
+// Schwalbe atlas, 2048 x 512: SCHWALBE, NOBBY NIC, the compound and casing labels, the moulded size print.
+// SCHWALBE reads clockwise with its tops to the tread; NOBBY NIC is turned over so it is upright at the bottom.
+function schwalbeArt(U, tyre) {
+  const sans = '"Arial Black", "Helvetica Neue", Arial, sans-serif';
+  const texture = U.artTexture(2048, 512, (g) => {
+    g.clearRect(0, 0, 2048, 512);
+    g.strokeStyle = '#8f9292';
+    drawBlockWord(g, 'SCHWALBE', 4, 4, 2040, 120, 40, 0, 0.26);
+    g.strokeStyle = '#ecece8';
+    drawBlockWord(g, 'NOBBY NIC', 4, 132, 2040, 120, 36, 92, 0.3);
+
+    // ADDIX compound label: blue for SpeedGrip.
+    g.fillStyle = '#1d7fc6';
+    g.fillRect(2, 258, 316, 124);
+    g.fillStyle = '#f2f4f5';
+    g.textBaseline = 'middle';
+    g.textAlign = 'center';
+    g.font = `italic 900 64px ${sans}`;
+    g.save();
+    g.translate(160, 302);
+    g.scale(Math.min(1.2, 280 / g.measureText('ADDIX').width), 1);
+    g.fillText('ADDIX', 0, 0);
+    g.restore();
+    g.font = `700 30px ${sans}`;
+    g.save();
+    g.translate(160, 354);
+    g.scale(Math.min(1.2, 270 / g.measureText(tyre.compound).width), 1);
+    g.fillText(tyre.compound, 0, 0);
+    g.restore();
+
+    // Casing label: three slanted bars, the top one outlined, the last one shorter.
+    const bars = [[tyre.casing, 372, false], ['TL-EASY', 300, true], ['EVO', 196, true]];
+    const skew = 0.42;
+    bars.forEach(([text, len, filled], k) => {
+      const y0 = 260 + k * 41;
+      const hh = 37;
+      const x0 = 356 + (2 - k) * hh * skew;
+      g.beginPath();
+      g.moveTo(x0 + hh * skew, y0);
+      g.lineTo(x0 + hh * skew + len, y0);
+      g.lineTo(x0 + len, y0 + hh);
+      g.lineTo(x0, y0 + hh);
+      g.closePath();
+      g.fillStyle = '#ecece8';
+      g.strokeStyle = '#ecece8';
+      g.lineWidth = 3;
+      if (filled) g.fill();
+      g.stroke();
+      g.fillStyle = filled ? '#111111' : '#ecece8';
+      g.font = `italic 900 27px ${sans}`;
+      g.textAlign = 'left';
+      g.save();
+      g.translate(x0 + hh * skew * 0.5 + 12, y0 + hh / 2 + 2);
+      g.scale(Math.min(1.25, (len - 30) / g.measureText(text).width), 1);
+      g.fillText(text, 0, 0);
+      g.restore();
+    });
+
+    // Size print is moulded in the rubber, so it is only a shade lighter than the casing.
+    // Two copies: the rotation arrow points forward on each side of the tyre.
+    g.fillStyle = '#3d3d3d';
+    g.textAlign = 'left';
+    g.font = `700 44px ${sans}`;
+    const prints = [`${tyre.size}   TUBELESS EASY   ROTATION >>>`, `<<< ROTATION   ${tyre.size}   TUBELESS EASY`];
+    prints.forEach((print, k) => {
+      g.save();
+      g.translate(8, 426 + k * 56);
+      g.scale(2030 / g.measureText(print).width, 1);
+      g.fillText(print, 0, 0);
+      g.restore();
+    });
+  });
+  // Print band on the lower sidewall of the 27.5 tyre, 3.5 to 18.5 mm outside the rim edge.
+  const rLo = 0.3020;
+  const rHi = 0.3170;
+  const strips = (valve, side) => {
+    // The valve sits 6 deg clockwise of the middle of SCHWALBE; NOBBY NIC is 187 deg clockwise of it.
+    const logo = valve + side * 6 * DEG;
+    const name = logo - side * 187 * DEG;
+    return [
+      { at: logo, len: 0.267, r: [rLo, rHi], rect: [0, 1, 0, 0.25] },
+      { at: logo - side * 29.6 * DEG, len: 0.040, r: [rLo - 0.0005, rHi + 0.0005], rect: [0, 320 / 2048, 0.5, 0.75] },
+      { at: name, len: 0.231, r: [rLo, rHi], rect: [0, 1, 0.25, 0.5], flip: true },
+      { at: name + side * 27.2 * DEG, len: 0.048, r: [rLo, rHi], rect: [352 / 2048, 752 / 2048, 0.5, 0.75], flip: true },
+      { at: logo - side * 96 * DEG, len: 0.150, r: [0.3040, 0.3110], rect: side > 0 ? [0, 1, 400 / 512, 452 / 512] : [0, 1, 456 / 512, 508 / 512] },
+    ];
+  };
+  return { texture, strips };
+}
+
+// Height map for the casing: crown at v = 0, bead at v = 1, one tread repeat per tile.
+// `buttresses` is the number of moulded blocks under the side knobs per tile (0 where the tread models them).
+function casingBump(mats, buttresses) {
   return mats.canvasTex(256, 512, (g, w, h) => {
     const Y = (v) => v * h;
     g.fillStyle = '#7a7a7a';
@@ -479,7 +639,7 @@ function casingBump(mats) {
     g.fillRect(0, Y(0), w, 3);
     // shoulder buttress blocks under the side knobs
     g.fillStyle = '#b4b4b4';
-    for (let i = 0; i < 8; i++) g.fillRect(i * 32 + 6, Y(0.49), 20, Y(0.07));
+    for (let i = 0; i < buttresses; i++) g.fillRect((i * w) / buttresses + 6, Y(0.49), 20, Y(0.07));
     // fine sidewall hatching
     g.fillStyle = '#868686';
     for (let i = 0; i < 64; i++) g.fillRect(i * 4, Y(0.60), 2, Y(0.24));
@@ -584,7 +744,8 @@ export function build(ctx) {
   const noShadow = [];
 
   const hubMetal = mats.custom('wheels.hubPolished', (T) => new T.MeshStandardMaterial({ color: 0xdfe2e6, metalness: 1, roughness: 0.2 }));
-  const casingMat = mats.custom('wheels.casing', (T) => new T.MeshStandardMaterial({ color: 0x151515, metalness: 0, roughness: 0.88, bumpMap: casingBump(mats), bumpScale: 1.5 }));
+  // One casing material per bump map: the Maxxis map carries buttress blocks, the Schwalbe map does not.
+  const casingMat = (n) => mats.custom(`wheels.casing.${n}`, (T) => new T.MeshStandardMaterial({ color: 0x151515, metalness: 0, roughness: 0.88, bumpMap: casingBump(mats, n), bumpScale: 1.5 }));
 
   const merged = (...geos) => U.mergeGeometries(geos.map((g) => {
     const n = g.index ? g.toNonIndexed() : g;
@@ -601,9 +762,11 @@ export function build(ctx) {
   };
 
   // ---------------------------------------------------------------- rim
-  const bedR = WHEEL.rimOuterRadius - WHEEL.rimDepth;
-  const rimGeo = (() => {
-    const ro = WHEEL.rimOuterRadius;
+  // Same section on both wheels; only the radius differs (29 front, 27.5 rear).
+  const rimBedR = (w) => w.rimOuterRadius - WHEEL.rimDepth;
+  const rimGeometry = (w) => {
+    const ro = w.rimOuterRadius;
+    const bedR = rimBedR(w);
     const wo = WHEEL.rimOuterWidth / 2;
     const wi = WHEEL.rimInnerWidth / 2;
     const well = ro - 0.008;
@@ -618,7 +781,7 @@ export function build(ctx) {
     const pts = fillet(loop, true, 0.5);
     pts.push([pts[0][0], pts[0][1], true]);
     return revolve(pts, 96);
-  })();
+  };
 
   // ---------------------------------------------------------------- spokes
   const spokeGeo = new THREE.CylinderGeometry(0.001, 0.001, 1, 8, 1, true);
@@ -644,7 +807,8 @@ export function build(ctx) {
   })();
   nippleGeo.computeVertexNormals();
 
-  function buildSpokes(flanges) {
+  // Laced 3-cross to nipples on the rim bed at bedR; spoke lengths follow from the flange and bed positions.
+  function buildSpokes(flanges, bedR) {
     const g = U.tag(new THREE.Group(), 'wheels', 'Spokes');
     const n = WHEEL.spokeCount;
     const per = n / 2;
@@ -792,8 +956,8 @@ export function build(ctx) {
   function buildTyre(spec, w) {
     const g = U.tag(new THREE.Group(), 'tires', spec.label);
     const crownR = w.tyreRadius - spec.knobH;
-    const sec = makeSection(crownR, spec.capHalfW, spec.capR, spec.halfW, spec.widestR, spec.squareness);
-    const casing = mesh(casingGeometry(sec, 96, spec.repeats), casingMat);
+    const sec = makeSection(crownR, spec.capHalfW, spec.capR, spec.halfW, spec.widestR, spec.squareness, w.rimOuterRadius);
+    const casing = mesh(casingGeometry(sec, 96, spec.repeats), casingMat(spec.buttresses));
     g.add(casing);
 
     const pitch = (TAU * crownR) / spec.repeats;
@@ -811,31 +975,33 @@ export function build(ctx) {
     return { group: g, sec };
   }
 
-  // Sidewall artwork: strips lifted just off the casing, reading clockwise
-  // with the letter tops toward the tread on both sides.
+  // Sidewall artwork: strips lifted just off the casing. A strip reads clockwise with the letter tops toward
+  // the tread on both sides; a flipped strip is turned over (tops toward the hub, reading counter-clockwise).
   function buildHotPatches(spec, sec, valveAngle) {
-    const tex = hotPatchTexture(U, spec);
-    const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.75, metalness: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const art = spec.art(U, spec);
+    const mat = new THREE.MeshStandardMaterial({ map: art.texture, transparent: true, roughness: 0.75, metalness: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     const pos = [];
     const nor = [];
     const uv = [];
     const idx = [];
     const tmp = {};
-    const strip = (side, centre, length, rLo, rHi, row) => {
+    const strip = (side, { at, len, r: [rLo, rHi], rect: [x0, x1, y0, y1], flip = false }) => {
       const s0 = sec.sAtR(rLo);
       const s1 = sec.sAtR(rHi);
-      const ang = length / ((rLo + rHi) / 2);
+      const ang = len / ((rLo + rHi) / 2);
+      const turn = flip ? -side : side;
       const na = Math.max(8, Math.round(ang / 0.035));
       const nb = 5;
       const base = pos.length / 3;
       for (let i = 0; i <= na; i++) {
-        const th = centre - side * (i / na - 0.5) * ang;
+        const th = at - turn * (i / na - 0.5) * ang;
         for (let j = 0; j <= nb; j++) {
           sec.at(side * (s0 + ((s1 - s0) * j) / nb), tmp);
           const r = tmp.r + tmp.nr * 0.0003;
           pos.push(r * Math.cos(th), r * Math.sin(th), tmp.z + tmp.nz * 0.0003);
           nor.push(tmp.nr * Math.cos(th), tmp.nr * Math.sin(th), tmp.nz);
-          uv.push(i / na, 1 - (row + 1 - j / nb) / 3);
+          const f = flip ? 1 - j / nb : j / nb;
+          uv.push(x0 + (x1 - x0) * (i / na), 1 - (y1 + (y0 - y1) * f));
         }
       }
       for (let i = 0; i < na; i++) {
@@ -847,9 +1013,7 @@ export function build(ctx) {
       }
     };
     for (const side of [1, -1]) {
-      strip(side, valveAngle, 0.165, 0.3232, 0.3382, 0);
-      strip(side, valveAngle + Math.PI, 0.150, 0.3236, 0.3376, 1);
-      strip(side, valveAngle + Math.PI - side * 0.62, 0.108, 0.3252, 0.3352, 2);
+      for (const st of art.strips(valveAngle, side)) strip(side, st);
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -863,7 +1027,7 @@ export function build(ctx) {
   }
 
   // ---------------------------------------------------------------- valve
-  function buildValve(angle) {
+  function buildValve(angle, bedR) {
     const g = new THREE.Group();
     // Built along +Z from the rim bed toward the hub, then turned to point inward.
     const stem = latheMM([[0, -2], [5.4, -2], [5.4, 0.2, 0.4], [5.4, 3.4, 0.5], [4.3, 3.6], [4.3, 4.6, 0.3], [3, 4.8], [3, 33], [0, 33]], 14);
@@ -884,14 +1048,14 @@ export function build(ctx) {
   ];
   for (const wl of wheels) {
     const body = bodies[wl.body];
-    body.add(U.tag(mesh(rimGeo, mats.blackAno), 'wheels', 'Rim'));
-    body.add(buildSpokes(wl.hub.flanges));
+    body.add(U.tag(mesh(rimGeometry(wl.w), mats.blackAno), 'wheels', 'Rim'));
+    body.add(buildSpokes(wl.hub.flanges, rimBedR(wl.w)));
     body.add(wl.hub.group);
     body.add(buildRotor(wl.w.rotorZ, wl.which));
     const tyre = buildTyre(wl.tyre, wl.w);
     tyre.group.add(buildHotPatches(wl.tyre, tyre.sec, wl.valve));
     body.add(tyre.group);
-    body.add(buildValve(wl.valve));
+    body.add(buildValve(wl.valve, rimBedR(wl.w)));
   }
   bodies.swingarm.add(rearAxle());
 

@@ -1,7 +1,7 @@
 // Thomson Covert dropper post and SDG Bel-Air V3 saddle. The fixed lower post
 // rides on the frame body; stanchion, clamp head and saddle on the saddle body.
 
-import { TERRA_FIRMA as ART, paintCover } from './saddle-art.js';
+import { TERRA_FIRMA as ART, ATLAS, paintCover, topUV, wallUV } from './saddle-art.js';
 
 const TAU = Math.PI * 2;
 const HALF_PI = Math.PI / 2;
@@ -353,7 +353,7 @@ export function build(ctx) {
     // Crown drop D from the centre line to the widest point and squareness n of the
     // shoulder, wall tuck k, and foam plus shell thickness on the centre line.
     const crownD = tab([[0, 6], [10, 6], [30, 7], [100, 7], [130, 8], [160, 12], [180, 20], [200, 26], [235, 26], [245, 22], [255, 12]]);
-    const crownN = tab([[10, 3], [30, 4], [100, 4], [130, 3.5], [160, 3], [180, 2.5], [200, 2.2]]);
+    const crownN = tab([[10, 3], [30, 4], [100, 4], [130, 3.5], [160, 3], [180, 2.5], [200, 2.2], [240, 2.2], [252, 3.6]]);
     const tuck = tab([[60, 1], [130, 3], [190, 5]]);
     const foam = tab([[100, 14], [170, 17]]);
     const ROLL = 2.0; // sweep of the rolled rim, radians
@@ -411,7 +411,7 @@ export function build(ctx) {
     const baseAt = (s, z) => section(warp(s)).baseH(z);
 
     // ---- cover: a grid of sections, each mirrored about the centre line
-    const NS = 84;
+    const NS = 112; // even, so a station falls on mid length where the wall artwork is split
     const FT = [0, 0.17, 0.34, 0.5, 0.64, 0.76, 0.86, 0.94, 1];
     const FS = [0.66, 0.36, 0.14, 0];
     const KA = FT.length - 1;
@@ -440,24 +440,28 @@ export function build(ctx) {
     // smooth normals from the welded grid, so the artwork seams do not show in the shading
     const welded = gridGeo(secs.map((sec, i) => Array.from({ length: M }, (_, j) => P(sec.s, at(i, j).y, side(j) * at(i, j).z))));
 
-    // Atlas layout in pixels: the top artwork and, below it, the drive-side wall as seen from that side.
-    const AW = 2048;
-    const AH = 1024;
-    const TOP = { x: 0, y: 0, w: 1560, h: 840 };
-    const SIDE = { x: 0, y: 846, w: 2048, h: 176 };
+    // Artwork coordinates. The top view is projected straight down as far as the crown's 45
+    // degree line. Below it the drive-side wall takes the traced side view, and the non-drive
+    // wall is unrolled outward, running off the outline into the margin of the top view.
     const INSET = 0.8; // keeps samples off the black outside the traced outline
-    const topUV = (sec, z) => {
-      const zc = Math.sign(z) * Math.min(Math.abs(z), Math.max(sec.hw - INSET, 0));
-      return [(TOP.x + (clamp(sec.s, 1, L - 1) / L) * TOP.w) / AW, 1 - (TOP.y + (0.5 + zc / Wd) * TOP.h) / AH];
+    const TAIL_ART = 240 * ks; // the tail face reads no further forward than this, clear of the emblem
+    const topAt = (s, z) => topUV(clamp(s, 1, L - 1) / L, z / Wd);
+    const planar = (i, j) => topAt(secs[i].s, side(j) * Math.min(at(i, j).z, Math.max(secs[i].hw - INSET, 0)));
+    const unroll = (i, j) => {
+      const z = halves[i][KA].z + at(i, j).arc - halves[i][KA].arc;
+      return topAt(secs[i].s, -Math.min(z, -ATLAS.top.v0 * Wd - 0.5));
     };
-    const sideUV = (sec, y) => {
-      const t = clamp((sec.T - y) / Math.max(sec.span, 1e-6), 0.02, 0.985);
-      return [(SIDE.x + (1 - clamp(sec.s, 0.3, L - 0.3) / L) * SIDE.w) / AW, 1 - (SIDE.y + t * SIDE.h) / AH];
+    const wall = (k) => (i, j) => {
+      const sec = secs[i];
+      const y = Math.abs(j - K) > KE ? sec.B : at(i, j).y;
+      return wallUV(clamp(sec.s, 0.3, L - 0.3) / L, clamp((sec.T - y) / Math.max(sec.span, 1e-6), 0.02, 0.985), k);
     };
-    const planar = (i, j) => topUV(secs[i], side(j) * at(i, j).z);
-    // the wall takes the colour the top artwork has at the outline above it
-    const edge = (i, j) => topUV(secs[i], side(j) * secs[i].hw);
-    const wall = (i, j) => sideUV(secs[i], Math.abs(j - K) > KE ? secs[i].B : at(i, j).y);
+    // Tail centre between the corner panels: the top artwork carries on over the edge, read
+    // back from the tail by the distance gone down the face.
+    const over = (i, j) => {
+      const s = Math.max(secs[i].s - (at(i, j).arc - halves[i][KA].arc), Math.min(secs[i].s, TAIL_ART));
+      return topAt(s, side(j) * Math.min(at(i, j).z, Math.max(halfW(warp(s)) - INSET, 0)));
+    };
 
     const TILE = 1.1; // weave repeat (two threads), mm
     const cover = { pos: [], nor: [], uv: [], uv1: [], idx: [] };
@@ -482,13 +486,15 @@ export function build(ctx) {
         }
       }
     };
-    // Past this station the drive-side wall lies under the Kevlar panel or is the tail
-    // centre, which the side view does not show, so it switches to the edge colour.
+    // Past this station the walls lie under the Kevlar panels or are the tail centre, which
+    // the side view does not show.
     const iTail = secs.findIndex((sec) => sec.s >= 246 * ks);
-    emit(0, NS, 0, K - KW, edge);
-    emit(0, NS, K - KW, K + KA, planar);
-    emit(0, iTail, K + KA, M - 1, wall);
-    emit(iTail, NS, K + KA, M - 1, edge);
+    emit(0, iTail, 0, K - KA, unroll);
+    emit(iTail, NS, 0, K - KA, over);
+    emit(0, NS, K - KA, K + KA, planar);
+    emit(0, NS / 2, K + KA, M - 1, wall(0));
+    emit(NS / 2, iTail, K + KA, M - 1, wall(1));
+    emit(iTail, NS, K + KA, M - 1, over);
     welded.dispose();
 
     const coverGeo = new THREE.BufferGeometry();
@@ -519,28 +525,49 @@ export function build(ctx) {
     const coverMat = mats.custom('saddleCover', (T) => {
       const bump = mats.canvasTex(32, 32, weave(16, '#707070', '#ffffff'), { srgb: false, repeat: [1, 1] });
       bump.channel = 1;
-      return new T.MeshStandardMaterial({
-        map: U.artTexture(AW, AH, (c) => paintCover(c, TOP, SIDE)), bumpMap: bump, bumpScale: 0.5, roughness: 0.88, metalness: 0,
+      // matt woven cloth: most of the dielectric sheen is taken off so the dark inks stay dark
+      return new T.MeshPhysicalMaterial({
+        map: U.artTexture(ATLAS.w, ATLAS.h, paintCover), bumpMap: bump, bumpScale: 0.5, roughness: 0.9, metalness: 0, specularIntensity: 0.25,
       });
     });
 
     // ---- Kevlar corner panels: sewn-on bands from the wing rim round to the tail centre,
     // modelled as a skin just proud of the cover.
-    const KEV_TILE = 8; // mm of panel per texture width
-    const KEV_SPAN = 64; // mm of panel across the texture height
+    const KEV_TILE = 12; // mm of cloth per texture repeat
+    const KEV_SHADE = 0.55; // vertex colour of the cloth; the stitching thread is left at 1
     const kevMat = mats.custom('saddleKevlar', (T) => {
-      const tex = mats.canvasTex(64, 512, (c, w, h) => {
-        weave(8, '#101012', '#34343a')(c, w, h);
-        // stitch row 2 mm inside the seam
-        c.fillStyle = '#3d3d44';
-        for (const x of [3, 35]) c.fillRect(x, 14, 22, 4);
+      // coarse nubby cloth: packed round nubs that tile, bright is high
+      const tex = mats.canvasTex(128, 128, (c, w, h) => {
+        c.fillStyle = '#2b2b30';
+        c.fillRect(0, 0, w, h);
+        const STEP = 8;
+        let seed = 7;
+        const rnd = () => {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
+        for (let i = 0; i < w / STEP; i++) {
+          for (let j = 0; j < h / STEP; j++) {
+            const x = (i + 0.5 + (j % 2) * 0.5) * STEP + (rnd() - 0.5) * 3;
+            const y = (j + 0.5) * STEP + (rnd() - 0.5) * 3;
+            const r = STEP * (0.5 + 0.15 * rnd());
+            for (const ox of [-w, 0, w]) {
+              for (const oy of [-h, 0, h]) {
+                const g = c.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+                g.addColorStop(0, '#74747c');
+                g.addColorStop(1, 'rgba(43, 43, 48, 0)');
+                c.fillStyle = g;
+                c.fillRect(x + ox - r, y + oy - r, 2 * r, 2 * r);
+              }
+            }
+          }
+        }
       }, { srgb: true, repeat: [1, 1] });
-      tex.wrapT = T.ClampToEdgeWrapping;
-      return new T.MeshStandardMaterial({
-        map: tex, bumpMap: tex, bumpScale: 1.2, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+      return new T.MeshPhysicalMaterial({
+        map: tex, bumpMap: tex, bumpScale: 2.5, roughness: 1, metalness: 0, specularIntensity: 0.4, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       });
     });
-    const kev = { pos: [], uv: [], idx: [] };
+    const kev = { pos: [], uv: [], col: [], idx: [] };
     // rows[i] is a list of [s, h, z] across the skin; the right-hand copy faces along (next row) x (next point)
     const kevGrid = (rows, uvs) => {
       for (const sgn of [1, -1]) {
@@ -549,6 +576,7 @@ export function build(ctx) {
         rows.forEach((row, i) => row.forEach(([s, h, z], j) => {
           kev.pos.push(...P(s, h, sgn * z));
           kev.uv.push(...uvs[i][j]);
+          kev.col.push(KEV_SHADE, KEV_SHADE, KEV_SHADE);
         }));
         for (let i = 0; i < rows.length - 1; i++) {
           for (let j = 0; j < m - 1; j++) {
@@ -569,33 +597,38 @@ export function build(ctx) {
       const sFront = seamKnots[0][0] / 1000 * L - 3;
       // Round the tail corner the seam is read in plan instead: a band inside the outline, open at the tail centre.
       const sCorner = 241 * ks;
-      const BAND = 3;
-      const GAP = 17;
-      const kevA = (sec) => {
-        if (sec.s <= sCorner) return sec.atDrop(seamT(sec.s) * sec.span);
-        return sec.atZ(Math.max(GAP, Math.min(zCorner, halfW(warp(Math.min(sec.s + BAND, L))))));
-      };
+      const BAND = 3.6;
+      const GAP = 18;
       const corner = section(warp(sCorner));
       const zCorner = corner.pt(corner.atDrop(seamT(sCorner) * corner.span))[0];
+      const kevA = (sec) => {
+        if (sec.s <= sCorner) return sec.atDrop(seamT(sec.s) * sec.span);
+        const w = warp(sec.s);
+        const slope = (halfW(Math.min(w + 0.002, 1)) - halfW(w - 0.002)) / (unwarp(Math.min(w + 0.002, 1)) - unwarp(w - 0.002));
+        return sec.atZ(Math.max(GAP, Math.min(zCorner, sec.hw - BAND * Math.hypot(1, slope))));
+      };
 
       const LIFT = 0.6;
       const tmp = [new V3(), new V3(), new V3()];
+      const nrm = new V3();
       const surf = (w, a, out) => {
         const sec = section(clamp(w, 0, 1));
         const [z, y] = sec.pt(clamp(a, 0, 4));
         return out.set(-sec.s, y, z);
       };
+      // [s, h, z] on the cover at (w, a), raised by `lift` along the surface normal, which is left in `nrm`
       const lifted = (w, a, lift) => {
         const p = surf(w, a, new V3());
-        if (!lift) return [-p.x, p.y, p.z];
         const tw = surf(w + 0.003, a, tmp[0]).sub(surf(w - 0.003, a, tmp[1]));
         const ta = surf(w, a + 0.02, tmp[1]).sub(surf(w, a - 0.02, tmp[2]));
-        const n = tw.cross(ta).normalize();
-        return [-(p.x + n.x * lift), p.y + n.y * lift, p.z + n.z * lift];
+        nrm.crossVectors(tw, ta).normalize();
+        return [-(p.x + nrm.x * lift), p.y + nrm.y * lift, p.z + nrm.z * lift];
       };
       const rows = [];
       const uvs = [];
+      const seam = [];
       let run = 0;
+      let wide = null;
       for (let i = 0; i <= NS; i++) {
         const sec = secs[i];
         if (sec.s < sFront || sec.hw <= GAP) continue;
@@ -609,15 +642,73 @@ export function build(ctx) {
         // on under the base, past where the printed cover stops
         const far = Math.max(sec.zW - Math.min(10, 0.6 * sec.zW), 0);
         row.push([sec.s, sec.baseH(far) - 0.9, far]);
-        if (rows.length) run += Math.hypot(row[0][0] - rows[rows.length - 1][0][0], row[0][1] - rows[rows.length - 1][0][1], row[0][2] - rows[rows.length - 1][0][2]);
-        let across = 0;
-        uvs.push(row.map((p, q) => {
-          if (q) across += Math.hypot(p[1] - row[q - 1][1], p[2] - row[q - 1][2]);
-          return [run / KEV_TILE, 1 - Math.min(across / KEV_SPAN, 0.995)];
-        }));
+        // cloth coordinates: distance along the widest line and down the section from it, so the nubs keep their shape
+        const [zw, yw] = sec.pt(1);
+        if (wide) run += Math.hypot(sec.s - wide[0], yw - wide[1], zw - wide[2]);
+        wide = [sec.s, yw, zw];
+        const [zk, yk] = sec.pt(aK);
+        let down = aK < 1 ? 0 : Math.hypot(zk - zw, yk - yw);
+        const downs = row.map((p, q) => {
+          if (q) down += Math.hypot(p[1] - row[q - 1][1], p[2] - row[q - 1][2]);
+          return down;
+        });
+        const off = aK < 1 ? downs[6] : 0;
+        uvs.push(downs.map((d) => [run / KEV_TILE, (d - off) / KEV_TILE]));
         rows.push(row);
+        if (aK < 1.95) seam.push([w, aK]);
       }
       kevGrid(rows, uvs);
+
+      // Stitch row: dashes of thread 2 mm inside the seam. Each seam point is moved that far
+      // across the surface, at right angles to the seam, by solving for the step in (w, a).
+      // Points and normals are kept as [s, h, z].
+      const INSIDE = 2;
+      const pts = seam.map(([w, a]) => surf(w, a, new V3()));
+      const line = seam.map(([w, a], q) => {
+        const ew = surf(w + 0.002, a, new V3()).sub(surf(w - 0.002, a, tmp[0])).multiplyScalar(1 / 0.004);
+        const ea = surf(w, a + 0.02, new V3()).sub(surf(w, a - 0.02, tmp[0])).multiplyScalar(1 / 0.04);
+        const along = tmp[1].copy(pts[Math.min(q + 1, pts.length - 1)]).sub(pts[Math.max(q - 1, 0)]);
+        const b = tmp[2].crossVectors(ew, ea).cross(along).normalize();
+        if (b.dot(ea) < 0) b.negate();
+        const g11 = ew.dot(ew);
+        const g12 = ew.dot(ea);
+        const g22 = ea.dot(ea);
+        const r1 = INSIDE * b.dot(ew);
+        const r2 = INSIDE * b.dot(ea);
+        const det = g11 * g22 - g12 * g12;
+        const p = new V3(...lifted(w + (r1 * g22 - r2 * g12) / det, a + (r2 * g11 - r1 * g12) / det, LIFT + 0.15));
+        return { p, n: new V3(-nrm.x, nrm.y, nrm.z), d: 0 };
+      });
+      for (let q = 1; q < line.length; q++) line[q].d = line[q - 1].d + line[q].p.distanceTo(line[q - 1].p);
+      const DASH = 2.4;
+      const SPACE = 1.1;
+      const THREAD = 0.3; // half-width
+      let q = 0;
+      const atLen = (d, p, n) => {
+        while (q < line.length - 2 && line[q + 1].d < d) q++;
+        const f = (d - line[q].d) / (line[q + 1].d - line[q].d);
+        p.lerpVectors(line[q].p, line[q + 1].p, f);
+        if (n) n.lerpVectors(line[q].n, line[q + 1].n, f).normalize();
+      };
+      const p0 = new V3();
+      const p1 = new V3();
+      const n0 = new V3();
+      const across = new V3();
+      for (let d = 0.6; d + DASH < line[line.length - 1].d; d += DASH + SPACE) {
+        atLen(d, p0, n0);
+        atLen(d + DASH, p1);
+        across.subVectors(p1, p0).cross(n0).normalize().multiplyScalar(THREAD);
+        for (const sgn of [1, -1]) {
+          const base = kev.pos.length / 3;
+          for (const [e, k] of [[p0, -1], [p0, 1], [p1, -1], [p1, 1]]) {
+            kev.pos.push(...P(e.x + k * across.x, e.y + k * across.y, sgn * (e.z + k * across.z)));
+            kev.uv.push(d / KEV_TILE, k * 0.02);
+            kev.col.push(1, 1, 1);
+          }
+          if (sgn > 0) kev.idx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+          else kev.idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
+      }
     }
 
     // ---- base shell underside, with the relief slot over the clamp
@@ -646,7 +737,7 @@ export function build(ctx) {
         rows.push([...half.slice().reverse().map(([z, h]) => P(s, h, -z)), ...half.map(([z, h]) => P(s, h, z))]);
         if (ws > 0) {
           floor.push([[s, sec.baseH(ws) + 1.5, -ws], [s, sec.baseH(ws) + 1.5, ws]]);
-          floorUV.push([[s / KEV_TILE, 0.8], [s / KEV_TILE, 0.8 - (2 * ws) / KEV_SPAN]]);
+          floorUV.push([[s / KEV_TILE, -ws / KEV_TILE], [s / KEV_TILE, ws / KEV_TILE]]);
         }
       }
       lv.add(mesh(gridGeo(rows, true), mats.plasticBlack));
@@ -655,19 +746,22 @@ export function build(ctx) {
       floor.forEach((row, i) => row.forEach((p, j) => {
         kev.pos.push(...P(...p));
         kev.uv.push(...floorUV[i][j]);
+        kev.col.push(KEV_SHADE, KEV_SHADE, KEV_SHADE);
       }));
       for (let i = 0; i < floor.length - 1; i++) kev.idx.push(base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 1, base + 2 * i + 3, base + 2 * i + 2);
     }
     const kevGeo = new THREE.BufferGeometry();
     kevGeo.setAttribute('position', new THREE.Float32BufferAttribute(kev.pos, 3));
     kevGeo.setAttribute('uv', new THREE.Float32BufferAttribute(kev.uv, 2));
+    kevGeo.setAttribute('color', new THREE.Float32BufferAttribute(kev.col, 3));
     kevGeo.setIndex(kev.idx);
     kevGeo.computeVertexNormals();
 
     // ---- rails: 7 mm round bars from the nose piece down the incline, along the clamp
     // section and up and out into the bumper sockets
     const RAIL_R = 3.5;
-    const railKnots = [[47, 19.8, 6.5], [69, 19.8, 9.5], [109.5, 0, 22], [180, 0, 22], [207, 10, 31]].map(([s, h, z]) => [s * ks, h, z]);
+    // Corner points of the centre line; the 15 mm bends put the ends of the straight at s = 117 and 178.
+    const railKnots = [[47, 23, 6], [70, 20, 11], [114.3, 0, 22], [182, 0, 22], [205, 10, 31]].map(([s, h, z]) => [s * ks, h, z]);
     const railBends = [0, 12, 15, 15, 0];
     for (const sgn of [1, -1]) {
       const pts = railKnots.map(([s, h, z]) => new V3(...P(s, h, sgn * z)));
