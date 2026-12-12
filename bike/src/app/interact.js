@@ -13,8 +13,7 @@ const REF_MASS = 5; // kg, the drag spring is critically damped for this much ma
 const MAX_STRETCH = 1.2; // m
 const FLASH_MS = 450;
 
-// A hand on the cranks or a pedal works like a rider's foot: it pushes off the bike, so the frame takes the
-// reaction and the pull turns the cranks without towing the bike. Every other part is pulled from outside.
+// A hand on the cranks or a pedal acts like a rider's foot: the frame takes the reaction, so the pull turns the cranks without towing the bike.
 const reactedBy = (body) => (body === 'crank' || body === 'pedalR' || body === 'pedalL' ? 'frame' : 'world');
 
 export function createInteraction({ canvas, camera, sim, bike, rig, parts, settings, emit, onTap, onDoubleTap }) {

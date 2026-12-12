@@ -139,7 +139,6 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
   --hit: 30px;
 }
 #ui[data-touch] { --hit: 44px; font-size: 14px; }
-#ui.is-off .panel, #ui.is-off .sheet-clip, #ui.is-off .dock, #ui.is-off .note, #ui.is-off .topbar > :not(.home):not(.title) { display: none; }
 
 .glass {
   background: var(--panel);
@@ -731,6 +730,8 @@ button.chip { padding: 0 12px; cursor: pointer; }
 #ui[data-layout="side"] .grip::before { width: 5px; height: 40px; }
 #ui[data-layout="side"] .grip::after { top: 0; bottom: 0; right: 0; width: 44px; }
 #ui[data-layout="side"] .tabs { padding-left: 0; padding-top: var(--safe-t); }
+/* closed, the strip beside the grip is the safe-area inset; the first tab must not show in it */
+#ui[data-layout="side"][data-sheet="closed"] .sheet:not(.is-dragging) > :not(.grip) { visibility: hidden; }
 #ui[data-layout="side"] .topbar { right: calc(var(--gap) + var(--inset-r)); }
 #ui[data-layout="side"] .menu { right: calc(var(--gap) + var(--inset-r)); }
 #ui[data-layout="side"] .dock {
@@ -769,6 +770,9 @@ button.chip { padding: 0 12px; cursor: pointer; }
 @media (max-width: 379px) {
   #ui:not([data-layout="desktop"]) .title { display: none; }
 }
+
+/* ---- the page could not start: only the bar with the way home stays. After the layouts, which would bring the dock back. */
+#ui.is-off .panel, #ui.is-off .sheet-clip, #ui.is-off .dock, #ui.is-off .note, #ui.is-off .topbar > :not(.home):not(.title) { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .sheet, .switch-track, .switch-thumb, .pane-toggle .icon { transition: none; }
