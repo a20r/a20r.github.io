@@ -10,6 +10,11 @@ on:
 permissions:
   contents: write
 
+# Share a group with preview.yml so pushes to gh-pages never race.
+concurrency:
+  group: gh-pages-write
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
