@@ -75,7 +75,7 @@ export function makeMaterials() {
     blackGloss: phys({ color: 0x0c0c0e, metalness: 0.4, roughness: 0.25, clearcoat: 0.8, clearcoatRoughness: 0.15 }),
     blackMatte: std({ color: 0x121214, metalness: 0.1, roughness: 0.8 }),
     plasticBlack: std({ color: 0x18181a, metalness: 0.0, roughness: 0.6 }),
-    plasticPurple: std({ color: 0x5c4094, metalness: 0.0, roughness: 0.5 }),
+    plasticPurple: std({ color: 0x573b78, metalness: 0.0, roughness: 0.5 }),
     chrome: std({ color: 0xf2f4f6, metalness: 1.0, roughness: 0.07 }),
     steel: std({ color: 0xc9cdd2, metalness: 1.0, roughness: 0.3 }),
     steelBrushed: std({ color: 0xb4b9bf, metalness: 1.0, roughness: 0.45, roughnessMap: fineNoise }),

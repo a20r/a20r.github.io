@@ -833,7 +833,7 @@ function* computeCookie(size, rnd) {
   // a broad swell under everything, so no two places tie and the lit share grows smoothly with the openness
   for (let k = 0; k < 26; k++) {
     stamp(1, [size * 0.2, size * 0.36], [0.5, 0.9], 0.1);
-    if (k % 2 === 1) yield;
+    yield;
   }
   for (let k = 0; k < 4; k++) {
     stamp(k < 3 ? 12 : 10, [size * 0.045, size * 0.15], [0.4, 0.7], 1);
@@ -844,7 +844,7 @@ function* computeCookie(size, rnd) {
   stamp(220, [size * 0.01, size * 0.03], [0.6, 1], -0.26);
   yield;
   // bend the round stamps into the ragged shapes of gaps between crowns; the trunks come after, so they stay straight
-  const round = Float32Array.from(f);
+  const round = f.slice();
   const seed = Math.floor(rnd() * 1e6);
   const ease = (t) => t * t * (3 - 2 * t);
   const drift = (x, y, cells, s) => {
@@ -905,6 +905,7 @@ function* computeCookie(size, rnd) {
   const hist = new Uint32Array(BINS + 1);
   for (let i = 0; i < n; i++) hist[1 + Math.min(BINS - 1, Math.floor(((f[i] - low) / top) * BINS))]++;
   for (let b = 1; b <= BINS; b++) hist[b] += hist[b - 1];
+  yield;
   const out = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const t = ((f[i] - low) / top) * BINS;

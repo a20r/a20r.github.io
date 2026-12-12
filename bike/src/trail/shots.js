@@ -14,14 +14,15 @@ const FIXED_HOLD = 0.5; // share of the half width of the picture that a locked-
 
 // Distances in m, lenses in degrees of vertical field of view, times in s. portrait holds the values used when the view is taller than wide.
 // rail: on the centre line `back` behind the bike plus `lag` seconds of travel, `up` above the rail, `out` toward the outside of a bend; looks `ahead` of the bike, `look` above the rail
-// arc: from `ahead` and `right` of the bike, `up` above the rail, around its right side onto the shot named by `then`, as the bike covers the first `until` metres
+// pass: stands `ahead` of the start and `right` of the centre line, `up` above the rail, and pans with the bike as it rolls by; from `hold` to `until` m it rises onto the shot named by `then`, and rolls off once that shot's place on the rail comes within `ease` m
 // bar: `ahead` of the middle of the bike, `up` above the tread, pitched by `pitch` degrees, taking `follow` of the slope and the lean; `smooth`: the low-pass the caller gives both
 // wheel: `ahead` of the front axle and `out` to one side, `up` above the ground there and never under `level` above the tread; looks at the axle, `look` above the tread
 // side: `out` to one side (1 is downhill), `up` above the hillside there, level with the bike
 // fixed: the authored position `spot` of course-data; pans with the bike, `lag` seconds behind it
 // rush: degrees added to the lens at speed. fallback: the shot used in its place where the drone is off.
 export const SHOTS = {
-  opening: { kind: 'arc', ahead: 3.2, right: 1.6, up: 0.5, until: 4, then: 'chase', fov: 38, portrait: { fov: 50 } },
+  // at the edge of the cleared corridor: the hillside keeps no other ground free of trunks at the start
+  opening: { kind: 'pass', ahead: 3.2, right: 0.65, up: 0.5, hold: 4.2, ease: 0.8, until: 12, then: 'chase', fov: 38, portrait: { fov: 50 } },
   chase: { kind: 'rail', back: 4.6, up: 1.6, out: 0.25, lag: 0.35, ahead: 2.5, look: 0.9, fov: 60, rush: 4, portrait: { back: 5.2, up: 1.9, fov: 75 } },
   chaseLow: { kind: 'rail', back: 3.8, up: 0.9, out: 0.25, lag: 0.35, ahead: 2.5, look: 0.7, fov: 60, rush: 4, portrait: { back: 4.4, up: 1.1, fov: 75 } },
   chaseHigh: { kind: 'rail', back: 5, up: 2.2, out: 0.25, lag: 0.35, ahead: 2.5, look: 0.9, fov: 50, rush: 4, portrait: { back: 5.6, up: 2.5, fov: 63 } },
@@ -50,7 +51,7 @@ export const MOTION = { from: 5, to: 9, amplitude: 0.004, hz: 9 };
 
 // where the director cuts to each moving shot, m along the course; no row is shorter than 2.5 s at cruise 9
 const MOVES = [
-  [-Infinity, 'opening'], [4, 'chase'], [40, 'side'], [75, 'chaseLow'], [137, 'bar'], [190, 'drone'], [266, 'chase'], [315, 'wheel'], [338, 'chase'],
+  [-Infinity, 'opening'], [SHOTS.opening.until, 'chase'], [40, 'side'], [75, 'chaseLow'], [137, 'bar'], [190, 'drone'], [266, 'chase'], [315, 'wheel'], [338, 'chase'],
   [394, 'bar'], [446, 'chase'], [494, 'chaseHigh'], [548, 'chase'], [600, 'sideUphill'], [638, 'chase'],
 ];
 // rows of { from, to, shot } in rising order: the shot is on from `from` up to `to`
@@ -129,36 +130,31 @@ function rail(shot, tall, course, out) {
   out.fov = view.fov;
 }
 
-function arc(shot, tall, course, out) {
+function pass(shot, tall, course, out) {
   const view = tall ? shot.portrait : shot;
+  const next = SHOTS[shot.then];
+  const nextView = tall ? next.portrait : next;
   const p = out.position;
   const q = out.target;
   const b = out.subject;
   // the move ends exactly on the next shot, so the cut to it shows nothing
-  rail(SHOTS[shot.then], tall, course, out);
-  const u = Math.min(Math.max(mem[S] / shot.until, 0), 1);
+  rail(next, tall, course, out);
+  // the camera keeps its height and its side until the rear tyre has gone by
+  const u = Math.min(Math.max((mem[S] - shot.hold) / (shot.until - shot.hold), 0), 1);
   const e = u * u * (3 - 2 * u);
-  mem[AT] = mem[S];
+  // it stands until the next shot's place on the rail reaches it, and never rolls back toward that place
+  const on = mem[S] - nextView.back - next.lag * mem[V];
+  const x = shot.ahead - on;
+  const w = shot.ease;
+  const wait = x >= w ? x : x <= -w ? 0 : ((x + w) * (x + w)) / (4 * w);
+  // whatever the speed, the last metre brings it onto the rail camera
+  const v = Math.min(Math.max(mem[S] - shot.until + 1, 0), 1);
+  mem[AT] = on + wait * (1 - v * v * (3 - 2 * v));
   sample(course);
-  const ch = Math.cos(mem[PSI]);
-  const sh = Math.sin(mem[PSI]);
-  // polar about the bike: 0 is dead ahead, a quarter turn is its right
-  const f1 = (p[0] - b[0]) * ch - (p[2] - b[2]) * sh;
-  const w1 = (p[0] - b[0]) * sh + (p[2] - b[2]) * ch;
-  const r1 = Math.sqrt(f1 * f1 + w1 * w1);
-  let th1 = Math.atan2(w1, f1);
-  if (th1 < 0) th1 += 2 * Math.PI;
-  const r0 = Math.sqrt(shot.ahead * shot.ahead + shot.right * shot.right);
-  const th0 = Math.atan2(shot.right, shot.ahead);
-  const r = r0 + (r1 - r0) * e;
-  const th = th0 + (th1 - th0) * e;
-  const f = r * Math.cos(th);
-  const w = r * Math.sin(th);
-  mem[AT] = mem[S] + f;
-  sample(course);
-  p[0] = b[0] + f * ch + w * sh;
-  p[1] = (mem[RAIL] + shot.up) * (1 - e) + p[1] * e;
-  p[2] = b[2] - f * sh + w * ch;
+  const d = shot.right * (1 - e) + next.out * Math.min(Math.max(mem[KAPPA] * TIGHT, -1), 1) * e;
+  p[0] = mem[SX] + d * Math.sin(mem[PSI]);
+  p[1] = mem[RAIL] + (shot.up * (1 - e) + nextView.up * e);
+  p[2] = mem[SZ] + d * Math.cos(mem[PSI]);
   q[0] = b[0] + (q[0] - b[0]) * e;
   q[1] = b[1] + (q[1] - b[1]) * e;
   q[2] = b[2] + (q[2] - b[2]) * e;
@@ -379,7 +375,7 @@ export function evaluate(id, pose, course, aspect, t, out = { position: [0, 0, 0
   b[2] = mem[SZ] + tip * Math.cos(mem[PSI]);
   const kind = shot.kind;
   if (kind === 'rail') rail(shot, tall, course, out);
-  else if (kind === 'arc') arc(shot, tall, course, out);
+  else if (kind === 'pass') pass(shot, tall, course, out);
   else if (kind === 'bar') bar(shot, tall, course, out);
   else if (kind === 'wheel') wheel(shot, tall, course, out);
   else if (kind === 'side') side(shot, tall, course, out);

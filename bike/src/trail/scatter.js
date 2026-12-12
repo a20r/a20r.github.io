@@ -37,8 +37,12 @@ export const TRIANGLES = {
   cards: [[96, 21], [78, 17], [84, 19], [56, 12], [120, 28]],
   cover: { fern: 56, sapling: 48, leafPile: 2, boulder: 120, log: 80 },
 };
-// Which records are drawn: trees with X from `behind` m behind the bike to the tier's far distance ahead, cover within its range of the bike times the tier's cover factor.
+// What a refill with the bike at a point puts in the instance buffers: the trees with X from `behind` m behind it to the tier's far distance ahead,
+// at the near level within the tier's lod distance of it, and the cover within its range of it times the tier's cover factor.
 export const DRAWN = { behind: 60, range: { fern: 42, sapling: 50, leafPile: 24, boulder: 90, log: 90 } };
+// Triangles the trees, the cover and the ground may draw together in a frame: the total the count test enforces, less the bike in the main and
+// shadow passes, less the row for features and props (plan 10.2: 1,050,000 - 467,000 - 305,000 - 24,000 and so on).
+export const BUDGET = { desktop: 254000, phone: 163000, low: 121000 };
 
 // stems per hectare where the canopy is whole; open: stems where an opening keeps part of it, planted in clumps that share `block` cells;
 // vary: clump sizes spread around the mean; reach: m from the centre of a clump to its stems; gaps: share of the gap lattice that opens here;
@@ -47,12 +51,12 @@ export const STANDS = {
   sugarbush: { stems: 400, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0.25, mature: 1 },
   hardwood: { stems: 850, block: 1, vary: 1, reach: [0.9, 2.2], gaps: 1, mature: 0.12 },
   birch: { stems: 850, open: 400, block: 2, vary: 0, reach: [0.8, 1.8], gaps: 0.5, mature: 0.12 },
-  hemlock: { stems: 1000, block: 1, vary: 1, reach: [0.9, 2.2], gaps: 0.3, mature: 0.12 },
+  hemlock: { stems: 900, block: 1, vary: 1, reach: [0.9, 2.2], gaps: 0.3, mature: 0.12 },
   ledge: { stems: 850, block: 1, vary: 1, reach: [0.9, 2.2], gaps: 1, mature: 0.12 },
   field: { stems: 500, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0, mature: 1 },
 };
 // the stand is whole to `full` m from the trail along Z, then thins: [m, share] at the knee and at the end, none beyond
-export const BAND = { full: 30, knee: [42, 0.3], end: [64, 0.08] };
+export const BAND = { full: 30, knee: [40, 0.25], end: [60, 0.05] };
 const GRID = 5.5; // m, the cell that holds one clump
 const FILL = 1.04; // makes up for the stems that fall too close to a neighbour
 const SPACING = 0.8; // m of clear ground between two trunks
@@ -65,7 +69,7 @@ const KIND_OF = { sugarMaple: 1, redMaple: 1, ash: 1, beech: 2, yellowBirch: 3, 
 // crown colour by species: [index into TINTS, share]
 const CROWNS = {
   sugarMaple: [[0, 0.45], [1, 0.4], [3, 0.15]],
-  redMaple: [[2, 0.6], [1, 0.2], [3, 0.2]],
+  redMaple: [[2, 0.7], [1, 0.15], [3, 0.15]],
   ash: [[0, 0.5], [4, 0.2], [3, 0.3]],
   beech: [[5, 0.8], [4, 0.1], [3, 0.1]],
   yellowBirch: [[4, 0.85], [3, 0.15]],
@@ -79,9 +83,10 @@ const CONIFER_CLEAR = 5; // m from the centre line with no conifer: its boughs c
 const LEANERS = [0.08, 0.08, 0.08, 0.25, 0.03]; // share of each archetype that leans 5 to 15 degrees
 const UPRIGHT = 6; // m from the centre line within which nothing leans
 const SNAGS = 0.04; // one standing dead tree in 25
-// trunk gates: a pair of large stems the trail passes between. first: m of trail to the first, gap: m between gates, stagger: m the two stems are apart along the trail,
-// clear: m between the corridor and the bark, camera: m of trail before a locked-off camera turns on and after its position that stay open
-const GATES = { first: 3, gap: [30, 50], stagger: 0.7, clear: 0.3, camera: [5, 15], avoid: ['berm', 'bridge', 'slab', 'drop'] };
+// trunk gates: a pair of large stems the trail passes between. first: m of trail to the first, gap: m between gates, edge: m from the tread edge to the trunk,
+// stagger: m the two stems are apart along the trail, clear: m between the corridor and the bark,
+// camera: m of trail before a locked-off camera turns on and after its position that stay open on its side
+export const GATES = { first: 3, gap: [12, 20], edge: [1.2, 2], stagger: 1.5, clear: 0.15, camera: [2, 8], avoid: ['berm', 'bridge', 'slab', 'drop'] };
 // sap lines: posts are mature maples of the first place within `reach` m of the trail; a line runs to the nearest post further downhill within `span` m
 const SAP = { reach: 25, span: 14, crossing: 46, keep: 1.2 };
 const BLAZES = { first: 40, every: 80, window: 15, reach: [1.2, 6], radius: 0.09 };
@@ -89,12 +94,12 @@ const BLAZES = { first: 40, every: 80, window: 15, reach: [1.2, 6], radius: 0.09
 export const WALL = { reach: 40, gap: 2, height: 0.76, width: 0.96, stone: [0.2, 0.6], perMetre: 6, tumbled: 0.08, clear: 1.2 };
 export const SUGARHOUSE = { s: 70, d: -30, clear: 6, radius: 3.5 }; // 30 m uphill at 70 m
 // cover: per metre of trail unless noted
-const FERNS = { edge: 0.9, drift: 1.2, zones: { sugarbush: 0.25, hardwood: 1, birch: 1, hemlock: 0.08, ledge: 0.35, field: 0 }, low: [0.18, 0.4], tall: [0.25, 0.6] };
+const FERNS = { edge: 1.1, drift: 1.2, patch: 0.08, zones: { sugarbush: 0.25, hardwood: 1, birch: 1, hemlock: 0.08, ledge: 0.35, field: 0 }, low: [0.18, 0.4], tall: [0.25, 0.6] };
 const THICKETS = { every: [20, 40], stems: [10, 40], out: [4, 16], zones: ['hardwood'] };
 const SAPLINGS = { perArea: 4, reach: 16, height: [0.3, 3], striped: [30, 50], seedlings: 0.25, shrubs: 0.35, hobblebush: 24, edge: 1.2 };
 const LEAVES = { perMetre: 5, beyond: 0.5, size: [0.09, 0.16] };
 const BOULDERS = { beside: 0.3, places: ['rocks', 'ledge'], elsewhere: 0.04, radius: [0.25, 1.15], edge: 1 };
-const LOGS = { every: 50, length: [6, 13], radius: [0.12, 0.24], out: [4, 18], tries: 12, pitch: 0.5 };
+const LOGS = { every: 50, length: [6, 13], radius: [0.12, 0.24], out: [4, 18], tries: 40, pitch: 0.5 };
 
 const TAU = 2 * Math.PI;
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
@@ -265,23 +270,42 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     return [size.radius[0] + (size.radius[1] - size.radius[0]) * share, size.scale[0] + (size.scale[1] - size.scale[0]) * Math.sqrt(share) + 0.08 * (jitter - 0.5)];
   };
 
+  // the circle a camera keeps out of: the flare of the trunk, moved and widened by what its lean does up to head height
+  const circle = [0, 0, 0];
+  const collider = (x, z, radius, lean, yaw) => {
+    const tip = Math.tan(lean);
+    circle[0] = x + tip * Math.cos(yaw);
+    circle[1] = z - tip * Math.sin(yaw);
+    circle[2] = 1.3 * radius + tip;
+    return circle;
+  };
+  const clearForCameras = (x, z, radius, lean, yaw) => {
+    collider(x, z, radius, lean, yaw);
+    return !masked(circle[0], circle[1], circle[2], -circle[2], false);
+  };
+
   // gates first, so the stand grows around them
-  const cameraSpan = (s) => CAMERAS.some((c) => s > c.from - GATES.camera[0] && s < c.s + GATES.camera[1]);
-  const laneSpan = (s) => MASKS.lanes.some((lane) => s > lane.s0 - 3 && s < lane.s1 + 3);
+  const cameraSide = (s, side) => CAMERAS.some((c) => c.d * side > 0 && s > c.from - GATES.camera[0] && s < c.s + GATES.camera[1]);
   const featureSpan = (s) => course.features.some((f) => GATES.avoid.includes(f.type) && s > f.x0 - 3 && s < f.x1 + 3);
-  for (let s = GATES.first, g = 0; s < fieldEdge - 10; s += GATES.gap[0] + (GATES.gap[1] - GATES.gap[0]) * H(g, 0, 10), g++) {
-    if (g > 0 && (cameraSpan(s) || laneSpan(s) || featureSpan(s) || onWall(lerp(TX, s), lerp(TZ, s), 4))) continue;
+  for (let s = GATES.first, g = 0; s < fieldEdge - 6; s += GATES.gap[0] + (GATES.gap[1] - GATES.gap[0]) * H(g, 0, 10), g++) {
+    if (g > 0 && (featureSpan(s) || onWall(lerp(TX, s), lerp(TZ, s), 4))) continue;
     course.zoneAt(s, ZONE);
     const birches = (ZONE.t > 0.5 ? ZONE.b : ZONE.a) === 'birch';
     for (const side of [-1, 1]) {
       const q = g * 2 + (side > 0 ? 1 : 0);
+      if (cameraSide(s, side)) continue;
       const kind = birches ? 3 : 0;
       const [radius, scale] = sized(kind, 0.6 + 0.4 * H(q, 1, 11), H(q, 1, 12));
-      course.toWorld(s + side * GATES.stagger * (H(q, 1, 13) - 0.5), side * (MASKS.corridor + radius + GATES.clear), P3);
-      if (masked(P3[0], P3[2], radius, GATES.clear - 0.02, true) || inBrook(P3[0], radius + 0.3)) continue;
+      const at = s + GATES.stagger * (H(q, 1, 13) - 0.5);
+      const out = Math.max(lerp(tables.halfWidth, at) + GATES.edge[0] + (GATES.edge[1] - GATES.edge[0]) * H(q, 1, 19), MASKS.corridor + radius + GATES.clear);
+      course.toWorld(at, side * out, P3);
+      const lean = 0.03 * H(q, 1, 16);
+      const yaw = TAU * H(q, 1, 17);
+      if (masked(P3[0], P3[2], radius, GATES.clear - 0.02, true) || !clearForCameras(P3[0], P3[2], radius, lean, yaw)) continue;
+      if (inBrook(P3[0], radius + 0.3) || trunkGap(P3[0], P3[2], radius) < SPACING) continue;
       const species = birches ? SPECIES.indexOf('paperBirch') : 0;
       const tint = pick(CROWNS[SPECIES[species]], H(q, 1, 14)) + 0.999 * H(q, 1, 15);
-      addTree(P3[0], P3[2], kind, species, radius, scale, 0.03 * H(q, 1, 16), TAU * H(q, 1, 17), tint, 0.5 * H(q, 1, 18), FLAGS.gate);
+      addTree(P3[0], P3[2], kind, species, radius, scale, lean, yaw, tint, 0.5 * H(q, 1, 18), FLAGS.gate);
     }
   }
 
@@ -310,8 +334,10 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     if (masked(x, z, radius, MASKS.cameraClear, true) || trunkGap(x, z, radius) < SPACING) return;
     const leans = d > UPRIGHT && H(qx, qz, 25) < LEANERS[kind];
     const lean = ((leans ? 5 + 10 * H(qx, qz, 26) : 2.6 * H(qx, qz, 26)) * Math.PI) / 180;
+    const yaw = TAU * H(qx, qz, 29);
+    if (!clearForCameras(x, z, radius, lean, yaw)) return;
     const tint = pick(CROWNS[SPECIES[species]], H(qx, qz, 27)) + 0.999 * H(qx, qz, 28);
-    addTree(x, z, kind, species, radius, scale, lean, TAU * H(qx, qz, 29), tint, H(qx, qz, 30), H(qx, qz, 31) < SNAGS ? FLAGS.snag : 0);
+    addTree(x, z, kind, species, radius, scale, lean, yaw, tint, H(qx, qz, 30), H(qx, qz, 31) < SNAGS ? FLAGS.snag : 0);
   }
 
   // The stand: every cell owes a number of stems by its zone, and plants them as one clump.
@@ -381,9 +407,8 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     treeSpecies[i] = tree.species[t];
     treeFlags[i] = tree.flags[t];
     treeRadius[i] = tree.radius[t];
-    // the circle a camera keeps out of: the flare of the trunk, moved and widened by what its lean does up to head height
-    const tip = Math.tan(tree.lean[t]);
-    collide.push(tree.x[t] + tip * Math.cos(tree.yaw[t]), tree.z[t] - tip * Math.sin(tree.yaw[t]), 1.3 * tree.radius[t] + tip);
+    collider(tree.x[t], tree.z[t], tree.radius[t], tree.lean[t], tree.yaw[t]);
+    collide.push(circle[0], circle[1], circle[2]);
   }
   // buckets now by sorted index, for the cover that keeps off the trunks
   const place = new Int32Array(count);
@@ -433,19 +458,21 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     }
     if (best >= 0) lines.push(p, best);
   }
-  // the one line over the trail: from the uphill post nearest the crossing to the downhill post nearest that one
+  // the one line over the trail: between the posts nearest the crossing on either side
   const crossing = [];
-  let up = -1;
-  for (let p = 0; p < posts.length; p++) {
-    if (postAt[p * 2 + 1] < 0 && (up < 0 || Math.hypot(postAt[p * 2] - SAP.crossing, postAt[p * 2 + 1]) < Math.hypot(postAt[up * 2] - SAP.crossing, postAt[up * 2 + 1]))) up = p;
-  }
-  if (up >= 0) {
-    let down = -1;
+  for (const side of [-1, 1]) {
+    let best = -1;
+    let reach = Infinity;
     for (let p = 0; p < posts.length; p++) {
-      if (postAt[p * 2 + 1] > 0 && (down < 0 || Math.hypot(treeX(posts[p]) - treeX(posts[up]), treeZ(posts[p]) - treeZ(posts[up])) < Math.hypot(treeX(posts[down]) - treeX(posts[up]), treeZ(posts[down]) - treeZ(posts[up])))) down = p;
+      const far = Math.hypot(postAt[p * 2] - SAP.crossing, postAt[p * 2 + 1]);
+      if (postAt[p * 2 + 1] * side > 0 && far < reach) {
+        reach = far;
+        best = p;
+      }
     }
-    if (down >= 0) crossing.push(up, down);
+    if (best >= 0) crossing.push(best);
   }
+  if (crossing.length < 2) crossing.length = 0;
   const blazes = [];
   for (let s = BLAZES.first; s < fieldEdge; s += BLAZES.every) {
     let best = -1;
@@ -538,35 +565,38 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     P3[2] = lerp(TZ, s) + d * Math.cos(h);
   };
 
-  // ferns: low along the tread edges, taller in drifts further out; none on the tread, on bare dirt or rock, or in front of a camera
+  // ferns: low colonies along the tread edges, taller in drifts and gaps further out; none on the tread, on bare dirt or rock, or in front of a camera
   const rf = stream(60);
   const fernTint = (u) => (u < 0.45 ? 0 : u < 0.8 ? 7 : u < 0.9 ? 8 : 3);
   for (let s0 = sMin + 2; s0 < fieldEdge - 1; s0++) {
     const share = zoneShare(FERNS.zones, s0);
-    const edge = whole(FERNS.edge * share, rf);
-    const drift = whole(FERNS.drift * share, rf);
-    for (let k = 0; k < edge + drift; k++) {
-      const s = s0 + rf();
-      const side = rf() < 0.5 ? -1 : 1;
-      const hw = halfWidth(s);
-      const lowOne = k < edge;
-      const out = lowOne ? 0.3 + 3.2 * rf() ** 2 : 3.5 + 18 * rf();
-      const tall = out < 1 ? FERNS.low : FERNS.tall;
-      const height = tall[0] + (tall[1] - tall[0]) * rf();
-      const yaw = TAU * rf();
-      const tint = fernTint(rf()) + 0.999 * rf();
-      const priority = rf();
-      beside(s, side * (hw + out));
-      const x = P3[0];
-      const z = P3[2];
-      if (!lowOne && noise2(x * 0.12, z * 0.12, seed + 61) < 0.5) continue;
-      if (inBrook(x, 0) || onWall(x, z, 0.8) || atHouse(x, z, -2) || (onDeck(s, 0.5) && out < 1.2)) continue;
-      if (spots.some((spot) => Math.hypot(x - spot[0], z - spot[2]) < 1.5)) continue;
-      if (course.surfaceKind(s) === 'rock' && out < 2.5) continue;
-      const k2 = course.curvature(s);
-      if (k2 * side > 0 && Math.abs(k2) > 1 / 14 && out < 1.3) continue;
-      if (barkGap(x, z, 0.1) < 0) continue;
-      put('fern', x, z, yaw, height, 0, tint, priority);
+    for (const side of [-1, 1]) {
+      // a colony stands thick for some metres of one edge, then the edge is bare
+      const colony = clamp((noise2(s0 * FERNS.patch, side * 37.5, seed + 62) - 0.38) * 6, 0, 2.4);
+      const edge = whole(0.5 * FERNS.edge * share * colony, rf);
+      const drift = whole(0.5 * FERNS.drift * share, rf);
+      for (let k = 0; k < edge + drift; k++) {
+        const s = s0 + rf();
+        const hw = halfWidth(s);
+        const lowOne = k < edge;
+        const out = lowOne ? 0.3 + 3.2 * rf() ** 2 : 3.5 + 18 * rf();
+        const tall = out < 1 ? FERNS.low : FERNS.tall;
+        const height = tall[0] + (tall[1] - tall[0]) * rf();
+        const yaw = TAU * rf();
+        const tint = fernTint(rf()) + 0.999 * rf();
+        const priority = rf();
+        beside(s, side * (hw + out));
+        const x = P3[0];
+        const z = P3[2];
+        if (!lowOne && !inGap(x, z) && noise2(x * 0.12, z * 0.12, seed + 61) < 0.5) continue;
+        if (x < xMin || x > xMax || inBrook(x, 0) || onWall(x, z, 0.8) || atHouse(x, z, -2) || (onDeck(s, 0.5) && out < 1.2)) continue;
+        if (spots.some((spot) => Math.hypot(x - spot[0], z - spot[2]) < 1.5)) continue;
+        if (course.surfaceKind(s) === 'rock' && out < 2.5) continue;
+        const bend = course.curvature(s);
+        if (bend * side > 0 && Math.abs(bend) > 1 / 14 && out < 1.3) continue;
+        if (barkGap(x, z, 0.1) < 0) continue;
+        put('fern', x, z, yaw, height, 0, tint, priority);
+      }
     }
   }
 

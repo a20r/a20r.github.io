@@ -210,7 +210,8 @@ export function tubeDecal(a, b, radius, texture, { arc = Math.PI * 0.6, facing =
     const p1 = j + 1;
     const p2 = segs + 1 + j;
     const p3 = segs + 2 + j;
-    idx.push(p0, p2, p1, p1, p2, p3);
+    // Wound so the outside is the front face: on a back face the renderer turns the normal inward and the decal is lit from the far side.
+    idx.push(p0, p1, p2, p1, p3, p2);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
