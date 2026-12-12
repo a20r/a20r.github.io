@@ -414,8 +414,7 @@ export function build(ctx) {
     // The open end is faced back to bare metal: dull grey in the owner's photos. Half metallic, so it cannot mirror the sky as a bright ring.
     const rim = [[ctR, ctHalf - ch], [ctR - ch, ctHalf], [ctBore + ch, ctHalf], [ctBore, ctHalf - ch]];
     add(mirrored(K.latheZ(rim, 56), sd), rimMat, housings);
-    // Bore wall and the bearing face at its bottom are matt and dark: nothing shades the inside of the bore from the
-    // studio lights, so gloss paint there shows as a white crescent from the non-drive side.
+    // Bore wall and bearing face are matt and dark: nothing shades the bore, so gloss paint there shows as a white crescent from the non-drive side.
     add(mirrored(K.latheZ([[ctBore, ctHalf - ch], [ctBore, seatZ]], 56), sd), mats.blackMatte, housings);
     add(mirrored(K.latheZ([[ctBore, seatZ], [0, seatZ]], 40), sd), mats.blackMatte, housings);
     // Recessed socket head of the trunnion bolt, matt like the bore so its edges do not flash white either.

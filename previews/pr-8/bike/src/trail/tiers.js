@@ -53,10 +53,8 @@ const RUNGS = [
   { rung: 9, done: (s, device) => s.pixelRatio <= 0.75 * Math.min(1, device) + NEAR, set: (s, device) => { s.pixelRatio = 0.75 * Math.min(1, device); } },
 ];
 
-// apply(state) is called with the new settings after every step down or back, never at creation; the caller installs ladder.state itself on entry.
-// locked: the ladder never steps (a tier forced from the address).
-// deviceRatio: the pixel ratio of the screen. With it state.pixelRatio is the ratio to render at and steps that would not lower it are skipped;
-// without it state.pixelRatio is a cap.
+// apply(state) is called after every step down or back, never at creation: the caller installs ladder.state itself on entry. locked: a tier forced from the address, which never steps.
+// deviceRatio: the pixel ratio of the screen; with it state.pixelRatio is the ratio to render at and steps that would not lower it are skipped, without it a cap.
 export function createLadder({ tier = 'desktop', apply = () => {}, locked = false, deviceRatio = Infinity } = {}) {
   const name = TIER_NAMES.includes(tier) ? tier : 'desktop';
   const device = deviceRatio > 0 ? deviceRatio : Infinity;
