@@ -46,19 +46,18 @@ export const DRAWN = { behind: 60, range: { fern: 42, sapling: 50, leafPile: 24,
 // triangles the trees, the cover and the ground may draw in one frame: the enforced total of plan 10.2 less the bike in both passes and the row for features and props
 export const BUDGET = { desktop: 254000, phone: 163000, low: 121000 };
 
-// stems: per hectare where the canopy is whole; open: per hectare where an opening keeps part of it, planted as one clump to `block` cells; vary: clump sizes spread around the mean;
-// reach: m from the centre of a clump to its stems; gaps: share of the gap lattice that opens here; mature: share of the sugar maples that are the maple archetype
+// stems: per hectare where the canopy is whole; open: per hectare where an opening keeps part of it, planted as one clump to `block` cells; grid: m, the cell that holds one clump;
+// vary: clump sizes spread around the mean; reach: m from the centre of a clump to its stems; gaps: share of the gap lattice that opens here; mature: share of the sugar maples that are the maple archetype
 export const STANDS = {
-  sugarbush: { stems: 400, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0.25, mature: 1 },
-  hardwood: { stems: 850, block: 1, vary: 1, reach: [0.9, 2.2], gaps: 1, mature: 0.12 },
-  birch: { stems: 850, open: 400, block: 2, vary: 0, reach: [0.8, 1.8], gaps: 0.5, mature: 0.12 },
-  hemlock: { stems: 900, block: 1, vary: 1, reach: [0.9, 2.2], gaps: 0.3, mature: 0.12 },
-  ledge: { stems: 850, block: 1, vary: 1, reach: [0.9, 2.2], gaps: 1, mature: 0.12 },
-  field: { stems: 500, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0, mature: 1 },
+  sugarbush: { stems: 400, grid: 5.5, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0.25, mature: 1 },
+  hardwood: { stems: 850, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 1, mature: 0.12 },
+  birch: { stems: 850, open: 400, grid: 6, block: 2, vary: 0, reach: [0.8, 1.8], gaps: 0.5, mature: 0.12 },
+  hemlock: { stems: 950, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 0.3, mature: 0.12 },
+  ledge: { stems: 850, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 1, mature: 0.12 },
+  field: { stems: 500, grid: 5.5, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0, mature: 1 },
 };
 // the stand is whole to `full` m from the trail along Z, then thins: [m, share] at the knee and at the end, none beyond
 export const BAND = { full: 30, knee: [40, 0.25], end: [60, 0.05] };
-const GRID = 5.5; // m, the cell that holds one clump
 const FILL = 1.04; // makes up for the stems that fall too close to a neighbour
 const SPACING = 0.8; // m of clear ground between two trunks
 const VARY = [2 / 3, 1, 4 / 3];
@@ -316,22 +315,20 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     return keep;
   };
 
-  // one stem of the stand, drawn from the cell (qx, qz); open: the cell was planted at the rate of an opening
-  function plant(x, z, qx, qz, open) {
+  // one stem of the stand `id`, drawn from the cell (qx, qz) with the hash keys from k; open: the cell was planted at the rate of an opening
+  function plant(x, z, qx, qz, id, k, open) {
     if (x < xMin || x > xMax) return;
     const sx = stationOfX(x);
     const dz = z - lerp(TZ, sx);
     const a = Math.abs(dz);
     if (a > BAND.end[0] || inGap(x, z) || inBrook(x, 0.5) || onWall(x, z, WALL.clear) || atHouse(x, z, 0)) return;
-    course.zoneAt(sx, ZONE);
-    const id = H(qx, qz, 20) < ZONE.t ? ZONE.b : ZONE.a;
-    const stand = STANDS[id] || STANDS.hardwood;
+    const stand = STANDS[id];
     // a stem of the whole stand that lands in an opening is thinned to the opening's rate
     const keep = opening(sx, dz);
-    if (!open && keep < 1 && H(qx, qz, 32) >= (stand.open || stand.stems * keep) / stand.stems) return;
-    let species = pick(mixOf(id), H(qx, qz, 21));
+    if (!open && keep < 1 && H(qx, qz, k + 32) >= (stand.open || stand.stems * keep) / stand.stems) return;
+    let species = pick(mixOf(id), H(qx, qz, k + 21));
     let kind = KIND_OF[SPECIES[species]];
-    if (species === 0 && H(qx, qz, 22) < stand.mature) kind = 0;
+    if (species === 0 && H(qx, qz, k + 22) < stand.mature) kind = 0;
     // where it stands, before its size is known
     if (masked(x, z, 0, MASKS.cameraClear, true)) return;
     const d = Math.abs(near[1]);
@@ -340,57 +337,56 @@ export function buildScatter(course, { seed = course.seed } = {}) {
       kind = 3;
     }
     // far from the trail fewer and larger trees hold the skyline
-    const u = H(qx, qz, 23);
-    const [radius, scale] = sized(kind, a > BAND.full ? 0.5 + 0.5 * u : u, H(qx, qz, 24));
+    const u = H(qx, qz, k + 23);
+    const [radius, scale] = sized(kind, a > BAND.full ? 0.5 + 0.5 * u : u, H(qx, qz, k + 24));
     if (masked(x, z, radius, MASKS.cameraClear, true) || trunkGap(x, z, radius) < SPACING) return;
-    const leans = d > UPRIGHT && H(qx, qz, 25) < LEANERS[kind];
-    const lean = ((leans ? 5 + 10 * H(qx, qz, 26) : 2.6 * H(qx, qz, 26)) * Math.PI) / 180;
-    const yaw = TAU * H(qx, qz, 29);
+    const leans = d > UPRIGHT && H(qx, qz, k + 25) < LEANERS[kind];
+    const lean = ((leans ? 5 + 10 * H(qx, qz, k + 26) : 2.6 * H(qx, qz, k + 26)) * Math.PI) / 180;
+    const yaw = TAU * H(qx, qz, k + 29);
     if (!clearForCameras(x, z, radius, lean, yaw)) return;
-    const tint = pick(CROWNS[SPECIES[species]], H(qx, qz, 27)) + 0.999 * H(qx, qz, 28);
-    addTree(x, z, kind, species, radius, scale, lean, yaw, tint, H(qx, qz, 30), H(qx, qz, 31) < SNAGS ? FLAGS.snag : 0);
+    const tint = pick(CROWNS[SPECIES[species]], H(qx, qz, k + 27)) + 0.999 * H(qx, qz, k + 28);
+    addTree(x, z, kind, species, radius, scale, lean, yaw, tint, H(qx, qz, k + 30), H(qx, qz, k + 31) < SNAGS ? FLAGS.snag : 0);
   }
 
-  // the stand: every cell owes a number of stems by its zone and plants them as one clump; an opening that keeps part of the canopy gets fewer, fuller clumps
-  const cell = GRID * GRID * 1e-4;
-  for (let ix = Math.floor(xMin / GRID); ix <= Math.floor(xMax / GRID); ix++) {
-    const sx = stationOfX((ix + 0.5) * GRID);
-    const zc = lerp(TZ, sx);
-    course.zoneAt(sx, ZONE);
-    const standA = STANDS[ZONE.a] || STANDS.hardwood;
-    const standB = STANDS[ZONE.b] || STANDS.hardwood;
-    const blend = ZONE.t;
-    const stand = blend > 0.5 ? standB : standA;
-    for (let iz = Math.floor((zc - BAND.end[0]) / GRID) - 1; iz <= Math.floor((zc + BAND.end[0]) / GRID) + 1; iz++) {
-      const dz = (iz + 0.5) * GRID - zc;
-      const share = thin(Math.abs(dz));
-      if (share <= 0) continue;
-      const keep = opening(sx, dz);
-      if (keep <= 0) continue;
-      const open = keep < 1;
-      const stemsA = open ? standA.open || standA.stems * keep : standA.stems;
-      const stemsB = open ? standB.open || standB.stems * keep : standB.stems;
-      const gaps = standA.gaps + (standB.gaps - standA.gaps) * blend;
-      let mean = ((stemsA + (stemsB - stemsA) * blend) * cell * share * FILL) / (1 - GAP_SHARE * gaps);
-      const block = open ? stand.block : 1;
-      if (block > 1) {
-        const bx = Math.floor(ix / block);
-        if (ix - bx * block !== Math.floor(H(bx, iz, 40) * block)) continue;
-        mean *= block;
-      }
-      const count = Math.floor(mean * (stand.vary && share === 1 ? VARY[Math.floor(H(ix, iz, 41) * 3)] : 1) + H(ix, iz, 42));
-      if (!count) continue;
-      const ox = (ix + 0.25 + 0.5 * H(ix, iz, 43)) * GRID;
-      const oz = (iz + 0.25 + 0.5 * H(ix, iz, 44)) * GRID;
-      const turn = H(ix, iz, 45);
-      for (let j = 0; j < count; j++) {
-        const q = ix * 8 + j;
-        const angle = TAU * (turn + (j + 0.5 * H(q, iz, 46)) / count);
-        const reach = count === 1 ? stand.reach[0] * H(q, iz, 47) : stand.reach[0] + (stand.reach[1] - stand.reach[0]) * H(q, iz, 47);
-        plant(ox + reach * Math.cos(angle), oz + reach * Math.sin(angle), q, iz, open);
+  // each stand on its own lattice: a cell owes a number of stems by its zone's share there and plants them as one clump; an opening that keeps part of the canopy gets fewer, fuller clumps
+  Object.keys(STANDS).forEach((id, index) => {
+    const stand = STANDS[id];
+    const size = stand.grid;
+    const k = 100 * (index + 1);
+    for (let ix = Math.floor(xMin / size); ix <= Math.floor(xMax / size); ix++) {
+      const sx = stationOfX((ix + 0.5) * size);
+      course.zoneAt(sx, ZONE);
+      const weight = (ZONE.a === id ? 1 - ZONE.t : 0) + (ZONE.b === id ? ZONE.t : 0);
+      if (weight <= 0) continue;
+      const zc = lerp(TZ, sx);
+      for (let iz = Math.floor((zc - BAND.end[0]) / size) - 1; iz <= Math.floor((zc + BAND.end[0]) / size) + 1; iz++) {
+        const dz = (iz + 0.5) * size - zc;
+        const share = thin(Math.abs(dz));
+        const keep = opening(sx, dz);
+        if (share <= 0 || keep <= 0) continue;
+        const open = keep < 1;
+        let mean = ((open ? stand.open || stand.stems * keep : stand.stems) * size * size * 1e-4 * share * weight * FILL) / (1 - GAP_SHARE * stand.gaps);
+        const block = open ? stand.block : 1;
+        if (block > 1) {
+          const bx = Math.floor(ix / block);
+          if (ix - bx * block !== Math.floor(H(bx, iz, k + 40) * block)) continue;
+          mean *= block;
+        }
+        // small, middling and large clumps take turns, so a stretch of trail holds its share of each
+        const count = Math.floor(mean * (stand.vary && share === 1 ? VARY[(((ix + 2 * iz) % 3) + 3) % 3] : 1) + H(ix, iz, k + 42));
+        if (!count) continue;
+        const ox = (ix + 0.25 + 0.5 * H(ix, iz, k + 43)) * size;
+        const oz = (iz + 0.25 + 0.5 * H(ix, iz, k + 44)) * size;
+        const turn = H(ix, iz, k + 45);
+        for (let j = 0; j < count; j++) {
+          const q = ix * 8 + j;
+          const angle = TAU * (turn + (j + 0.5 * H(q, iz, k + 46)) / count);
+          const reach = count === 1 ? stand.reach[0] * H(q, iz, k + 47) : stand.reach[0] + (stand.reach[1] - stand.reach[0]) * H(q, iz, k + 47);
+          plant(ox + reach * Math.cos(angle), oz + reach * Math.sin(angle), q, iz, id, k, open);
+        }
       }
     }
-  }
+  });
 
   // sorted by X, as the window of the instance buffers wants them
   const count = tree.x.length;

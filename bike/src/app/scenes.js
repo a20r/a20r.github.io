@@ -34,7 +34,10 @@ function saveLight(light) {
     target: light.target ? light.target.position.clone() : null,
     visible: light.visible,
     castShadow: light.castShadow,
-    shadow: s ? { size: s.mapSize.clone(), bias: s.bias, normalBias: s.normalBias, radius: s.radius, blurSamples: s.blurSamples, intensity: s.intensity, box: [c.left, c.right, c.top, c.bottom, c.near, c.far] } : null,
+    shadow: s ? {
+      size: s.mapSize.clone(), bias: s.bias, normalBias: s.normalBias, radius: s.radius, blurSamples: s.blurSamples, intensity: s.intensity,
+      box: [c.left, c.right, c.top, c.bottom, c.near, c.far], projection: c.projectionMatrix.clone(), inverse: c.projectionMatrixInverse.clone(),
+    } : null,
   };
 }
 
@@ -65,7 +68,9 @@ function restoreLight(kept, size) {
   s.blurSamples = shadow.blurSamples;
   s.intensity = shadow.intensity;
   [c.left, c.right, c.top, c.bottom, c.near, c.far] = shadow.box;
-  c.updateProjectionMatrix();
+  // the matrices as they were, not worked out again from the box: the studio may never have applied its box
+  c.projectionMatrix.copy(shadow.projection);
+  c.projectionMatrixInverse.copy(shadow.inverse);
 }
 
 // Everything of the studio another scene may change, as it stands now.
