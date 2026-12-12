@@ -113,7 +113,7 @@ export const placeholders = {
     bodies.frame.add(holder);
     const g = new THREE.Group();
     g.add(U.tag(U.tube([0, -0.12, 0], [0, s.railClamp[1], 0], 0.013, 0.013, mats.stanchion), 'dropper'));
-    const top = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.02, 0.14), mats.saddleTop);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.02, 0.14), mats.blackMatte);
     top.position.set(-0.01, s.railClamp[1] + 0.03, 0);
     top.rotation.z = s.levelAngle;
     g.add(U.tag(top, 'saddle'));

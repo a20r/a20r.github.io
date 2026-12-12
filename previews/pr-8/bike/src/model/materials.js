@@ -63,19 +63,19 @@ export function makeMaterials() {
   }, { srgb: false, repeat: [1, 1] });
 
   const m = {
-    // Frame: raw steel under a dark tinted clear coat, brown-black with a warm sheen.
-    frameSteel: phys({ color: 0x2b211d, metalness: 0.75, roughness: 0.42, roughnessMap: softNoise, clearcoat: 0.6, clearcoatRoughness: 0.25 }),
-    // Fillet brazing: warm brass, slightly rough.
-    brassBraze: std({ color: 0xc19a45, metalness: 1.0, roughness: 0.42, bumpMap: ribs, bumpScale: 1.2 }),
+    // Frame: raw steel under a dark tinted clear coat. Near black with a red-brown cast; only the highlights go light.
+    frameSteel: phys({ color: 0x24191b, metalness: 0.75, roughness: 0.34, roughnessMap: softNoise, clearcoat: 0.8, clearcoatRoughness: 0.25 }),
+    // Fillet brazing: brass gone a little dull, as in the owner's photos.
+    brassBraze: std({ color: 0xb09a5e, metalness: 1.0, roughness: 0.46, bumpMap: ribs, bumpScale: 1.2 }),
     // Machined brass hardware (Party Pack).
-    brass: std({ color: 0xd0a850, metalness: 1.0, roughness: 0.26 }),
-    goldAno: std({ color: 0xd9a520, metalness: 1.0, roughness: 0.3 }),
+    brass: std({ color: 0xc6ac6e, metalness: 1.0, roughness: 0.26 }),
+    goldAno: std({ color: 0xcda854, metalness: 1.0, roughness: 0.3 }),
     purpleAno: std({ color: 0x7a45c8, metalness: 1.0, roughness: 0.32 }),
     blackAno: std({ color: 0x15161a, metalness: 0.85, roughness: 0.38 }),
     blackGloss: phys({ color: 0x0c0c0e, metalness: 0.4, roughness: 0.25, clearcoat: 0.8, clearcoatRoughness: 0.15 }),
     blackMatte: std({ color: 0x121214, metalness: 0.1, roughness: 0.8 }),
     plasticBlack: std({ color: 0x18181a, metalness: 0.0, roughness: 0.6 }),
-    plasticPurple: std({ color: 0x8a5fd6, metalness: 0.0, roughness: 0.5 }),
+    plasticPurple: std({ color: 0x7350ba, metalness: 0.0, roughness: 0.5 }),
     chrome: std({ color: 0xf2f4f6, metalness: 1.0, roughness: 0.07 }),
     steel: std({ color: 0xc9cdd2, metalness: 1.0, roughness: 0.3 }),
     steelBrushed: std({ color: 0xb4b9bf, metalness: 1.0, roughness: 0.45, roughnessMap: fineNoise }),
@@ -86,7 +86,6 @@ export function makeMaterials() {
     rubberSidewall: std({ color: 0x191919, metalness: 0.0, roughness: 0.82 }),
     gum: std({ color: 0xc48a3c, metalness: 0.0, roughness: 0.78 }),
     carbon: phys({ color: 0x101012, metalness: 0.3, roughness: 0.35, clearcoat: 1.0, clearcoatRoughness: 0.1 }),
-    saddleTop: std({ color: 0x1a1a1c, metalness: 0.0, roughness: 0.9, roughnessMap: fineNoise }),
     ohlinsYellow: std({ color: 0xf5c400, metalness: 0.2, roughness: 0.45 }),
     padCompound: std({ color: 0x3a2f28, metalness: 0.2, roughness: 0.9 }),
   };

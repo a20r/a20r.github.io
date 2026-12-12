@@ -482,7 +482,7 @@ test('trail contract: rider, session and pose have the interfaces of the plan', 
 
 test('trail contract: ground chunks and scatter records have the layouts of the plan', async () => {
   const { buildGroundChunk, sectionAt } = await load('trail/ground-data.js');
-  const { buildScatter } = await load('trail/scatter.js');
+  const { buildScatter, eachCollider, CELL } = await load('trail/scatter.js');
   const course = createCourse();
   for (const k of [0, 7, 39]) {
     const chunk = buildGroundChunk(course, k);
@@ -517,7 +517,18 @@ test('trail contract: ground chunks and scatter records have the layouts of the 
   }
   for (const kind of ['sapPosts', 'wallStones', 'blazes']) assert.ok(scatter.props[kind] instanceof Float32Array, `props.${kind}`);
   assert.ok(scatter.colliders instanceof Float32Array && scatter.colliders.length % 3 === 0);
-  assert.equal(scatter.grid.cell, 4);
+  assert.equal(CELL, 4);
+  // the grid query visits every collider near a point, each once
+  const near = course.toWorld(300, 6, [0, 0, 0]);
+  const seen = new Set();
+  eachCollider(scatter, near[0], near[2], 6, (X, Z, r, index) => {
+    assert.ok(isNumber(X) && isNumber(Z) && r > 0 && !seen.has(index));
+    seen.add(index);
+  });
+  for (let i = 0; i < scatter.colliders.length; i += 3) {
+    const reach = Math.hypot(scatter.colliders[i] - near[0], scatter.colliders[i + 1] - near[2]);
+    if (reach <= 6) assert.ok(seen.has(i / 3), `collider ${i / 3} at ${reach} m was not visited`);
+  }
 });
 
 test('trail contract: shots and tiers have the interfaces of the plan', async () => {
@@ -525,7 +536,7 @@ test('trail contract: shots and tiers have the interfaces of the plan', async ()
   const tiers = await load('trail/tiers.js');
   const course = createCourse();
   assert.equal(typeof shots.SHOTS, 'object');
-  assert.ok(Array.isArray(shots.DIRECTOR) && shots.DIRECTOR.length > 0);
+  assert.equal(typeof shots.DIRECTOR, 'object');
   const pose = { sRef: 120, speed: 7, heading: course.heading(120), slope: course.slope(120), lean: 0, steer: 0, place: null, matrix: course.simToWorld(120, 0) };
   for (const s of [-40, 0, 3, 50, 256, 435, 520, 716]) {
     const id = shots.directorShot(s);
@@ -539,7 +550,7 @@ test('trail contract: shots and tiers have the interfaces of the plan', async ()
       assert.ok(Math.hypot(out.position[0] - out.target[0], out.position[1] - out.target[1], out.position[2] - out.target[2]) > 0.1);
     }
   }
-  assert.ok(isVec(shots.evaluate('chase', pose, course, 1.5, 0).position, 3), 'without an out object it makes one');
+  assert.ok(isVec(shots.evaluate(shots.directorShot(100), pose, course, 1.5, 0).position, 3), 'without an out object it makes one');
 
   for (const name of ['desktop', 'phone', 'low']) {
     assert.equal(tiers.pickTier({ touch: true, minSide: 390, deviceMemory: 4, hardwareConcurrency: 4, override: name }), name);
