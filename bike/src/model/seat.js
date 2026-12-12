@@ -391,7 +391,9 @@ export function build(ctx) {
       const cB = Math.max(T - foam(s), edge);
       const zB = Math.max(zE, 1e-6);
       const baseH = (z) => cB - (cB - edge) * Math.min(1, Math.abs(z) / zB) ** 2.5;
-      const zW = Math.max(zR - Math.min(WRAP, 0.45 * hw), 0);
+      // the wrap stops short of the centre line, except at the two tips, where it closes the cap
+      const tip = clamp((Math.min(s, L - s) - 2) / 4, 0, 1);
+      const zW = Math.max(zR - lerp(zR, Math.min(WRAP, 0.45 * hw), tip), 0);
       const yW = baseH(zW) - Math.min(0.3, 0.2 * span);
       const pt = (a) => {
         if (a <= 1) {
@@ -439,6 +441,10 @@ export function build(ctx) {
 
     // smooth normals from the welded grid, so the artwork seams do not show in the shading
     const welded = gridGeo(secs.map((sec, i) => Array.from({ length: M }, (_, j) => P(sec.s, at(i, j).y, side(j) * at(i, j).z))));
+    // the end rows collapse to a point each; give them the axial normal so the tips shade as round caps
+    for (const [i, nx] of [[0, 1], [NS, -1]]) {
+      for (let j = 0; j < M; j++) welded.attributes.normal.setXYZ(i * M + j, nx, 0, 0);
+    }
 
     // Artwork coordinates. The top view is projected straight down as far as the crown's 45
     // degree line. Below it the drive-side wall takes the traced side view, and the non-drive
@@ -805,8 +811,9 @@ export function build(ctx) {
         rows[end] = rows[end].map(() => mid);
       }
       lv.add(mesh(gridGeo(rows, true), mats.plasticBlack));
+      // its screw sits in a counterbore, head flush with the face
       const s = 21 * ks;
-      screws.push([s, section(warp(s)).B - depth(s), 0, new V3(0, -1, 0)]);
+      screws.push([s, section(warp(s)).B - depth(s) + 1.2, 0, new V3(0, -1, 0)]);
     }
 
     // ---- rear bumper: a U-shaped frame under the wings and tail with the rail sockets
@@ -902,8 +909,8 @@ export function build(ctx) {
     const printMat = mats.custom('saddleRailPrint', (T) => new T.MeshStandardMaterial({
       map: U.artTexture(1024, 256, (c) => {
         // moulded emblem and wordmark of the centre plate, a shade off the plastic
-        paintMark(c, 64, 192, 60, 160, 6.3 * 18, '#3b3d42');
-        c.fillStyle = c.strokeStyle = '#8d949c';
+        paintMark(c, 64, 192, 60, 176, 109, '#3b3d42');
+        c.fillStyle = c.strokeStyle = '#737a83';
         c.textBaseline = 'middle';
         c.textAlign = 'center';
         c.lineWidth = 3;
@@ -996,7 +1003,7 @@ export function build(ctx) {
       }
     };
     platePrint(210 - 7.1, 210 + 7.1, 7.1, 0, 128 / 1024, 0, 0.5);
-    platePrint(226 - 3.55, 226 + 3.55, 15.5, 152 / 1024, 710 / 1024, 128 / 256, 0);
+    platePrint(226 - 3.55, 226 + 3.55, 15.5, 152 / 1024, 710 / 1024, 0, 0.5);
     const printGeo = new THREE.BufferGeometry();
     printGeo.setAttribute('position', new THREE.Float32BufferAttribute(print.pos, 3));
     printGeo.setAttribute('normal', new THREE.Float32BufferAttribute(print.nor, 3));

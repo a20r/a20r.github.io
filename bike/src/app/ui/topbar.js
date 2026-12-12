@@ -58,7 +58,7 @@ export function createTopbar({ app, view }) {
     set: (v) => app.setMode(v),
   });
 
-  const reset = h('button', { type: 'button', class: 'btn reset', title: 'Back to the start, at rest' }, icon('reset', 16), h('span', { class: 'txt' }, 'Reset'));
+  const reset = h('button', { type: 'button', class: 'btn reset', 'aria-label': 'Reset', title: 'Back to the start, at rest' }, icon('reset', 16), h('span', { class: 'txt' }, 'Reset'));
   reset.addEventListener('click', () => app.reset());
 
   const pause = h('button', { type: 'button', class: 'btn', 'aria-pressed': 'false' }, icon('pause', 16), 'Pause');
@@ -124,7 +124,8 @@ export function createTopbar({ app, view }) {
       el.replaceChildren(home, title, grow(), mode.el, rule(), reset, time, grow(), menuBtn);
       menu.replaceChildren(section('View', viewsGrid), ...[help].flat());
     } else {
-      el.replaceChildren(title, grow(), mode.el, reset, menuBtn);
+      // the home link is in the menu here; the one in the bar shows only when the page could not start
+      el.replaceChildren(home, title, grow(), mode.el, reset, menuBtn);
       menu.replaceChildren(section('View', viewsGrid), section('Time', timeRow), ...[help].flat(), h('div', { class: 'menu-section menu-row' }, homeRow));
     }
     close();

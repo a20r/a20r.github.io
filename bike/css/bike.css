@@ -99,6 +99,7 @@ body {
   text-align: center;
   font-size: 15px;
   color: var(--ink);
+  pointer-events: none;
 }
 #message[hidden] { display: none; }
 noscript { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--ink); }
@@ -160,7 +161,8 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
 .dim { color: var(--muted); }
 .icon { flex: none; display: block; }
 
-#ui button, #ui a, #ui input { font: inherit; touch-action: manipulation; }
+/* :where keeps this reset below the component classes, which set their own font and touch-action */
+:where(#ui) button, :where(#ui) a, :where(#ui) input { font: inherit; touch-action: manipulation; }
 #ui :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------------------------------------------------------------- buttons */
@@ -208,7 +210,7 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
 .seg > button:hover { background: var(--control-hover); }
 .seg > button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .seg .lbl-short { display: none; }
-#ui[data-touch] .seg > button { min-height: var(--hit); }
+#ui[data-touch] .seg > button { min-height: var(--hit); min-width: 44px; }
 
 .switch {
   display: flex;
@@ -323,7 +325,7 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
   color: var(--ink);
   white-space: nowrap;
 }
-.macron { position: relative; display: inline-block; }
+.macron { position: relative; display: inline-block; line-height: 1; }
 .macron::after {
   content: "";
   position: absolute;
@@ -429,6 +431,7 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
   overflow: hidden;
 }
 #ui[data-layout="desktop"] .pane[data-pane="data"] { flex: 0 0 auto; max-height: 50%; }
+#ui[data-layout="desktop"] .is-solo > .pane[data-pane="data"] { flex: 0 1 auto; max-height: none; }
 #ui[data-layout="desktop"] .pane[data-pane="controls"] { min-height: 46px; }
 #ui[data-layout="desktop"] .pane.is-collapsed { flex: 0 0 auto; width: auto; }
 #ui[data-layout="desktop"] .pane.is-collapsed .pane-body { display: none; }
@@ -543,6 +546,8 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
 .geo tbody td.geo-diff { color: var(--muted); }
 .geo tbody tr + tr > * { border-top: 1px solid var(--line-soft); }
 .geo td.is-derived { font-style: italic; color: var(--body); }
+.geo-why { margin-top: 12px; }
+.geo-why tbody th { white-space: normal; }
 .fine { margin: 8px 0 0; color: var(--muted); font-size: 0.88em; }
 
 /* -------------------------------------------------------------------- dock */
@@ -750,6 +755,7 @@ button.chip { padding: 0 12px; cursor: pointer; }
 #ui:not([data-layout="desktop"]) .topbar { gap: 4px; padding: 0 2px 0 9px; }
 #ui:not([data-layout="desktop"]) .title { flex: 0 1 auto; min-width: 0; margin: 0 auto 0 0; overflow: hidden; font-size: 16px; line-height: 1.5; }
 #ui:not([data-layout="desktop"]) .topbar .grow { display: none; }
+#ui:not([data-layout="desktop"]):not(.is-off) .topbar .home { display: none; }
 #ui:not([data-layout="desktop"]) .topbar .seg { flex: none; margin-left: auto; }
 #ui:not([data-layout="desktop"]) .topbar .reset { border-color: transparent; }
 #ui:not([data-layout="desktop"]) .note-text { border-radius: 14px; font-size: 13px; }
