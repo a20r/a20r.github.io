@@ -138,8 +138,8 @@ export function createDataPane({ app }) {
     fork.set(t.forkTravel, FORK.travel);
     shock.set(t.shockStroke, SHOCK.stroke);
     setText(rear.value, `${fixed(t.rearWheelTravel * 1000)} mm`);
-    setText(speed.value, `${fixed(t.speed * 3.6, 1)} km/h`);
-    setText(speed.extra, `${fixed(t.speed * 2.23694, 1)} mph`);
+    setText(speed.value, `${fixed(t.speed * 2.23694, 1)} mph`);
+    setText(speed.extra, `${fixed(t.speed * 3.6, 1)} km/h`);
     setText(cadence.value, `${fixed(t.cadence)} rpm`);
     setText(chain.value, `${fixed(t.chainTension)} N`);
     setText(where.value, `${fixed(tick.base.p[0], 1)} m`);

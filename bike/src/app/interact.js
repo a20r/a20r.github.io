@@ -14,7 +14,7 @@ const MAX_STRETCH = 1.2; // m
 const FLASH_MS = 450;
 const CRANK_INERTIA = 0.02; // kg m^2, the cranks with both pedals about their axle: all that a hand on them has to move
 const CRANK_DAMPING = 1.5; // damping ratio of a drag on the cranks: above 1, so they do not swing back past a hand that stops
-const PIN_DAMPING = 2; // damping ratio of a force left on the cranks, for their swing in that force
+const PIN_DAMPING = 1; // damping ratio of a force left on the cranks, for their swing in that force
 const CRANK_REACH = 0.03; // m, closer to the axle than this a pull has no way round to choose
 const LEAD_MAX = (100 * Math.PI) / 180; // rad, the furthest round the axle that a pull on the cranks may run ahead of the grabbed point
 const EDGE_ON = 0.35; // cosine of the angle between the view and the crank axle below which the cranks' plane is too edge-on to steer in
@@ -181,14 +181,16 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     const s = g.spring;
     g.spring = null;
     if (keep && settings.tool === 'pin' && s.magnitude > 1) {
-      let damping = 0;
+      let point = g.hit.local, damping = 0;
       if (g.reacted === 'frame') {
+        // left on the edge of a pedal the force would be steered off its line while the pedal tips over: it goes through the pedal's axle, as a foot's does
+        if (g.hit.body !== 'crank') point = [0, 0, point[2]];
         // a constant force would whirl the undamped cranks and drive the bike on every forward swing: the hand that leaves it also steadies them
-        grab.fromArray(sim.pointWorld(g.hit.body, g.hit.local, w));
+        grab.fromArray(sim.pointWorld(g.hit.body, point, w));
         const radius = Math.max(crankRadius(), CRANK_REACH);
         damping = 2 * PIN_DAMPING * Math.sqrt((s.magnitude * crankMass(radius)) / radius);
       }
-      const handle = sim.addForce({ body: g.hit.body, point: g.hit.local, force: s.force, relativeTo: g.reacted, damping });
+      const handle = sim.addForce({ body: g.hit.body, point, force: s.force, relativeTo: g.reacted, damping });
       pins.push({ handle, ...describe(g.hit) });
       emit('pins', pinList());
     }
