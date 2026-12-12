@@ -122,7 +122,8 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
       if (!collapsed('parts')) l = left.getBoundingClientRect().right;
       if (!collapsed('controls') || !collapsed('data')) r = w - right.getBoundingClientRect().left;
     } else if (mode === 'side') {
-      r = sheet.extent;
+      // the sheet pads itself with the safe-area inset, so it covers that much more than its extent
+      r = sheet.extent + (parseFloat(getComputedStyle(sheetEl).paddingRight) || 0);
     }
     root.style.setProperty('--inset-l', `${Math.round(l)}px`);
     root.style.setProperty('--inset-r', `${Math.round(r)}px`);
