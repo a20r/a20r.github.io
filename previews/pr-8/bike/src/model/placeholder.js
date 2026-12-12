@@ -75,11 +75,11 @@ export const placeholders = {
       const R = w.tyreRadius - w.tyreSection / 2;
       const tyre = new THREE.Mesh(new THREE.TorusGeometry(R, w.tyreSection / 2, 16, 64), mats.rubber);
       g.add(U.tag(tyre, 'tires'));
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(WHEEL.rimOuterRadius - 0.01, 0.012, 8, 64), mats.blackAno);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(w.rimOuterRadius - 0.01, 0.012, 8, 64), mats.blackAno);
       g.add(U.tag(rim, 'wheels'));
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
-        g.add(U.tag(U.tube([0, 0, 0], [Math.cos(a) * 0.3, Math.sin(a) * 0.3, 0], 0.0015, 0.0015, mats.steel, { radial: 6 }), 'wheels'));
+        g.add(U.tag(U.tube([0, 0, 0], [Math.cos(a) * (w.rimOuterRadius - 0.02), Math.sin(a) * (w.rimOuterRadius - 0.02), 0], 0.0015, 0.0015, mats.steel, { radial: 6 }), 'wheels'));
       }
       g.add(U.tag(U.tube([0, 0, -w.hubWidth / 2], [0, 0, w.hubWidth / 2], 0.02, 0.02, mats.blackAno), 'wheels'));
       bodies[body].add(g);
