@@ -12,6 +12,12 @@ const REACH = 0.25; // m of stretch at which the pull reaches the force cap
 const REF_MASS = 5; // kg, the drag spring is critically damped for this much mass
 const MAX_STRETCH = 1.2; // m
 const FLASH_MS = 450;
+const CRANK_INERTIA = 0.02; // kg m^2, the cranks with both pedals about their axle: all that a hand on them has to move
+const CRANK_REACH = 0.03; // m, closer to the axle than this a pull has no way round to choose
+const LEAD_MAX = (100 * Math.PI) / 180; // rad, the furthest round the axle that a pull on the cranks may run ahead of the grabbed point
+const TURN = 2 * Math.PI;
+const ORIGIN = [0, 0, 0];
+const ALONG_AXLE = [0, 0, 1]; // the crank turns about its own z
 
 // A hand on the cranks or a pedal acts like a rider's foot: the frame takes the reaction, so the pull turns the cranks without towing the bike.
 const reactedBy = (body) => (body === 'crank' || body === 'pedalR' || body === 'pedalL' ? 'frame' : 'world');
@@ -24,6 +30,8 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
   const grab = new THREE.Vector3();
   const target = new THREE.Vector3();
   const w = [0, 0, 0];
+  const axle = [0, 0, 0]; // a point on the crank axle and the axle's direction, world
+  const axis = [0, 0, 0];
   const hits = [];
   const pointers = new Map(); // pointer id -> { x, y } in client pixels
   const pins = []; // { handle, part, label, body }
@@ -78,20 +86,60 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
   }
 
   // ------------------------------------------------------------------ forces
+  // Distance of the world point `grab` from the crank axle; leaves the axle in `axle` and `axis`.
+  function crankRadius() {
+    sim.pointWorld('crank', ORIGIN, axle);
+    sim.pointWorld('crank', ALONG_AXLE, axis);
+    for (let k = 0; k < 3; k++) axis[k] -= axle[k];
+    const x = grab.x - axle[0], y = grab.y - axle[1], z = grab.z - axle[2];
+    const along = x * axis[0] + y * axis[1] + z * axis[2];
+    return Math.sqrt(Math.max(0, x * x + y * y + z * z - along * along));
+  }
+
+  // What a hand `radius` out from the crank axle feels of the cranks, which are far lighter than the bike a pull from outside has to move.
+  const crankMass = (radius) => Math.min(REF_MASS, CRANK_INERTIA / (radius * radius));
+
   function startDrag(g) {
     const force = settings.force;
     const stiffness = force / REACH;
+    g.reacted = reactedBy(g.hit.body);
+    g.lead = 0;
     g.spring = sim.addSpring({
       body: g.hit.body,
       point: g.hit.local,
       stiffness,
       damping: 2 * Math.sqrt(stiffness * REF_MASS),
       maxForce: force,
-      relativeTo: reactedBy(g.hit.body),
+      relativeTo: g.reacted,
     });
     parts.setHovered(g.hit.part);
     emit('drag', { active: true, newtons: 0, ...describe(g.hit) });
     updateCursor();
+  }
+
+  // A pull that runs more than LEAD_MAX round the crank axle ahead of the grabbed point is brought back to that lead at its own radius.
+  // The lead is counted through whole turns, so a hand that circles faster than the cranks can follow keeps pulling them the same way
+  // round and never comes at them from the other side, which on a backward circle would drive the bike forward.
+  function limitLead(g) {
+    const gx = grab.x - axle[0], gy = grab.y - axle[1], gz = grab.z - axle[2];
+    const tx = target.x - axle[0], ty = target.y - axle[1], tz = target.z - axle[2];
+    const ga = gx * axis[0] + gy * axis[1] + gz * axis[2], ta = tx * axis[0] + ty * axis[1] + tz * axis[2];
+    // both across the axle
+    const px = gx - ga * axis[0], py = gy - ga * axis[1], pz = gz - ga * axis[2];
+    const qx = tx - ta * axis[0], qy = ty - ta * axis[1], qz = tz - ta * axis[2];
+    const dot = px * qx + py * qy + pz * qz;
+    const cross = axis[0] * (py * qz - pz * qy) + axis[1] * (pz * qx - px * qz) + axis[2] * (px * qy - py * qx);
+    if (dot * dot + cross * cross < 1e-16) return;
+    const d = Math.atan2(cross, dot);
+    // the turn count nearest to where the lead stood a frame ago; laps beyond half a turn are dropped, the direction is kept
+    let lead = d + TURN * Math.round((g.lead - d) / TURN);
+    lead = lead > Math.PI ? Math.PI : lead < -Math.PI ? -Math.PI : lead;
+    g.lead = lead;
+    const held = lead > LEAD_MAX ? LEAD_MAX : lead < -LEAD_MAX ? -LEAD_MAX : lead;
+    if (held === lead) return;
+    const c = Math.cos(held - d), s = Math.sin(held - d);
+    const rx = axis[1] * qz - axis[2] * qy, ry = axis[2] * qx - axis[0] * qz, rz = axis[0] * qy - axis[1] * qx;
+    target.set(axle[0] + ta * axis[0] + qx * c + rx * s, axle[1] + ta * axis[1] + qy * c + ry * s, axle[2] + ta * axis[2] + qz * c + rz * s);
   }
 
   // Move the spring target to where the pointer meets the camera-facing plane through the grabbed point.
@@ -106,10 +154,17 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     if (!raycaster.ray.intersectPlane(plane, target)) target.copy(grab);
     const stretch = target.distanceTo(grab);
     if (stretch > MAX_STRETCH) target.sub(grab).multiplyScalar(MAX_STRETCH / stretch).add(grab);
+    let mass = REF_MASS;
+    if (g.reacted === 'frame') {
+      const radius = crankRadius();
+      mass = crankMass(radius);
+      if (radius > CRANK_REACH) limitLead(g);
+      else g.lead = 0;
+    }
     target.toArray(s.target);
     s.maxForce = settings.force;
     s.stiffness = settings.force / REACH;
-    s.damping = 2 * Math.sqrt(s.stiffness * REF_MASS);
+    s.damping = (globalThis.__damp || 1) * 2 * Math.sqrt(s.stiffness * mass); // EXPERIMENT
   }
 
   const pinList = () => pins.map((p) => ({
@@ -122,7 +177,15 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     const s = g.spring;
     g.spring = null;
     if (keep && settings.tool === 'pin' && s.magnitude > 1) {
-      const handle = sim.addForce({ body: g.hit.body, point: g.hit.local, force: s.force, relativeTo: reactedBy(g.hit.body) });
+      let point = g.hit.local;
+      let damping = 0;
+      if (g.reacted === 'frame') {
+        if (globalThis.__pinAxle && g.hit.body !== 'crank') point = [0, 0, point[2]]; // EXPERIMENT
+        grab.fromArray(sim.pointWorld(g.hit.body, point, w));
+        const radius = Math.max(crankRadius(), CRANK_REACH);
+        damping = (globalThis.__pinDamp ?? 1) * 2 * Math.sqrt((s.magnitude * crankMass(radius)) / radius); // EXPERIMENT
+      }
+      const handle = sim.addForce({ body: g.hit.body, point, force: s.force, relativeTo: g.reacted, damping });
       pins.push({ handle, ...describe(g.hit) });
       emit('pins', pinList());
     }
