@@ -33,25 +33,26 @@ export const SIZES = [
   { height: 18, radius: [0.08, 0.25], scale: [0.5, 1.2] },
 ];
 
-// The count of a record without its mesh, and so the most a mesh may hold: triangles of wood, and leaf cards of two triangles each, per archetype at [near, far] level.
-// A tier's card share is a draw range, so a crown draws ceil(cards * share) cards; a snag draws its wood only.
+// the count of a record without its mesh, and so the most its mesh may hold; a snag draws its wood only
 export const TRIANGLES = {
-  wood: [[336, 40], [280, 40], [304, 40], [264, 40], [100, 24]],
-  cards: [[96, 21], [78, 17], [84, 19], [56, 12], [120, 28]],
+  wood: [[336, 40], [280, 40], [304, 40], [264, 40], [100, 24]], // per archetype at the [near, far] level
+  cards: [[96, 21], [78, 17], [84, 19], [56, 12], [120, 28]], // leaf cards of two triangles; a tier's card share is a draw range, so a crown draws ceil(cards * share) of them
   cover: { fern: 56, sapling: 48, leafPile: 2, boulder: 120, log: 80 },
 };
-// A refill with the bike at a point draws the trees with X from `behind` m behind it to the tier's far distance ahead, at the near level within the tier's lod distance,
-// and the cover within its range in m; the tier's cover factor shortens the ranges of the kinds in `scaled`.
-export const DRAWN = { behind: 60, range: { fern: 42, sapling: 50, leafPile: 24, boulder: 90, log: 90 }, scaled: ['fern', 'sapling', 'leafPile'] };
+// what a refill with the bike at a point draws
+export const DRAWN = {
+  behind: 60, // trees with X from this many m behind the bike to the tier's far distance ahead, at the near level within the tier's lod distance of it
+  range: { fern: 42, sapling: 50, leafPile: 24, boulder: 90, log: 90 }, // cover within this many m of the bike
+  scaled: ['fern', 'sapling', 'leafPile'], // the kinds whose range the tier's cover factor shortens
+};
 // triangles the trees, the cover and the ground may draw in one frame: the enforced total of plan 10.2 less the bike in both passes and the row for features and props
 export const BUDGET = { desktop: 254000, phone: 163000, low: 121000 };
 
-// stems: per hectare where the canopy is whole; open: per hectare where an opening keeps part of it, planted as one clump to `block` cells; grid: m, the cell that holds one clump;
-// vary: clump sizes spread around the mean; reach: m from the centre of a clump to its stems; gaps: share of the gap lattice that opens here; mature: share of the sugar maples that are the maple archetype
+// stems: per hectare where the canopy is whole; grid: m, the cell that holds one clump; vary: clump sizes spread around the mean; reach: m from the centre of a clump to its stems
 export const STANDS = {
-  sugarbush: { stems: 400, grid: 5.5, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0.25, mature: 1 },
+  sugarbush: { stems: 400, grid: 5.5, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0.25, mature: 1 }, // gaps: share of the gap lattice that opens here; mature: share of the sugar maples that are the maple archetype
   hardwood: { stems: 870, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 1, mature: 0.12 },
-  birch: { stems: 850, open: 400, grid: 6, block: 2, vary: 0, reach: [0.8, 1.8], gaps: 0.5, mature: 0.12 },
+  birch: { stems: 850, open: 400, grid: 6, block: 2, vary: 0, reach: [0.8, 1.8], gaps: 0.5, mature: 0.12 }, // open: stems per hectare where an opening keeps part of the canopy, one clump to `block` cells
   hemlock: { stems: 950, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 0.3, mature: 0.12 },
   ledge: { stems: 870, grid: 6, block: 1, vary: 1, reach: [0.8, 1.9], gaps: 1, mature: 0.12 },
   field: { stems: 500, grid: 5.5, block: 1, vary: 0, reach: [1.7, 2.4], gaps: 0, mature: 1 },
@@ -83,9 +84,16 @@ const CONIFER_CLEAR = 5; // m from the centre line with no conifer: its boughs c
 const LEANERS = [0.08, 0.08, 0.08, 0.25, 0.03]; // share of each archetype that leans 5 to 15 degrees
 const UPRIGHT = 6; // m from the centre line within which nothing leans
 const SNAGS = 0.043; // one standing dead tree in 23 or so
-// trunk gates, pairs of large stems the trail passes between. first: m of trail to the first; gap: m between gates; edge: m from the tread edge to the trunk; stagger: m between the two along the trail;
-// clear: m from the corridor to the bark; camera: m before a locked-off camera turns on and after its position that stay open on its side
-export const GATES = { first: 3, gap: [12, 20], edge: [1.2, 2], stagger: 1.5, clear: 0.15, camera: [2, 8], avoid: ['berm', 'bridge', 'slab', 'drop'] };
+// trunk gates, pairs of large stems the trail passes between
+export const GATES = {
+  first: 3, // m of trail to the first
+  gap: [12, 20], // m between gates
+  edge: [1.2, 2], // m from the tread edge to the trunk
+  stagger: 1.5, // m the two stems may be apart along the trail
+  clear: 0.15, // least m from the corridor to the bark
+  camera: [2, 8], // m before a locked-off camera turns on and after its position that stay open on its side
+  avoid: ['berm', 'bridge', 'slab', 'drop'],
+};
 // sap lines: posts are mature maples of the first place within `reach` m of the trail; a line runs to the nearest post further downhill within `span` m
 const SAP = { reach: 25, span: 14, crossing: 46, keep: 1.2 };
 const BLAZES = { first: 40, every: 80, window: 15, reach: [1.2, 6], radius: 0.09 };
@@ -174,8 +182,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   const atHouse = (x, z, by) => Math.hypot(x - house[0], z - house[2]) < SUGARHOUSE.clear + by;
   const inBrook = (x, by) => Math.abs(x - brookX) < BROOK.width / 2 + by;
 
-  // true where a circle may not stand: no canopy allowed (if it needs one), inside the corridor plus `margin`, or within MASKS.cameraClear of a lane or an authored camera
-  // leaves s and d in `near` when the point is near the trail, else d = Infinity
+  // true where a circle may not stand: no canopy (if it needs one), the corridor plus `margin`, or within MASKS.cameraClear of a lane or an authored camera; leaves s and d in `near`, d = Infinity far from the trail
   function masked(x, z, r, margin, canopy) {
     near[1] = Infinity;
     if (canopy && !(course.density(x, z) > 0)) return true;
@@ -278,9 +285,10 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     circle[2] = 1.3 * radius + tip;
     return circle;
   };
-  const clearForCameras = (x, z, radius, lean, yaw) => {
+  // the circle too stays out of the corridor, the lanes and the camera positions
+  const standsClear = (x, z, radius, lean, yaw) => {
     collider(x, z, radius, lean, yaw);
-    return !masked(circle[0], circle[1], circle[2], -circle[2], false);
+    return !masked(circle[0], circle[1], circle[2], 0, false);
   };
 
   // gates first, so the stand grows around them
@@ -296,11 +304,10 @@ export function buildScatter(course, { seed = course.seed } = {}) {
       const kind = birches ? 3 : 0;
       const [radius, scale] = sized(kind, 0.6 + 0.4 * H(q, 1, 11), H(q, 1, 12));
       const at = s + GATES.stagger * (H(q, 1, 13) - 0.5);
-      const out = Math.max(lerp(tables.halfWidth, at) + GATES.edge[0] + (GATES.edge[1] - GATES.edge[0]) * H(q, 1, 19), MASKS.corridor + radius + GATES.clear);
-      course.toWorld(at, side * out, P3);
+      course.toWorld(at, side * (lerp(tables.halfWidth, at) + GATES.edge[0] + (GATES.edge[1] - GATES.edge[0]) * H(q, 1, 19)), P3);
       const lean = 0.03 * H(q, 1, 16);
       const yaw = TAU * H(q, 1, 17);
-      if (masked(P3[0], P3[2], radius, GATES.clear - 0.02, true) || !clearForCameras(P3[0], P3[2], radius, lean, yaw)) continue;
+      if (masked(P3[0], P3[2], radius, GATES.clear, true) || !standsClear(P3[0], P3[2], radius, lean, yaw)) continue;
       if (inBrook(P3[0], radius + 0.3) || trunkGap(P3[0], P3[2], radius) < SPACING) continue;
       const species = birches ? SPECIES.indexOf('paperBirch') : 0;
       const tint = pick(CROWNS[SPECIES[species]], H(q, 1, 14)) + 0.999 * H(q, 1, 15);
@@ -343,7 +350,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     const leans = d > UPRIGHT && H(qx, qz, k + 25) < LEANERS[kind];
     const lean = ((leans ? 5 + 10 * H(qx, qz, k + 26) : 2.6 * H(qx, qz, k + 26)) * Math.PI) / 180;
     const yaw = TAU * H(qx, qz, k + 29);
-    if (!clearForCameras(x, z, radius, lean, yaw)) return;
+    if (!standsClear(x, z, radius, lean, yaw)) return;
     const tint = pick(CROWNS[SPECIES[species]], H(qx, qz, k + 27)) + 0.999 * H(qx, qz, k + 28);
     addTree(x, z, kind, species, radius, scale, lean, yaw, tint, H(qx, qz, k + 30), H(qx, qz, k + 31) < SNAGS ? FLAGS.snag : 0);
   }
