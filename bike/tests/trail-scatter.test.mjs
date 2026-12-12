@@ -9,7 +9,7 @@ import { TIERS } from '../src/trail/tiers.js';
 import { CHUNK, CHUNKS, buildGroundChunk, chunksKept } from '../src/trail/ground-data.js';
 import {
   RECORD, ARCHETYPES, SPECIES, TINTS, FLAGS, CELL, PROP, SIZES, TRIANGLES, DRAWN, BUDGET, STANDS, BAND, GATES, WALL, LOGS, SUGARHOUSE, BOULDER_SINK, FIELDS,
-  buildScatter, eachCollider, countDrawn,
+  buildScatter, scatterSteps, eachCollider, countDrawn,
 } from '../src/trail/scatter.js';
 
 const course = createCourse();
@@ -280,7 +280,7 @@ test('trail scatter: trees per hectare are inside the recipe of every zone', (t)
       assert.ok(whole.perHectare >= range[0] && whole.perHectare <= range[1], `${span.id} from ${span.s0} m: ${whole.perHectare.toFixed(0)} a hectare, recipe ${range}`);
       for (const [lo, hi] of [[-BAND.full, 0], [0, BAND.full]]) {
         const side = stand(span.s0, span.s1, lo, hi);
-        assert.ok(side.perHectare >= 0.9 * range[0] && side.perHectare <= range[1], `${span.id} from ${span.s0} m, one side: ${side.perHectare.toFixed(0)} a hectare`);
+        assert.ok(side.perHectare >= range[0] && side.perHectare <= range[1], `${span.id} from ${span.s0} m, one side: ${side.perHectare.toFixed(0)} a hectare`);
       }
       lines.push(`${span.id} ${span.s0} to ${span.s1} m: ${whole.perHectare.toFixed(0)} (${whole.count} trees on ${whole.hectares.toFixed(2)} ha, ${whole.gross.toFixed(0)} with the corridor and lanes counted as ground)`);
     }
@@ -789,6 +789,7 @@ test('trail scatter: the board hangs on the first maple, blazes come about every
   assert.equal(stones.length % RECORD, 0);
   const lines = [FEATURES.find((f) => f.type === 'wall').s, woods];
   const tally = lines.map(() => [0, 0]);
+  let nearest = Infinity;
   for (let o = 0; o < stones.length; o += RECORD) {
     assert.ok(stones[o + 4] >= WALL.stone[0] - 1e-6 && stones[o + 4] <= WALL.stone[1] + 1e-6, `a stone of ${stones[o + 4]} m`);
     assert.ok(stones[o + 6] >= 0 && stones[o + 6] <= 1);
@@ -800,10 +801,25 @@ test('trail scatter: the board hangs on the first maple, blazes come about every
     const along = (stones[o] - x0) * Math.sin(h) + (stones[o + 2] - z0) * Math.cos(h);
     const across = (stones[o] - x0) * Math.cos(h) - (stones[o + 2] - z0) * Math.sin(h);
     assert.ok(Math.abs(along) >= WALL.gap / 2 - 1e-3 && Math.abs(along) <= WALL.reach + 1e-3, `a stone ${along.toFixed(2)} m along the wall`);
+    // no part of a stone is in the gap or in the corridor, whichever way the stone is turned
+    const reach = stones[o + 4] * Math.SQRT1_2;
+    assert.ok(Math.abs(along) - reach >= WALL.gap / 2 - 1e-3, `a stone of ${stones[o + 4].toFixed(2)} m centred ${along.toFixed(2)} m along the wall`);
+    assert.ok(Math.abs(NEAR[1]) - reach >= MASKS.corridor, `a wall stone reaches to ${(Math.abs(NEAR[1]) - reach).toFixed(3)} m from the centre line`);
+    nearest = Math.min(nearest, Math.abs(NEAR[1]) - reach);
     assert.ok(Math.abs(across) <= WALL.width / 2 + 1, `a stone ${across.toFixed(2)} m off the wall`);
     tally[k][along < 0 ? 0 : 1]++;
   }
   for (const pair of tally) for (const side of pair) assert.ok(side > 150, `stones by wall and side: ${tally}`);
+  // other draws of the stones keep out of the corridor too
+  for (const seed of [3, 9, 1234]) {
+    const other = buildScatter(course, { seed }).props.wallStones;
+    for (let o = 0; o < other.length; o += RECORD) {
+      course.fromWorld(other[o], other[o + 2], NEAR);
+      const clear = Math.abs(NEAR[1]) - other[o + 4] * Math.SQRT1_2;
+      assert.ok(clear >= MASKS.corridor, `seed ${seed}: a wall stone reaches to ${clear.toFixed(3)} m from the centre line`);
+      nearest = Math.min(nearest, clear);
+    }
+  }
   // no trunk in a wall
   for (let i = 0; i < COUNT; i++) {
     for (const s of lines) {
@@ -816,7 +832,7 @@ test('trail scatter: the board hangs on the first maple, blazes come about every
   // the sugarhouse: 30 m uphill at 70 m
   course.fromWorld(props.sugarhouse[0], props.sugarhouse[2], NEAR);
   assert.ok(Math.abs(NEAR[0] - 70) < 0.5 && Math.abs(NEAR[1] + 30) < 0.5, `the sugarhouse is at ${NEAR[0].toFixed(1)} m, ${NEAR[1].toFixed(1)} m out`);
-  t.diagnostic(`${stones.length / RECORD} wall stones, ${blazes.length / PROP} blazes`);
+  t.diagnostic(`${stones.length / RECORD} wall stones, the nearest ${nearest.toFixed(3)} m from the centre line; ${blazes.length / PROP} blazes`);
 });
 
 // ------------------------------------------------------------- colliders
@@ -893,4 +909,43 @@ test('trail scatter: the same seed gives the same arrays, and another seed anoth
     for (const spot of spots) assert.ok(Math.hypot(other.trees[o] - spot[0], other.trees[o + 2] - spot[2]) - other.treeRadius[i] >= MASKS.cameraClear, 'seed 12: a trunk at a camera');
   }
   t.diagnostic(`seed 12 on the same course: ${other.trees.length / RECORD} trees`);
+});
+
+test('trail scatter: built in steps it is the same forest, with the progress rising and no step longer than a slice', (t) => {
+  const lists = (s) => [s.trees, s.treeKind, s.treeSpecies, s.treeFlags, s.treeRadius, ...Object.values(s.cover), ...Object.values(s.props), s.colliders, s.grid.start, s.grid.items];
+  const SLICE = 12; // ms, the longest the page may be held between two frames while the trail loads
+  const longest = [];
+  let stepped = null;
+  let count = 0;
+  for (let run = 0; run < 5; run++) {
+    const steps = scatterSteps(course, { seed: course.seed });
+    let last = 0;
+    let worst = 0;
+    count = 0;
+    for (;;) {
+      const from = performance.now();
+      const step = steps.next();
+      worst = Math.max(worst, performance.now() - from);
+      if (step.done) {
+        stepped = step.value;
+        break;
+      }
+      count++;
+      assert.ok(step.value >= last && step.value <= 1, `progress ${step.value} after ${last}`);
+      last = step.value;
+    }
+    assert.ok(last > 0.9, `the last progress is ${last}`);
+    longest.push(worst);
+  }
+  assert.ok(count > 200, `${count} steps`);
+  const a = lists(scatter);
+  const b = lists(stepped);
+  assert.equal(a.length, b.length);
+  a.forEach((list, k) => assert.ok(same(list, b[k]), `list ${k} differs`));
+  assert.deepEqual(stepped.ranges, scatter.ranges);
+  assert.equal(stepped.grid.widest, scatter.grid.widest);
+  // the median of five builds: one pause of the machine in one of them is not the forest's doing
+  longest.sort((p, q) => p - q);
+  assert.ok(longest[2] < SLICE, `the longest step took ${longest[2].toFixed(1)} ms`);
+  t.diagnostic(`${count} steps; the longest step of each of five builds: ${longest.map((ms) => ms.toFixed(1)).join(', ')} ms`);
 });

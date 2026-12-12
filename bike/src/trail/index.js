@@ -5,8 +5,8 @@ import { createProfileTerrain } from './profile-terrain.js';
 import { createRider } from './rider.js';
 import { createSession } from './session.js';
 import { createPose } from './pose.js';
-import { buildScatter } from './scatter.js';
-import { pickTier, createLadder } from './tiers.js';
+import { scatterSteps } from './scatter.js';
+import { deviceTier, createLadder } from './tiers.js';
 import { createScenery } from './scenery.js';
 import { createCameras } from './cameras.js';
 import { SHOTS } from './shots.js';
@@ -20,8 +20,9 @@ const FREEZE_LEAD = 15; // m before a frozen position where the bike starts ridi
 const FREEZE_STEP = 1 / 60; // s
 const FREEZE_LIMIT = 90; // s of riding after which a freeze gives up
 const SLICE_MS = 12; // ms of building before the page gets a frame
+const SCATTER_SHARE = 0.1; // of the progress line: planting the forest, before the scenery builds
 const TURNED = ['steer', 'forkLower', 'frontWheel']; // the bodies the bars carry
-// the ladder of tiers.js does not step yet; until it does the studio's ladder keeps the frame rate on the trail too
+// the plain look has nothing for the ladder of tiers.js to take away; until the drawing layers are in, the studio's ladder keeps the frame rate
 const OWN_LADDER = false;
 
 const DEG = Math.PI / 180;
@@ -55,22 +56,30 @@ export function createTrailScene(ctx) {
 
   async function prepare(onProgress = () => {}, options = {}) {
     if (course) return;
+    let t0 = Date.now();
+    // the page gets a frame whenever a slice is used up
+    const frame = async () => {
+      if (Date.now() - t0 < SLICE_MS) return;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      t0 = Date.now();
+    };
     course = createCourse();
     // the trail terrain works through the io array the sim captured from the studio terrain
     terrain = createProfileTerrain({ points: course.profilePoints(), features: course.features, io: studioTerrain.io });
     rider = createRider({ sim, course });
     session = createSession({ sim, course, rider });
     pose = createPose({ sim, course });
-    const device = typeof navigator === 'undefined' ? {} : navigator;
-    const page = typeof window === 'undefined' ? null : window;
-    const tier = pickTier({
-      touch: device.maxTouchPoints > 0,
-      minSide: page ? Math.min(page.innerWidth, page.innerHeight) : undefined,
-      deviceMemory: device.deviceMemory,
-      hardwareConcurrency: device.hardwareConcurrency,
-      override: options.tier || null,
-    });
-    const scatter = buildScatter(course, { seed: course.seed });
+    const tier = deviceTier(typeof navigator === 'undefined' ? null : navigator, typeof window === 'undefined' ? null : window, options.tier || null);
+    // runs a building generator to its end and returns what it returns
+    const inSlices = async (steps, report) => {
+      for (;;) {
+        await frame();
+        const step = steps.next();
+        if (step.done) return step.value;
+        report(+step.value || 0);
+      }
+    };
+    const scatter = await inSlices(scatterSteps(course, { seed: course.seed }), (done) => onProgress(SCATTER_SHARE * done));
     scenery = createScenery({ renderer: stage.renderer, scene: stage.scene, camera: stage.camera, course, scatter, tier });
     cameras = createCameras({ camera: stage.camera, rig, course, scenery });
     ladder = createLadder({ tier, apply: (state) => scenery.apply(state), locked: !!options.tier });
@@ -86,14 +95,7 @@ export function createTrailScene(ctx) {
       if (ctx.interaction) ctx.interaction.forget();
       if (ctx.emit) ctx.emit('reset', { mode: sim.mode, x: e.station });
     });
-    let t0 = Date.now();
-    for (const progress of scenery.prepare()) {
-      onProgress(+progress || 0);
-      if (Date.now() - t0 < SLICE_MS) continue;
-      // give the page a frame between slices
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      t0 = Date.now();
-    }
+    await inSlices(scenery.prepare(), (done) => onProgress(SCATTER_SHARE + (1 - SCATTER_SHARE) * done));
     onProgress(1);
   }
 

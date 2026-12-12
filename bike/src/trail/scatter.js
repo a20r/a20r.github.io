@@ -97,7 +97,7 @@ export const GATES = {
 // sap lines: posts are mature maples of the first place within `reach` m of the trail; a line runs to the nearest post further downhill within `span` m
 const SAP = { reach: 25, span: 14, crossing: 46, keep: 1.2 };
 const BLAZES = { first: 40, every: 80, window: 15, reach: [1.2, 6], radius: 0.09 };
-// stone walls cross the trail at the wall feature and at the edge of the field: m to either side, the gap for the trail, the size of the wall and of its stones
+// stone walls cross the trail at the wall feature and at the edge of the field: m to either side, the gap between the stones for the trail, the size of the wall and of its stones
 export const WALL = { reach: 40, gap: 2, height: 0.76, width: 0.96, stone: [0.2, 0.6], perMetre: 6, tumbled: 0.08, clear: 1.2 };
 export const SUGARHOUSE = { s: 70, d: -30, clear: 6, radius: 3.5 }; // 30 m uphill at 70 m
 // cover: per metre of trail unless noted
@@ -108,6 +108,7 @@ const LEAVES = { perMetre: 5, beyond: 0.5, size: [0.09, 0.16] };
 const BOULDERS = { beside: 0.3, places: ['rocks', 'ledge'], elsewhere: 0.04, radius: [0.25, 1.15], edge: 1 };
 export const LOGS = { every: 50, length: [6, 13], radius: [0.12, 0.24], out: [4, 18], tries: 40, pitch: 0.5 }; // pitch: m between the collider circles along a fallen trunk
 
+const PIECE = 12; // m of trail a cover loop plants between two yields of scatterSteps
 const TAU = 2 * Math.PI;
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 const thin = (a) => {
@@ -126,7 +127,16 @@ const pick = (table, u) => {
 
 // colliders: [X, Z, r] per trunk, boulder, piece of a fallen trunk and for the sugarhouse. grid lists them by the cell that holds their centre: cell (i, j) has
 // items[start[j * nx + i]] up to items[start[j * nx + i + 1]], with i = floor((X - x0) / cell) and j = floor((Z - z0) / cell).
-export function buildScatter(course, { seed = course.seed } = {}) {
+export function buildScatter(course, options) {
+  const steps = scatterSteps(course, options);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+// The same build in pieces of a millisecond or so, for a page that draws frames meanwhile: yields its progress from 0 to 1 between them and returns the scatter.
+export function* scatterSteps(course, { seed = course.seed } = {}) {
   const { sMin, ds, n, tables } = course;
   const { X: TX, Z: TZ } = tables;
   const last = n - 1.000001;
@@ -295,6 +305,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   const cameraSide = (s, side) => CAMERAS.some((c) => c.d * side > 0 && s > c.from - GATES.camera[0] && s < c.s + GATES.camera[1]);
   const featureSpan = (s) => course.features.some((f) => GATES.avoid.includes(f.type) && s > f.x0 - 3 && s < f.x1 + 3);
   for (let s = GATES.first, g = 0; s < fieldEdge - 6; s += GATES.gap[0] + (GATES.gap[1] - GATES.gap[0]) * H(g, 0, 10), g++) {
+    if (g % 8 === 7) yield 0.01;
     if (g > 0 && (featureSpan(s) || onWall(lerp(TX, s), lerp(TZ, s), 4))) continue;
     course.zoneAt(s, ZONE);
     const birches = (ZONE.t > 0.5 ? ZONE.b : ZONE.a) === 'birch';
@@ -314,6 +325,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
       addTree(P3[0], P3[2], kind, species, radius, scale, lean, yaw, tint, 0.5 * H(q, 1, 18), FLAGS.gate);
     }
   }
+  yield 0.02;
 
   // the share of the canopy the openings leave at a station, dz m downhill of the trail
   const opening = (sx, dz) => {
@@ -356,11 +368,15 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   }
 
   // each stand on its own lattice: a cell owes a number of stems by its zone's share there and plants them as one clump; an opening that keeps part of the canopy gets fewer, fuller clumps
-  Object.keys(STANDS).forEach((id, index) => {
+  const standIds = Object.keys(STANDS);
+  for (let index = 0; index < standIds.length; index++) {
+    const id = standIds[index];
     const stand = STANDS[id];
     const size = stand.grid;
     const k = 100 * (index + 1);
-    for (let ix = Math.floor(xMin / size); ix <= Math.floor(xMax / size); ix++) {
+    const first = Math.floor(xMin / size);
+    const columns = Math.floor(xMax / size) - first + 1;
+    for (let ix = first; ix < first + columns; ix++) {
       const sx = stationOfX((ix + 0.5) * size);
       course.zoneAt(sx, ZONE);
       const weight = (ZONE.a === id ? 1 - ZONE.t : 0) + (ZONE.b === id ? ZONE.t : 0);
@@ -392,8 +408,9 @@ export function buildScatter(course, { seed = course.seed } = {}) {
           plant(ox + reach * Math.cos(angle), oz + reach * Math.sin(angle), q, iz, id, k, open);
         }
       }
+      yield 0.02 + (0.5 * (index + (ix - first + 1) / columns)) / standIds.length;
     }
-  });
+  }
 
   // sorted by X, as the window of the instance buffers wants them
   const count = tree.x.length;
@@ -405,6 +422,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   const treeRadius = new Float32Array(count);
   const collide = []; // X, Z, r
   for (let i = 0; i < count; i++) {
+    if (i % 512 === 511) yield 0.53;
     const t = order[i];
     const o = i * RECORD;
     trees[o] = tree.x[t];
@@ -422,6 +440,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     collider(tree.x[t], tree.z[t], tree.radius[t], tree.lean[t], tree.yaw[t]);
     collide.push(circle[0], circle[1], circle[2]);
   }
+  yield 0.54;
   // buckets now by sorted index, for the cover that keeps off the trunks
   const place = new Int32Array(count);
   for (let i = 0; i < count; i++) place[order[i]] = i;
@@ -436,6 +455,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   let board = -1;
   const sapX = [lerp(TX, firstPlace.s0) - SAP.reach, lerp(TX, firstPlace.s1) + SAP.reach];
   for (let i = 0; i < count; i++) {
+    if (i % 512 === 511) yield 0.55;
     if (treeKind[i] !== 0 || treeSpecies[i] !== 0 || treeX(i) < sapX[0] || treeX(i) > sapX[1]) continue;
     course.fromWorld(treeX(i), treeZ(i), near);
     if ((treeFlags[i] & FLAGS.gate) && board < 0 && near[1] > 0) board = i;
@@ -459,6 +479,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   };
   const lines = [];
   for (let p = 0; p < posts.length; p++) {
+    if (p % 16 === 15) yield 0.56;
     let best = -1;
     let reach = SAP.span;
     for (let q = 0; q < posts.length; q++) {
@@ -486,6 +507,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     if (best >= 0) crossing.push(best);
   }
   if (crossing.length < 2) crossing.length = 0;
+  yield 0.57;
   const blazes = [];
   for (let s = BLAZES.first; s < fieldEdge; s += BLAZES.every) {
     let best = -1;
@@ -509,16 +531,20 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     blazes.push(...prop(best));
   }
 
+  yield 0.59;
+
   // ---- stone walls
   const stones = [];
   const rs = stream(50);
   for (const w of walls) {
     for (const side of [-1, 1]) {
       for (let m = 0; m < (WALL.reach - WALL.gap / 2) * WALL.perMetre; m++) {
-        const along = side * (WALL.gap / 2 + (m + rs()) / WALL.perMetre);
+        const slot = (m + rs()) / WALL.perMetre;
         const course3 = m % 3; // two face stones low, one on top
         const fallen = rs() < WALL.tumbled;
         const size = course3 === 2 ? WALL.stone[0] + 0.25 * rs() : 0.35 + (WALL.stone[1] - 0.35) * rs();
+        // the gap is clear between the stones, not between their centres: a stone keeps half its diagonal back from it
+        const along = side * (WALL.gap / 2 + Math.max(slot, size * Math.SQRT1_2));
         let across = course3 === 2 ? 0.4 * (rs() - 0.5) : (course3 === 0 ? -1 : 1) * (WALL.width - size) / 2;
         let lift = course3 === 2 ? WALL.height - 0.45 * size : 0.45 * size;
         if (fallen) {
@@ -532,6 +558,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
         const moss = along < 0 ? 0.4 + 0.5 * rs() : 0.3 * rs();
         stones.push(x, course.groundY(x, z) + lift, z, TAU * rs(), size, 0.5 * (rs() - 0.5), moss, rs());
       }
+      yield 0.6;
     }
   }
 
@@ -581,7 +608,9 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   // ferns: low colonies along the tread edges, taller in drifts and gaps further out; none on the tread, on bare dirt or rock, or in front of a camera
   const rf = stream(60);
   const fernTint = (u) => (u < 0.45 ? 0 : u < 0.8 ? 7 : u < 0.9 ? 8 : 3);
-  for (let s0 = sMin + 2; s0 < fieldEdge - 1; s0++) {
+  const behind = (s) => (s - sMin) / (fieldEdge - sMin); // share of the wooded trail behind s
+  for (let s0 = sMin + 2, m = 1; s0 < fieldEdge - 1; s0++, m++) {
+    if (m % PIECE === 0) yield 0.6 + 0.1 * behind(s0);
     const share = zoneShare(FERNS.zones, s0);
     for (const side of [-1, 1]) {
       // a colony stands thick for some metres of one edge, then the edge is bare
@@ -631,6 +660,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     const out = THICKETS.out[0] + (THICKETS.out[1] - THICKETS.out[0]) * rp();
     const stems = Math.round(THICKETS.stems[0] + (THICKETS.stems[1] - THICKETS.stems[0]) * rp() ** 2);
     const wide = 1.2 + 0.07 * stems;
+    yield 0.7 + 0.03 * behind(s);
     if (!zoneIs(THICKETS.zones, s)) continue;
     beside(s, side * out);
     const cx = P3[0];
@@ -644,6 +674,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   }
   // maple saplings where a gap lets the light in, one to SAPLINGS.perArea square metres
   for (let gx = Math.floor(xMin / GAPS.cell); gx <= Math.floor(xMax / GAPS.cell); gx++) {
+    yield 0.73 + (0.03 * (gx * GAPS.cell - xMin)) / (xMax - xMin);
     for (let gz = Math.floor((zLo - SAPLINGS.reach) / GAPS.cell) - 1; gz <= Math.floor((zHi + SAPLINGS.reach) / GAPS.cell) + 1; gz++) {
       const gap = gapOf(gx, gz);
       if (!gap || Math.abs(gap.z - lerp(TZ, stationOfX(gap.x))) > SAPLINGS.reach) continue;
@@ -663,7 +694,8 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     const height = 1.5 + 1.5 * rp();
     if (zoneIs(['hardwood', 'birch', 'ledge'], s)) sapling(P3[0], P3[2], height, 8, true);
   }
-  for (let s0 = sMin + 2; s0 < fieldEdge - 1; s0++) {
+  for (let s0 = sMin + 2, m = 1; s0 < fieldEdge - 1; s0++, m++) {
+    if (m % PIECE === 0) yield 0.76 + 0.04 * behind(s0);
     const seedlings = whole(SAPLINGS.seedlings * zoneShare({ sugarbush: 1 }, s0), rp);
     const shrubs = whole(SAPLINGS.shrubs * zoneShare({ ledge: 1 }, s0), rp);
     for (let k = 0; k < seedlings + shrubs; k++) {
@@ -686,7 +718,8 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   // single leaves lying on the tread and its shoulders
   const rl = stream(80);
   const leafTint = [1, 0, 2, 5, 4];
-  for (let s0 = sMin + 1; s0 < fieldEdge - 1; s0++) {
+  for (let s0 = sMin + 1, m = 1; s0 < fieldEdge - 1; s0++, m++) {
+    if (m % PIECE === 0) yield 0.8 + 0.08 * behind(s0);
     for (let k = 0; k < LEAVES.perMetre; k++) {
       const s = s0 + rl();
       const d = (2 * rl() - 1) * (halfWidth(s) + LEAVES.beyond);
@@ -703,7 +736,8 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   // boulders beside the tread in the rock places, a few erratics elsewhere; a boulder keeps a camera out like a trunk does
   const rb = stream(90);
   const rocks = []; // x, z, r, to keep them apart
-  for (let s0 = sMin + 5; s0 < fieldEdge - 2; s0++) {
+  for (let s0 = sMin + 5, m = 1; s0 < fieldEdge - 2; s0++, m++) {
+    if (m % PIECE === 0) yield 0.88 + 0.04 * behind(s0);
     const placeId = (course.places.find((p) => s0 >= p.s0 && s0 < p.s1) || firstPlace).id;
     const close = BOULDERS.places.includes(placeId);
     const many = whole(close ? BOULDERS.beside : BOULDERS.elsewhere, rb);
@@ -735,6 +769,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     for (let j = 0; j <= pieces; j++) fn(cx + (j / pieces - 0.5) * length * Math.cos(yaw), cz - (j / pieces - 0.5) * length * Math.sin(yaw), girth);
   };
   for (let s0 = sMin + 10; s0 < fieldEdge - 10; s0 += LOGS.every) {
+    yield 0.92 + 0.05 * behind(s0);
     for (let k = 0; k < LOGS.tries; k++) {
       const s = s0 + LOGS.every * rg();
       const side = rg() < 0.5 ? -1 : 1;
@@ -758,6 +793,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   // cover sorted by X too
   const packed = {};
   for (const kind in cover) {
+    yield 0.97;
     const list = cover[kind];
     const items = list.length / RECORD;
     const by = Array.from({ length: items }, (_, i) => i).sort((p, q) => list[p * RECORD] - list[q * RECORD] || list[p * RECORD + 2] - list[q * RECORD + 2] || p - q);
@@ -766,6 +802,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
     packed[kind] = out;
   }
 
+  yield 0.99;
   // ---- colliders and their grid: trees, then boulders, then the pieces of the fallen trunks, each in the order of its records, then the sugarhouse
   const ranges = { trees: [0, count] };
   for (let o = 0; o < packed.boulder.length; o += RECORD) collide.push(packed.boulder[o], packed.boulder[o + 2], packed.boulder[o + 4]);
@@ -782,11 +819,13 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   let z0 = Infinity;
   let x1 = -Infinity;
   let z1 = -Infinity;
+  let widest = 0;
   for (let i = 0; i < colliders.length; i += 3) {
     x0 = Math.min(x0, colliders[i]);
     x1 = Math.max(x1, colliders[i]);
     z0 = Math.min(z0, colliders[i + 1]);
     z1 = Math.max(z1, colliders[i + 1]);
+    widest = Math.max(widest, colliders[i + 2]);
   }
   const nx = Math.floor((x1 - x0) / CELL) + 1;
   const nz = Math.floor((z1 - z0) / CELL) + 1;
@@ -812,7 +851,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
       sugarhouse: Float32Array.from(house),
     },
     colliders, ranges,
-    grid: { cell: CELL, x0, z0, nx, nz, start, items },
+    grid: { cell: CELL, x0, z0, nx, nz, start, items, widest }, // widest: the largest collider radius, which a search has to reach past
   };
 }
 
@@ -832,6 +871,41 @@ export function eachCollider(scatter, x, z, reach, fn) {
       }
     }
   }
+}
+
+const PUSH_PASSES = 8; // leaving one circle can enter its neighbour; a few rounds settle it
+const PUSH_PAST = 1 + 1e-6; // a hair beyond the circle, so rounding does not leave the point inside
+
+// Moves p = [X, Y, Z] out of every collider it is in or within `margin` of, in place and by the shortest way; Y stays. False if it is still not clear after PUSH_PASSES rounds.
+export function pushOut(scatter, p, margin = 0) {
+  const { colliders, grid } = scatter;
+  const reach = grid.widest + margin;
+  for (let pass = 0; pass < PUSH_PASSES; pass++) {
+    const i0 = Math.max(0, Math.floor((p[0] - reach - grid.x0) / grid.cell));
+    const i1 = Math.min(grid.nx - 1, Math.floor((p[0] + reach - grid.x0) / grid.cell));
+    const j0 = Math.max(0, Math.floor((p[2] - reach - grid.z0) / grid.cell));
+    const j1 = Math.min(grid.nz - 1, Math.floor((p[2] + reach - grid.z0) / grid.cell));
+    let moved = false;
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const c = j * grid.nx + i;
+        for (let k = grid.start[c]; k < grid.start[c + 1]; k++) {
+          const o = grid.items[k] * 3;
+          const keep = colliders[o + 2] + margin;
+          const dx = p[0] - colliders[o];
+          const dz = p[2] - colliders[o + 1];
+          const d = Math.sqrt(dx * dx + dz * dz);
+          if (d >= keep) continue;
+          // from the very centre every way out is as short: along +X
+          p[0] = colliders[o] + (d > 1e-9 ? dx / d : 1) * keep * PUSH_PAST;
+          p[2] = colliders[o + 1] + (d > 1e-9 ? dz / d : 0) * keep * PUSH_PAST;
+          moved = true;
+        }
+      }
+    }
+    if (!moved) return true;
+  }
+  return false;
 }
 
 // First record of a list sorted by X whose X is not under x.

@@ -112,9 +112,7 @@ export const BROOK = { s: 435, depth: 1.0, width: 3, bed: 0.8 }; // bed: m of le
 export const SURFACES = { pad: 'loam', bridge: 'plank', slab: 'rock', drop: 'rock', berm: 'loam', rollers: 'loam', ripples: 'loam', dip: 'loam', rocks: 'loam' };
 export const ZONE_BLEND = 15; // m over which neighbouring zone presets blend
 
-// zone presets: stems per hectare, spacing, canopy height and first branch in m, openness, fog as [transmittance, at metres], exposure, species by stem share
-// null where the plan gives words and no number
-// cover: canopy density before the masks; with the masks applied it leaves about the zone's openness over the trail
+// zone presets: stems per hectare, spacing, canopy height and first branch in m, openness, fog as [transmittance, at metres], exposure, species by stem share, cover (canopy density before the masks); null where the plan gives words only
 const SLOPE_MIX = { sugarMaple: 0.45, beech: 0.20, yellowBirch: 0.15, redMaple: 0.08, ash: 0.05, paperBirch: 0.04, hemlock: 0.03 };
 export const ZONES = {
   sugarbush: {

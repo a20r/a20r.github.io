@@ -545,7 +545,7 @@ test('trail scenes: the address names the scene and its options', () => {
   assert.deepEqual(readAddress('?scene=trail&at=abc').options, {});
 });
 
-test('trail scenes: into the trail and back, the studio is what it was, to the last number', async () => {
+test('trail scenes: into the trail and back, the studio is what it was, to the last number', async (t) => {
   const ref = studioRide(createBikeSim({ mode: 'upright', terrain: createTerrain() }));
   const { ctx, events, scenes } = fakeApp();
   const { sim, ground, studioTerrain, space, app, rig, stage } = ctx;
@@ -564,9 +564,23 @@ test('trail scenes: into the trail and back, the studio is what it was, to the l
   const progress = [];
   scenes.on('scene', (data) => heard.push(data.name));
   scenes.on('progress', (data) => progress.push(data.value));
+  // a timer of the page's own: when it runs, the loading has let go of the thread
+  const waits = [];
+  let planting = 0;
+  let tick = performance.now();
+  const probe = setInterval(() => {
+    const at = performance.now();
+    waits.push(at - tick);
+    tick = at;
+    const reached = progress.length ? progress[progress.length - 1] : 0;
+    if (reached > 0 && reached < 0.1) planting++;
+  }, 0);
   const pending = scenes.go('trail', { at: 0, cruise: 9, tier: 'desktop' });
   assert.equal(scenes.busy, true);
   const trail = await pending;
+  clearInterval(probe);
+  assert.ok(planting >= 2, `the page got the thread ${planting} times while the forest was planted`);
+  t.diagnostic(`loading the trail let the page run ${waits.length} times, ${planting} of them while the forest was planted; its longest wait was ${Math.max(...waits).toFixed(0)} ms`);
   assert.equal(scenes.busy, false);
   assert.equal(scenes.switching, false);
   assert.equal(scenes.current, trail);
@@ -574,10 +588,14 @@ test('trail scenes: into the trail and back, the studio is what it was, to the l
   assert.ok(events.some(([name, data]) => name === 'scene' && data.name === 'trail'), 'the app hears the switch');
   assert.ok(events.some(([name, data]) => name === 'mode' && data === 'upright'), 'the app hears the mode change');
   assert.ok(progress.length > 2 && progress.every((v) => v >= 0 && v <= 1) && progress[progress.length - 1] === 1);
+  assert.ok(progress.every((v, i) => i === 0 || v >= progress[i - 1]), 'the progress never falls');
+  assert.ok(progress.some((v) => v > 0 && v <= 0.1), 'planting the forest reports its share of the progress');
   for (const key of ['name', 'modes', 'terrain', 'prepare', 'enter', 'exit', 'spawn', 'beforeStep', 'pose', 'camera', 'present', 'groundHeight', 'groundRef', 'quality', 'sink']) {
     assert.ok(key in trail, `trail.${key}`);
     assert.ok(key in studio, `studio.${key}`);
   }
+  for (const key of ['prepare', 'enter', 'exit', 'spawn', 'beforeStep', 'pose', 'camera', 'present', 'groundHeight', 'groundRef']) assert.equal(typeof trail[key], 'function', `trail.${key} is a function`);
+  assert.equal(trail.name, 'trail');
   assert.deepEqual(trail.modes, ['upright']);
   assert.equal(ground.current, trail.terrain);
   assert.equal(trail.terrain.io, studioTerrain.io);
@@ -608,6 +626,7 @@ test('trail scenes: into the trail and back, the studio is what it was, to the l
   assert.ok(Math.abs(space.sRef - 0.5 * (sim.poses.rearWheel.p[0] + sim.poses.frontWheel.p[0])) < 1e-9);
   assert.ok(space.sRef > 5, `the rider rides: ${space.sRef.toFixed(1)} m after four seconds`);
   assert.ok(Math.abs(trail.groundRef() - course.gradeLine(space.sRef)) < 1e-9);
+  assert.ok(trail.groundHeight(space.sRef, 0) >= course.groundY(space.sRef, 0) + 0.25 - 1e-9, 'the camera floor is above the ground');
   assert.ok(lowest > 0.5, `the chase camera stays ${lowest.toFixed(2)} m above the ground`);
   assert.notEqual(drawn, state, 'the model is drawn from a state of its own');
   assert.equal(drawn.time, state.time);
@@ -666,6 +685,36 @@ test('trail scenes: into the trail and back, the studio is what it was, to the l
   assert.equal(scenes.current, studio);
   assert.equal(space.identity, true);
   await assert.rejects(scenes.go('nowhere'), /no scene named nowhere/);
+});
+
+test('trail scenes: the trail starts on the tier of the device the page runs on, unless the address names one', async () => {
+  const kept = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const hadWindow = 'window' in globalThis;
+  // the tier the trail scene reports after a first entry with these globals in place
+  const tierOn = async (device, page, options) => {
+    const { ctx, scenes } = fakeApp();
+    Object.defineProperty(globalThis, 'navigator', { value: device, configurable: true, writable: true });
+    globalThis.window = page;
+    try {
+      await scenes.go('trail', options);
+      const tier = ctx.app.trail.stats.tier;
+      await scenes.go('studio');
+      return tier;
+    } finally {
+      if (kept) Object.defineProperty(globalThis, 'navigator', kept);
+      else delete globalThis.navigator;
+      if (!hadWindow) delete globalThis.window;
+    }
+  };
+  const android = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
+  const weak = { userAgent: android, maxTouchPoints: 5, deviceMemory: 4, hardwareConcurrency: 8 };
+  const strong = { userAgent: android, maxTouchPoints: 5, deviceMemory: 8, hardwareConcurrency: 8 };
+  const phone = { innerWidth: 393, innerHeight: 851 };
+  assert.equal(await tierOn(weak, phone, {}), 'low', 'a 4 GB Android phone');
+  assert.equal(await tierOn(strong, phone, {}), 'phone', 'a flagship Android phone');
+  assert.equal(await tierOn(weak, phone, { tier: 'desktop' }), 'desktop', 'the address wins over the device');
+  assert.equal(await tierOn({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', maxTouchPoints: 0, deviceMemory: 4, hardwareConcurrency: 4 }, { innerWidth: 1440, innerHeight: 900 }, {}), 'desktop', 'a laptop');
+  assert.equal(globalThis.navigator === weak || 'window' in globalThis !== hadWindow, false, 'the globals of the process are back');
 });
 
 test('trail scenes: a scene that cannot be entered gives way to the studio', async () => {

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createCourse } from '../src/trail/course.js';
 import { CAMERAS, MASKS, G, WHEELBASE } from '../src/trail/course-data.js';
-import { buildScatter, eachCollider } from '../src/trail/scatter.js';
+import { buildScatter, eachCollider, pushOut } from '../src/trail/scatter.js';
 import { SHOTS, DIRECTOR, MOTION, directorShot, directorRow, withoutDrone, evaluate, rush, shake } from '../src/trail/shots.js';
 
 const SLOW = process.env.TRAIL_SLOW === '1' ? false : 'set TRAIL_SLOW=1 to run';
@@ -17,6 +17,7 @@ const MIN_SHOT = 2.5; // s, the shortest shot the plan allows at cruise 9
 const CLEARANCE = 0.3; // m, the least height of a camera above the ground
 const RAIL_CLEAR = 0.5; // m, the least distance from the chase rail to a trunk
 const LENS_CLEAR = 0.05; // m kept between a camera and a collider: the near plane
+const PUSH_CLEAR = 0.25; // m the scenery keeps a camera from a collider when it pushes it out
 // measured with the real rider: top speed 9.71 m/s at cruise 9 and 7.57 m/s at cruise 7, and 0.88 m/s^2 over the first 4 m
 const OVERSHOOT = 1.1;
 const ACCEL = 1.2; // m/s^2, more than the bike gains from rest
@@ -27,6 +28,8 @@ const MIDDLE = [0, 0.6, 0];
 
 const course = createCourse();
 const scatter = buildScatter(course);
+// a second draw of the forest on the same course, so no check leans on where one seed happens to plant
+const SCATTERS = [['seed 7', scatter], ['seed 3', buildScatter(course, { seed: 3 })]];
 const FIXED = CAMERAS.map((c) => c.id);
 const RAILS = Object.keys(SHOTS).filter((id) => SHOTS[id].kind === 'rail');
 // cameras the owner can hold anywhere on the course, all inside the cleared corridor
@@ -603,30 +606,83 @@ test('trail shots: by the masks of the course alone, no camera can stand in a tr
 
 test('trail shots: with the real scatter, every camera position is outside every collider and the chase rail keeps 0.5 m from the trunks', (t) => {
   if (scatter.colliders.length === 0) return t.skip('the scatter has no colliders yet');
-  const forest = gridOf(scatter.colliders);
+  const forests = SCATTERS.map(([, drawn]) => gridOf(drawn.colliders));
   const hits = new Map();
-  let least = Infinity;
+  const least = forests.map(() => Infinity);
   eachCameraPosition((id, out, pose, aspect) => {
-    const gap = forest.gap(out.position[0], out.position[2], 1);
-    least = Math.min(least, gap);
-    if (gap < LENS_CLEAR && !hits.has(`${id} ${Math.round(pose.sRef)}`)) hits.set(`${id} ${Math.round(pose.sRef)}`, `${id} at ${pose.sRef} m (${aspect > 1 ? 'landscape' : 'portrait'}, ${pose.speed} m/s): ${gap.toFixed(3)} m`);
+    forests.forEach((forest, k) => {
+      const gap = forest.gap(out.position[0], out.position[2], 1);
+      least[k] = Math.min(least[k], gap);
+      const key = `${SCATTERS[k][0]} ${id} ${Math.round(pose.sRef)}`;
+      if (gap < LENS_CLEAR && !hits.has(key)) hits.set(key, `${SCATTERS[k][0]}: ${id} at ${pose.sRef} m (${aspect > 1 ? 'landscape' : 'portrait'}, ${pose.speed} m/s): ${gap.toFixed(3)} m`);
+    });
   });
   assert.deepEqual([...hits.values()].slice(0, 12), [], `${hits.size} camera positions in or against a collider`);
   const p = [0, 0, 0];
-  let rail = Infinity;
-  let where = 0;
-  for (let s = course.sMin + 1; s <= course.length; s += 0.2) {
-    for (const d of [-0.25, 0, 0.25]) {
-      course.toWorld(s, d, p);
-      const gap = forest.gap(p[0], p[2], 1);
-      if (gap < rail) {
-        rail = gap;
-        where = s;
+  forests.forEach((forest, k) => {
+    let rail = Infinity;
+    let where = 0;
+    for (let s = course.sMin + 1; s <= course.length; s += 0.2) {
+      for (const d of [-0.25, 0, 0.25]) {
+        course.toWorld(s, d, p);
+        const gap = forest.gap(p[0], p[2], 1);
+        if (gap < rail) {
+          rail = gap;
+          where = s;
+        }
       }
     }
+    assert.ok(rail >= RAIL_CLEAR, `${SCATTERS[k][0]}: the rail comes within ${rail.toFixed(3)} m of a collider at ${where.toFixed(1)} m`);
+    t.diagnostic(`${SCATTERS[k][0]}: ${forest.count} colliders; nearest to a camera ${least[k].toFixed(2)} m, nearest to the rail ${rail.toFixed(2)} m`);
+  });
+});
+
+test('trail shots: a side camera or the crash view held anywhere on the course is clear of every collider once pushed out', (t) => {
+  // no lane is kept for these outside the director's own spans, so the push-out of the scatter has to clear them
+  const out = evaluate('side', poseAt(0), course, WIDE, 0);
+  const before = [0, 0, 0];
+  for (const [name, drawn] of SCATTERS) {
+    const forest = gridOf(drawn.colliders);
+    assert.equal(drawn.grid.widest, forest.widest, 'the grid knows its widest collider');
+    for (const id of ['side', 'sideUphill', 'crash']) {
+      let inside = 0;
+      let positions = 0;
+      let furthest = 0;
+      let least = Infinity;
+      for (let s = 0; s <= course.length; s += 0.25) {
+        for (const lean of [null, -32 * DEG, 32 * DEG]) {
+          for (const aspect of [WIDE, TALL]) {
+            const pose = poseAt(s, lean === null ? 7 : 3, lean);
+            const p = evaluate(id, pose, course, aspect, 0.4, out).position;
+            before[0] = p[0];
+            before[1] = p[1];
+            before[2] = p[2];
+            positions++;
+            if (forest.gap(p[0], p[2], 1) < LENS_CLEAR) inside++;
+            assert.equal(pushOut(drawn, p, PUSH_CLEAR), true, `${name}: ${id} at ${s} m finds a way out`);
+            const gap = forest.gap(p[0], p[2], 1);
+            least = Math.min(least, gap);
+            assert.ok(gap >= PUSH_CLEAR - 1e-4, `${name}: ${id} at ${s} m is ${gap.toFixed(3)} m from a collider after the push`);
+            assert.equal(p[1], before[1], 'the push is level');
+            const moved = Math.hypot(p[0] - before[0], p[2] - before[2]);
+            furthest = Math.max(furthest, moved);
+            assert.ok(p[1] - course.groundY(p[0], p[2]) >= CLEARANCE, `${name}: ${id} at ${s} m is ${(p[1] - course.groundY(p[0], p[2])).toFixed(2)} m above the ground after a push of ${moved.toFixed(2)} m`);
+          }
+        }
+      }
+      assert.ok(inside > 0, `${name}: ${id} never stands in a collider, so this checks nothing`);
+      assert.ok(furthest <= forest.widest + PUSH_CLEAR + 1, `${name}: ${id} is pushed ${furthest.toFixed(2)} m`);
+      t.diagnostic(`${name}, ${id}: ${inside} of ${positions} positions in or against a collider before the push, none after; least gap ${least.toFixed(3)} m, longest push ${furthest.toFixed(2)} m`);
+    }
   }
-  assert.ok(rail >= RAIL_CLEAR, `the rail comes within ${rail.toFixed(3)} m of a collider at ${where.toFixed(1)} m`);
-  t.diagnostic(`${forest.count} colliders; nearest to a camera ${least.toFixed(2)} m, nearest to the rail ${rail.toFixed(2)} m`);
+  // a point already clear is left where it is, and one at the very centre of a collider still gets out
+  const clear = course.toWorld(100, 0, [0, 0, 0]);
+  const kept = [...clear];
+  assert.equal(pushOut(scatter, clear, PUSH_CLEAR), true);
+  assert.deepEqual(clear, kept);
+  const centre = [scatter.colliders[0], 5, scatter.colliders[1]];
+  assert.equal(pushOut(scatter, centre, PUSH_CLEAR), true);
+  assert.ok(gridOf(scatter.colliders).gap(centre[0], centre[2], 1) >= PUSH_CLEAR - 1e-4);
 });
 
 test('trail shots: eachCollider of the scatter finds what a plain search finds around the cameras', (t) => {

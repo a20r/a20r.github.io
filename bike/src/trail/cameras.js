@@ -27,6 +27,8 @@ export function createCameras({ camera, rig, course, scenery }) {
     time += dtReal;
     evaluate(name === 'director' ? directorShot(pose.sRef) : name, pose, course, camera.aspect, time, shot);
     camera.position.fromArray(shot.position);
+    // a camera held by name outside its lane, and the crash view, can stand where a trunk does
+    scenery.pushOut(camera.position);
     if (camera.fov !== shot.fov) {
       camera.fov = shot.fov;
       camera.updateProjectionMatrix();

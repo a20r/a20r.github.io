@@ -522,8 +522,10 @@ Made while wiring the app core (checkpoint 1). All are additive to 9.3 and to th
    the camera command of that layout is not taken for a touch by the owner. `app.ready` therefore does NOT wait
    for the trail: a script waits for `app.scene.name === 'trail' && !app.scenes.busy`.
 10. **`ctx.terrainView`** is passed to `createScenes` so the studio scene can hide the studio ground.
-11. **`scene.beforeStep(dt)`** gets `min(dtReal, 0.05) * timeScale`, the time `sim.step(dtReal)` really advances
-    (9.4 says `dtReal * timeScale`; the sim clamps a frame to 0.05 s).
+11. **`scene.beforeStep(dt)`** gets `min(min(dtReal, 0.05) * timeScale, 320 * sim.fixedDt)`, the time
+    `sim.step(dtReal)` really advances (9.4 says `dtReal * timeScale`; the sim clamps a frame to 0.05 s and to
+    320 substeps, 0.178 s). main.js holds the 320 as `STEP_CAP`; tests/trail-space.test.mjs fails if the sim's
+    own cap moves away from it.
 12. **Rig additions** beyond 9.4: `rig.save()`, `rig.restore(saved)`, `rig.inputs` (count of commands: orbit,
     pan, dolly, view, frame, frameBike), `rig.heading`. `rig.limits({ maxDist, maxEl })` takes degrees and
     `rig.limits()` puts the studio values back. `update(dt, point, frame)` takes `frame = { heading, vy }`.
