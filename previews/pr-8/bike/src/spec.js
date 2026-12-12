@@ -149,8 +149,8 @@ export const PT = {
     shockSpareHole: [0.1397, 0.3557, 0], // empty second hole in the gusset plates
     gussetStar: [0.1537, 0.3864, 0], // centre of the star cut-out
     gussetPlateZ: 0.017, // |z| of each 4 mm gusset plate centre (inner faces 30 mm apart)
-    bottleBossLower: [0.150, 0.150, 0],
-    bottleBossUpper: [0.197, 0.200, 0],
+    bottleBossLower: [0.1463, 0.1937, 0],
+    bottleBossUpper: [0.1887, 0.2416, 0],
     // Dropper cable enters the front of the seat tube here (estimated; hidden in every photo).
     dropperPort: [-0.0181, 0.1583, 0],
     dropperPortDir: [-0.686, 0.728, 0],

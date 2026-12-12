@@ -984,63 +984,108 @@ export function build(ctx) {
   }
 
   // ----------------------------------------------------------- bottle cage
+  // Side-entry cage, open to the non-drive side, traced from the owner's side photo in unrolled bottle
+  // coordinates: x in mm along the tube from the boss midpoint, degrees round the bottle from the tube toward the drive side.
   {
     const g = new THREE.Group();
     const cage = new THREE.Group();
     cage.applyMatrix4(new THREE.Matrix4().makeBasis(dtDir, dtTop, Z).setPosition(dtDir.clone().multiplyScalar(cageAt)));
     g.add(cage);
     const purple = mats.plasticPurple;
-    const yBase = rDT + 0.0032; // underside of the rail, on the bosses
-    const railT = 0.004;
-    const xLo = -0.066;
-    const xHi = 0.072;
-    const hw = 0.0115;
-    const rail = U.plate(
-      [...arcPoints(xHi - hw, 0, hw, -Math.PI / 2, Math.PI / 2, 10), ...arcPoints(xLo + hw, 0, hw, Math.PI / 2, Math.PI * 1.5, 10)],
-      railT, purple,
-      [-0.032, 0.032].map((x) => [...arcPoints(x + 0.0045, 0, 0.0031, -Math.PI / 2, Math.PI / 2, 6), ...arcPoints(x - 0.0045, 0, 0.0031, Math.PI / 2, Math.PI * 1.5, 6)]),
-      0.0008,
-    );
-    rail.rotation.x = Math.PI / 2;
-    rail.position.y = yBase + railT / 2;
-    cage.add(rail);
-
-    // Bands wrap a 74 mm bottle whose axis runs parallel to the down tube.
-    const rBand = 0.0387;
-    const yAxis = yBase + railT + 0.0372;
-    const onBottle = (x, deg, side) => {
+    const yBase = rDT + 0.0033; // underside of the cradle, a hair above the boss tops
+    const rBottle = 0.0372; // inner face of every strap, round a 74 mm bottle parallel to the down tube
+    const wall = 0.0036;
+    const spine = 0.0055;
+    const yAxis = yBase + spine + rBottle;
+    const mmPerDeg = ((rBottle + wall / 2) * Math.PI * 1000) / 180;
+    const wrap = (x, deg, r, out = new THREE.Vector3()) => {
       const a = (deg * Math.PI) / 180;
-      return { p: new THREE.Vector3(x, yAxis - rBand * Math.cos(a), side * rBand * Math.sin(a)), n: new THREE.Vector3(0, -Math.cos(a), side * Math.sin(a)) };
+      return out.set(x / 1000, yAxis - r * Math.cos(a), r * Math.sin(a));
     };
-    const band = (ctrl, side, count) => new THREE.CatmullRomCurve3(ctrl.map(([x, deg]) => new THREE.Vector3(x, deg, 0)))
-      .getSpacedPoints(count).map((q) => onBottle(q.x, q.y, side));
-    // getSpacedPoints measures x in metres against degrees, so scale x up to keep the spacing even
-    const K = 1000;
-    const scaled = (ctrl) => ctrl.map(([x, deg]) => [x * K, deg]);
-    const bandK = (ctrl, side, count) => band(scaled(ctrl), side, count).map((q) => ({ p: q.p.setX(q.p.x / K), n: q.n }));
-    // A hoop right round the bottle from mid rail, and on each side an arm from the top of the rail that joins it.
-    add(ribbonGeo(bandK([
-      [-0.013, 7], [-0.012, 50], [-0.006, 90], [0.002, 125], [0.009, 160], [0.011, 180],
-      [0.009, 200], [0.002, 235], [-0.006, 270], [-0.012, 310], [-0.013, 353],
-    ], 1, 72), 0.0115, 0.0036), purple, cage);
-    for (const side of [1, -1]) {
-      add(ribbonGeo(bandK([[0.068, 6], [0.065, 38], [0.053, 72], [0.032, 98], [0.014, 111], [0.005, 117]], side, 30), 0.0105, 0.0036), purple, cage);
-    }
-    // lip on top of the hoop that the bottle shoulder snaps under
-    {
-      const yTop = yAxis + rBand;
-      const along = new THREE.Vector3(1, 0, 0);
-      add(ribbonGeo([[0.0105, 0], [0.0125, 0.004], [0.0165, 0.0085], [0.022, 0.011]].map(([x, h]) => ({ p: new THREE.Vector3(x, yTop + h - 0.001, 0), n: along })), 0.017, 0.0036), purple, cage);
-    }
-    // foot that the bottle stands on
-    const footPath = [[-0.056, yBase + 0.002], [-0.07, yBase + 0.003], [-0.0785, yBase + 0.01], [-0.081, yBase + 0.022], [-0.081, yBase + 0.036]];
-    const footCurve = new THREE.CatmullRomCurve3(footPath.map(([x, y]) => new THREE.Vector3(x, y, 0)));
-    add(ribbonGeo(footCurve.getSpacedPoints(20).map((p, i, all) => {
-      const t = footCurve.getTangentAt(i / (all.length - 1));
-      return { p, n: new THREE.Vector3(-t.y, t.x, 0) };
-    }), 0.02, 0.0036), purple, cage);
+
+    // Strap bent round the bottle through [x, deg, lift mm] points; span is its width in mm, or its two edges about the path as a function of t.
+    const strap = (ctrl, count, span, thick = wall, across = 4) => {
+      const pts = new THREE.CatmullRomCurve3(ctrl.map(([x, deg, lift = 0]) => new THREE.Vector3(x, deg * mmPerDeg, lift))).getSpacedPoints(count);
+      const edges = typeof span === 'number' ? () => [-span / 2, span / 2] : span;
+      const tk = thick * 1000;
+      const cr = tk * 0.45;
+      // rounded-rectangle section as [u, off, h]: u places a point between the two corner centres, off and h are in mm
+      const sec = [];
+      for (let q = 0; q < 4; q++) {
+        for (let k = 0; k <= 3; k++) {
+          const a = ((q + k / 3) * Math.PI) / 2;
+          sec.push([q % 3 ? 0 : 1, cr * Math.cos(a), (q < 2 ? tk - cr : cr) + cr * Math.sin(a)]);
+        }
+        if (q % 2 === 0) for (let k = 1; k < across; k++) sec.push([q ? k / across : 1 - k / across, 0, q ? 0 : tk]);
+      }
+      const m = pts.length;
+      const frames = pts.map((p, i) => {
+        const a = pts[Math.max(i - 1, 0)];
+        const b = pts[Math.min(i + 1, m - 1)];
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const [lo, hi] = edges(i / (m - 1));
+        const flat = Math.max(hi - lo - 2 * cr, 0);
+        return { p, bx: -(b.y - a.y) / len, bs: (b.x - a.x) / len, lo: (lo + hi - flat) / 2, flat };
+      });
+      const geo = gridGeo(m + 1, sec.length, (i, j, P) => {
+        const fr = frames[Math.min(Math.max(i - 1, 0), m - 1)];
+        const end = i === 0 || i === m + 1;
+        const [u, off, h] = sec[j % sec.length];
+        const w = end ? fr.lo + fr.flat / 2 : fr.lo + u * fr.flat + off;
+        wrap(fr.p.x + fr.bx * w, (fr.p.y + fr.bs * w) / mmPerDeg, rBottle + ((end ? tk / 2 : h) + fr.p.z) / 1000, P);
+      }, { loopJ: true });
+      const probe = Math.ceil(m / 2) * (sec.length + 1) + 3;
+      const pos = geo.attributes.position;
+      return faceOut(geo, probe, new THREE.Vector3(0, pos.getY(probe) - yAxis, pos.getZ(probe)));
+    };
+    const taper = (table) => {
+      const w = curve1(table);
+      return (t) => [-w(t) / 2, w(t) / 2];
+    };
+
+    // Cradle: 20 degrees of it on the open side, and a wall on the drive side that climbs toward the top end.
+    const xLo = -73;
+    const xHi = 72;
+    const wallTop = curve1([[xLo, 36], [-54, 36], [-27, 40], [0, 44], [20, 43], [38, 51], [52, 57], [64, 50], [xHi, 40]]);
+    add(strap([[xLo, 0], [xHi, 0]], 48, (t) => [-20 * mmPerDeg, wallTop(xLo + (xHi - xLo) * t) * mmPerDeg], spine, 12), purple, cage);
+    // Flat mounting pad under the cradle, with a pocket over each boss.
+    const padHalf = 0.011;
+    const padT = 0.0034;
+    const pad = U.plate([
+      ...arcPoints(xHi / 1000 - padHalf, 0, padHalf, -Math.PI / 2, Math.PI / 2, 8),
+      ...arcPoints(xLo / 1000 + padHalf, 0, padHalf, Math.PI / 2, Math.PI * 1.5, 8),
+    ], padT, purple, [-0.032, 0.032].map((x) => U.circlePoints(x, 0, 0.0064, 16)), 0.0008);
+    pad.rotation.x = Math.PI / 2;
+    pad.position.y = yBase + 0.0017 - padT / 2;
+    cage.add(pad);
+    // Straps that cross sit a fraction of a millimetre apart in height so that their faces never coincide.
+    // Spar: from the stop up the drive side to the bottle's widest point, then over the top as a tongue whose tip lifts off under the shock's valve.
+    add(strap([
+      [-70, 58], [-59, 62], [-46.5, 67], [-34, 72], [-22, 76.5], [-10, 82.5], [-2, 91],
+      [4.1, 104], [10, 115], [16.2, 128], [21.3, 142], [25.5, 162, 1], [28.5, 181, 3],
+    ], 72, taper([[0, 17], [0.26, 13], [0.5, 13], [0.68, 12.5], [0.8, 11], [0.92, 7.5], [0.98, 4], [1, 1.5]])), purple, cage);
+    // Upper arm from the top end of the cradle to the spar, and a web from the spar back to the cradle.
+    add(strap([
+      [69, 24, 0.4], [68.5, 38, 0.4], [66.5, 49, 0.2], [61, 58], [54, 66.5], [45.6, 74], [35, 81], [23.4, 87], [12, 89.5, -0.1], [2, 90, -0.25], [-4, 89, -0.25],
+    ], 44, taper([[0, 9], [0.1, 12], [0.25, 14], [1, 14]])), purple, cage);
+    add(strap([[-3, 86, -0.5], [-2, 84, -0.5], [0.5, 72, -0.5], [4.5, 57, -0.3], [8, 42, 0.4], [9.5, 30, 0.4]], 18, 18), purple, cage);
+    // Stop at the low end: a band across the drive side and a floor plate for the bottle to stand on.
+    add(strap([[-66, 22, 0.4], [-66, 40, 0.1], [-66, 55, -0.25], [-66, 68, -0.25]], 12, 13), purple, cage);
+    const floor = U.plate([
+      ...arcPoints(yAxis, 0, rBottle + wall, Math.PI + 0.35, Math.PI - 0.78, 10),
+      ...arcPoints(yAxis, 0, 0.024, Math.PI - 0.78, Math.PI + 0.35, 6),
+    ], 0.003, purple, [], 0.0006);
+    floor.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), Z, new THREE.Vector3(1, 0, 0)).setPosition(xLo / 1000 + 0.0015, 0, 0));
+    cage.add(floor);
+    // Moulded rib along the upper arm and along the lower half of the spar.
+    const rib = (ctrl, count) => new THREE.CatmullRomCurve3(ctrl.map(([x, deg]) => new THREE.Vector3(x, deg, 0))).getSpacedPoints(count).map((q) => {
+      const a = (q.y * Math.PI) / 180;
+      return { p: wrap(q.x, q.y, rBottle + wall + 0.0002), n: new THREE.Vector3(0, -Math.cos(a), Math.sin(a)) };
+    });
+    add(ribbonGeo(rib([[6, 89.5], [23, 86.6], [35.8, 82], [46.3, 75], [55.5, 66], [63.7, 54], [68, 44], [69, 36]], 32), 0.002, 0.0016), purple, cage);
+    add(ribbonGeo(rib([[-10, 86.5], [-22, 81], [-34, 76.5], [-46.5, 71.5], [-59, 67]], 24), 0.002, 0.0016), purple, cage);
     for (const x of [-0.032, 0.032]) {
-      const at = new THREE.Vector3(x, yBase + railT, 0);
+      const at = new THREE.Vector3(x, yBase + spine - 0.0018, 0);
       const up = new THREE.Vector3(0, 1, 0);
       add(place(lathe([[0.0046, 0], [0.0046, 0.0012], [0.0036, 0.0026], [0, 0.0026]], 20), at, up), mats.steel, cage);
       add(place(new THREE.CircleGeometry(0.002, 6).rotateX(-Math.PI / 2), at.clone().setY(at.y + 0.00265), up), dark, cage);
