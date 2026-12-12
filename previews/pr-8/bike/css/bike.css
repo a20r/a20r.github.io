@@ -50,7 +50,7 @@
     --panel: rgba(30, 24, 44, 0.82);
     --control: rgba(236, 232, 246, 0.08);
     --control-hover: rgba(236, 232, 246, 0.14);
-  --popover: rgba(33, 27, 48, 0.97);
+    --popover: rgba(33, 27, 48, 0.97);
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.35);
     --scene-bg: #1f1a2c;
     --scene-ground: #5d5870;
