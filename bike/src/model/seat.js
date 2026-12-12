@@ -187,12 +187,12 @@ export function build(ctx) {
     g.add(mesh(lathe([[0.0149, yT - 0.0012], [0.0149, yT - 0.0004], [0.0143, yT], [0.0131, yT], [0.0131, yT - 0.002]], 48), mats.rubber));
     const post = U.mergeByMaterial(g);
 
-    // Logo on the bare tube between the seat collar and the seal head, both sides.
+    // Laser-etched logo on the bare tube between the seat collar and the seal head, both sides: grey, it does not show in the owner's photos.
     const exposed = yT - 0.0245;
     const len = Math.min(0.07, exposed - 0.005);
     if (len > 0.012) {
       const tex = U.artTexture(512, 96, (c, w, h) => {
-        c.fillStyle = '#e8e8e4';
+        c.fillStyle = '#6a6a6c';
         c.font = 'italic 900 80px "Helvetica Neue", Helvetica, Arial, sans-serif';
         c.textAlign = 'center';
         c.textBaseline = 'middle';

@@ -223,8 +223,9 @@ export function tubeDecal(a, b, radius, texture, { arc = Math.PI * 0.6, facing =
     roughness: 0.5,
     metalness: 0.1,
     side: THREE.DoubleSide,
+    // Constant depth bias only: a slope-scaled one pulls the far side of the decal through the tube at its silhouette.
     polygonOffset: true,
-    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -4,
     depthWrite: false,
   });
   return new THREE.Mesh(g, mat);

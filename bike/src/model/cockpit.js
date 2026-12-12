@@ -1104,11 +1104,12 @@ export function build(ctx) {
     put(g, lathe([[clampR - 0.0006, stemBottom], [clampR, stemBottom + 0.0006], [clampR, stemTop - 0.0006], [clampR - 0.0006, stemTop], [0.0143, stemTop]], 48), steel);
 
     // Split binder behind the steerer: two bosses across the slot, bolt heads on the drive side.
+    // All six bolt bosses are dark steel in the owner's photo, not the bronze of the clamp body.
     const bx = -0.02;
     for (const sy of [-1, 1]) {
       const y = yc + sy * 0.0095;
       for (const sz of [-1, 1]) {
-        put(g, zCyl(0.005, sz * 0.00075, sz * 0.011, 16).translate(bx, y, 0), steel);
+        put(g, zCyl(0.005, sz * 0.00075, sz * 0.011, 16).translate(bx, y, 0), boltBlack);
         put(g, blob(0.0016, 0.0058, 0.005).translate(-0.0152, y, sz * 0.0065), brass);
       }
       // the slot shows dark between the two halves of each boss, and nowhere between the bosses
@@ -1172,7 +1173,7 @@ export function build(ctx) {
         const y = C.y + sy * 0.021;
         const z = sz * 0.017;
         for (const [x0, x1] of [[-0.011, -0.001], [0.001, 0.013]]) {
-          put(g, xCyl(0.005, C.x + x0, C.x + x1, 16).translate(0, y, z), steel);
+          put(g, xCyl(0.005, C.x + x0, C.x + x1, 16).translate(0, y, z), boltBlack);
           const dx = (x0 + x1) / 2;
           const p = Math.atan2(sy * Math.sqrt(sleeveR * sleeveR - dx * dx), dx);
           put(g, blob((x1 - x0) / 2 + 0.0025, 0.003, 0.0062).rotateZ(p - Math.PI / 2)
