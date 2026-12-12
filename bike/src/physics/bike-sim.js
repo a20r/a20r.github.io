@@ -844,6 +844,39 @@ export function createBikeSim(opts = {}) {
     telemetry.contactCount = count;
   }
 
+  // A constant force (fx, fy, fz) and a damper c on the world point TX of a
+  // body. Reacted, the damper works against the same point carried by the
+  // frame and its implicit matrix is relJ^T w relJ; else against the world.
+  function dampedPoint(body, reacted, c, fx, fy, fz) {
+    let vx = 0, vy = 0, vz = 0;
+    if (reacted) {
+      relJac(body);
+      for (let j = 0; j < relN; j++) {
+        const j3 = j * 3, rate = u[relDof[j]];
+        vx += relJ[j3] * rate; vy += relJ[j3 + 1] * rate; vz += relJ[j3 + 2] * rate;
+      }
+    } else {
+      const b3 = body * 3;
+      const rx = TX[0] - P[b3], ry = TX[1] - P[b3 + 1], rz = TX[2] - P[b3 + 2];
+      vx = V[b3] + W[b3 + 1] * rz - W[b3 + 2] * ry;
+      vy = V[b3 + 1] + W[b3 + 2] * rx - W[b3] * rz;
+      vz = V[b3 + 2] + W[b3] * ry - W[b3 + 1] * rx;
+    }
+    fx -= c * vx; fy -= c * vy; fz -= c * vz;
+    if (!(fx - fx === 0 && fy - fy === 0 && fz - fz === 0)) return;
+    TF[0] = fx; TF[1] = fy; TF[2] = fz;
+    TF[3] = H * c;
+    if (reacted) {
+      relApply(tau);
+      relAddJWJ();
+    } else {
+      tree.pointJac(body);
+      tree.applyJ(tau);
+      TF[4] = TF[3]; TF[5] = 0; TF[6] = 1; TF[7] = 0;
+      tree.addJWJ(A);
+    }
+  }
+
   // Forces from the user. One with relativeTo 'frame' is reacted by the frame
   // at the point where it acts, as a rider's push on a pedal is: it goes
   // through relJac instead of the full point Jacobian.
@@ -875,8 +908,11 @@ export function createBikeSim(opts = {}) {
           }
           continue;
         }
+        // The damper steadies the point against whatever reacts the force. The
+        // handle keeps showing the constant force alone.
+        dampedPoint(body, reacted, c, fx, fy, fz);
+        continue;
       }
-      // a spring, or a constant force with a damper: both need the velocity of the point
       let vx = 0, vy = 0, vz = 0;
       if (reacted) {
         // The spring is carried by the frame, so it stretches and damps at the
@@ -892,24 +928,6 @@ export function createBikeSim(opts = {}) {
         vx = V[b3] + W[b3 + 1] * rz - W[b3 + 2] * ry;
         vy = V[b3 + 1] + W[b3 + 2] * rx - W[b3] * rz;
         vz = V[b3 + 2] + W[b3] * ry - W[b3 + 1] * rx;
-      }
-      if (constant) {
-        // The damper steadies the point against whatever reacts the force. The
-        // handle keeps showing the constant force alone.
-        const fx = +f.force[0] - c * vx, fy = +f.force[1] - c * vy, fz = +f.force[2] - c * vz;
-        if (!(fx - fx === 0 && fy - fy === 0 && fz - fz === 0)) continue;
-        TF[0] = fx; TF[1] = fy; TF[2] = fz;
-        TF[3] = H * c;
-        if (reacted) {
-          relApply(tau);
-          relAddJWJ();
-        } else {
-          tree.pointJac(body);
-          tree.applyJ(tau);
-          TF[4] = TF[3]; TF[5] = 0; TF[6] = 1; TF[7] = 0;
-          tree.addJWJ(A);
-        }
-        continue;
       }
       // The pull of the spring is capped first and the damping acts on top,
       // so a saturated spring still brakes the body it is hauling in.
@@ -952,6 +970,17 @@ export function createBikeSim(opts = {}) {
       }
       f.force[0] = fx; f.force[1] = fy; f.force[2] = fz;
       f.magnitude = mag;
+      // A second damper on another point of the body steadies it where the
+      // spring's own cannot reach. It is no part of the pull the handle shows.
+      const cs = f.steadyDamping > 0 ? +f.steadyDamping : 0;
+      const sp = f.steadyPoint;
+      if (cs > 0 && cs !== Infinity && sp) {
+        const sx = +sp[0], sy = +sp[1], sz = +sp[2];
+        TX[0] = P[b3] + R[b9] * sx + R[b9 + 1] * sy + R[b9 + 2] * sz;
+        TX[1] = P[b3 + 1] + R[b9 + 3] * sx + R[b9 + 4] * sy + R[b9 + 5] * sz;
+        TX[2] = P[b3 + 2] + R[b9 + 6] * sx + R[b9 + 7] * sy + R[b9 + 8] * sz;
+        if (TX[0] - TX[0] === 0 && TX[1] - TX[1] === 0 && TX[2] - TX[2] === 0) dampedPoint(body, reacted, cs, 0, 0, 0);
+      }
     }
   }
 
@@ -1383,7 +1412,8 @@ export function createBikeSim(opts = {}) {
     return h;
   }
 
-  function addSpring({ body, point = [0, 0, 0], target, stiffness = 2000, damping, maxForce = Infinity, relativeTo }) {
+  // steadyDamping (N s/m, default none) is a second damper on the same body at steadyPoint, against whatever reacts the spring
+  function addSpring({ body, point = [0, 0, 0], target, stiffness = 2000, damping, maxForce = Infinity, relativeTo, steadyPoint, steadyDamping = 0 }) {
     const index = bodyIndex(body);
     const p = [point[0], point[1], point[2]];
     const h = {
@@ -1395,6 +1425,8 @@ export function createBikeSim(opts = {}) {
       force: [0, 0, 0],
       magnitude: 0,
       relativeTo: reaction(relativeTo),
+      steadyPoint: steadyPoint ? [steadyPoint[0], steadyPoint[1], steadyPoint[2]] : null,
+      steadyDamping,
     };
     userForces.push(h);
     return h;
