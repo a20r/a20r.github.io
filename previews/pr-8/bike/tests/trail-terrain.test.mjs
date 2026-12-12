@@ -19,7 +19,6 @@ const points = course.profilePoints();
 const count = points.length / 2;
 const terrain = createProfileTerrain({ points, features: course.features });
 const { sMin, sMax } = course;
-const onFace = (s, by = 1e-9) => course.steps.some((st) => Math.abs(s - st.s) < by);
 // index of the lip of the face at s: the first of two points with that s
 const lipOf = (s) => {
   for (let i = 0; i + 1 < count; i++) if (points[i * 2] === s && points[i * 2 + 2] === s) return i;
