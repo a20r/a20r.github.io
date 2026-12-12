@@ -416,21 +416,32 @@ export function build(ctx) {
   const ssTopZ = 0.0465; // keeps the stay and its fillet inside the outer end of the housing
   const ssEndZ = 0.0745; // outboard of the dropout plate centre, clear of the caliper
   const ssDir2 = new V3(EYE.x - AX, EYE.y - AY, 0).normalize(); // axle -> housing, side view
+  // Sideways bends traced from the owner's rear photo as [fraction of the length, fraction of the spread]. Both stays
+  // are straight in side view and run parallel to the wheel into the dropout; the brake side has a dogleg above that.
+  const ssBend = {
+    1: [[0, 0], [0.25, 0.3], [0.5, 0.6], [0.72, 0.86], [0.8, 0.95], [0.86, 1], [0.93, 1], [1, 1]],
+    [-1]: [[0, 0], [0.1, 0.09], [0.19, 0.17], [0.34, 0.235], [0.48, 0.295], [0.575, 0.315], [0.66, 0.455], [0.78, 0.823], [0.865, 0.993], [0.93, 1], [1, 1]],
+  };
+  const ssTop = new V3(EYE.x, EYE.y, 0);
+  const ssEnd = new V3(AX + ssDir2.x * 0.0225, AY + ssDir2.y * 0.0225, 0);
+  const ssCurve = (sd) => new THREE.CatmullRomCurve3(
+    ssBend[sd].map(([s, w]) => ssTop.clone().lerp(ssEnd, s).setZ(sd * lerp(ssTopZ, ssEndZ, w))), false, 'centripetal');
   for (const sd of [1, -1]) {
-    const top = new V3(EYE.x, EYE.y, sd * ssTopZ);
-    const end = new V3(AX + ssDir2.x * 0.0225, AY + ssDir2.y * 0.0225, sd * ssEndZ);
-    const pts = [top, top.clone().lerp(end, 0.5), end];
-    const ra = [ssR, ssR, ssR];
-    const rb = [ssR, ssR, ssR];
+    const pts = ssCurve(sd).getSpacedPoints(28);
+    const top = pts[0].clone();
+    const end = pts[pts.length - 1].clone();
+    const d = top.clone().sub(pts[1]).normalize();
+    const dEnd = pts[pts.length - 2].clone().sub(end).normalize();
+    const ra = pts.map(() => ssR);
+    const rb = pts.map(() => ssR);
     K.dome(pts, ra, rb, 0.0065);
     add(K.tubeGeo(pts, ra, rb, ZAX, 20, {
       trimStart: (p, T) => p.addScaledVector(T, K.hitCyl(p, T, EYE, ZAX, ctR - 0.001)[1]),
     }), mats.frameSteel);
-    const d = top.clone().sub(end).normalize();
     const n = ZAX.clone().addScaledVector(d, -d.z).normalize();
     const b = new V3().crossVectors(d, n);
-    bead(K.saddle(end.clone().lerp(top, 0.85), d, n, b, ssR, ssR, EYE, ZAX, ctR, 0.0009), 0.0032, { pitch: 0.0036 });
-    bead(K.circle(end.clone().addScaledVector(d, 0.0005), d, ssR + 0.0004, -0.6, 28), 0.003, { pitch: 0.0036 });
+    bead(K.saddle(top.clone().addScaledVector(d, -0.04), d, n, b, ssR, ssR, EYE, ZAX, ctR, 0.0009), 0.0032, { pitch: 0.0036 });
+    bead(K.circle(end.clone().addScaledVector(dEnd, 0.0005), dEnd, ssR + 0.0004, -0.6, 28), 0.003, { pitch: 0.0036 });
   }
 
   // ------------------------------------------------------------ chainstays
@@ -558,7 +569,7 @@ export function build(ctx) {
     const perp = new V3(-ssDir2.y, ssDir2.x, 0);
     const sinA = cross2(tan, ssDir2);
     const along = isMid.dot(ssDir2) - (cross2(isMid, ssDir2) / sinA) * tan.dot(ssDir2);
-    const stayZ = lerp(ssEndZ, ssTopZ, (along - 0.0225) / (EYE.distanceTo(new V3(AX, AY, 0)) - 0.0225));
+    const stayZ = -ssCurve(-1).getPointAt(1 - (along - 0.0225) / (EYE.distanceTo(new V3(AX, AY, 0)) - 0.0225)).z;
     const faceZ = tabZ - tabT / 2;
     const h = Math.sqrt(Math.max(ssR * ssR - (stayZ + faceZ) ** 2, 1e-8));
     const half = 0.0088 / Math.abs(sinA);
