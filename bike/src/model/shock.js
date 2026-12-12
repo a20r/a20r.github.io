@@ -17,8 +17,8 @@ const BAND = [49.1, 81.5]; // printed band on the air sleeve
 const VALVE_PHI = 35 * DEG;
 const VALVE_LEAN = 12 * DEG;
 const BOSS_R = 5.0; // valve boss, a round lobe about the valve axis
-// Mode lever in its lock-out detent, swung toward the non-drive side. Straight ahead (0) its tip meets the bottle cage at bottom-out.
-const LEVER_SWING = 43 * DEG;
+// Mode lever straight ahead in its open position, as in the owner's side photo; a positive swing turns it toward the non-drive side.
+const LEVER_SWING = 0 * DEG;
 const RING_R = 0.75;
 const RING_REST_ZS = 13.0; // sag ring against the collar
 const YELLOW = '#d8a700';
