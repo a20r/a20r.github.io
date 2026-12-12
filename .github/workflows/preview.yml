@@ -2,38 +2,131 @@ name: PR Preview
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened, closed, labeled, unlabeled]
 
 permissions:
   contents: write
   pull-requests: write
 
+# Serialize all writes to gh-pages so concurrent PRs do not race on push.
+concurrency:
+  group: gh-pages-write
+  cancel-in-progress: false
+
 jobs:
   deploy-preview:
-    if: github.event.action != 'closed'
+    # Label events only matter when they touch a name=<name> label.
+    if: >-
+      github.event.action != 'closed' &&
+      (!contains(fromJSON('["labeled","unlabeled"]'), github.event.action) ||
+       startsWith(github.event.label.name, 'name='))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Picks the preview directory:
+      #   - no name= label        -> previews/pr-<number>
+      #   - name=<name>           -> <name>
+      #   - <name> already taken  -> <name>-<number>
+      # <name> is taken when it is reserved (a top-level path of the site) or
+      # another open PR with a lower number uses the same name label.
+      - id: target
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request.number;
+
+            const labelsOf = p => p.labels
+              .map(l => l.name)
+              .filter(n => n.startsWith('name='))
+              .map(n => n.slice('name='.length).trim().toLowerCase());
+
+            // Read labels live so a fast label edit is not missed.
+            const { data: me } = await github.rest.pulls.get({ owner, repo, pull_number: pr });
+            const names = labelsOf(me);
+
+            let dir = `previews/pr-${pr}`;
+            if (names.length > 1) {
+              core.warning(`Multiple name= labels, using "${names[0]}"`);
+            }
+            if (names.length > 0) {
+              const name = names[0];
+              if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+                core.setFailed(`Invalid name "${name}": use lowercase letters, digits and hyphens.`);
+                return;
+              }
+              const reserved = new Set([
+                ...fs.readdirSync('.').map(f => f.toLowerCase()),
+                'previews', 'assets', 'static',
+              ]);
+              const open = await github.paginate(github.rest.pulls.list, {
+                owner, repo, state: 'open', per_page: 100,
+              });
+              const rivals = open
+                .filter(p => p.number < pr && labelsOf(p).includes(name))
+                .length;
+              dir = (reserved.has(name) || rivals > 0) ? `${name}-${pr}` : name;
+            }
+
+            core.setOutput('dir', dir);
+            core.setOutput('url', `https://${owner}.github.io/${dir}/`);
+
+      - name: Mark directory with its PR
+        run: echo "${{ github.event.number }}" > .preview-pr
 
       - uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: .
           exclude_assets: '.github,README.md'
-          destination_dir: previews/pr-${{ github.event.number }}
+          destination_dir: ${{ steps.target.outputs.dir }}
           keep_files: true
-          commit_message: "preview: PR #${{ github.event.number }} @ ${{ github.sha }}"
+          commit_message: "preview: PR #${{ github.event.number }} -> ${{ steps.target.outputs.dir }} @ ${{ github.sha }}"
+
+      # Remove directories this PR owned before a label change moved it.
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: gh-pages
+
+      - name: Remove stale directories for this PR
+        env:
+          PR: ${{ github.event.number }}
+          KEEP: ${{ steps.target.outputs.dir }}
+        run: |
+          cd gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          removed=0
+          for marker in $(find . -maxdepth 3 -name .preview-pr -not -path './.git/*'); do
+            d="$(dirname "$marker")"; d="${d#./}"
+            if [ "$(cat "$marker")" = "$PR" ] && [ "$d" != "$KEEP" ]; then
+              git rm -rf "$d"; removed=1
+            fi
+          done
+          if [ -d "previews/pr-$PR" ] && [ "previews/pr-$PR" != "$KEEP" ]; then
+            git rm -rf "previews/pr-$PR"; removed=1
+          fi
+          if [ "$removed" = 1 ]; then
+            git commit -m "preview: drop old directories for PR #$PR"
+            git push
+          fi
 
       - uses: actions/github-script@v7
+        env:
+          PREVIEW_URL: ${{ steps.target.outputs.url }}
         with:
           script: |
             const pr  = context.payload.pull_request.number;
             const sha = context.payload.pull_request.head.sha.slice(0, 7);
-            const url = `https://a20r.github.io/previews/pr-${pr}/`;
             const body = [
-              `**Preview:** ${url}`,
+              `**Preview:** ${process.env.PREVIEW_URL}`,
               ``,
-              `Commit: \`${sha}\` — updates automatically on new pushes.`,
+              `Commit: \`${sha}\`. Updates automatically on new pushes.`,
+              ``,
+              `Add a \`name=<name>\` label to serve this PR at \`/<name>/\`.`,
             ].join('\n');
 
             const { data: comments } = await github.rest.issues.listComments({
@@ -70,12 +163,23 @@ jobs:
         with:
           ref: gh-pages
 
-      - name: Remove preview directory
+      - name: Remove preview directories for this PR
+        env:
+          PR: ${{ github.event.number }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          if [ -d "previews/pr-${{ github.event.number }}" ]; then
-            git rm -rf "previews/pr-${{ github.event.number }}"
-            git commit -m "preview: remove PR #${{ github.event.number }}"
+          removed=0
+          for marker in $(find . -maxdepth 3 -name .preview-pr -not -path './.git/*'); do
+            d="$(dirname "$marker")"; d="${d#./}"
+            if [ "$(cat "$marker")" = "$PR" ]; then
+              git rm -rf "$d"; removed=1
+            fi
+          done
+          if [ -d "previews/pr-$PR" ]; then
+            git rm -rf "previews/pr-$PR"; removed=1
+          fi
+          if [ "$removed" = 1 ]; then
+            git commit -m "preview: remove PR #$PR"
             git push
           fi
