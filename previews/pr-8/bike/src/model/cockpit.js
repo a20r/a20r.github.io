@@ -95,8 +95,9 @@ function roundRect(cx, cy, w, h, r, n = 4) {
   return out;
 }
 
-// Polyline through `corners` with each interior corner replaced by an arc of the given radius.
-function filletPath(corners, radius, arcSteps = 10, maxStep = 0.008) {
+// Polyline through `corners` with each interior corner replaced by an arc. `radii` holds one
+// radius per interior corner.
+function filletPath(corners, radii, arcSteps = 10, maxStep = 0.008) {
   const out = [corners[0].clone()];
   const pushLine = (to) => {
     const from = out[out.length - 1];
@@ -105,6 +106,7 @@ function filletPath(corners, radius, arcSteps = 10, maxStep = 0.008) {
   };
   for (let i = 1; i < corners.length - 1; i++) {
     const p = corners[i];
+    const radius = radii[i - 1];
     const d1 = p.clone().sub(corners[i - 1]).normalize();
     const d2 = corners[i + 1].clone().sub(p).normalize();
     const alpha = Math.acos(sat(d1.dot(d2)));
@@ -238,7 +240,8 @@ function hermiteLength(p0, t0, p1, t1, k, steps = 20) {
 // A node may be `free`: it sits off the chord between its neighbours, out along a bulge
 // direction, as far as it takes to keep its two spans the length they had in the reference
 // pose. That is a loop that grows and shrinks as the bodies move. The neighbours of a free node
-// are fixed nodes with explicit tangents. Buffers are allocated once and rewritten in place.
+// are fixed nodes with explicit tangents. A fixed node may `sway`: it swings about an axis by a
+// share of the angle a second body has turned. Buffers are allocated once and rewritten in place.
 function makeHose(nodes, radius, material, radial = 8) {
   const last = nodes.length - 1;
   let rings = 1;
@@ -277,6 +280,7 @@ function makeHose(nodes, radius, material, radial = 8) {
   const base = nodes.map((nd) => (nd.free ? new V3() : null));
   const bulge = nodes.map((nd) => (nd.free ? new V3() : null));
   const total = new Float32Array(nodes.length);
+  const swung = new Float32Array(nodes.length);
   const p = new V3();
   const d = new V3();
   const N = new V3();
@@ -285,7 +289,15 @@ function makeHose(nodes, radius, material, radial = 8) {
   const hi = new V3();
 
   function place(rel) {
-    for (let i = 0; i <= last; i++) if (!nodes[i].free) P[i].copy(nodes[i].p).applyMatrix4(rel[nodes[i].body]);
+    for (let i = 0; i <= last; i++) {
+      if (nodes[i].free) continue;
+      P[i].copy(nodes[i].p).applyMatrix4(rel[nodes[i].body]);
+      const sway = nodes[i].sway;
+      if (!sway) continue;
+      d.copy(sway.local).transformDirection(rel[sway.body]);
+      swung[i] = sway.weight * Math.atan2(p.crossVectors(sway.ref, d).dot(sway.axis), sway.ref.dot(d));
+      P[i].sub(sway.pivot).applyAxisAngle(sway.axis, swung[i]).add(sway.pivot);
+    }
     for (const f of frees) {
       const free = nodes[f].free;
       base[f].lerpVectors(P[f - 1], P[f + 1], free.bias);
@@ -299,6 +311,7 @@ function makeHose(nodes, radius, material, radial = 8) {
       if (nodes[i].free) continue;
       if (nodes[i].t) T[i].copy(nodes[i].t).transformDirection(rel[nodes[i].body]);
       else T[i].copy(P[Math.min(i + 1, last)]).sub(P[Math.max(i - 1, 0)]).normalize();
+      if (nodes[i].sway) T[i].applyAxisAngle(nodes[i].sway.axis, swung[i]);
     }
   }
 
@@ -559,9 +572,10 @@ function ringDecal(rIn, rOut, y, p0, p1, cols = 16) {
   }, cols);
 }
 
-// Fillet-braze bead along a closed loop: the half of a tube that faces outAt(point), its radius
-// rippled like a stack of dimes. u counts the ripples so a rib bump map lines up with them.
-function filletBead(pts, radiusAt, outAt, pitch, around = 6) {
+// Fillet-braze band along a closed loop of ball centres. At each point a ball of radius rhoAt(p)
+// rests on two surfaces at footA(p) and footB(p); the band spans the two feet with a shallow
+// concave section and is rippled like a stack of dimes. u counts the ripples for a rib bump map.
+function filletBand(pts, rhoAt, footA, footB, pitch, across = 6, depth = 0.4, ripple = 0.00018) {
   const n = pts.length;
   const lens = [0];
   for (let i = 1; i <= n; i++) lens.push(lens[i - 1] + pts[i % n].distanceTo(pts[i - 1]));
@@ -571,33 +585,48 @@ function filletBead(pts, radiusAt, outAt, pitch, around = 6) {
   const uv = [];
   const idx = [];
   const T = new V3();
-  const D = new V3();
-  const E = new V3();
+  const dA = new V3();
+  const dB = new V3();
   const d = new V3();
+  const q = new V3();
+  const nrm = new V3();
+  const flat = new V3();
   for (let i = 0; i <= n; i++) {
     const p = pts[i % n];
     T.copy(pts[(i + 1) % n]).sub(pts[(i - 1 + n) % n]).normalize();
-    D.copy(outAt(p));
-    D.addScaledVector(T, -D.dot(T)).normalize();
-    E.crossVectors(T, D);
-    const u = (lens[i] / lens[n]) * reps;
-    const r0 = radiusAt(p);
-    const r = r0 * (1 - 0.045 * Math.cos(u * TAU));
-    const slope = (r0 * 0.045 * TAU * Math.sin(u * TAU) * reps) / lens[n];
-    for (let j = 0; j <= around; j++) {
-      const a = lerp(-1.9, 1.9, j / around);
-      d.copy(D).multiplyScalar(Math.cos(a)).addScaledVector(E, Math.sin(a));
-      pos.push(p.x + d.x * r, p.y + d.y * r, p.z + d.z * r);
-      d.addScaledVector(T, -slope).normalize();
-      nor.push(d.x, d.y, d.z);
-      uv.push(u, j / around);
+    const rho = rhoAt(p);
+    const A = footA(p);
+    const B = footB(p);
+    dA.subVectors(A, p).normalize();
+    dB.subVectors(B, p).normalize();
+    const theta = Math.acos(Math.min(1, Math.max(-1, dA.dot(dB))));
+    flat.addVectors(dA, dB).normalize().negate();
+    for (let j = 0; j <= across; j++) {
+      const t = j / across;
+      d.copy(dA).multiplyScalar(Math.sin((1 - t) * theta)).addScaledVector(dB, Math.sin(t * theta)).normalize();
+      q.lerpVectors(A, B, t).lerp(nrm.copy(p).addScaledVector(d, rho), depth);
+      nrm.copy(flat).lerp(d.negate(), depth).normalize();
+      // the ribs bow along the run like the edges of overlapping coins
+      const u = (lens[i] / lens[n]) * reps + 0.3 * (2 * t - 1) ** 2;
+      const swell = ripple * Math.sin(Math.PI * t) ** 0.6;
+      q.addScaledVector(nrm, swell * Math.cos(u * TAU));
+      pos.push(q.x, q.y, q.z);
+      nrm.addScaledVector(T, (swell * TAU * Math.sin(u * TAU) * reps) / lens[n]).normalize();
+      nor.push(nrm.x, nrm.y, nrm.z);
+      uv.push(u, t);
     }
   }
+  // wind the faces to agree with the normals
+  const row = across + 1;
+  const at = (k) => new V3(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]);
+  const face = at(row).sub(at(0)).cross(at(1).sub(at(0)));
+  const flip = face.x * nor[0] + face.y * nor[1] + face.z * nor[2] > 0;
   for (let i = 0; i < n; i++) {
-    for (let j = 0; j < around; j++) {
-      const a = i * (around + 1) + j;
-      const b = a + around + 1;
-      idx.push(a, a + 1, b, b, a + 1, b + 1);
+    for (let j = 0; j < across; j++) {
+      const a = i * row + j;
+      const b = a + row;
+      if (flip) idx.push(a, b, a + 1, b, b + 1, a + 1);
+      else idx.push(a, a + 1, b, b, a + 1, b + 1);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -631,6 +660,8 @@ const TRIGGER = {
 const LINE_PASS = { cable: [0.008, 0.016, -0.038], hose: [0.004, 0.007, -0.035] };
 // How far a line hangs away from the down tube midway between two guides.
 const GUIDE_BOW = 0.002;
+// Share of the steering angle by which the lines swing round the head tube at the lower cup.
+const CUP_SWAY = 0.35;
 // The loops ahead of the bar, in steer coordinates with the bars straight: `lead` is where the line
 // leaves the bar's shadow and which way it runs there, `hang` is where the free loop hangs.
 const LOOPS = {
@@ -792,25 +823,30 @@ export function build(ctx) {
     map, transparent: true, roughness: 0.5, metalness: 0.3, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...extra,
   }));
-  // The owner's brass has gone dull and blotchy.
+  // The owner's brass has gone dull: pale khaki with faint mottling on the top cap, a darker
+  // olive on the spacers, and a matt fillet on the stem.
   const tarnish = U.artTexture(128, 128, (c, w, h) => {
     c.fillStyle = '#ffffff';
     c.fillRect(0, 0, w, h);
     let seed = 7;
     const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < 26; i++) {
       const x = rnd() * w;
       const y = rnd() * h;
-      const r = 6 + rnd() * 18;
+      const r = 14 + rnd() * 26;
       const g = c.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, `rgba(92, 66, 34, ${0.25 + rnd() * 0.35})`);
-      g.addColorStop(1, 'rgba(92, 66, 34, 0)');
+      g.addColorStop(0, `rgba(104, 86, 52, ${0.08 + rnd() * 0.12})`);
+      g.addColorStop(1, 'rgba(104, 86, 52, 0)');
       c.fillStyle = g;
       c.fillRect(x - r, y - r, 2 * r, 2 * r);
     }
   });
   tarnish.wrapS = tarnish.wrapT = THREE.RepeatWrapping;
-  const agedBrass = mats.custom('cockpit.agedBrass', (T) => new T.MeshStandardMaterial({ color: 0xaa9856, metalness: 1, roughness: 0.48, map: tarnish }));
+  const agedBrass = mats.custom('cockpit.agedBrass', (T) => new T.MeshStandardMaterial({ color: 0xc2b587, metalness: 1, roughness: 0.5, map: tarnish }));
+  const spacerBrass = mats.custom('cockpit.spacerBrass', (T) => new T.MeshStandardMaterial({ color: 0x84734c, metalness: 1, roughness: 0.55 }));
+  const stemBraze = mats.custom('cockpit.stemBraze', (T) => new T.MeshStandardMaterial({
+    color: 0xa09162, metalness: 1, roughness: 0.5, bumpMap: mats.textures.ribs, bumpScale: 0.8,
+  }));
 
   const put = (group, geo, mat) => {
     group.add(new THREE.Mesh(geo, mat));
@@ -945,9 +981,11 @@ export function build(ctx) {
       }
       c.fillRect(cx - 6 * mm, cy - 1.5, 12 * mm, 3);
     });
-    // Engravings: pale on the etched steel of the stem, dark in the brass.
+    // Engravings: a shade lighter than the etched steel of the stem with a dark lower edge, dark in the brass.
     inBox(AT.stamp, (x, y, w, h) => {
-      c.fillStyle = 'rgba(206, 198, 176, 0.8)';
+      c.fillStyle = 'rgba(16, 14, 10, 0.4)';
+      wordmark(c, [x + 10, y + 8, w - 16, h - 14], 800);
+      c.fillStyle = 'rgba(124, 116, 98, 0.34)';
       wordmark(c, [x + 8, y + 6, w - 16, h - 14], 800);
     });
     inBox(AT.spacer, (x, y, w, h) => {
@@ -1030,10 +1068,10 @@ export function build(ctx) {
       cone.push([spacerR + 0.0002 + 0.002 * (1 - smooth(t)), lerp(b0 + 0.0018, b0 + 0.0066, t), i > 0 && i < 6]);
     }
     cone.push([spacerR - 0.0002, b0 + 0.007]);
-    put(g, lathe(cone, 48), agedBrass);
-    put(g, ring(b0 + 0.007, 0.012), agedBrass);
-    put(g, ring(b0 + 0.019, 0.005), agedBrass);
-    put(g, ring(b0 + 0.024, stemBottom - b0 - 0.024, spacerR, 0.00025), agedBrass);
+    put(g, lathe(cone, 48), spacerBrass);
+    put(g, ring(b0 + 0.007, 0.012), spacerBrass);
+    put(g, ring(b0 + 0.019, 0.005), spacerBrass);
+    put(g, ring(b0 + 0.024, stemBottom - b0 - 0.024, spacerR, 0.00025), spacerBrass);
     // engraved wordmark facing forward
     put(g, onAtlas(bandDecal(b0 + 0.009, b0 + 0.017, spacerR + 0.0002, Math.PI / 2, 0.028 / spacerR, 20), AT.spacer), artMat);
     finish(g, bodies.steer, 'brass', 'Headset spacers');
@@ -1062,7 +1100,7 @@ export function build(ctx) {
   {
     const g = new THREE.Group();
     const steel = stemSteel;
-    const brass = mats.brassBraze;
+    const brass = stemBraze;
     put(g, lathe([[clampR - 0.0006, stemBottom], [clampR, stemBottom + 0.0006], [clampR, stemTop - 0.0006], [clampR - 0.0006, stemTop], [0.0143, stemTop]], 48), steel);
 
     // Split binder behind the steerer: two bosses across the slot, bolt heads on the drive side.
@@ -1071,12 +1109,13 @@ export function build(ctx) {
       const y = yc + sy * 0.0095;
       for (const sz of [-1, 1]) {
         put(g, zCyl(0.005, sz * 0.00075, sz * 0.011, 16).translate(bx, y, 0), steel);
-        put(g, blob(0.0036, 0.0068, 0.0062).translate(-0.015, y, sz * 0.0065), brass);
+        put(g, blob(0.0016, 0.0058, 0.005).translate(-0.0152, y, sz * 0.0065), brass);
       }
+      // the slot shows dark between the two halves of each boss, and nowhere between the bosses
+      put(g, zCyl(0.0049, -0.0007, 0.0007, 16).translate(bx, y, 0), dark);
       put(g, aim(capScrew(0.00425, 0.005), new V3(bx, y, 0.016), new V3(0, 0, 1)), boltBlack);
       put(g, new THREE.CircleGeometry(0.0026, 10).rotateY(Math.PI).translate(bx, y, -0.01103), boltBlack);
     }
-    put(g, box(bx - 0.0052, -0.0152, yc - 0.0145, yc + 0.0145, -0.0007, 0.0007), dark);
     put(g, box(-clampR - 0.0003, -clampR + 0.0004, stemBottom + 0.0004, stemTop - 0.0004, -0.0007, 0.0007), dark);
 
     // Bar clamp tube split on the plane through the bar axis: the rear half is brazed on, the
@@ -1084,11 +1123,13 @@ export function build(ctx) {
     {
       const soup = triSoup();
       const at = (p, r, z) => [C.x + r * Math.cos(p), C.y + r * Math.sin(p), z];
-      const shell = (p0, p1, seg, hole) => {
+      const shell = (angles, hole) => {
         const rIn = rClamp + 0.0001;
-        for (let i = 0; i < seg; i++) {
-          const a = lerp(p0, p1, i / seg);
-          const b = lerp(p0, p1, (i + 1) / seg);
+        const p0 = angles[0];
+        const p1 = angles[angles.length - 1];
+        for (let i = 0; i < angles.length - 1; i++) {
+          const a = angles[i];
+          const b = angles[i + 1];
           const na = [Math.cos(a), Math.sin(a), 0];
           const nb = [Math.cos(b), Math.sin(b), 0];
           const ha = hole(a);
@@ -1107,17 +1148,25 @@ export function build(ctx) {
         soup.quad(at(p1, rIn, -sleeveHalf), at(p1, rIn, sleeveHalf), at(p1, sleeveR, sleeveHalf), at(p1, sleeveR, -sleeveHalf));
       };
       const split = Math.asin(0.0006 / sleeveR);
+      const span = (p0, p1, seg) => Array.from({ length: seg + 1 }, (_, i) => lerp(p0, p1, i / seg));
       // window: 22 wide by 20 tall on the surface, wider toward the top
+      const pWindow = 0.01 / sleeveR;
       const windowHalf = (p) => {
-        const v = (p * sleeveR) / 0.01;
-        return Math.abs(v) < 1 ? 0.011 * Math.sqrt(1 - v * v) * (1 + 0.16 * v) : 0;
+        const v = p / pWindow;
+        return Math.abs(v) < 0.9999 ? 0.011 * Math.sqrt(1 - v * v) * (1 + 0.16 * v) : 0;
       };
-      shell(-Math.PI / 2 + split, Math.PI / 2 - split, 40, windowHalf);
-      shell(Math.PI / 2 + split, 1.5 * Math.PI - split, 20, () => 0);
+      // stations bunch toward the two ends of the window, where its edge turns fastest
+      const front = [
+        ...span(-Math.PI / 2 + split, -pWindow, 11),
+        ...span(-Math.PI / 2, Math.PI / 2, 18).slice(1, -1).map((t) => pWindow * Math.sin(t)),
+        ...span(pWindow, Math.PI / 2 - split, 11),
+      ];
+      shell(front, windowHalf);
+      shell(span(Math.PI / 2 + split, 1.5 * Math.PI - split, 20), () => 0);
       put(g, soup.geometry(), steel);
     }
 
-    // Four bolt bosses, each cut in two at the split, with a brass bead round the foot of every piece.
+    // Four bolt bosses, each cut in two at the split, with a low brass fillet at the foot of every piece.
     for (const sy of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const y = C.y + sy * 0.021;
@@ -1126,15 +1175,15 @@ export function build(ctx) {
           put(g, xCyl(0.005, C.x + x0, C.x + x1, 16).translate(0, y, z), steel);
           const dx = (x0 + x1) / 2;
           const p = Math.atan2(sy * Math.sqrt(sleeveR * sleeveR - dx * dx), dx);
-          put(g, blob((x1 - x0) / 2 + 0.003, 0.0036, 0.0066).rotateZ(p - Math.PI / 2)
+          put(g, blob((x1 - x0) / 2 + 0.0025, 0.003, 0.0062).rotateZ(p - Math.PI / 2)
             .translate(C.x + (sleeveR - 0.0002) * Math.cos(p), C.y + (sleeveR - 0.0002) * Math.sin(p), sz * 0.0162), brass);
         }
         put(g, aim(capScrew(0.00425, 0.005), new V3(C.x + 0.018, y, z), new V3(1, 0, 0)), boltBlack);
       }
     }
 
-    // Main fillet: a wide rippled band along the valley between the two tubes. A ball that touches
-    // both tubes traces the line; the ball is small over the top and bottom and large at the sides.
+    // Main fillet: a broad shallow rippled band in the valley between the two tubes. A ball that
+    // touches both tubes traces the line; it is small over the top and bottom and large at the sides.
     {
       const rhoTop = 0.0026;
       const rhoSide = 0.0046;
@@ -1151,20 +1200,22 @@ export function build(ctx) {
       for (let i = n - 1; i > 0; i--) loop.push(new V3(loop[i].x, loop[i].y, -loop[i].z));
       const pts = new THREE.CatmullRomCurve3(loop, true, 'centripetal').getSpacedPoints(200);
       pts.pop();
-      const radiusAt = (p) => 1.3 * rhoAt((Math.atan2(p.y - C.y, p.x - C.x) + TAU) % TAU);
-      const out = new V3();
-      const away = new V3();
-      const outAt = (p) => {
-        out.set(p.x, 0, p.z).normalize();
-        return out.add(away.set(p.x - C.x, p.y - C.y, 0).normalize());
+      const ballAt = (p) => rhoAt((Math.atan2(p.y - C.y, p.x - C.x) + TAU) % TAU);
+      // the feet sit a hair inside the tubes so the edges of the band do not float
+      const onClamp = (p) => {
+        const k = (clampR - 0.00005) / Math.hypot(p.x, p.z);
+        return new V3(p.x * k, p.y, p.z * k);
       };
-      put(g, filletBead(pts, radiusAt, outAt, 0.0025), brass);
+      const onSleeve = (p) => {
+        const k = (sleeveR - 0.00005) / Math.hypot(p.x - C.x, p.y - C.y);
+        return new V3(C.x + (p.x - C.x) * k, C.y + (p.y - C.y) * k, p.z);
+      };
+      put(g, filletBand(pts, ballAt, onClamp, onSleeve, 0.0025), brass);
     }
 
-    // "MONē" engraved up both sides of the steerer clamp, letter tops toward the rear on the drive side.
-    for (const sz of [-1, 1]) {
-      put(g, onAtlas(arcDecal(new V3(0, yc - 0.014, 0), new V3(0, yc + 0.014, 0), clampR + 0.0002, 0.6, new V3(0, 0, sz), 8), AT.stamp), artMat);
-    }
+    // "MONē" engraved up the drive side of the steerer clamp, just behind the fillet, letter tops
+    // toward the rear. Tone on tone: it reads close up and all but vanishes from the saddle.
+    put(g, onAtlas(arcDecal(new V3(0, yc - 0.0125, 0), new V3(0, yc + 0.0125, 0), clampR + 0.0002, 0.009 / clampR, new V3(0.17, 0, 0.985), 8), AT.stamp), artMat);
     finish(g, bodies.steer, 'stem', null, [steel]);
   }
 
@@ -1198,7 +1249,8 @@ export function build(ctx) {
   };
   {
     const g = new THREE.Group();
-    const half = filletPath([C.clone(), lower, upper, barEnd], 0.025, 12, 1);
+    // the lower bends are tighter, which leaves the opening 5 mm inside corners
+    const half = filletPath([C.clone(), lower, upper, barEnd], [0.021, 0.025], 12, 1);
     half.splice(half.length - 1, 0, upper.clone().addScaledVector(gDir, roundFrom));
     const along = [0];
     for (let i = 1; i < half.length; i++) along.push(along[i - 1] + half[i].distanceTo(half[i - 1]));
@@ -1217,14 +1269,15 @@ export function build(ctx) {
       return { a: r, b: r, e: 2 };
     }, 28), carbon);
 
-    // Cross brace: a straight 16 mm tube that swells a little where it runs into the risers.
+    // Cross brace: a straight 16 mm tube that swells by 1 mm as it runs into the risers. It ends
+    // 4 mm past the riser centreline, where the whole end face is inside the riser.
     const rBrace = TUBE.barBrace / 2;
     const bz = braceEnd.z;
     const swell = [];
-    for (let i = 0; i <= 5; i++) swell.push([rBrace + 0.002 * (i / 5) ** 2, bz - 0.034 + 0.015 * (i / 5), true]);
+    for (let i = 0; i <= 5; i++) swell.push([rBrace + 0.001 * smooth(i / 5), bz - 0.033 + 0.014 * (i / 5), true]);
     const braceRows = [...swell.map(([r, z]) => [r, -z, true]).reverse(), ...swell];
-    braceRows.unshift([swell[5][0], -bz]);
-    braceRows.push([swell[5][0], bz]);
+    braceRows.unshift([swell[5][0], -bz - 0.004]);
+    braceRows.push([swell[5][0], bz + 0.004]);
     put(g, lathe(braceRows, 24).rotateX(Math.PI / 2).translate(braceEnd.x, braceEnd.y, 0), carbon);
 
     // Gold graphics, all on the front: wordmark down the right riser, badge on the left of the
@@ -1243,7 +1296,7 @@ export function build(ctx) {
   // ODI Vanquish Lock-On. Built about +Y (pointing outboard) with y = 0 at the bar end; lathe angle 0
   // is the top of the bar and a quarter turn is the rider's side, as SPEC.GRIP measures its angles.
   const gripArt = (() => {
-    const purple = '#8436a8';
+    const purple = '#7a3c98';
     // map: white, except the end disc's square, which carries the white ODI mark on purple
     const map = U.artTexture(256, 256, (c, w, h) => {
       c.fillStyle = '#ffffff';
@@ -1287,7 +1340,7 @@ export function build(ctx) {
     const rowArc = (TAU / GRIP.rowsAround) * rT;
     const patLen = GRIP.patternLength;
     const yPat = -(GRIP.endBand + patLen);
-    const body = new THREE.Color(0x8436a8);
+    const body = new THREE.Color(0x7a3c98);
     const wedge = new THREE.Color(0x6a2f6a);
     const bodyTint = [body.r, body.g, body.b];
     const wedgeTint = [wedge.r, wedge.g, wedge.b];
@@ -1388,7 +1441,7 @@ export function build(ctx) {
       for (let i = 0; i < 3; i++) {
         const a = tri[i];
         const m = edgeNormal(a, tri[(i + 1) % 3], c, true);
-        poly = clip(poly, m[0], m[1], m[0] * a[0] + m[1] * a[1] + 0.0008);
+        poly = clip(poly, m[0], m[1], m[0] * a[0] + m[1] * a[1] + 0.0012);
         const dl = Math.hypot(c[0] - a[0], c[1] - a[1]);
         const d = [(c[0] - a[0]) / dl, (c[1] - a[1]) / dl];
         poly = clip(poly, d[0], d[1], d[0] * a[0] + d[1] * a[1] + 0.0043);
@@ -1703,7 +1756,8 @@ export function build(ctx) {
     const strapLug = [xy(onBolt(-4.5, -4.5)), xy(onBolt(4.5, -4.5)), xy(onBolt(4.5, 4.5)), polar(11.3, 222), polar(11.3, 203), polar(14.3, 203), xy(onBolt(-4.5, 4.5))];
     put(g, U.plate(strapLug, 10, cast, [], 0.8).geometry, cast);
     put(g, U.plate([xy(onBolt(6, -4.5)), xy(onBolt(14.5, -4.5)), xy(onBolt(14.5, 7.5)), xy(onBolt(6, 7.5))], 10, cast, [], 0.8).geometry, cast);
-    put(g, aim(lathe([[3.3, -2.4], [4.25, -0.6], [4.05, 0], [2.3, 0], [2.3, -2], [0, -2]], 12), onBolt(-5.3, 0), bd.clone().negate()), boltBlack);
+    // bright socket head standing proud of the strap lug, as on the owner's levers
+    put(g, aim(lathe([[4, 0], [4, 4.2], [3.6, 4.8], [2.3, 4.8], [2.3, 2.6], [0, 2.6]], 14), onBolt(-5.3, 0), bd.clone().negate()), steel);
     put(g, aim(cyl(2, 3, 8), onBolt(5.25, 0), bd), boltBlack);
 
     // clevis for the blade: two plates, the top one with the triangular recess round the pin head
@@ -1738,7 +1792,8 @@ export function build(ctx) {
       return [new V3(along(REAR, z) - 0.12, lerp(-6.2, 0.6, v), z), rearN];
     }, 6), LART.trp, side < 0), leverArtMat);
     const lugN = bn.clone().negate();
-    put(g, onLeverArt(decalGrid((u, v) => [onBolt(lerp(1.5, -1.5, v), -4.62, lerp(-2.6, 2.6, u)), lugN], 1), LART.torque, side < 0), leverArtMat);
+    // the lug's side faces stand 0.8 out from its outline, the size of the plate's bevel
+    put(g, onLeverArt(decalGrid((u, v) => [onBolt(lerp(1.2, -1.8, v), -5.42, lerp(-2.6, 2.6, u)), lugN], 1), LART.torque, side < 0), leverArtMat);
     const body = mount(finish(holder, bodies.steer, 'brakes', label, [cast]), frame);
 
     // Blade on its pivot, with the reach adjuster that rides on it.
@@ -1809,18 +1864,22 @@ export function build(ctx) {
     put(g, ringSeg(11.1, 14.3, -6.35, 6.35, 4 * DEG, 129 * DEG, 12), gold);
     for (const [z0, z1] of [[-6.35, -2.95], [-2.85, 2.85], [2.95, 6.35]]) put(g, zCyl(3.75, z0, z1, 14).translate(-11, 11, 0), gold);
     put(g, zCyl(1.6, -6.5, 6.5, 8).translate(-11, 11, 0), steel);
-    put(g, box(13, 20, 0.6, 6.6, -5, 5), gold);
-    put(g, box(13, 20, -6.6, -0.6, -5, 5), gold);
-    put(g, capScrew(3.5, 3.6, 12).translate(16.5, 10.2, 0), steel);
+    // split lugs kept short and narrow, so the brake's reach knob clears them at full pull
+    put(g, box(13, 19.2, 0.6, 6.6, -4.2, 4.2), gold);
+    put(g, box(13, 19.2, -6.6, -0.6, -4.2, 4.2), gold);
+    put(g, capScrew(3.5, 3.6, 12).translate(16, 10.2, 0), steel);
     // perch: pivot boss, the web down to the barrel arm, barrel boss
     put(g, cyl(5.5, 15.5, 18).translate(0, -20.5, TRIGGER.pivotZ), gold);
     const web = roundPoly([[-13.5, -5], [-1, -12.5], [5, -13.5], [5, -23], [-5.5, -30], [-6, -38], [-14, -38]], [1, 1, 2, 3, 3, 2, 2], 3);
-    put(g, U.plate(web, 9, gold, [], 0.8).geometry.translate(0, 0, -4.5), gold);
-    put(g, zCyl(3.5, -14.3, -8.6, 14).translate(barrelX, barrelY, 0), gold);
+    // the web stops 0.4 mm short of the brake clamp, whose outboard face is at z = -8 here
+    put(g, U.plate(web, 7.6, gold, [], 0.8).geometry.translate(0, 0, -3.8), gold);
+    put(g, zCyl(3.5, -14.3, -7.4, 14).translate(barrelX, barrelY, 0), gold);
     // barrel adjuster and the ferrule the housing sits in
     put(g, cyl(6, 1.5, 12, 4).rotateX(Math.PI / 2).translate(barrelX, barrelY, -15.05), boltBlack);
     put(g, fluted(6, 5.4, 10, -31.4, -15.8).translate(barrelX, barrelY, 0), boltBlack);
     put(g, zCyl(3, -41.4, -31.4, 10).translate(barrelX, barrelY, 0), boltBlack);
+    // bright housing stop ring at the end of the ferrule
+    put(g, zCyl(3.3, -42.4, -41.4, 12).translate(barrelX, barrelY, 0), steel);
     const body = mount(finish(holder, bodies.steer, 'dropper', 'Paul Dropper Trigger'), triggerFrame);
 
     // Lever: hub on the pivot bolt, cable lobe with its pinch screw, arm and ribbed thumb pad.
@@ -1899,6 +1958,12 @@ export function build(ctx) {
     ];
     return { n, free: { out, bias, toward } };
   };
+  // Nothing holds the lines at the lower cup. They sweep round the head tube with a share of the
+  // steering angle, so a loop does not fold into a hairpin at full lock.
+  const cupSway = {
+    body: 'steer', weight: CUP_SWAY, pivot: new V3().setFromMatrixPosition(steerRest), axis: steerUp,
+    local: new V3(1, 0, 0), ref: new V3(1, 0, 0).transformDirection(steerRest),
+  };
   // The caliper's hose neck points straight out from the axle, so the hose runs in toward it.
   const intoCaliper = (caliper, axle) => new V3(axle[0] - caliper[0], axle[1] - caliper[1], 0);
   // A line zip-tied into the three double guides under the down tube, bowing a little between them.
@@ -1921,23 +1986,25 @@ export function build(ctx) {
   const rearStart = node('steer', leverR.hoseAt, leverR.hoseDir, 12);
   const rearFront = node('steer', new V3(...LOOPS.rear.lead), new V3(...LOOPS.rear.leadDir), 18);
   const rearCup = node('frame', headPoint(...LINE_PASS.hose), new V3(-0.64, -0.74, 0.06), 12);
+  rearCup.sway = cupSway;
   const rearNodes = [
     rearStart,
     rearFront,
     loopAt(rearFront, ...LOOPS.rear.hang, rearCup, 18),
     rearCup,
     ...guided(ROUTING.hoseStandOff, ROUTING.guideSlotZ, 6),
-    node('frame', onDT(0.075, rDT + 0.0037, -0.008), null, 6),
-    node('frame', new V3(0.027, -0.0215, -0.017), new V3(-0.74, -0.65, -0.19), 5),
-    // slack under the shell for the swingarm to take up as it turns
-    { n: 5, free: { out: 0.0115, bias: 0.5, toward: [{ body: 'frame', dir: new V3(0, -1, 0), weight: 1 }] } },
-    node('swingarm', new V3(-0.018, -0.0335, -0.03), new V3(-0.967, 0.033, -0.253), 6),
+    node('frame', onDT(0.078, rDT + 0.0037, -0.008), null, 6),
+    node('frame', new V3(0.0272, -0.0137, -0.01), new V3(-0.573, -0.795, -0.198), 5),
+    // slack under the shell for the swingarm to take up as it turns; the anchors either side are
+    // placed so the sweep stays above a 25 mm bend radius through the whole travel
+    { n: 5, free: { out: 0.014, bias: 0.5, toward: [{ body: 'frame', dir: new V3(0, -1, 0), weight: 1 }] } },
+    node('swingarm', new V3(-0.0273, -0.0342, -0.0322), new V3(-0.929, 0.279, -0.245), 6),
     node('swingarm', new V3(-0.06, -0.0185, -0.0398), null, 5),
     node('swingarm', new V3(-0.1, -0.0172, -0.0478), null, 4),
     // stay under the chainstay until the crank arm has swept past, then roll to the outside,
     // climb to the seat stay and go over a 30 mm arc into the caliper
-    node('swingarm', new V3(-0.15, -0.0133, -0.0528), null, 4),
-    node('swingarm', new V3(-0.18, -0.011, -0.0566), null, 3),
+    node('swingarm', new V3(-0.15, -0.0133, -0.0493), null, 4),
+    node('swingarm', new V3(-0.18, -0.0116, -0.0546), null, 3),
     node('swingarm', new V3(-0.203, -0.0016, -0.0625), null, 3),
     node('swingarm', new V3(-0.2174, 0.0021, -0.0632), null, 3),
     node('swingarm', new V3(-0.2281, 0.0121, -0.064), riserDir, 6),
@@ -1972,15 +2039,18 @@ export function build(ctx) {
   const cableStart = node('steer', triggerFrame.point(barrelX * 0.001, barrelY * 0.001, TRIGGER.housingFrom * 0.001), triggerFrame.dir(0, 0, -1), 12);
   const cableLead = node('steer', new V3(...LOOPS.cable.lead), new V3(...LOOPS.cable.leadDir), 16);
   const cableCup = node('frame', headPoint(...LINE_PASS.cable), new V3(-0.62, -0.78, -0.03), 12);
+  cableCup.sway = cupSway;
   const cableNodes = [
     cableStart,
     cableLead,
     loopAt(cableLead, ...LOOPS.cable.hang, cableCup, 18),
     cableCup,
-    ...guided(ROUTING.cableStandOff, -ROUTING.guideSlotZ, 5),
-    node('frame', new V3(0.098, 0.0842, -0.0158), null, 5),
-    node('frame', new V3(0.0765, 0.0832, -0.0235), null, 5),
-    node('frame', new V3(0.0566, 0.0861, -0.0189), null, 8),
+    ...guided(ROUTING.cableStandOff, -ROUTING.guideSlotZ, 2),
+    // straight to 2 mm past the end of the lowest guide, then one even turn round the tube
+    node('frame', onDT(G3 - 0.007, rDT + ROUTING.cableStandOff, -ROUTING.guideSlotZ), dtDown, 6),
+    node('frame', new V3(0.0916, 0.072, -0.0122), null, 6),
+    node('frame', new V3(0.0666, 0.0706, -0.0233), null, 6),
+    node('frame', new V3(0.0452, 0.0837, -0.0229), null, 8),
     node('frame', new V3(...PT.frame.dropperCableGap), null, 8),
     node('frame', portMouth, portDirIn, 3),
     node('frame', portMouth.clone().addScaledVector(portDirIn, 0.018), portDirIn, 0),
