@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createBikeSim } from '../src/physics/bike-sim.js';
-import { FORK } from '../src/spec.js';
+import { FORK, WHEEL } from '../src/spec.js';
 import { createCourse } from '../src/trail/course.js';
 import { createProfileTerrain } from '../src/trail/profile-terrain.js';
 import { createRider } from '../src/trail/rider.js';
@@ -14,11 +14,12 @@ import { createPose } from '../src/trail/pose.js';
 import { FRAME_DT, lcg, isFiniteState } from './helpers.mjs';
 
 const SLOW = process.env.TRAIL_SLOW === '1' ? false : 'set TRAIL_SLOW=1 to run';
-// s from the release of the brakes to the finish event, measured at seed 7 and cruise 7 on this course and physics.
-// The plan's 111 s counted two more seconds of standing still.
-const RUN_TIME = 109.2;
+const RUN_TIME = 111; // s from the release of the brakes to the finish event at seed 7 and cruise 7, as the plan has it; 109.2 s is measured on this course and physics
 const EVENTS = ['spawn', 'release', 'stall', 'push', 'crash', 'respawn', 'finish'];
 const DEG = Math.PI / 180;
+// m a tyre may be off the ground: 0.3 m of ledge leaves 0.23 m under it; elsewhere the rollers at cruise 9 give 0.15 m, and without the body-movement couple seed 7 gets to 0.31 m off a rock
+const LIFT = { ledge: 0.25, on: 0.2, off: 0.35 };
+const LEDGE = { height: 0.1, before: 0.5, after: 4 }; // a step this high counts as a ledge, from this far before it to this far after
 
 const worlds = new Map();
 function world(seed) {
@@ -43,14 +44,39 @@ function setup({ seed = 7, cruise = 7, assist = true, riderMass = 80, at = 0 } =
   const intent = { brake: false, pedal: false, held: false };
   session.spawn({ at });
   pose.snap();
-  return { course, sim, rider, session, pose, events, intent };
+  return { course, points, sim, rider, session, pose, events, intent };
+}
+
+// The distance from (x, y) to the ground polyline, over the points within reach of x.
+function clearance(points, x, y, reach = 0.9) {
+  let lo = 0;
+  let hi = points.length / 2 - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (points[m * 2] <= x - reach) lo = m;
+    else hi = m;
+  }
+  let best = Infinity;
+  for (let i = lo; i < points.length / 2 - 1 && points[i * 2] <= x + reach; i++) {
+    const ax = points[i * 2];
+    const ay = points[i * 2 + 1];
+    const bx = points[i * 2 + 2] - ax;
+    const by = points[i * 2 + 3] - ay;
+    const span = bx * bx + by * by;
+    const u = span > 0 ? Math.min(Math.max(((x - ax) * bx + (y - ay) * by) / span, 0), 1) : 0;
+    best = Math.min(best, Math.hypot(x - ax - u * bx, y - ay - u * by));
+  }
+  return best;
 }
 
 // One run to the finish event, then two seconds for the finish brake. dtOf(i) gives the frame time; each(w) runs before every frame.
 function ride(w, { seconds = 260, dtOf = null, each = null } = {}) {
   const { sim, session, pose, rider } = w;
   const t = sim.telemetry;
-  const rec = { finite: true, contacts: 0, forkBottom: 0, leanMax: 0, speedMax: 0, momentMax: 0, faults: sim.faults };
+  // lift: the most a tyre is off the ground away from a ledge; liftLedge: the same at a ledge
+  const rec = { finite: true, contacts: 0, forkBottom: 0, leanMax: 0, speedMax: 0, momentMax: 0, lift: 0, liftAt: 0, liftLedge: 0, faults: sim.faults };
+  const ledges = w.course.steps.filter((st) => st.h >= LEDGE.height);
+  const wheels = [[sim.poses.frontWheel.p, WHEEL.front.tyreRadius], [sim.poses.rearWheel.p, WHEEL.rear.tyreRadius]];
   let time = 0;
   let after = 0;
   for (let i = 0; time < seconds && after < 2; i++) {
@@ -67,6 +93,14 @@ function ride(w, { seconds = 260, dtOf = null, each = null } = {}) {
     rec.leanMax = Math.max(rec.leanMax, Math.abs(p.lean));
     rec.speedMax = Math.max(rec.speedMax, t.speed);
     rec.momentMax = Math.max(rec.momentMax, Math.abs(rider.state.moment));
+    for (const [hub, radius] of wheels) {
+      const gap = clearance(w.points, hub[0], hub[1]) - radius;
+      if (ledges.some((st) => hub[0] > st.s - LEDGE.before && hub[0] < st.s + LEDGE.after)) rec.liftLedge = Math.max(rec.liftLedge, gap);
+      else if (gap > rec.lift) {
+        rec.lift = gap;
+        rec.liftAt = hub[0];
+      }
+    }
   }
   rec.phase = session.phase;
   rec.rest = rider.state.s;
@@ -99,6 +133,8 @@ test('trail ride: seed 7 at cruise 7 rides the whole course and stops at the fin
   assert.ok(r.leanMax > 20 * DEG && r.leanMax < 30 * DEG, `largest lean ${(r.leanMax / DEG).toFixed(1)} degrees`);
   assert.ok(r.speedMax < 7 + 0.75, `the speed hold keeps to the cruise: ${r.speedMax.toFixed(2)} m/s`);
   assert.ok(r.momentMax <= 250, 'the couple stays inside its cap');
+  assert.ok(r.lift < LIFT.on, `the tyres stay within ${LIFT.on} m of the ground: ${r.lift.toFixed(3)} m at ${r.liftAt.toFixed(1)} m`);
+  assert.ok(r.liftLedge > 0.1 && r.liftLedge < LIFT.ledge, `and drop off the ledge ${r.liftLedge.toFixed(3)} m clear of it`);
   assert.equal(w.session.station, w.course.stations[w.course.stations.length - 1], 'every station was passed');
 });
 
@@ -293,7 +329,7 @@ function heapPerCall() {
         sim.step(DT);
         pose.update(DT, false);
       }
-      return { rider, session, pose };
+      return { sim, rider, session, pose };
     }
     // three of each: with a single one the closures are compiled for that one alone and hide what would be boxed
     const made = [make(114), make(300), make(496)];
@@ -315,16 +351,44 @@ function heapPerCall() {
     const rider = count((i) => w.rider.update(1e-6, intents[i & 3]));
     const session = count((i) => w.session.beforeStep(1e-6, intents[i & 3]));
     const pose = count((i) => w.pose.update(1e-6, (i & 3) === 3));
-    console.log(JSON.stringify({ phase: w.session.phase, rider, session, pose }));
+    // the pose again over a ride played back into the sim's own arrays: the wheels cross knots, features and chunks as they do in a frame
+    const m = made[0];
+    const FRAMES = 3000;
+    const tape = new Float64Array(FRAMES * 5);
+    const rear = m.sim.poses.rearWheel.p;
+    const front = m.sim.poses.frontWheel.p;
+    for (let i = 0; i < FRAMES; i++) {
+      m.session.beforeStep(DT, intents[0]);
+      m.sim.step(DT);
+      tape.set([rear[0], rear[1], front[0], front[1], m.sim.telemetry.speed], i * 5);
+    }
+    const play = (i) => {
+      const o = (i % FRAMES) * 5;
+      rear[0] = tape[o];
+      rear[1] = tape[o + 1];
+      front[0] = tape[o + 2];
+      front[1] = tape[o + 3];
+      m.sim.telemetry.speed = tape[o + 4];
+    };
+    const played = count(play);
+    const moving = count((i) => {
+      play(i);
+      m.pose.update(DT, (i & 7) === 7);
+    });
+    console.log(JSON.stringify({ phase: w.session.phase, rider, session, pose, played, moving, rode: tape[(FRAMES - 1) * 5] - tape[0], ridden: m.session.phase }));
   `;
   return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' }));
 }
 
-test('trail ride: rider.update, session.beforeStep and pose.update allocate nothing after warm-up', () => {
+test('trail ride: rider.update, session.beforeStep and pose.update allocate nothing after warm-up', (t) => {
   const bytes = heapPerCall();
   assert.equal(bytes.phase, 'riding');
   // one boxed number per call would be 16 bytes; reading the heap size itself costs a few hundred bytes per run
   for (const name of ['rider', 'session', 'pose']) assert.ok(bytes[name] < 2, `${name}: ${bytes[name].toFixed(2)} bytes per call`);
+  assert.equal(bytes.ridden, 'riding');
+  assert.ok(bytes.rode > 250, `the ride played back covers ${bytes.rode.toFixed(0)} m`);
+  assert.ok(bytes.moving < 2 && bytes.played < 2, `pose.update on a moving state: ${bytes.moving.toFixed(2)} bytes per call, ${bytes.played.toFixed(2)} for the playing back alone`);
+  t.diagnostic(`bytes per call: rider ${bytes.rider.toFixed(2)}, session ${bytes.session.toFixed(2)}, pose ${bytes.pose.toFixed(2)} on a held state and ${bytes.moving.toFixed(2)} over ${bytes.rode.toFixed(0)} m of ride`);
 });
 
 // ------------------------------------------------------------------- slow
@@ -335,14 +399,19 @@ test('trail ride, slow: 12 seeds at cruise 5, 7 and 9 with the couple on and off
   for (const cruise of [5, 7, 9]) {
     for (const assist of [true, false]) {
       let worstFork = 0;
+      let worstLift = 0;
       for (let seed = 1; seed <= 12; seed++) {
         const r = ride(setup({ seed, cruise, assist }));
         runs++;
         if (!clean(r)) failed.push(`seed ${seed} cruise ${cruise} couple ${assist ? 'on' : 'off'}: ${brief(r)}`);
         worstFork = Math.max(worstFork, r.forkBottom);
+        worstLift = Math.max(worstLift, r.lift);
         if (cruise < 9 && r.forkBottom > 10) failed.push(`seed ${seed} cruise ${cruise} couple ${assist ? 'on' : 'off'}: fork bottomed on ${r.forkBottom} frames`);
+        // the couple keeps the wheels down on every seed; without it only the seed the page ships is held to a figure
+        if ((assist || seed === 7) && r.lift >= (assist ? LIFT.on : LIFT.off)) failed.push(`seed ${seed} cruise ${cruise} couple ${assist ? 'on' : 'off'}: a tyre ${r.lift.toFixed(3)} m off the ground at ${r.liftAt.toFixed(1)} m`);
+        if (r.liftLedge >= LIFT.ledge) failed.push(`seed ${seed} cruise ${cruise} couple ${assist ? 'on' : 'off'}: a tyre ${r.liftLedge.toFixed(3)} m up at the ledge`);
       }
-      console.log(`cruise ${cruise} couple ${assist ? 'on ' : 'off'}: fork bottomed on at most ${worstFork} frames in a run`);
+      console.log(`cruise ${cruise} couple ${assist ? 'on ' : 'off'}: fork bottomed on at most ${worstFork} frames in a run; a tyre at most ${worstLift.toFixed(3)} m off the ground away from the ledge`);
     }
   }
   assert.equal(runs, 72);

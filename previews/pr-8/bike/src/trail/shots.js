@@ -12,34 +12,33 @@ const LANE_SLACK = 3; // m past the end of a lane where a side camera still keep
 const BESIDE_GRID = 0.25; // m between the cached heights of the ground beside the tread
 const FIXED_HOLD = 0.5; // share of the half width of the picture that a locked-off camera lets the bike run ahead of its pan
 
-// Distances in m, lenses in degrees of vertical field of view, times in s. portrait holds the values used when the view is taller than wide.
-// rail: on the centre line `back` behind the bike plus `lag` seconds of travel, `up` above the rail, `out` toward the outside of a bend; looks `ahead` of the bike, `look` above the rail
-// pass: stands `ahead` of the start, `right` of the centre line and `up` above the rail, and pans with the bike; from `hold` to `until` m it rises onto the shot named by `then`, rolling off once that shot's place on the rail is within `ease` m
-// bar: `ahead` of the middle of the bike, `up` above the tread, pitched by `pitch` degrees, taking `follow` of the slope and the lean; `smooth`: the low-pass the caller gives both
-// wheel: `ahead` of the front axle and `out` to one side, `up` above the ground there and never under `level` above the tread; looks at the axle, `look` above the tread
-// side: `out` to one side (1 is downhill), `up` above the hillside there, level with the bike
-// fixed: the authored position `spot` of course-data; pans with the bike, `lag` seconds behind it
-// rush: degrees added to the lens at speed. fallback: the shot used in its place where the drone is off.
+// Distances in m, lenses in degrees of vertical field of view, times in s; portrait: what changes when the view is taller than wide; rush: degrees the lens opens at speed
 export const SHOTS = {
+  // pass: `ahead` of the start, `right` of the centre line, `up` above the rail, panning with the bike; from `hold` to `until` m it rises onto the shot `then`, rolling off within `ease` m of it
   // at the edge of the cleared corridor: the hillside keeps no other ground free of trunks at the start
   opening: { kind: 'pass', ahead: 3.2, right: 0.65, up: 0.5, hold: 4.2, ease: 0.8, until: 12, then: 'chase', fov: 38, portrait: { fov: 50 } },
+  // rail: on the centre line `back` behind the bike plus `lag` seconds of travel, `up` above the rail, `out` toward the outside of a bend; looks `ahead` of the bike, `look` above the rail
   chase: { kind: 'rail', back: 4.6, up: 1.6, out: 0.25, lag: 0.35, ahead: 2.5, look: 0.9, fov: 60, rush: 4, portrait: { back: 5.2, up: 1.9, fov: 75 } },
   chaseLow: { kind: 'rail', back: 3.8, up: 0.9, out: 0.25, lag: 0.35, ahead: 2.5, look: 0.7, fov: 60, rush: 4, portrait: { back: 4.4, up: 1.1, fov: 75 } },
   chaseHigh: { kind: 'rail', back: 5, up: 2.2, out: 0.25, lag: 0.35, ahead: 2.5, look: 0.9, fov: 50, rush: 4, portrait: { back: 5.6, up: 2.5, fov: 63 } },
   chaseOver: { kind: 'rail', back: 6, up: 3.2, out: 0, lag: 0.35, ahead: 1.5, look: 0.7, fov: 55, rush: 0, portrait: { back: 6.6, up: 3.5, fov: 68 } },
+  // fallback: the shot used in its place where the drone is off
   drone: { kind: 'rail', back: 8, up: 12, out: 0, lag: 0, ahead: 0, look: SUBJECT, fov: 50, rush: 0, fallback: 'chaseOver', portrait: { back: 8, up: 12, fov: 62 } },
   // where the orbit rig starts from when it is chosen by name, and its lens
   orbit: { kind: 'rail', back: 4.2, up: 1.9, out: 0, lag: 0, ahead: 0, look: 0.85, fov: 40, rush: 0, portrait: { back: 4.2, up: 1.9, fov: 52 } },
+  // bar: `ahead` of the middle of the bike, `up` above the tread, pitched by `pitch` degrees, taking `follow` of the slope and the lean; `smooth`: the low-pass the caller gives both
   bar: { kind: 'bar', ahead: -0.4, up: 1.6, pitch: -14, follow: 0.3, smooth: 0.2, fov: 80, rush: 4, portrait: { fov: 90 } },
+  // wheel: `ahead` of the front axle and `out` to one side, `up` above the ground there and never under `level` above the tread; looks at the axle, `look` above the tread
   // inside the cleared corridor, so no trunk can stand in it
   wheel: { kind: 'wheel', ahead: 1.1, out: 0.65, side: 1, up: 0.45, level: 0.2, look: 0.37, fov: 45, rush: 0, portrait: { fov: 60, frame: 0.27 } },
+  // side: `out` to one side (1 is downhill), `up` above the hillside there, level with the bike
   // 0.6 m inside the 7 m lanes, more than a trunk radius
   side: { kind: 'side', side: 1, out: 6.4, up: 1.2, ahead: 0, fov: 35, rush: 0, portrait: { fov: 47 } },
   sideUphill: { kind: 'side', side: -1, out: 6.4, up: 1.2, ahead: 0, fov: 35, rush: 0, portrait: { fov: 47 } },
   // the wide view of a crash; no lane is kept for it, so the caller pushes it out of trunks
   crash: { kind: 'side', side: 1, out: 6, up: 1.5, ahead: 0, fov: 55, rush: 0, portrait: { fov: 68 } },
 };
-// the locked-off cameras: position and lens are authored in course-data
+// fixed, the locked-off cameras: the authored position `spot` and lens of course-data; pans with the bike, `lag` seconds behind it
 CAMERAS.forEach((c, spot) => {
   SHOTS[c.id] = { kind: 'fixed', spot, lag: 0.15, fov: c.fov, rush: 0, portrait: { fov: c.fov + 15 } };
 });
@@ -335,10 +334,7 @@ function frameLow(out) {
 
 const number = (x) => (x - x === 0 ? x : 0);
 
-// id: a key of SHOTS, or 'director' for the shot of the table at pose.sRef; an unknown id is the chase.
-// aspect: width over height. t: seconds since the shot began; no shot depends on it, shake() does.
-// out: position, target, up and subject (the point of the bike the shot frames) as [x, y, z] in world space, fov in degrees,
-// shot (the id evaluated) and its span from and to along the course (the whole course for a shot chosen by name).
+// id: a key of SHOTS or 'director' (the table's shot at pose.sRef), else the chase; aspect: width over height; t is for shake() only. out: position, target, up and subject as world [x, y, z], fov, and the shot with its span from and to.
 export function evaluate(id, pose, course, aspect, t, out = { position: [0, 0, 0], target: [0, 0, 0], fov: 0 }) {
   mem[S] = number(pose.sRef);
   mem[V] = Math.min(Math.max(number(pose.speed), 0), 15);

@@ -674,20 +674,23 @@ test('trail course: seed 7 is the course of the plan', () => {
 // ----------------------------------------------------------------- timing
 
 test('trail course: the course builds in under 30 ms and its polyline in under 100 ms', (t) => {
-  // the least of several calls, because on a busy machine any one of them can be held up
-  let best = firstBuild;
-  let bestPoints = firstPoints;
-  for (let k = 0; k < 40 && (k < 5 || best >= 30 || bestPoints >= 100); k++) {
+  // the median of several calls: half of them have to keep the budget, and one held up on a busy machine does not count
+  const builds = [];
+  const polylines = [];
+  for (let k = 0; k < 9; k++) {
     const a = performance.now();
     const c = createCourse();
     const b = performance.now();
     c.profilePoints();
-    best = Math.min(best, b - a);
-    bestPoints = Math.min(bestPoints, performance.now() - b);
+    builds.push(b - a);
+    polylines.push(performance.now() - b);
   }
-  t.diagnostic(`createCourse: first call ${firstBuild.toFixed(1)} ms, best ${best.toFixed(1)} ms; profilePoints: first call ${firstPoints.toFixed(1)} ms, best ${bestPoints.toFixed(1)} ms`);
-  assert.ok(best < 30, `createCourse takes ${best} ms at best`);
-  assert.ok(bestPoints < 100, `profilePoints takes ${bestPoints} ms at best`);
+  const median = (list) => list.sort((p, q) => p - q)[(list.length - 1) / 2];
+  const build = median(builds);
+  const polyline = median(polylines);
+  t.diagnostic(`createCourse: first call ${firstBuild.toFixed(1)} ms, median ${build.toFixed(1)} ms; profilePoints: first call ${firstPoints.toFixed(1)} ms, median ${polyline.toFixed(1)} ms`);
+  assert.ok(build < 30, `createCourse takes ${build} ms`);
+  assert.ok(polyline < 100, `profilePoints takes ${polyline} ms`);
   // the first calls run before anything is compiled, perhaps beside other work, so they get ten times the budget
   assert.ok(firstBuild < 300, `the first createCourse took ${firstBuild} ms`);
   assert.ok(firstPoints < 1000, `the first profilePoints took ${firstPoints} ms`);

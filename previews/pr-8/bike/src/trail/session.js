@@ -31,6 +31,7 @@ const BEHIND = 5; // m, a crash respawns at the last station at least this far b
 const AGAIN = 30; // m, a second stall or crash this close to the last one respawns ahead
 const WATCH_GAIN = 20; // m
 const WATCH_TIME = 15; // s without WATCH_GAIN of progress count as a stall
+const LONGEST = 0.2; // s, more than the sim advances in one frame at any time scale; a longer frame would run several timers out at once
 
 // timers and marks live in one array: a number kept in a closure variable is boxed at every write
 const CLOCK = 0, TOTAL = 1, WAIT = 2, STILL = 3, PITCHED = 4, TOUCHING = 5, MARK_S = 6, MARK_T = 7, PUSH_T = 8, TROUBLE = 9, FROM = 10, REST = 11;
@@ -119,7 +120,8 @@ export function createSession({ sim, course, rider }) {
   }
 
   // at: metres, the spawn is at the station at or before it; null means the last station passed. ahead: one station further.
-  function spawn({ at = null, ahead: skip = false } = {}) {
+  function spawn(options) {
+    const { at = null, ahead: skip = false } = options || {};
     let i = index;
     if (at !== null && at - at === 0) {
       i = 0;
@@ -143,9 +145,10 @@ export function createSession({ sim, course, rider }) {
   // A stall or a crash at s: decides where the respawn goes and remembers the spot.
   function trouble(s, cause, forward) {
     const again = forward || Math.abs(s - mem[TROUBLE]) < AGAIN;
-    ahead = again;
     why = cause;
     target = stationFor(s, again);
+    // past the last station nothing lies ahead, and the respawn says so
+    ahead = stations[target] > s;
     mem[TROUBLE] = again ? -Infinity : s;
     mem[FROM] = s;
   }
@@ -203,6 +206,7 @@ export function createSession({ sim, course, rider }) {
   // intent: { brake, pedal, held }, all boolean
   function beforeStep(dt, intent = IDLE) {
     if (!(dt >= 0)) return;
+    if (dt > LONGEST) dt = LONGEST;
     if (phase === 'settling') {
       mem[WAIT] -= dt;
       if (mem[WAIT] > 0) {

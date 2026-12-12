@@ -5,6 +5,7 @@ import {
 } from 'three';
 import { FEATURES } from './course-data.js';
 import { buildGroundChunk, bumpFrames, planks, CHUNKS, WEIGHTS, PLANKS } from './ground-data.js';
+import { pushOut } from './scatter.js';
 
 const HORIZON = 0xe8e3d8; // the sky at eye level, and the haze the far ground fades into
 const ZENITH = 0xb4cbe0;
@@ -21,6 +22,7 @@ const PLANK = 0xa39479;
 const BUMP_CELLS = 8; // quads along a bump
 const STRIP = [[-0.2, 0], [-0.08, 1], [0, 1], [0.08, 1], [0.2, 0]]; // a root or log across the tread: m past the tread edge (0 is the centre), share of the height
 const MAX_SKEW = 0.6; // rad a root lies off square
+const CAMERA_CLEAR = 0.25; // m a camera keeps from a trunk or a boulder
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 
@@ -222,6 +224,7 @@ export function createScenery({ renderer, scene, camera, course, scatter, tier }
   const group = new Group();
   group.name = 'trail';
   const env = { renderer, course, scatter, tier };
+  const spot = [0, 0, 0];
   const layers = [plainSky(env), plainGround(env)];
   for (const layer of layers) group.add(layer.group);
   // the same kind of fog and the same tone mapping as the studio, so the bike keeps its compiled shaders
@@ -258,7 +261,14 @@ export function createScenery({ renderer, scene, camera, course, scatter, tier }
     },
     groundHeight: (x, z) => course.groundY(x, z),
     // Moves a camera position out of trunks and boulders, in place.
-    pushOut: (v) => v,
+    pushOut(v) {
+      spot[0] = v.x;
+      spot[2] = v.z;
+      pushOut(scatter, spot, CAMERA_CLEAR);
+      v.x = spot[0];
+      v.z = spot[2];
+      return v;
+    },
     // The plain look hooks nothing onto the materials of the bike.
     attach(material) {},
     detach(material) {},

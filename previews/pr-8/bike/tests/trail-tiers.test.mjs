@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TIER_NAMES, TIERS, pickTier, createLadder } from '../src/trail/tiers.js';
+import { TIER_NAMES, TIERS, pickTier, deviceTier, createLadder } from '../src/trail/tiers.js';
 
 const FRAMES = 30; // frames in a measurement at ordinary frame rates
 const QUICK = 1 / 60;
@@ -106,6 +106,38 @@ test('trail tiers: pickTier gives the tier of the plan for representative device
   assert.equal(pickTier({ touch: true }), 'desktop');
   assert.equal(pickTier({ touch: true, shortSide: NaN, android: true, deviceMemory: NaN, hardwareConcurrency: null }), 'desktop');
   assert.equal(pickTier({ touch: true, shortSide: null, android: true, deviceMemory: null, hardwareConcurrency: 0 }), 'desktop');
+});
+
+test('trail tiers: deviceTier reads the tier from what a browser reports, the platform included', () => {
+  const chrome = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
+  const firefox = 'Mozilla/5.0 (Android 14; Mobile; rv:131.0) Gecko/131.0 Firefox/131.0';
+  const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+  const devices = [
+    ['a 4 GB Android phone', { userAgent: chrome, maxTouchPoints: 5, deviceMemory: 4, hardwareConcurrency: 8 }, { innerWidth: 393, innerHeight: 851 }, 'low'],
+    ['a 2 GB Android phone held sideways', { userAgent: chrome, maxTouchPoints: 5, deviceMemory: 2, hardwareConcurrency: 4 }, { innerWidth: 800, innerHeight: 360 }, 'low'],
+    ['an Android phone in a browser that reports no memory, with 4 cores', { userAgent: firefox, maxTouchPoints: 5, hardwareConcurrency: 4 }, { innerWidth: 360, innerHeight: 760 }, 'low'],
+    ['an Android phone known by its platform alone', { userAgent: '', userAgentData: { platform: 'Android' }, maxTouchPoints: 5, deviceMemory: 4, hardwareConcurrency: 8 }, { innerWidth: 393, innerHeight: 851 }, 'low'],
+    ['a flagship Android phone', { userAgent: chrome, maxTouchPoints: 5, deviceMemory: 8, hardwareConcurrency: 8 }, { innerWidth: 412, innerHeight: 915 }, 'phone'],
+    ['an Android phone that reports nothing else', { userAgent: firefox, maxTouchPoints: 5 }, { innerWidth: 412, innerHeight: 915 }, 'phone'],
+    ['an Android tablet with 8 GB', { userAgent: chrome, maxTouchPoints: 5, deviceMemory: 8, hardwareConcurrency: 8 }, { innerWidth: 1280, innerHeight: 800 }, 'desktop'],
+    ['an iPhone with 4 cores reported', { userAgent: safari, maxTouchPoints: 5, hardwareConcurrency: 4 }, { innerWidth: 390, innerHeight: 844 }, 'phone'],
+    ['a laptop', { userAgent: mac, maxTouchPoints: 0, deviceMemory: 8, hardwareConcurrency: 8 }, { innerWidth: 1440, innerHeight: 900 }, 'desktop'],
+    ['an old laptop with 4 GB and 2 cores', { userAgent: mac, maxTouchPoints: 0, deviceMemory: 4, hardwareConcurrency: 2 }, { innerWidth: 1280, innerHeight: 720 }, 'desktop'],
+    ['a laptop on Linux, whose name the Android pattern must not match', { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36', userAgentData: { platform: 'Linux' }, maxTouchPoints: 0, deviceMemory: 4, hardwareConcurrency: 4 }, { innerWidth: 1280, innerHeight: 720 }, 'desktop'],
+  ];
+  for (const [what, device, page, tier] of devices) {
+    assert.equal(deviceTier(device, page), tier, what);
+    // the address wins over the device, and a name that is no tier does not
+    for (const name of TIER_NAMES) assert.equal(deviceTier(device, page, name), name, `${what}, ${name} asked for`);
+    for (const other of ['ultra', '', undefined, null]) assert.equal(deviceTier(device, page, other), tier, `${what}, ${other} asked for`);
+  }
+  // node has no window and may have no navigator: the full scene
+  assert.equal(deviceTier(null, null), 'desktop');
+  assert.equal(deviceTier(undefined, undefined, 'low'), 'low');
+  assert.equal(deviceTier({ userAgent: chrome, maxTouchPoints: 5, deviceMemory: 4 }, null), 'low', 'a weak Android device is low whatever its window');
+  assert.equal(deviceTier({ userAgent: safari, maxTouchPoints: 5 }, null), 'desktop', 'no window, no shorter side');
+  assert.equal(deviceTier({ userAgent: safari, maxTouchPoints: 5 }, { innerWidth: NaN, innerHeight: 0 }), 'desktop');
 });
 
 // ------------------------------------------------------------ the ladder

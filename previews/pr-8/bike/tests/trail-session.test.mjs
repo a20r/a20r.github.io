@@ -116,6 +116,16 @@ test('trail session: a spawn holds the bike on the brakes and lets go 0.4 s late
   session.beforeStep(NaN, w.intent);
   session.beforeStep(-1, w.intent);
   assert.equal(session.clock, clock);
+  // the longest frame the app hands over, the most the sim advances in one step at four times speed, counts in full
+  const longest = 320 * sim.fixedDt;
+  session.beforeStep(longest, w.intent);
+  assert.ok(Math.abs(session.clock - clock - longest) < 1e-12);
+  // a longer one counts as 0.2 s, so no single frame runs out the stall timer, the watchdog or the clock
+  session.beforeStep(40, w.intent);
+  session.beforeStep(Infinity, w.intent);
+  assert.ok(Math.abs(session.clock - clock - longest - 0.4) < 1e-12, `the clock went on by ${(session.clock - clock - longest).toFixed(3)} s`);
+  assert.equal(session.phase, 'riding');
+  assert.equal(names(w), 'spawn release');
 });
 
 test('trail session: spawn takes the station at or before a place, the next one with ahead, the last one passed by default', () => {
@@ -141,6 +151,9 @@ test('trail session: spawn takes the station at or before a place, the next one 
   assert.equal(session.station, 74, 'stations are counted as they are passed');
   assert.equal(at(), 74);
   assert.equal(at({ ahead: true }), 114);
+  assert.equal(at(null), 114, 'no options at all');
+  assert.equal(at(undefined), 114);
+  assert.equal(at({}), 114);
   assert.equal(count(w, 'respawn'), 0, 'a spawn from outside is no respawn');
 });
 
@@ -297,6 +310,13 @@ test('trail session: a crash plays out for 1.2 s and respawns behind; a second o
   assert.deepEqual([r.station, r.ahead], [74, false], 'after a respawn ahead a crash is a first one again; under 5 m past a station it goes one further back');
   assert.equal(count(w, 'stall') + count(w, 'push'), 0);
   assert.equal(sim.faults, 0);
+  // past the last station no station lies ahead: a repeat goes back to the last one and does not call that ahead
+  session.spawn({ at: 690 });
+  r = crashAt(696);
+  assert.deepEqual([r.station, r.ahead], [690, false]);
+  r = crashAt(697);
+  assert.deepEqual([r.station, r.ahead], [690, false], 'the second crash there');
+  assert.ok(r.station < r.from);
 });
 
 test('trail session: a solver fault, a part on the ground and a state that is not finite each count as a crash', () => {

@@ -18,9 +18,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const CRUISE = 7; // m/s
 const INSTANT = 1e-7; // s, a frame too short for anything to ease
 
-// Everything the studio does to the rig in one fixed run: a ride with a hop and a reset, orbit, pan, dolly, named
-// views, framing, insets and a resize. Returns the camera position and quaternion of every sixth frame, then the
-// view offset, azimuth, elevation and distance at the end.
+// One fixed run of everything the studio does to the rig; returns the camera position and quaternion of every sixth frame, then the view offset, azimuth, elevation and distance at the end.
 function drive(feed = (rig, dt, point) => rig.update(dt, point)) {
   const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.02, 200);
   const rig = createCameraRig(camera, { groundHeight: (x) => 0.12 * Math.sin(0.9 * x) });

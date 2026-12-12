@@ -241,9 +241,7 @@ function weigh(course, plan, s, d, x, z, face, out, o) {
   for (let j = 0; j < WEIGHTS.length; j++) out[o + j] = w[j];
 }
 
-// Chunk k covers s from sMin + k * CHUNK for CHUNK metres and shares its first and last row with its neighbours.
-// position and normal: 3 per vertex in world space; uv: world X and Z in metres; weight: WEIGHTS.length per vertex;
-// index: triangles counter-clockwise seen from above. Vertex r * cols + c is row r (station s[r]) and column c, columns running toward +Z.
+// Chunk k covers CHUNK m from sMin + k * CHUNK and shares its end rows with its neighbours; vertex r * cols + c is row r (station s[r]), column c toward +Z.
 export function buildGroundChunk(course, k) {
   const plan = planOf(course);
   const i0 = plan.edge[k];
@@ -331,6 +329,7 @@ export function buildGroundChunk(course, k) {
       index[n++] = b; index[n++] = a + 1; index[n++] = b + 1;
     }
   }
+  // position and normal: 3 per vertex in world space; uv: world X and Z in m; weight: WEIGHTS.length per vertex; index: triangles counter-clockwise from above
   return { position, normal, weight, uv, index: index.slice(0, n), rows, cols: COLS, s: plan.s.slice(i0, i1 + 1), box };
 }
 

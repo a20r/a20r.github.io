@@ -36,12 +36,6 @@ const { createProfileTerrain } = await load('trail/profile-terrain.js');
 const { createCourse } = await load('trail/course.js');
 const { createSpace } = await load('app/space.js');
 
-// A real drawing module may need a browser, so a test that calls one runs only while its first line says Placeholder.
-function real(...files) {
-  const made = files.filter((file) => !/^\/\/ Owner: W\d+\. Placeholder/.test(readFileSync(new URL(file, SRC), 'utf8')));
-  return made.length ? `${made.join(', ')} no longer a placeholder: checked in the browser` : false;
-}
-
 const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
 const isVec = (v, n) => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === n && Array.from(v).every(isNumber);
 const functions = (object, names, where) => {
@@ -628,7 +622,7 @@ const samplePose = (course, s) => ({
   sRef: s, speed: 7, heading: course.heading(s), slope: course.slope(s), lean: 0, steer: 0, place: course.places[0], matrix: course.simToWorld(s, 0),
 });
 
-test('trail contract: the scenery placeholder has the interface of the plan', { skip: real('trail/scenery.js') }, async () => {
+test('trail contract: the scenery has the interface of the plan', async () => {
   const { createScenery } = await load('trail/scenery.js');
   const { buildScatter } = await load('trail/scatter.js');
   const course = createCourse();
@@ -637,7 +631,8 @@ test('trail contract: the scenery placeholder has the interface of the plan', { 
   assert.ok(scenery.group.isObject3D);
   functions(scenery, ['prepare', 'update', 'apply', 'groundHeight', 'pushOut', 'attach', 'detach', 'counts', 'dispose'], 'scenery');
   const look = scenery.look;
-  assert.ok(look.fog.isFogExp2);
+  // the plain look keeps the studio's linear fog; the look of the plan has the squared-exponential one
+  assert.ok(look.fog.isFog || look.fog.isFogExp2);
   assert.ok(look.sun.color.isColor && isNumber(look.sun.intensity) && look.sun.direction.isVector3);
   assert.ok(Math.abs(look.sun.direction.length() - 1) < 1e-9);
   assert.ok(look.hemi.sky.isColor && look.hemi.ground.isColor && isNumber(look.hemi.intensity));
@@ -662,13 +657,15 @@ test('trail contract: the scenery placeholder has the interface of the plan', { 
   scenery.dispose();
 });
 
-test('trail contract: the cameras placeholder has the interface of the plan', { skip: real('trail/cameras.js', 'trail/scenery.js') }, async () => {
+test('trail contract: the cameras have the interface of the plan', async () => {
   const { createScenery } = await load('trail/scenery.js');
   const { createCameras, CAMERA_NAMES } = await load('trail/cameras.js');
-  const { buildScatter } = await load('trail/scatter.js');
+  const { buildScatter, eachCollider } = await load('trail/scatter.js');
+  const { evaluate } = await load('trail/shots.js');
   const course = createCourse();
   const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 400);
-  const scenery = createScenery({ renderer: null, scene: new THREE.Scene(), camera, course, scatter: buildScatter(course, { seed: 7 }), tier: 'desktop' });
+  const scatter = buildScatter(course, { seed: 7 });
+  const scenery = createScenery({ renderer: null, scene: new THREE.Scene(), camera, course, scatter, tier: 'desktop' });
   const cameras = createCameras({ camera, rig: null, course, scenery });
   assert.equal(typeof cameras.name, 'string');
   functions(cameras, ['set', 'cycle', 'update', 'takeOver', 'resume', 'crashView'], 'cameras');
@@ -690,23 +687,38 @@ test('trail contract: the cameras placeholder has the interface of the plan', { 
   assert.equal(cameras.update(1 / 60, samplePose(course, 60), { phase: 'riding', station: 40, clock: 1 }), true);
   assert.ok(camera.position.toArray().every(Number.isFinite) && camera.quaternion.toArray().every(Number.isFinite));
   assert.ok(camera.position.y > course.groundY(camera.position.x, camera.position.z) + 0.3, 'the camera is above the ground');
+  // held by name outside its lane the side camera would stand in a trunk now and then; the camera itself never does
+  const gapAt = (x, z) => {
+    let gap = Infinity;
+    eachCollider(scatter, x, z, scatter.grid.widest + 1, (X, Z, r) => (gap = Math.min(gap, Math.hypot(X - x, Z - z) - r)));
+    return gap;
+  };
+  cameras.set('side');
+  let inside = 0;
+  for (let s = 100; s <= 700; s += 0.5) {
+    const pose = samplePose(course, s);
+    const [x, , z] = evaluate('side', pose, course, camera.aspect, 0).position;
+    if (gapAt(x, z) < 0) inside++;
+    cameras.update(1 / 60, pose, { phase: 'riding', station: 40, clock: 1 });
+    assert.ok(gapAt(camera.position.x, camera.position.z) >= 0.25 - 1e-4, `the side camera at ${s} m is ${gapAt(camera.position.x, camera.position.z).toFixed(3)} m from a collider`);
+  }
+  assert.ok(inside > 0, 'the shot by itself does stand in a collider somewhere');
 });
 
-const SHARED = ['trail/textures.js', 'trail/atmosphere.js', 'trail/foliage.js'];
 const LAYERS = { ground: 'createGround', features: 'createFeatures', trees: 'createTrees', cover: 'createCover', props: 'createProps', particles: 'createParticles' };
 
-// What the scenery hands every drawing layer, built from the placeholders.
+// What the scenery hands every drawing layer. Lazy textures have their shape without a canvas to draw on.
 async function layerEnv() {
   const { buildScatter } = await load('trail/scatter.js');
   const course = createCourse();
   const env = { renderer: null, course, scatter: buildScatter(course, { seed: 7 }), tier: 'desktop' };
-  env.textures = (await load('trail/textures.js')).createTextures({ size: 512 });
+  env.textures = (await load('trail/textures.js')).createTextures({ size: 512, lazy: true });
   env.atmosphere = (await load('trail/atmosphere.js')).createAtmosphere(env);
   env.foliage = (await load('trail/foliage.js')).createFoliage(env);
   return env;
 }
 
-test('trail contract: the texture, atmosphere and foliage placeholders have their interfaces', { skip: real(...SHARED) }, async () => {
+test('trail contract: the textures, the atmosphere and the foliage have their interfaces', async () => {
   const env = await layerEnv();
   for (const name of ['atlas', 'litter', 'dirt', 'rock', 'cookie', 'noise', 'sign']) assert.ok(env.textures[name].isTexture, `textures.${name}`);
   for (const name of ['maple', 'beech', 'birch', 'conifer']) assert.ok(env.textures.bark[name].isTexture, `textures.bark.${name}`);
@@ -721,7 +733,7 @@ test('trail contract: the texture, atmosphere and foliage placeholders have thei
 });
 
 for (const file in LAYERS) {
-  test(`trail contract: the ${file} placeholder has the layer interface`, { skip: real(...SHARED, `trail/${file}.js`) }, async () => {
+  test(`trail contract: the ${file} layer has the layer interface`, async () => {
     const env = await layerEnv();
     const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 400);
     const layer = (await load(`trail/${file}.js`))[LAYERS[file]](env);
@@ -742,7 +754,7 @@ test('trail contract: the stats object has the fields the page publishes', async
   ], 'stats');
 });
 
-test('trail contract: the debug placeholder has the interface of the plan', { skip: real('trail/debug.js', 'trail/scenery.js') }, async () => {
+test('trail contract: the debug overlay has the interface of the plan', async () => {
   const { createScenery } = await load('trail/scenery.js');
   const { createDebug } = await load('trail/debug.js');
   const { buildScatter } = await load('trail/scatter.js');
@@ -761,7 +773,7 @@ test('trail contract: the debug placeholder has the interface of the plan', { sk
 const SCENE_FUNCTIONS = ['prepare', 'enter', 'exit', 'beforeStep', 'pose', 'camera', 'present', 'groundHeight', 'groundRef'];
 const SCENE_KEYS = ['name', 'modes', 'terrain', 'spawn', 'quality', 'sink', ...SCENE_FUNCTIONS];
 
-test('trail contract: the studio scene does nothing and has every member of the scene contract', { skip: real('app/scenes.js') }, async () => {
+test('trail contract: the studio scene does nothing and has every member of the scene contract', async () => {
   const { createScenes } = await load('app/scenes.js');
   const { ctx } = fakeApp();
   const scenes = createScenes(ctx);
@@ -788,83 +800,4 @@ test('trail contract: the studio scene does nothing and has every member of the 
   assert.equal(scenes.current, studio);
 });
 
-const TRAIL_PARTS = ['app/scenes.js', 'trail/index.js', 'trail/scenery.js', 'trail/cameras.js', 'trail/debug.js'];
-
-test('trail contract: the trail scene meets the scene contract and gives the studio back', { skip: real(...TRAIL_PARTS) }, async () => {
-  const { createScenes } = await load('app/scenes.js');
-  const { createTrailScene } = await load('trail/index.js');
-  const ref = studioRide(createBikeSim({ mode: 'upright', terrain: createTerrain() }), 'upright');
-  const { ctx, events } = fakeApp();
-  const { sim, ground, studioTerrain, space, app } = ctx;
-  sim.setMode('stand');
-  sim.controls.riderMass = 62;
-  const scenes = createScenes(ctx);
-  const heard = [];
-  scenes.on('scene', (data) => heard.push(data.name));
-  scenes.register('trail', () => createTrailScene(ctx));
-
-  const progress = [];
-  scenes.on('progress', (data) => progress.push(data.value));
-  const pending = scenes.go('trail', { at: 0, cruise: 9 });
-  assert.equal(scenes.busy, true);
-  const trail = await pending;
-  assert.equal(scenes.busy, false);
-  assert.equal(scenes.current, trail);
-  assert.deepEqual(heard, ['trail']);
-  assert.ok(events.some(([name, data]) => name === 'scene' && data.name === 'trail'), 'the app hears the switch');
-  assert.ok(progress.length > 0 && progress.every((v) => v >= 0 && v <= 1) && progress[progress.length - 1] === 1);
-
-  for (const key of SCENE_KEYS) assert.ok(key in trail, `trail.${key}`);
-  functions(trail, [...SCENE_FUNCTIONS, 'spawn', 'sink'], 'trail');
-  assert.equal(trail.name, 'trail');
-  assert.deepEqual(trail.modes, ['upright']);
-  assert.equal(trail.terrain.io, studioTerrain.io, 'the trail terrain works through the io array the sim captured');
-  assert.equal(ground.current, trail.terrain);
-  functions(trail.quality, ['sample', 'rest'], 'trail.quality');
-
-  has(app.trail, ['course', 'session', 'rider', 'cameras', 'stats'], 'app.trail');
-  assert.equal(app.trail.rider.cruise, 9);
-  assert.equal(app.trail.session.phase, 'settling');
-  assert.equal(sim.mode, 'upright');
-  assert.equal(sim.controls.riderMass, 80);
-
-  // one second of frames, in the order of the app's loop
-  const state = { poses: sim.poses };
-  trail.sink({ pedal: false, brake: false });
-  for (let i = 0; i < 60; i++) {
-    trail.quality.sample(FRAME_DT);
-    trail.beforeStep(FRAME_DT);
-    sim.step(FRAME_DT);
-    assert.equal(trail.pose(state, FRAME_DT), state);
-    assert.equal(typeof trail.camera(FRAME_DT, new THREE.Vector3()), 'boolean');
-    trail.present(FRAME_DT, FRAME_DT);
-  }
-  assert.equal(space.identity, false);
-  assert.deepEqual(ctx.bike.root.matrix.elements, space.matrix.elements);
-  assert.equal(ctx.bike.root.matrixAutoUpdate, false);
-  assert.ok(Math.abs(space.sRef - 0.5 * (sim.poses.rearWheel.p[0] + sim.poses.frontWheel.p[0])) < 1e-9);
-  const course = app.trail.course;
-  assert.ok(Math.abs(trail.groundRef() - course.gradeLine(space.sRef)) < 1e-9);
-  assert.ok(trail.groundHeight(space.sRef, 0) >= course.groundY(space.sRef, 0) + 0.25 - 1e-9, 'the camera floor is above the ground');
-  assert.ok(stateNumbers(sim).every(Number.isFinite));
-  trail.spawn({ at: 300 });
-  assert.equal(app.trail.session.phase, 'settling');
-  assert.ok(sim.base.p[0] > 250 && sim.base.p[0] <= 301);
-
-  const studio = await scenes.go('studio');
-  assert.equal(studio.name, 'studio');
-  assert.deepEqual(heard, ['trail', 'studio']);
-  assert.equal(ground.current, studioTerrain);
-  assert.equal(space.identity, true);
-  assert.equal(ctx.bike.root.matrixAutoUpdate, true);
-  assert.deepEqual(ctx.bike.root.matrix.elements, new THREE.Matrix4().elements);
-  assert.ok(ctx.stage.scene.children.every((child) => !child.visible), 'nothing of the trail is drawn in the studio');
-  assert.equal('trail' in app, false);
-  assert.equal(sim.mode, 'stand', 'the mode of before the visit is back');
-  assert.equal(sim.controls.riderMass, 62);
-  assert.deepStrictEqual(studioRide(sim, 'upright'), ref, 'the studio rides exactly as it did before the visit');
-
-  // a second visit reuses the prepared scene
-  assert.equal(await scenes.go('trail'), trail);
-  await scenes.go('studio');
-});
+// The trail scene itself is held to the scene contract in trail-space.test.mjs, on the app it needs around it.

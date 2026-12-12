@@ -126,9 +126,7 @@ export function createProfileTerrain({ points, features = [], period = 1e9, io =
     return out;
   }
 
-  //   sdfIO:      in [0] x, [1] y, [2] rq   out [3] distance, [4..5] normal, [6..7] closest point
-  //   flatOverIO: in [0] x0, [1] x1         out [3] height or NaN
-  //   ceilingIO:  in [0] x0, [1] x1         out [3] height
+  // in: [0] x, [1] y, [2] rq for sdfIO, [0] x0, [1] x1 for the other two; out: [3] distance or height (NaN from flatOverIO), and from sdfIO [4..5] normal, [6..7] closest point
   const tio = io || new Float64Array(8);
 
   // Only exact within rq (<= 0.1 m) of the surface, like the studio terrain; a large distance means further above than rq.

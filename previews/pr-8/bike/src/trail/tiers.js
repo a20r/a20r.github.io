@@ -25,6 +25,21 @@ export function pickTier({ touch = false, shortSide, minSide, android = false, d
   return 'desktop';
 }
 
+// The tier of the device the page runs on. device: the browser's navigator or an object shaped like it, page: its window; either may be missing, as in node.
+export function deviceTier(device, page, override = null) {
+  const d = device || {};
+  // the platform is read here because the five values the plan hands pickTier cannot tell an Android device from another
+  const android = /Android/i.test(d.userAgent || '') || (!!d.userAgentData && d.userAgentData.platform === 'Android');
+  return pickTier({
+    touch: d.maxTouchPoints > 0,
+    minSide: page ? Math.min(page.innerWidth, page.innerHeight) : undefined,
+    android,
+    deviceMemory: d.deviceMemory,
+    hardwareConcurrency: d.hardwareConcurrency,
+    override,
+  });
+}
+
 // the detector of src/app/quality.js
 const WINDOW = 30; // frames per measurement
 const WINDOW_S = 3; // s, a measurement also ends here so a very slow device is not kept waiting
