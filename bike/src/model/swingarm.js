@@ -394,22 +394,33 @@ export function build(ctx) {
   const ctInner = S.trunnionHousingInnerZ;
   const seatZ = 0.044; // bearing seat, deep enough that the bolt head sits well inside the open end
   const rimMat = mats.custom('swingarm.facedRim', (T) => new T.MeshStandardMaterial({ color: 0x4a4c50, metalness: 0.5, roughness: 0.65 }));
+  // Frame paint without its gloss coat: seen along the stub from the non-drive side, the gloss wall mirrors the studio key box and reads as bare silver.
+  const stubPaint = mats.custom('swingarm.stubPaint', () => {
+    const m = mats.frameSteel.clone();
+    m.name = 'swingarm.stubPaint';
+    m.clearcoat = 0;
+    m.metalness = 0.6;
+    m.roughness = 0.6;
+    m.roughnessMap = null;
+    return m;
+  });
   const housings = new THREE.Group();
   housings.position.copy(EYE);
   steelParts.add(housings);
   for (const sd of [1, -1]) {
     const ch = 0.0007;
     const shell = [[0, ctInner], [ctR - ch, ctInner], [ctR, ctInner + ch], [ctR, ctHalf - ch]];
-    add(mirrored(K.latheZ(shell, 56), sd), mats.frameSteel, housings);
-    add(mirrored(K.latheZ([[ctBore, ctHalf - ch], [ctBore, seatZ]], 56), sd), mats.frameSteel, housings);
+    add(mirrored(K.latheZ(shell, 56), sd), stubPaint, housings);
     // The open end is faced back to bare metal: dull grey in the owner's photos. Half metallic, so it cannot mirror the sky as a bright ring.
     const rim = [[ctR, ctHalf - ch], [ctR - ch, ctHalf], [ctBore + ch, ctHalf], [ctBore, ctHalf - ch]];
     add(mirrored(K.latheZ(rim, 56), sd), rimMat, housings);
-    // Bearing face at the bottom of the bore, dark so the open end does not mirror the sky.
+    // Bore wall and the bearing face at its bottom are matt and dark: nothing shades the inside of the bore from the
+    // studio lights, so gloss paint there shows as a white crescent from the non-drive side.
+    add(mirrored(K.latheZ([[ctBore, ctHalf - ch], [ctBore, seatZ]], 56), sd), mats.blackMatte, housings);
     add(mirrored(K.latheZ([[ctBore, seatZ], [0, seatZ]], 40), sd), mats.blackMatte, housings);
-    // Recessed socket head of the trunnion bolt.
+    // Recessed socket head of the trunnion bolt, matt like the bore so its edges do not flash white either.
     const bolt = [[0.008, seatZ], [0.008, seatZ + 0.0052], [0.0072, seatZ + 0.006], [0.0043, seatZ + 0.006], [0.0043, seatZ + 0.002], [0, seatZ + 0.002]];
-    add(mirrored(K.latheZ(bolt, 24), sd), mats.blackAno, housings);
+    add(mirrored(K.latheZ(bolt, 24), sd), mats.blackMatte, housings);
   }
 
   // ------------------------------------------------------------ seat stays

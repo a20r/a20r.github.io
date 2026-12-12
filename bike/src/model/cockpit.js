@@ -1983,7 +1983,7 @@ export function build(ctx) {
   // Rear brake: right lever, inboard under the bar, a loop that hangs ahead of the head tube and
   // comes back past the non-drive side of the lower headset cup, the drive-side slots of the
   // guides, under the shell and the non-drive chainstay.
-  const riserDir = new V3(-0.54, 0.84, -0.1);
+  const riserDir = new V3(-0.48, 0.87, -0.13);
   const rearStart = node('steer', leverR.hoseAt, leverR.hoseDir, 12);
   const rearFront = node('steer', new V3(...LOOPS.rear.lead), new V3(...LOOPS.rear.leadDir), 18);
   const rearCup = node('frame', headPoint(...LINE_PASS.hose), new V3(-0.64, -0.74, 0.06), 12);
@@ -2002,13 +2002,14 @@ export function build(ctx) {
     node('swingarm', new V3(-0.0273, -0.0342, -0.0322), new V3(-0.929, 0.279, -0.245), 6),
     node('swingarm', new V3(-0.06, -0.0187, -0.0398), null, 5),
     node('swingarm', new V3(-0.1, -0.0172, -0.0478), null, 4),
-    // stay under the chainstay until the crank arm has swept past, then roll to the outside,
-    // climb to the seat stay and go over a 30 mm arc into the caliper
-    node('swingarm', new V3(-0.15, -0.0133, -0.0493), null, 4),
-    node('swingarm', new V3(-0.18, -0.0116, -0.0546), null, 3),
-    node('swingarm', new V3(-0.203, -0.0016, -0.0625), null, 3),
-    node('swingarm', new V3(-0.2174, 0.0021, -0.0632), null, 3),
-    node('swingarm', new V3(-0.2281, 0.0121, -0.064), riserDir, 6),
+    // stay under the middle of the chainstay until the pedal boss has swept past with 10 mm to
+    // spare, then roll to the outside, climb to the seat stay and go over a 30 mm arc into the caliper
+    node('swingarm', new V3(-0.15, -0.0136, -0.0478), null, 4),
+    node('swingarm', new V3(-0.186, -0.0126, -0.048), null, 3),
+    node('swingarm', new V3(-0.208, -0.0099, -0.056), null, 3),
+    node('swingarm', new V3(-0.217, -0.005, -0.0608), null, 3),
+    node('swingarm', new V3(-0.226, 0.0022, -0.0632), null, 3),
+    node('swingarm', new V3(-0.2365, 0.011, -0.064), riserDir, 6),
     node('swingarm', new V3(-0.2936, 0.1138, -0.0795), riserDir, 4),
     node('swingarm', new V3(-0.3061, 0.1247, -0.077), null, 4),
     node('swingarm', new V3(-0.3224, 0.1273, -0.073), null, 4),

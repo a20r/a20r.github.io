@@ -22,7 +22,14 @@ export function forceColor(newtons, out) {
   return t < 0.4 ? out.copy(LOW).lerp(MID, t / 0.4) : out.copy(MID).lerp(HIGH, (t - 0.4) / 0.6);
 }
 
-export function createOverlays({ scene, camera, layer, rig }) {
+// space: the transform from simulation space, where forces are given, to the scene; without one they are the same
+export function createOverlays({ scene, camera, layer, rig, space = null }) {
+  // everything drawn here is placed in simulation space and carried into the scene by one matrix
+  const root = new THREE.Group();
+  root.name = 'overlays';
+  root.matrixAutoUpdate = false;
+  if (space) root.matrix = space.matrix;
+  scene.add(root);
   const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.94, depthTest: false, depthWrite: false, toneMapped: false, fog: false });
   const shaftGeo = new THREE.CylinderGeometry(1, 1, 1, 12).translate(0, 0.5, 0);
   const headGeo = new THREE.ConeGeometry(1, 1, 16).translate(0, 0.5, 0);
@@ -36,7 +43,7 @@ export function createOverlays({ scene, camera, layer, rig }) {
     m.count = 0;
     m.visible = false;
     m.setColorAt(0, white);
-    scene.add(m);
+    root.add(m);
   }
 
   const a = new THREE.Vector3();
@@ -47,9 +54,11 @@ export function createOverlays({ scene, camera, layer, rig }) {
   const m4 = new THREE.Matrix4();
   const color = new THREE.Color();
   const ndc = new THREE.Vector3();
+  const eye = new THREE.Vector3(); // the camera in simulation space
   const free = rig.insets;
   let count = 0;
   let labelCount = 0;
+  let moved = false;
 
   const labels = [];
   for (let i = 0; i < MAX_LABELS; i++) {
@@ -63,6 +72,12 @@ export function createOverlays({ scene, camera, layer, rig }) {
   function begin() {
     count = 0;
     labelCount = 0;
+    eye.copy(camera.position);
+    const turned = !!space && !space.identity;
+    if (turned) space.toSim(eye);
+    // the matrix is the space's own object: the world matrices under it are told when it moves, and once more when it is the identity again
+    if (turned || moved) root.matrixWorldNeedsUpdate = true;
+    moved = turned;
   }
 
   // Arrow from a to b; weight 0..1 sets a thickness that stays constant on screen, colorHex overrides the colour.
@@ -73,7 +88,7 @@ export function createOverlays({ scene, camera, layer, rig }) {
     const len = d.length();
     if (!(len > 1e-5)) return;
     d.multiplyScalar(1 / len);
-    const r = (2 + 3.5 * weight) * rig.worldPerPixel(a.distanceTo(camera.position));
+    const r = (2 + 3.5 * weight) * rig.worldPerPixel(a.distanceTo(eye));
     const headR = 2.5 * r;
     const headLen = Math.min(3.2 * headR, 0.6 * len);
     quat.setFromUnitVectors(Y, d);
@@ -100,10 +115,14 @@ export function createOverlays({ scene, camera, layer, rig }) {
     if (labelCount >= MAX_LABELS) return;
     const lw = layer.clientWidth;
     const lh = layer.clientHeight;
-    ndc.set(bx, by, bz).project(camera);
+    ndc.set(bx, by, bz);
+    if (space) space.toWorld(ndc);
+    ndc.project(camera);
     const qx = (ndc.x * 0.5 + 0.5) * lw;
     const qy = (-ndc.y * 0.5 + 0.5) * lh;
-    ndc.set(ax, ay, az).project(camera);
+    ndc.set(ax, ay, az);
+    if (space) space.toWorld(ndc);
+    ndc.project(camera);
     if (ndc.z < -1 || ndc.z > 1) return;
     let px = (ndc.x * 0.5 + 0.5) * lw;
     let py = (-ndc.y * 0.5 + 0.5) * lh;
@@ -164,7 +183,7 @@ export function createOverlays({ scene, camera, layer, rig }) {
   shell.renderOrder = 10;
   core.renderOrder = 11;
   rider.add(shell, core);
-  scene.add(rider);
+  root.add(rider);
 
   function setRider(visible, p, mass) {
     rider.visible = visible;

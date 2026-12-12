@@ -28,7 +28,7 @@ const SHAFTS = { sheets: 5, spacing: 7, first: 9, width: 60, length: 64, lift: 1
 // how strongly each place shows shafts; the bridge is added on top
 const SHAFT_PLACE = { sugarbush: 1, wall: 0.55, birch: 0.45, rocks: 0.55, ravine: 0.3, ledge: 0.12, flow: 1, field: 0 };
 const CARPET = 16; // m below the eye of the canopy the sky draws under the horizon
-const CARPET_FOG = 0.6; // share of the fog density that lies over that canopy
+const CARPET_FOG = 0.45; // share of the fog density that lies over that canopy: enough to melt it into the horizon, not enough to leave a pale band
 
 // display values of a colour as GLSL, and its linear values as numbers
 const glsl = (hex) => `vec3( ${[16, 8, 0].map((n) => (((hex >> n) & 255) / 255).toFixed(4)).join(', ')} )`;
@@ -100,10 +100,12 @@ vec2 trailOpenAt( vec3 p ) {
 	float pool = 1.0 - smoothstep( 0.6, 1.0, distance( p.xz, uTrailPool.xy ) / uTrailPool.z );
 	return vec2( max( open, pool * uTrailPool.w ), above );
 }
-// 0 in canopy shade, 1 in the sun: the lit share of any area equals its openness
+// 0 in canopy shade, 1 in the sun
 float trailSunAt( vec3 p ) {
 	float c = texture2D( uTrailCookie, vec2( dot( p, uTrailU ), dot( p, uTrailV ) ) ).r;
-	float edge = mix( 1.0 + ${SOFT}, - ${SOFT}, trailOpenAt( p ).x );
+	// a low sun crosses more canopy than the sky straight above shows: the lit share is the openness to the power 1.5
+	float open = trailOpenAt( p ).x;
+	float edge = mix( 1.0 + ${SOFT}, - ${SOFT}, open * sqrt( open ) );
 	return smoothstep( edge - ${SOFT}, edge + ${SOFT}, c );
 }
 `;
@@ -155,6 +157,11 @@ void main() {
 		float el = asin( d.y );
 		float az = atan( d.z, d.x );
 		col = mix( haze, ${glsl(0x4a85df)}, 1.0 - exp( - 2.2 * d.y ) );
+		// thin high cloud, drawn out along one direction
+		vec2 q = d.xz / ( d.y + 0.14 );
+		float cloud = 0.6 * texture2D( uNoise, q * vec2( 0.05, 0.13 ) + vec2( 0.13, 0.4 ) ).a + 0.4 * texture2D( uNoise, q * vec2( 0.17, 0.41 ) ).r;
+		cloud = smoothstep( 0.5, 0.8, cloud ) * smoothstep( 0.03, 0.22, d.y );
+		col = mix( col, mix( vec3( 1.0, 0.975, 0.94 ), ${glsl(FOG_TINT)}, glow ), 0.55 * cloud );
 		float aa = fwidth( el ) * 1.2 + 0.0004;
 		float far = 0.088 + 0.05 * skyline( az, 0.11, 1.0 ) + 0.007 * skyline( az, 0.37, 8.0 );
 		float mid = 0.058 + 0.056 * skyline( az + 1.7, 0.53, 1.0 ) + 0.008 * skyline( az, 0.71, 6.0 );
@@ -497,10 +504,8 @@ export function createAtmosphere(env) {
     openMap.needsUpdate = true;
   }
 
-  function makeEnvironment() {
-    const w = 256;
-    const h = 128;
-    const picture = new DataTexture(environmentPixels(w, h, sunDir), w, h, RGBAFormat, HalfFloatType);
+  function makeEnvironment(pixels, w, h) {
+    const picture = new DataTexture(pixels, w, h, RGBAFormat, HalfFloatType);
     picture.mapping = EquirectangularReflectionMapping;
     picture.colorSpace = LinearSRGBColorSpace;
     picture.minFilter = picture.magFilter = LinearFilter;
@@ -567,9 +572,13 @@ export function createAtmosphere(env) {
     },
     * prepare() {
       yield* fillOpen();
-      yield 0.6;
-      // one slice of its own: the renderer filters the picture into the mip chain it lights with
-      if (renderer && !environment) makeEnvironment();
+      yield 0.5;
+      if (renderer && !environment) {
+        const pixels = environmentPixels(192, 96, sunDir);
+        yield 0.7;
+        // one slice of its own: the renderer filters the picture into the mip chain it lights with
+        makeEnvironment(pixels, 192, 96);
+      }
       yield 1;
     },
     update(dtScene, pose, camera) {

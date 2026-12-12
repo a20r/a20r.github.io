@@ -406,7 +406,7 @@ function outlined(g, w, h, paint, line, fill = 0.2) {
 function strokeMone(s, x, y, w, h, wt) {
   const hw = wt / 2;
   const gap = w * 0.043;
-  const widths = [0.25, 0.238, 0.222, 0.162].map((k) => k * w);
+  const widths = [0.2505, 0.2054, 0.2185, 0.1966].map((k) => k * w);
   const yt = y;
   const yb = y + h;
   s.lineWidth = wt;
@@ -436,11 +436,11 @@ function strokeMone(s, x, y, w, h, wt) {
   line([x0, yb - hw], [x1, yb - hw]);
   line([x0, (yt + yb) / 2], [x1 - w * 0.02, (yt + yb) / 2]);
   s.lineWidth = wt * 0.72;
-  line([x0, yt - h * 0.27], [x1, yt - h * 0.27]);
+  line([x0, yt - h * 0.21], [x1, yt - h * 0.21]);
 }
 
 function drawMone(g, w, h) {
-  outlined(g, w, h, (s) => strokeMone(s, w * 0.09, h * 0.33, w * 0.82, h * 0.52, h * 0.108), h * 0.04, 0.05);
+  outlined(g, w, h, (s) => strokeMone(s, w * 0.09, h * 0.33, w * 0.82, h * 0.52, h * 0.107), h * 0.0335, 0.05);
 }
 
 // Blackletter glyphs as broad-nib strokes [x0, y0, x1, y1] in x-heights, y up from the baseline; adv = advance.
@@ -461,9 +461,9 @@ const TEXTURA = {
 
 function drawHijole(g, w, h) {
   const xh = h * 0.4; // x-height in pixels
-  const stretch = 1.42;
+  const stretch = 1.32;
   const base = h * 0.7;
-  const nib = xh * 0.22;
+  const nib = xh * 0.2;
   const nx = (nib / 2) * Math.cos(0.7);
   const ny = (-nib / 2) * Math.sin(0.7);
   const text = 'Hijole';
@@ -487,7 +487,7 @@ function drawHijole(g, w, h) {
       }
       x += TEXTURA[ch].adv * xh * stretch;
     }
-  }, h * 0.036, 0.2);
+  }, h * 0.0516, 0.2);
 }
 
 // Head badge relief, painted once in brass tones and once as a height map; rho(phi) is the outline in pixels.
@@ -971,26 +971,27 @@ export function build(ctx) {
   }
 
   // ---------------------------------------------------------------- decals
-  const bothSides = (a, b, r, texture, arc) => {
-    const right = U.tubeDecal(b.toArray(), a.toArray(), r, texture, { arc, facing: [0, 0, 1], flipU: true });
-    const left = U.tubeDecal(a.toArray(), b.toArray(), r, texture, { arc, facing: [0, 0, -1], flipU: true });
+  // lean tips both copies round the tube toward `up`, as the tangent of the angle.
+  const bothSides = (a, b, r, texture, arc, up = Z, lean = 0) => {
+    const right = U.tubeDecal(b.toArray(), a.toArray(), r, texture, { arc, facing: [up.x * lean, up.y * lean, 1], flipU: true });
+    const left = U.tubeDecal(a.toArray(), b.toArray(), r, texture, { arc, facing: [up.x * lean, up.y * lean, -1], flipU: true });
     left.material.dispose();
     const mesh = new THREE.Mesh(U.mergeGeometries([right.geometry, left.geometry]), right.material);
     U.tag(mesh, 'frame');
     bodies.frame.add(mesh);
     unlit.push(mesh);
   };
-  // Sizes and positions measured on the owner's side photo: MONĒ is 66 mm long, Hijole 56 mm.
+  // Sizes and positions measured on the owner's side photo: MONĒ is 71 mm long and sits 23.5 degrees above the side of the tube, Hijole is 54 mm long.
   {
-    const len = 0.081;
-    const high = 0.029;
-    const a = onDT(0.359, dtTop, 0);
-    bothSides(a, a.clone().addScaledVector(dtDir, len), rDT, U.artTexture(1024, Math.round((1024 * high) / len), drawMone), high / rDT);
+    const len = 0.0843;
+    const high = 0.0299;
+    const a = onDT(0.362, dtTop, 0);
+    bothSides(a, a.clone().addScaledVector(dtDir, len), rDT, U.artTexture(1024, Math.round((1024 * high) / len), drawMone), high / rDT, dtTop, Math.tan((23.5 * Math.PI) / 180));
   }
   {
-    const len = 0.086;
+    const len = 0.08;
     const high = 0.0252;
-    const a = ttA.clone().addScaledVector(ttDir, 0.063);
+    const a = ttA.clone().addScaledVector(ttDir, 0.0726);
     bothSides(a, a.clone().addScaledVector(ttDir, len), rTT, U.artTexture(1024, Math.round((1024 * high) / len), drawHijole), high / rTT);
   }
 

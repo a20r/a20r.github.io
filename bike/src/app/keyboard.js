@@ -35,6 +35,7 @@ export function createKeyboard({ sim, app }) {
   let steering = false;
   let wrote = null; // the steering target as this module last set it
   let waitFrom = -1; // simulated time since which the target has been straight ahead
+  let sink = null; // a scene's rider that takes the ride keys in place of the simulation's controls
 
   // Take the bars where they are: at the angle they are held at, or else where they have come to rest.
   function takeBars() {
@@ -49,6 +50,13 @@ export function createKeyboard({ sim, app }) {
     const next = { pedal: false, brake: false, left: false, right: false };
     for (const code of held) next[DRIVE[code]] = true;
     for (const name of pressed) next[name] = true;
+    if (sink) {
+      // the sink's owner rides: the keys are reported and no control is written
+      const changed = next.pedal !== on.pedal || next.brake !== on.brake;
+      Object.assign(on, next);
+      if (changed) sink({ pedal: on.pedal, brake: on.brake });
+      return;
+    }
     const c = sim.controls;
     // controls are only written when a key changes, so a slider can own them in between
     if (next.pedal !== on.pedal) c.crankTorque = next.pedal ? app.pedalTorque() : 0;
@@ -107,8 +115,32 @@ export function createKeyboard({ sim, app }) {
     refresh();
   }
 
+  // Hand the ride keys to fn({ pedal, brake }), or back to the simulation's controls with null.
+  function setSink(fn) {
+    const next = typeof fn === 'function' ? fn : null;
+    if (next === sink) return;
+    // the last owner hears that every key is up
+    if (sink) sink({ pedal: false, brake: false });
+    sink = next;
+    if (next) {
+      // what the keys had written is zeroed, and the bars are let go
+      const c = sim.controls;
+      if (on.pedal) c.crankTorque = 0;
+      if (on.brake) c.brakeFront = c.brakeRear = 0;
+      if (steering) wrote = c.steerTarget = null;
+      steering = false;
+      next({ pedal: on.pedal, brake: on.brake });
+    } else {
+      // the keys still held act on the controls as if pressed now
+      const any = on.pedal || on.brake || on.left || on.right;
+      on.pedal = on.brake = on.left = on.right = false;
+      if (any) refresh();
+    }
+  }
+
   // Steering eases to the held side and back to centre, then lets go of the bars.
   function update(dt) {
+    if (sink) return;
     const c = sim.controls;
     // the torque follows the cadence while the pedal is held, so the rider spins out
     if (on.pedal) c.crankTorque = app.pedalTorque();
@@ -141,5 +173,5 @@ export function createKeyboard({ sim, app }) {
   window.addEventListener('blur', release);
 
   // straighten: let go of the bars the way a released steer key does, back to straight first
-  return { update, release, press, straighten: takeBars };
+  return { update, release, press, setSink, straighten: () => { if (!sink) takeBars(); } };
 }
