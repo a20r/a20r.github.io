@@ -24,6 +24,7 @@ const TURNED = ['steer', 'forkLower', 'frontWheel']; // the bodies the bars carr
 // the ladder of tiers.js does not step yet; until it does the studio's ladder keeps the frame rate on the trail too
 const OWN_LADDER = false;
 
+const DEG = Math.PI / 180;
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 
 // ctx: what createScenes was given
@@ -227,8 +228,12 @@ export function createTrailScene(ctx) {
     const view = stage.camera;
     const shot = view.aspect < 1 ? SHOTS.orbit.portrait : SHOTS.orbit;
     if (Math.abs(view.fov - shot.fov) < 0.01) return;
+    const wide = Math.tan((view.fov * DEG) / 2);
     view.fov += (shot.fov - view.fov) * (dtReal > 0 ? 1 - Math.exp(-dtReal / LENS_TIME) : 0);
     view.updateProjectionMatrix();
+    // the camera backs off as the lens narrows, so the bike keeps its size and a view asked for under the old lens still fits
+    rig.dolly(wide / Math.tan((view.fov * DEG) / 2));
+    commands = rig.inputs;
   }
 
   // The rig runs every frame. While a shot has the camera the rig takes on the shot's view after each frame,

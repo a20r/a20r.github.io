@@ -106,7 +106,7 @@ const THICKETS = { every: [20, 40], stems: [10, 40], out: [4, 16], zones: ['hard
 const SAPLINGS = { perArea: 4, reach: 16, height: [0.3, 3], striped: [30, 50], seedlings: 0.25, shrubs: 0.35, hobblebush: 24, edge: 1.2 };
 const LEAVES = { perMetre: 5, beyond: 0.5, size: [0.09, 0.16] };
 const BOULDERS = { beside: 0.3, places: ['rocks', 'ledge'], elsewhere: 0.04, radius: [0.25, 1.15], edge: 1 };
-const LOGS = { every: 50, length: [6, 13], radius: [0.12, 0.24], out: [4, 18], tries: 40, pitch: 0.5 };
+export const LOGS = { every: 50, length: [6, 13], radius: [0.12, 0.24], out: [4, 18], tries: 40, pitch: 0.5 }; // pitch: m between the collider circles along a fallen trunk
 
 const TAU = 2 * Math.PI;
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
@@ -731,8 +731,8 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   // the circles that cover a fallen trunk, LOGS.pitch apart along its axis: fn(x, z, r)
   const alongLog = (cx, cz, yaw, length, r, fn) => {
     const pieces = Math.ceil(length / LOGS.pitch);
-    const cover = Math.hypot(r, length / pieces / 2);
-    for (let j = 0; j <= pieces; j++) fn(cx + (j / pieces - 0.5) * length * Math.cos(yaw), cz - (j / pieces - 0.5) * length * Math.sin(yaw), cover);
+    const girth = Math.hypot(r, length / pieces / 2);
+    for (let j = 0; j <= pieces; j++) fn(cx + (j / pieces - 0.5) * length * Math.cos(yaw), cz - (j / pieces - 0.5) * length * Math.sin(yaw), girth);
   };
   for (let s0 = sMin + 10; s0 < fieldEdge - 10; s0 += LOGS.every) {
     for (let k = 0; k < LOGS.tries; k++) {
@@ -746,8 +746,8 @@ export function buildScatter(course, { seed = course.seed } = {}) {
       const priority = rg();
       beside(s, side * out);
       let free = true;
-      alongLog(Math.fround(P3[0]), Math.fround(P3[2]), yaw, length, r, (x, z, cover) => {
-        free = free && x > xMin && x < xMax && !inBrook(x, r + 0.3) && !onWall(x, z, r + 0.6) && !atHouse(x, z, r) && !masked(x, z, cover, 0.2, true) && barkGap(x, z, r) > 0.1;
+      alongLog(Math.fround(P3[0]), Math.fround(P3[2]), yaw, length, r, (x, z, girth) => {
+        free = free && x > xMin && x < xMax && !inBrook(x, r + 0.3) && !onWall(x, z, r + 0.6) && !atHouse(x, z, r) && !masked(x, z, girth, 0.2, true) && barkGap(x, z, r) > 0.1;
       });
       if (!free) continue;
       put('log', P3[0], P3[2], yaw, length, r, 5 + shade, priority);
@@ -771,7 +771,7 @@ export function buildScatter(course, { seed = course.seed } = {}) {
   for (let o = 0; o < packed.boulder.length; o += RECORD) collide.push(packed.boulder[o], packed.boulder[o + 2], packed.boulder[o + 4]);
   ranges.boulders = [count, collide.length / 3];
   for (let o = 0; o < packed.log.length; o += RECORD) {
-    alongLog(packed.log[o], packed.log[o + 2], packed.log[o + 3], packed.log[o + 4], packed.log[o + 5], (x, z, cover) => collide.push(x, z, cover));
+    alongLog(packed.log[o], packed.log[o + 2], packed.log[o + 3], packed.log[o + 4], packed.log[o + 5], (x, z, girth) => collide.push(x, z, girth));
   }
   ranges.logs = [ranges.boulders[1], collide.length / 3];
   ranges.props = [ranges.logs[1], ranges.logs[1] + 1];
