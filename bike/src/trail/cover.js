@@ -61,7 +61,7 @@ export function fernGeometry(seed = 7) {
     const dir = [Math.cos(a), 0, Math.sin(a)];
     const side = [-dir[2], 0, dir[0]];
     const long = inner ? mix(0.55, 0.7, rng()) : mix(0.85, 1.15, rng());
-    const half = long * mix(0.12, 0.16, rng());
+    const half = long * mix(0.1, 0.135, rng());
     const base = [dir[0] * 0.04, 0, dir[2] * 0.04];
     const knee = [base[0] + dir[0] * long * (inner ? 0.12 : 0.36), long * (inner ? 0.6 : 0.62), base[2] + dir[2] * long * (inner ? 0.12 : 0.36)];
     const tip = [base[0] + dir[0] * long * (inner ? 0.3 : 0.95), long * (inner ? 1.05 : mix(0.42, 0.72, rng())), base[2] + dir[2] * long * (inner ? 0.3 : 0.95)];
@@ -69,12 +69,19 @@ export function fernGeometry(seed = 7) {
     const vm = (v0 + v1) / 2;
     const tw = (rng() - 0.5) * 0.3 * half; // a frond is twisted a little along its length
     const at = (p, s, lift) => [p[0] + side[0] * s * half, p[1] + lift, p[2] + side[2] * s * half];
-    const normal = unit([dir[0] * 0.35, 1, dir[2] * 0.35]);
+    // the rising half of a frond faces out, the hanging half faces the sky
     const seedOf = rng();
-    quads.push({ corners: [[...at(base, -0.4, 0), u0, v1, 0], [...at(base, 0.4, 0), u1, v1, 0], [...at(knee, 1, tw), u1, vm, 0.5], [...at(knee, -1, -tw), u0, vm, 0.5]], normal, centre: [0, 0.25, 0], seed: seedOf });
-    quads.push({ corners: [[...at(knee, -1, -tw), u0, vm, 0.5], [...at(knee, 1, tw), u1, vm, 0.5], [...at(tip, 0.8, -tw), u1, v0, 1], [...at(tip, -0.8, tw), u0, v0, 1]], normal, centre: [0, 0.25, 0], seed: seedOf });
+    quads.push({ corners: [[...at(base, -0.4, 0), u0, v1, 0], [...at(base, 0.4, 0), u1, v1, 0], [...at(knee, 1, tw), u1, vm, 0.55], [...at(knee, -1, -tw), u0, vm, 0.55]], normal: unit([-dir[0] * 0.7, 0.7, -dir[2] * 0.7]), centre: [0, 0.25, 0], seed: seedOf });
+    quads.push({ corners: [[...at(knee, -1, -tw), u0, vm, 0.55], [...at(knee, 1, tw), u1, vm, 0.55], [...at(tip, 0.8, -tw), u1, v0, 1], [...at(tip, -0.8, tw), u0, v0, 1]], normal: unit([dir[0] * 0.3, 1, dir[2] * 0.3]), centre: [0, 0.25, 0], seed: seedOf });
   }
   return cardGeometry(quads);
+}
+
+// Marks the first n numbers of an instance buffer for the next upload.
+function sent(attribute, n) {
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, n);
+  attribute.needsUpdate = true;
 }
 
 // A sapling of height 1: a thin stem with three twigs, and sprays of leaves that lie nearly level at the twig ends, as striped maple and young beech hold them.
@@ -104,9 +111,10 @@ export function saplingGeometry(seed = 7) {
   const ends = [[-0.01, 0.98, 0.04]];
   for (let t = 0; t < 3; t++) {
     const a = t * 2.2 + rng();
-    const y = mix(0.42, 0.78, (t + rng() * 0.5) / 3);
-    const reach = mix(0.22, 0.34, rng());
-    const end = [Math.cos(a) * reach, y + reach * 0.45, Math.sin(a) * reach];
+    // the lowest twig starts a quarter of the way up and reaches furthest: leaves from the knee to the tip, not a ball on a stick
+    const y = mix(0.24, 0.7, (t + rng() * 0.5) / 3);
+    const reach = mix(0.46, 0.27, t / 2) * mix(0.85, 1.15, rng());
+    const end = [Math.cos(a) * reach, y + reach * 0.3, Math.sin(a) * reach];
     twig([[0.02, y, 0.02], end], [0.006, 0.002]);
     ends.push(end);
   }
@@ -123,13 +131,13 @@ export function saplingGeometry(seed = 7) {
   ends.forEach((end, e) => {
     for (let c = 0; c < (e === 0 ? 2 : 1); c++) {
       const tilt = unit([(rng() - 0.5) * 0.7, 1, (rng() - 0.5) * 0.7]);
-      cardAt([end[0] + (rng() - 0.5) * 0.08, end[1] - 0.02 - 0.07 * c, end[2] + (rng() - 0.5) * 0.08], mix(0.2, 0.27, rng()), tilt, tiles[(e + c) % 2], rng() * 6.28);
+      cardAt([end[0] + (rng() - 0.5) * 0.08, end[1] - 0.02 - 0.07 * c, end[2] + (rng() - 0.5) * 0.08], mix(0.2, 0.27, rng()) * (e === 0 ? 1 : 1.2), tilt, tiles[(e + c) % 2], rng() * 6.28);
     }
   });
   for (let c = 0; c < 4; c++) {
     const a = c * 1.7 + rng();
     const end = ends[c % ends.length];
-    cardAt([end[0] * 0.7, end[1] - 0.1, end[2] * 0.7], mix(0.18, 0.25, rng()), unit([Math.cos(a), 0.25, Math.sin(a)]), tiles[c % 3], (rng() - 0.5) * 0.6);
+    cardAt([end[0] * 0.55, end[1] - 0.12, end[2] * 0.55], mix(0.2, 0.28, rng()), unit([Math.cos(a), 0.25, Math.sin(a)]), tiles[c % 3], (rng() - 0.5) * 0.6);
   }
   const wood = new BufferGeometry();
   wood.setAttribute('position', new BufferAttribute(new Float32Array(stem.position), 3));
@@ -254,13 +262,14 @@ function solidShader(shader, uniforms, mossy) {
 	#ifdef USE_INSTANCING
 		transformed *= 1.0 - smoothstep( uRange.x, uRange.y, distance( ( modelMatrix * instanceMatrix[ 3 ] ).xz, uBikePos.xz ) );
 	#endif
-	${mossy ? 'vStone = vec2( smoothstep( 0.92 - aStone.x, 1.12 - aStone.x, aMoss ), aStone.y );' : ''}`);
+	${mossy ? 'vStone = vec2( smoothstep( 0.95 - 0.55 * aStone.x, 1.2 - 0.55 * aStone.x, aMoss ), aStone.y );' : ''}`);
   if (!mossy) return;
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', '#include <common>\nuniform sampler2D uMoss;\nvarying vec2 vStone;')
     .replace('#include <map_fragment>', `#include <map_fragment>
 	vec3 trailMoss = texture2D( uMoss, 1.7 * vMapUv ).rgb;
-	diffuseColor.rgb = mix( diffuseColor.rgb * vStone.y, trailMoss, vStone.x * smoothstep( 0.2, 0.5, vStone.x + 0.6 * ( trailMoss.g - 0.3 ) ) );`);
+	// moss is darker than the map on a lit stone and broken where the stone shows through
+	diffuseColor.rgb = mix( diffuseColor.rgb * vStone.y, mix( trailMoss, diffuseColor.rgb, 0.2 ) * 0.7, vStone.x * smoothstep( 0.25, 0.6, vStone.x + 1.2 * ( trailMoss.g - 0.3 ) ) );`);
 }
 
 // first record whose X is not under x
@@ -325,6 +334,8 @@ export function createCover(env) {
           extra.set([0.35 + 0.5 * list[o + 7], 0.55 + 0.25 * list[o + 7]], i * 2);
         } else if (kind === 'leafPile') {
           y += LIFT;
+          // the quad is larger than the leaf on it
+          sx = sy = sz = 0.85 * s;
         } else if (kind === 'sapling') {
           // a tall sapling is slimmer for its height than a seedling
           sx = sz = s * mix(1.15, 0.8, Math.min(1, s / 3));
@@ -343,6 +354,7 @@ export function createCover(env) {
         // a leaf on the ground has dried and dulled
         if (kind === 'leafPile') for (let j = 0; j < 3; j++) colour[j] = 0.8 * mix(colour[j], fern[j], 0.35);
         colours.set(colour, i * 3);
+        if (i % 500 === 499) yield 0.5 * (KINDS.indexOf(kind) + i / n) / KINDS.length;
       }
       // the most a refill can hold on this tier
       let most = 0;
@@ -424,14 +436,9 @@ export function createCover(env) {
       }
       layer.drawn = layer.mesh.count = n;
       layer.mesh.visible = n > 0;
-      const changed = [[layer.mesh.instanceMatrix, 16]];
-      if (c) changed.push([layer.mesh.instanceColor, 3]);
-      if (st) changed.push([layer.mesh.geometry.attributes.aStone, 2]);
-      for (const [attribute, size] of changed) {
-        attribute.clearUpdateRanges();
-        attribute.addUpdateRange(0, n * size);
-        attribute.needsUpdate = true;
-      }
+      sent(layer.mesh.instanceMatrix, n * 16);
+      if (c) sent(layer.mesh.instanceColor, n * 3);
+      if (st) sent(layer.mesh.geometry.attributes.aStone, n * 2);
     }
   }
 

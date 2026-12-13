@@ -193,8 +193,9 @@ test('trail tiers: the ladder steps down after two slow windows, once the two wi
     const made = make({ tier: 'desktop' });
     feed(made.ladder, dt, 4 * FRAMES);
     assert.equal(made.ladder.rung, steps ? 1 : 0, `frames of 1/${Math.round(1 / dt)} s`);
-    feed(made.ladder, dt, 20 * FRAMES);
-    assert.equal(made.applied.length, steps ? 2 : 0, 'frames that never get shorter: the step is undone');
+    feed(made.ladder, dt, 60 * FRAMES);
+    assert.equal(made.applied.length, steps ? 22 : 0, 'frames that never get shorter: every step is tried and undone');
+    assert.equal(made.ladder.rung, 0);
   }
 });
 
@@ -234,7 +235,7 @@ test('trail tiers: a window is 30 frames, or 3 s with 6 frames at the least, and
   assert.equal(ladder.rung, 0);
 });
 
-test('trail tiers: a step that gained under 8 percent is undone and the ladder locks; one that gained more is kept', () => {
+test('trail tiers: a step that gained under 8 percent is undone and the next rung is tried; one that gained more is kept', () => {
   for (const [after, kept] of [[0.95, false], [0.93, false], [0.91, true], [0.5, true], [1.2, false]]) {
     const { ladder, applied } = make({ tier: 'desktop' });
     const before = 0.04;
@@ -246,19 +247,38 @@ test('trail tiers: a step that gained under 8 percent is undone and the ladder l
     assert.equal(ladder.locked, false);
     feed(ladder, before * after);
     assert.equal(ladder.rung, kept ? 1 : 0, `frames ${after} as long as before`);
-    assert.equal(ladder.locked, !kept);
+    assert.equal(ladder.locked, false, 'only the address locks a ladder');
     assert.equal(applied.length, kept ? 1 : 2);
     if (kept) continue;
     assert.equal(applied[1], ladder.state, 'the undo is applied');
     assert.deepEqual(ladder.state, { tier: 'desktop', ...TIERS.desktop });
     assert.equal(ladder.planRung, 0);
-    // locked for good, however slow the frames
-    feed(ladder, 0.1, 40 * FRAMES);
-    ladder.rest();
-    feed(ladder, 0.1, 40 * FRAMES);
+    assert.equal(ladder.bottom, false, 'ten more steps are left to try');
+    // the window after the undo is not measured, then two slow windows try the rung after the one that failed, not the same one again
+    feed(ladder, before, 2 * FRAMES);
     assert.equal(ladder.rung, 0);
-    assert.equal(applied.length, 2);
+    feed(ladder, before);
+    assert.equal(ladder.rung, 1);
+    assert.equal(ladder.planRung, 2, 'rung 1 is not tried twice');
+    assert.deepEqual(changes({ tier: 'desktop', ...TIERS.desktop }, ladder.state), { shafts: false, mist: false, dust: 0 });
   }
+  // a device nothing helps: every step is tried once and undone, then the ladder rests on the preset and says the scene is slow
+  const stuck = make({ tier: 'desktop' });
+  feed(stuck.ladder, 0.1, 60 * FRAMES);
+  assert.equal(stuck.ladder.rung, 0);
+  assert.equal(stuck.ladder.bottom, true);
+  assert.equal(stuck.ladder.tooSlow, true);
+  assert.equal(stuck.ladder.locked, false);
+  assert.equal(stuck.applied.length, 22, 'eleven steps and eleven undos');
+  for (let i = 1; i < 22; i += 2) assert.equal(stuck.applied[i], stuck.ladder.state, 'every undo puts the preset back');
+  assert.deepEqual(stuck.ladder.state, { tier: 'desktop', ...TIERS.desktop });
+  assert.deepEqual(changes(stuck.ladder.state, stuck.applied[20]), { pixelRatio: 0.75 }, 'each step is tried by itself on the settings in force');
+  feed(stuck.ladder, 0.1, 40 * FRAMES);
+  stuck.ladder.rest();
+  feed(stuck.ladder, 0.1, 40 * FRAMES);
+  assert.equal(stuck.applied.length, 22, 'and nothing is tried again');
+  feed(stuck.ladder, QUICK, 2 * FRAMES);
+  assert.equal(stuck.ladder.tooSlow, false);
   // a kept step needs two more slow windows before the next
   const { ladder } = make({ tier: 'desktop' });
   feed(ladder, 0.04, 4 * FRAMES);
@@ -398,7 +418,38 @@ test('trail tiers: a locked ladder never steps, and rest() throws away the runni
   feed(open.ladder, SLUGGISH);
   feed(open.ladder, SLUGGISH);
   assert.equal(open.ladder.rung, 0, 'the step gained nothing');
-  assert.equal(open.ladder.locked, true);
+  assert.equal(open.ladder.locked, false);
+});
+
+test('trail tiers: where only the far distance and the crown cards help, the ladder finds those rungs and keeps nothing else', () => {
+  // a device held up by its triangle count: the frame follows the trees drawn and nothing else
+  const { ladder, applied } = make({ tier: 'desktop' });
+  const frame = () => 0.02 + 0.07 * (ladder.state.far / 125) * ladder.state.cards * ladder.state.density;
+  const kept = [];
+  // until no rung is left, and then through the trial of the last one
+  for (let guard = 0, after = 0; guard < 400 && after < 6; guard++) {
+    const last = ladder.rung;
+    feed(ladder, frame());
+    if (ladder.rung > last) kept.push(ladder.planRung);
+    else if (ladder.rung < last) kept.pop();
+    if (ladder.bottom) after++;
+  }
+  assert.equal(ladder.bottom, true);
+  assert.deepEqual(kept, [3, 7], 'the two rungs that take trees away');
+  assert.equal(ladder.rung, 2);
+  assert.equal(ladder.planRung, 7);
+  assert.deepEqual(changes({ tier: 'desktop', ...TIERS.desktop }, ladder.state), { far: 60, lod: 24, density: 0.7, cards: 0.5, cardSize: 1.15 });
+  assert.equal(applied.length, 2 + 2 * 9, 'nine steps tried and undone, two kept');
+  // 0.02 + 0.07 * 0.48 * 0.5 * 0.7 is 0.0318 s: slow enough to try every rung, quicker than 30 frames a second, so the readout stays quiet
+  assert.equal(ladder.tooSlow, false);
+  // the same device four times as slow ends on the same settings and says so
+  const slow = make({ tier: 'desktop' });
+  const slower = () => 4 * (0.02 + 0.07 * (slow.ladder.state.far / 125) * slow.ladder.state.cards * slow.ladder.state.density);
+  // frame by frame: at this pace a window is nine frames, and the frame after a step already has its new length
+  for (let i = 0; i < 4000; i++) slow.ladder.sample(slower());
+  assert.equal(slow.ladder.bottom, true);
+  assert.deepEqual(slow.ladder.state, ladder.state);
+  assert.equal(slow.ladder.tooSlow, true);
 });
 
 test('trail tiers: on the last rung the ladder says when the scene still runs under 30 frames per second', () => {

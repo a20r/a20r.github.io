@@ -3,6 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { register } from 'node:module';
 import { createCourse } from '../src/trail/course.js';
 import { MASKS, CAMERAS, BROOK, FEATURES } from '../src/trail/course-data.js';
 import { TIERS } from '../src/trail/tiers.js';
@@ -502,9 +503,13 @@ test('trail scatter: instance base heights equal groundY', () => {
 function countByHand(state, x, z) {
   let triangles = 0;
   let drawn = 0;
+  // out in the field the wood behind the bike stays as it was drawn at the edge
+  let edge = -Infinity;
+  for (let i = 0; i < COUNT; i++) edge = Math.max(edge, trees[i * RECORD]);
+  const from = Math.min(x, edge) - DRAWN.behind;
   for (let i = 0; i < COUNT; i++) {
     const o = i * RECORD;
-    if (trees[o] < x - DRAWN.behind || trees[o] >= x + state.far || trees[o + 7] >= state.density) continue;
+    if (trees[o] < from || trees[o] >= x + state.far || trees[o + 7] >= state.density) continue;
     const level = Math.hypot(trees[o] - x, trees[o + 2] - z) < state.lod ? 0 : 1;
     drawn++;
     triangles += TRIANGLES.wood[treeKind[i]][level];
@@ -948,4 +953,39 @@ test('trail scatter: built in steps it is the same forest, with the progress ris
   longest.sort((p, q) => p - q);
   assert.ok(longest[2] < SLICE, `the longest step took ${longest[2].toFixed(1)} ms`);
   t.diagnostic(`${count} steps; the longest step of each of five builds: ${longest.map((ms) => ms.toFixed(1)).join(', ')} ms`);
+});
+
+// ------------------------------------------------------------- the meshes against the rule
+
+test('trail scatter: no mesh of the forest holds more than the triangle rule counts for its record', async (t) => {
+  // the modules that build the meshes import three.js by its bare name, which the page's import map points at the vendored build
+  const vendor = new URL('../vendor/', import.meta.url).href;
+  register(`data:text/javascript,${encodeURIComponent(`const V = ${JSON.stringify(vendor)}; export async function resolve(s, c, n) { if (s === 'three') return { url: V + 'three.module.js', shortCircuit: true }; if (s.startsWith('three/addons/')) return { url: V + s.slice(6), shortCircuit: true }; return n(s, c); }`)}`);
+  const { broadleaf, conifer } = await import('../src/trail/trees.js');
+  const { fernGeometry, saplingGeometry, boulderGeometry, logGeometry } = await import('../src/trail/cover.js');
+  const triangles = (geometry) => (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
+  const report = [];
+  ARCHETYPES.forEach((kind, k) => {
+    for (const level of [0, 1]) {
+      const built = kind === 'conifer' ? conifer(level, scatter.seed) : broadleaf(kind, level, scatter.seed);
+      assert.equal(triangles(built.wood), built.woodTriangles);
+      assert.ok(built.woodTriangles <= TRIANGLES.wood[k][level], `${kind} level ${level}: ${built.woodTriangles} triangles of wood for ${TRIANGLES.wood[k][level]}`);
+      // a card share is a draw range over the cards, so the mesh has exactly the cards the rule counts
+      assert.equal(built.cardCount, TRIANGLES.cards[k][level], `${kind} level ${level}: cards`);
+      assert.equal(triangles(built.cards), 2 * built.cardCount);
+      for (const name of ['position', 'normal', 'uv', 'aCard', 'aShade']) assert.equal(built.cards.attributes[name].count, 4 * built.cardCount, `${kind} cards: ${name}`);
+      assert.equal(built.wood.attributes.aOut.count, built.wood.attributes.position.count);
+      report.push(`${kind} ${level}: ${built.woodTriangles} + ${2 * built.cardCount}`);
+    }
+  });
+  const sapling = saplingGeometry(scatter.seed);
+  const drawn = {
+    fern: triangles(fernGeometry(scatter.seed)),
+    sapling: triangles(sapling.stem) + triangles(sapling.cards),
+    leafPile: 2,
+    boulder: triangles(boulderGeometry(scatter.seed)),
+    log: triangles(logGeometry(scatter.seed)),
+  };
+  for (const kind in TRIANGLES.cover) assert.ok(drawn[kind] > 0 && drawn[kind] <= TRIANGLES.cover[kind], `${kind}: ${drawn[kind]} triangles for ${TRIANGLES.cover[kind]}`);
+  t.diagnostic(`triangles of wood + cards by archetype and level: ${report.join(', ')}; cover ${Object.keys(drawn).map((kind) => `${kind} ${drawn[kind]}`).join(', ')}`);
 });

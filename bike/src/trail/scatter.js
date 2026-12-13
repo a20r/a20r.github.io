@@ -35,8 +35,8 @@ export const SIZES = [
 
 // the count of a record without its mesh, and so the most its mesh may hold; a snag draws its wood only
 export const TRIANGLES = {
-  wood: [[336, 40], [280, 40], [304, 40], [264, 40], [100, 24]], // per archetype at the [near, far] level
-  cards: [[96, 21], [78, 17], [84, 19], [56, 12], [120, 28]], // leaf cards of two triangles; a tier's card share is a draw range, so a crown draws ceil(cards * share) of them
+  wood: [[336, 24], [280, 24], [304, 24], [264, 24], [100, 24]], // per archetype at the [near, far] level
+  cards: [[96, 40], [78, 32], [84, 36], [56, 24], [120, 36]], // leaf cards of two triangles; a tier's card share is a draw range, so a crown draws ceil(cards * share) of them
   cover: { fern: 56, sapling: 48, leafPile: 2, boulder: 120, log: 80 },
 };
 // what a refill with the bike at a point draws
@@ -637,6 +637,9 @@ export function* scatterSteps(course, { seed = course.seed } = {}) {
         const bend = course.curvature(s);
         if (bend * side > 0 && Math.abs(bend) > 1 / 14 && out < 1.3) continue;
         if (barkGap(x, z, 0.1) < 0) continue;
+        // by the nearest point of the line, not the station it was set beside, and clear of the wheels where the tread is narrow
+        course.fromWorld(x, z, near);
+        if (Math.abs(near[1]) < Math.max(halfWidth(near[0]) + 0.25, 0.62)) continue;
         put('fern', x, z, yaw, height, 0, tint, priority);
       }
     }
@@ -920,11 +923,18 @@ function firstFrom(list, x) {
   return lo;
 }
 
+// The X from which trees are drawn with the bike at x: once it is out in the field the wood behind it stays as it was at the edge.
+export function drawnFrom(scatter, x) {
+  const { trees } = scatter;
+  const edge = trees.length ? trees[trees.length - RECORD] : x;
+  return Math.min(x, edge) - DRAWN.behind;
+}
+
 // What a refill with the bike at (x, z) draws under a tier state { far, lod, density, cards, cover }, by TRIANGLES and DRAWN; kinds: trees per archetype at [near, far] level.
 export function countDrawn(scatter, state, x, z) {
   const { trees, treeKind, treeFlags } = scatter;
   const out = { trees: 0, near: 0, wood: 0, cards: 0, kinds: ARCHETYPES.map(() => [0, 0]), cover: {}, treeTriangles: 0, coverTriangles: 0, triangles: 0 };
-  for (let i = firstFrom(trees, x - DRAWN.behind), e = firstFrom(trees, x + state.far); i < e; i++) {
+  for (let i = firstFrom(trees, drawnFrom(scatter, x)), e = firstFrom(trees, x + state.far); i < e; i++) {
     const o = i * RECORD;
     if (!(trees[o + 7] < state.density)) continue;
     const level = Math.hypot(trees[o] - x, trees[o + 2] - z) < state.lod ? 0 : 1;

@@ -1,6 +1,6 @@
 // Owner: W10. The trail scene: the course, its terrain, the rider, the session and the pose, the scenery with its look installed on the page's renderer and lights, the ladder, and the shot and free cameras.
 
-import { Box3, Matrix4, Object3D, Vector3 } from 'three';
+import { Object3D, Vector3 } from 'three';
 import { createCourse } from './course.js';
 import { createProfileTerrain } from './profile-terrain.js';
 import { createRider } from './rider.js';
@@ -10,24 +10,22 @@ import { scatterSteps } from './scatter.js';
 import { deviceTier, createLadder } from './tiers.js';
 import { createScenery } from './scenery.js';
 import { createCameras, CAMERA_NAMES } from './cameras.js';
-import { SHOTS } from './shots.js';
+import { createBikeShadow } from './bike-shadow.js';
 import { createStats, createDebug } from './debug.js';
 
 const RIDER_MASS = 80; // kg, the rider nobody sees
 const FLOOR = 0.25; // m the camera floor lies above the ground
 const FREE = { maxDist: 30, maxEl: 75 }; // m and degrees: the free camera stays by the bike and out of a view straight down
-const LENS_TIME = 0.4; // s for the lens to ease to the free camera's
 const FREEZE_LEAD = 15; // m before a frozen position where the bike starts riding
 const FREEZE_STEP = 1 / 60; // s
 const FREEZE_LIMIT = 90; // s of riding after which a freeze gives up
-const SLICE_MS = 12; // ms of building at most before the page gets a frame
+const SLICE_MS = 8; // ms of building before the page gets a frame; a step that starts late may run it to 12
 const STEP_MS = 4; // ms a building step is given: a slice stops taking steps this long before its end
 const SLOW_PAGE = 50; // ms: a page that takes longer than this for its turn between two slices is not animating anyway
 const STRETCH_MS = 250; // ms a slice may then take, at most
 const SCATTER_SHARE = 0.1; // of the progress line: planting the forest, before the scenery builds
 const TURNED = ['steer', 'forkLower', 'frontWheel']; // the bodies the bars carry
 const COMPILE_LIMIT = 30000; // ms the shaders get behind the veil; after that the first frames compile what is left
-const THIN = 0.0125; // m: two texels of a 1024 shadow map over its 6.4 m box
 const COUNT_EVERY = 30; // frames between two readings of what the layers say they draw
 const STILL_FRAMES = 3; // frames drawn after a freeze before the still counts as on the canvas
 const HAUL_SPEED = 1; // m/s backwards, the most a force left on the bike may drag it at
@@ -35,7 +33,6 @@ const HAUL_TIME = 0.5; // s of that before the force lets go
 const HAUL_REACH = 10; // m back from the furthest point of a hold that any hand may take the bike
 const HAUL_END = 12; // m before the finish line where a force left behind lets go of a bike that rides on
 
-const DEG = Math.PI / 180;
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 
 // What the address says beyond the options the scene manager reads: the layers to build, the plain look, a fixed pixel ratio.
@@ -102,14 +99,8 @@ export function createTrailScene(ctx) {
   const frame = { heading: 0, vy: 0, still: false }; // what the rig is told about the trail each frame
   const hooked = new Set(); // bike materials the scenery has its hooks on
   const flags = new Map(); // bike mesh -> the castShadow it came with
-  const thinness = new WeakMap(); // bike mesh -> too thin for the reduced shadow pass
   const lit = [null, null]; // the selected and the hovered part when the bike's materials were last looked through
   const centre = new Vector3();
-  const size = new Vector3();
-  const scale = new Vector3();
-  const each = new Vector3();
-  const matrix = new Matrix4();
-  const box = new Box3();
   const nothing = new Object3D(); // what relight() hands the renderer to compile
   let course = null;
   let terrain = null;
@@ -124,9 +115,9 @@ export function createTrailScene(ctx) {
   let now = null; // pose of the frame being drawn
   let shown = null; // the state the model is drawn from: the sim's, with the bars turned for the picture
   let shownFrom = null;
-  let free = false; // the rig has the camera
-  let chosen = ''; // camera name the flags below belong to
-  let commands = 0; // rig commands seen so far
+  let proxy = null; // the low casters that stand in for the bike in the shadow pass
+  let proxied = false; // they cast in place of the bike
+  let built = null; // what the scenery is made from: { scatter, tier, layers, plain }
   let rail = NaN; // height of the grade line under the bike last frame
   let outside = false; // a spawn asked for by the app, which announces the reset itself
   let chrome = null; // the interface element hidden for a capture
@@ -180,13 +171,12 @@ export function createTrailScene(ctx) {
       const tier = deviceTier(typeof navigator === 'undefined' ? null : navigator, page, options.tier || null);
       const scatter = await inSlices('scatter', scatterSteps(course, { seed: course.seed }), (done) => onProgress(SCATTER_SHARE * done));
       // without a renderer there is nothing to draw the look with: the plain one stands in, as it does when the address asks for it
-      const plain = asked.plain || !stage.renderer;
-      scenery = await block('scenery', () => createScenery({ renderer: stage.renderer, scene: stage.scene, camera: stage.camera, course, scatter, tier, layers: asked.layers, plain }));
-      cameras = createCameras({ camera: stage.camera, rig, course, scenery });
+      built = { scatter, tier, layers: asked.layers, plain: asked.plain || !stage.renderer };
       ladder = createLadder({ tier, apply: settle, locked: !!options.tier, deviceRatio: fixedRatio || (page && page.devicePixelRatio) || 1 });
       stats = createStats();
       stats.tier = tier;
-      debug = createDebug({ trail: { course, session, rider, cameras, stats }, scenery, stage, bike, app });
+      proxy = createBikeShadow({ bike });
+      await block('scenery', dress);
       session.on('spawn', (e) => {
         pose.snap();
         now = pose.update(0, false);
@@ -212,9 +202,17 @@ export function createTrailScene(ctx) {
     onProgress(1);
   }
 
+  // The scenery with what hangs on it, the cameras and the overlay: at the first entry, and again after an exit that gave it up.
+  function dress() {
+    scenery = createScenery({ renderer: stage.renderer, scene: stage.scene, camera: stage.camera, course, scatter: built.scatter, tier: built.tier, layers: built.layers, plain: built.plain });
+    cameras = createCameras({ camera: stage.camera, rig, course, scenery, sim, parts: () => ctx.parts });
+    debug = createDebug({ trail: { course, session, rider, cameras, stats }, scenery, stage, bike, app });
+  }
+
   // A step of the ladder, and its state on entry: the layers take the settings, the canvas its pixel ratio, the sun its shadow map.
   function settle(state) {
     scenery.apply(state);
+    cameras.apply(state);
     const { renderer, sun } = stage;
     const ratio = fixedRatio || state.pixelRatio;
     if (renderer && Math.abs(renderer.getPixelRatio() - ratio) > 0.001) {
@@ -236,7 +234,9 @@ export function createTrailScene(ctx) {
     }
     // the scenery moves the light in whole texels of this map
     if (state.shadow > 0) scenery.look.shadow.mapSize = state.shadow;
-    for (const [mesh, was] of flags) mesh.castShadow = was && (state.casters !== 'reduced' || !thin(mesh));
+    // the reduced casters are the proxy: flags alone left 75 calls and 289,000 triangles in the shadow pass
+    proxied = casts && state.casters === 'reduced' && proxy.calls > 0;
+    for (const [mesh, was] of flags) mesh.castShadow = was && !proxied;
   }
 
   // Has the renderer read the lights again. Its shadow pass works from the lights of the frame before, and a light that has started
@@ -244,24 +244,6 @@ export function createTrailScene(ctx) {
   function relight() {
     const { renderer, scene, camera } = stage;
     if (renderer) renderer.compile(nothing, camera, scene);
-  }
-
-  // True for a bike mesh thinner than THIN in two dimensions as it is drawn: the second largest side of its box, of one instance where there are many.
-  function thin(mesh) {
-    let is = thinness.get(mesh);
-    if (is === undefined) {
-      // a box of its own: one left on the geometry would be taken for current by the picking, and a hose moves its vertices
-      box.setFromBufferAttribute(mesh.geometry.attributes.position).getSize(size);
-      mesh.getWorldScale(scale);
-      if (mesh.isInstancedMesh && mesh.count > 0) {
-        // the instances of one mesh are of a kind: the first stands for all
-        mesh.getMatrixAt(0, matrix);
-        scale.multiply(each.setFromMatrixScale(matrix));
-      }
-      is = [size.x * scale.x, size.y * scale.y, size.z * scale.z].sort((a, b) => b - a)[1] < THIN;
-      thinness.set(mesh, is);
-    }
-    return is;
   }
 
   // Every material under the bike, also the tinted copies the parts module has swapped in. attach: hook the ones not seen before.
@@ -290,7 +272,10 @@ export function createTrailScene(ctx) {
     const counted = stage.renderer.info.render;
     shadowPass = pass;
     map.render = function (lights, scene, camera) {
+      // the proxy is in the scene for this pass only, so the picture never draws it
+      if (proxied) proxy.show(true);
       pass.call(this, lights, scene, camera);
+      proxy.show(false);
       // switched off while the debug overlay counts the layers one by one
       if (!this.autoUpdate) return;
       stats.shadowCalls = counted.calls;
@@ -379,11 +364,11 @@ export function createTrailScene(ctx) {
     if (options.cruise !== undefined) rider.cruise = options.cruise;
     if (options.auto !== undefined) rider.auto = options.auto;
     if (options.assist !== undefined) rider.assist = options.assist;
-    if (!cameras.set(options.cam || 'chase')) cameras.set('chase');
-    chosen = '';
-    commands = rig.inputs;
+    if (!scenery) await redress();
+    if (!cameras.set(options.cam || 'director')) cameras.set('director');
     bike.root.matrixAutoUpdate = false;
     stage.scene.add(scenery.group);
+    stage.scene.add(proxy.group);
     stage.scene.add(debug.group);
     debug.show(!!options.debug, typeof document === 'undefined' ? null : document.getElementById('overlay'));
     install(scenery.look);
@@ -448,9 +433,25 @@ export function createTrailScene(ctx) {
     timings.enter = performance.now() - started;
   }
 
+  // The scenery again after the low tier gave it up on exit: built in slices like the first time, behind the scene manager's hold on the frames.
+  async function redress() {
+    const pacer = createPacer();
+    try {
+      dress();
+      const steps = scenery.prepare();
+      for (;;) {
+        await pacer.turn();
+        if (steps.next().done) break;
+      }
+    } finally {
+      pacer.close();
+    }
+  }
+
   // Undoes what the scene manager does not save: the scene's own objects, hooks and marks.
   function exit() {
     stage.scene.remove(scenery.group);
+    stage.scene.remove(proxy.group);
     stage.scene.remove(debug.group);
     debug.show(false);
     watchShadows(false);
@@ -476,8 +477,16 @@ export function createTrailScene(ctx) {
     intent.held = false;
     if (chrome) chrome.style.visibility = '';
     chrome = null;
-    free = false;
+    proxied = false;
     delete app.trail;
+    // the weakest devices get their memory back: everything is made again from the tables at the next entry
+    if (built.tier === 'low' && !scenery.plain) {
+      debug.dispose();
+      scenery.dispose();
+      scenery = null;
+      cameras = null;
+      debug = null;
+    }
   }
 
   function spawn(options) {
@@ -533,20 +542,8 @@ export function createTrailScene(ctx) {
     return shown;
   }
 
-  function lens(dtReal) {
-    const view = stage.camera;
-    const shot = view.aspect < 1 ? SHOTS.orbit.portrait : SHOTS.orbit;
-    if (Math.abs(view.fov - shot.fov) < 0.01) return;
-    const wide = Math.tan((view.fov * DEG) / 2);
-    view.fov += (shot.fov - view.fov) * (dtReal > 0 ? 1 - Math.exp(-dtReal / LENS_TIME) : 0);
-    view.updateProjectionMatrix();
-    // the camera backs off as the lens narrows, so the bike keeps its size and a view asked for under the old lens still fits
-    rig.dolly(wide / Math.tan((view.fov * DEG) / 2));
-    commands = rig.inputs;
-  }
-
-  // The rig runs every frame. While a shot has the camera the rig takes on the shot's view after each frame,
-  // so a command to it (a drag, a pinch, a view) starts from the picture on screen and hands the camera to the owner.
+  // The cameras run the rig: under a shot it takes on the shot's view after each frame, so a command to it (a drag, a pinch, a view)
+  // starts from the picture on screen and hands the camera to the owner, and a director left alone takes it back.
   function camera(dtReal, anchor) {
     const line = course.gradeLine(now.sRef);
     frame.heading = now.heading;
@@ -555,28 +552,7 @@ export function createTrailScene(ctx) {
     // a paused ride stands: the rig keeps its lag behind the bike, so the picture holds and a view asked for starts from it
     frame.still = !!settings.paused;
     rail = line;
-    if (cameras.name !== chosen) {
-      chosen = cameras.name;
-      free = false;
-      commands = rig.inputs;
-    } else if (rig.inputs !== commands) {
-      commands = rig.inputs;
-      if (!free) {
-        free = true;
-        cameras.set('orbit');
-        chosen = cameras.name;
-      }
-    }
-    rig.update(dtReal, anchor, frame);
-    if (free) {
-      lens(dtReal);
-      return true;
-    }
-    cameras.update(dtReal, now, session);
-    rig.adopt();
-    // chosen by name, the free camera starts from its own shot
-    if (chosen === 'orbit') free = true;
-    return true;
+    return cameras.update(dtReal, now, session, anchor, frame);
   }
 
   function present(dtReal, dtScene) {
@@ -591,6 +567,7 @@ export function createTrailScene(ctx) {
     const t0 = performance.now();
     scenery.update(dtScene, now, stage.camera);
     const ms = performance.now() - t0;
+    if (proxied) proxy.update();
     // the app has put the sun's target on the bike; the light comes from the trail's sun
     scenery.aim(sun, centre.copy(sun.target.position));
     stats.sceneMs += (ms - stats.sceneMs) * 0.1;

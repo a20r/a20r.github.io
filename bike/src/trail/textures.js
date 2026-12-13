@@ -380,32 +380,61 @@ function* drawAtlas(g, size, rnd, pace) {
   });
 }
 
-// Transparent texels take the mean colour of their tile, or filtering and mip maps pull black into every leaf edge.
+// Transparent texels take the colour of the nearest leaf of their tile, a little darker: filtering and mip maps then pull the leaf's own colour
+// into its edge, not black and not the pale mean of the tile.
 function* padAtlas(d, size, pace) {
   const T = size / 4;
+  const from = new Int32Array(T * T);
+  const far = new Uint16Array(T * T);
   for (let ty = 0; ty < 4; ty++) {
     for (let tx = 0; tx < 4; tx++) {
       if (pace.due()) yield;
-      let r = 0;
-      let g = 0;
-      let b = 0;
-      let n = 0;
-      for (let y = ty * T; y < (ty + 1) * T; y++) {
-        for (let i = (y * size + tx * T) * 4, e = i + T * 4; i < e; i += 4) {
-          if (d[i + 3] <= 200) continue;
-          r += d[i];
-          g += d[i + 1];
-          b += d[i + 2];
-          n++;
+      const at = (x, y) => ((ty * T + y) * size + tx * T + x) * 4;
+      for (let y = 0; y < T; y++) {
+        for (let x = 0; x < T; x++) {
+          const solid = d[at(x, y) + 3] >= 10;
+          from[y * T + x] = solid ? at(x, y) : -1;
+          far[y * T + x] = solid ? 0 : 65535;
         }
       }
-      n = Math.max(1, n);
-      for (let y = ty * T; y < (ty + 1) * T; y++) {
-        for (let i = (y * size + tx * T) * 4, e = i + T * 4; i < e; i += 4) {
-          if (d[i + 3] >= 10) continue;
-          d[i] = r / n;
-          d[i + 1] = g / n;
-          d[i + 2] = b / n;
+      // two sweeps of a 3-4 chamfer carry the nearest solid texel across the tile
+      const take = (o, x, y, cost) => {
+        if (x < 0 || y < 0 || x >= T || y >= T) return;
+        const n = y * T + x;
+        if (far[n] + cost < far[o]) {
+          far[o] = far[n] + cost;
+          from[o] = from[n];
+        }
+      };
+      for (let y = 0; y < T; y++) {
+        for (let x = 0; x < T; x++) {
+          const o = y * T + x;
+          if (!far[o]) continue;
+          take(o, x - 1, y, 3);
+          take(o, x, y - 1, 3);
+          take(o, x - 1, y - 1, 4);
+          take(o, x + 1, y - 1, 4);
+        }
+      }
+      if (pace.due()) yield;
+      for (let y = T - 1; y >= 0; y--) {
+        for (let x = T - 1; x >= 0; x--) {
+          const o = y * T + x;
+          if (!far[o]) continue;
+          take(o, x + 1, y, 3);
+          take(o, x, y + 1, 3);
+          take(o, x + 1, y + 1, 4);
+          take(o, x - 1, y + 1, 4);
+        }
+      }
+      for (let y = 0; y < T; y++) {
+        for (let x = 0; x < T; x++) {
+          const o = y * T + x;
+          if (!far[o] || from[o] < 0) continue;
+          const i = at(x, y);
+          d[i] = 0.8 * d[from[o]];
+          d[i + 1] = 0.8 * d[from[o] + 1];
+          d[i + 2] = 0.8 * d[from[o] + 2];
           d[i + 3] = 0;
         }
       }

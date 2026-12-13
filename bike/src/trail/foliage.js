@@ -4,14 +4,14 @@ import { BufferAttribute, BufferGeometry, Color, DoubleSide, ShaderMaterial, Uni
 import { ATLAS, tileUV } from './textures.js';
 
 export const NEAR_CLEAR = [1.2, 2.4]; // m from the camera: cards are gone inside the first and whole beyond the second
-export const CUT_CLEAR = [3.5, 5]; // m from the line between the camera and the bike in the drone shot
-const ALPHA = 0.42; // coverage of the atlas at which a leaf ends
+export const CUT_CLEAR = [1.6, 2.8]; // m from the line between the camera and the bike in the drone shot: a sight line, not a clearing
+const ALPHA = 0.5; // coverage of the atlas at which a leaf ends
 
 // Leaf colour of a record's tint as reflectance; the fraction of the tint moves it between the two. The low sun is warm and the grade lifts it further,
 // so these are paler and greener than the colours of DESIGN 7.8 they come out as: fitted through the card light and the grade.
 export const LEAF = {
   gold: [0xa28818, 0xc2a31f], orange: [0x816518, 0x9b7a1f], scarlet: [0x701818, 0x871f1f], green: [0x424918, 0x515a1f], yellow: [0xaf8d18, 0xd2aa1f],
-  copper: [0x564234, 0x685140], conifer: [0x1c302a, 0x27423a], rust: [0x5e3923, 0x72462c], pale: [0xb6b44d, 0xdad85e], maroon: [0x491f30, 0x5a283b],
+  copper: [0x564234, 0x685140], conifer: [0x1b2c24, 0x253c30], rust: [0x5e3923, 0x72462c], pale: [0xb6b44d, 0xdad85e], maroon: [0x6e3038, 0x8c4a40],
 };
 export const FERN = 0xaa9049; // what a fern has turned to by October; its record's tint only leans it
 
@@ -24,6 +24,15 @@ vec3 trailSway( vec3 foot, float height, float time ) {
 	float side = 0.5 * sin( 1.13 * time + 1.7 * phase );
 	float reach = 0.00042 * height * height;
 	return vec3( 0.8 * push - 0.6 * side, 0.0, 0.6 * push + 0.8 * side ) * reach;
+}
+// each tree has a curve of its own: nothing at the foot, a finger's width at chest height, up to a metre in the crown
+vec3 trailBend( vec3 foot, float height ) {
+	float seed = fract( 0.137 * foot.x + 0.291 * foot.z );
+	float turn = 6.2832 * fract( 5.3 * seed );
+	float h = max( height, 0.0 );
+	float sweep = 0.0045 * h * h / ( 1.0 + 0.04 * h );
+	float wave = 0.16 * sin( 0.33 * h + 9.0 * seed ) * smoothstep( 0.5, 5.0, h );
+	return vec3( cos( turn ) * sweep - sin( turn ) * wave, 0.0, sin( turn ) * sweep + cos( turn ) * wave ) * ( 0.4 + 1.2 * fract( 7.7 * seed ) );
 }
 `;
 
@@ -121,6 +130,12 @@ void main() {
 			size *= 1.0 - smoothstep( uFade.x, uFade.y, distance( centre.xz, uBikePos.xz ) );
 		#endif
 		world = centre + ( world - centre ) * size;
+		#ifdef CROWN
+			// the card rides the curve of its trunk
+			vec3 bend = trailBend( foot, centre.y - foot.y );
+			centre += bend;
+			world += bend;
+		#endif
 		#ifdef WIND
 			world += trailSway( foot, centre.y - foot.y, uTime );
 			float beat = uTime * ( 2.1 + 1.9 * aCard.w ) + 6.2832 * aCard.w + 0.7 * centre.x;
@@ -128,14 +143,17 @@ void main() {
 		#endif
 		#ifdef WAKE
 			// plants beside the tread lean out of the way of the bike
-			vec2 fromBike = world.xz - uBikePos.xz;
-			world.xz += normalize( fromBike + 0.0001 ) * ( uCard.w * aShade.y * ( 1.0 - smoothstep( 0.3, 1.5, length( fromBike ) ) ) );
+			vec2 aside = world.xz - uBikePos.xz;
+			world.xz += normalize( aside + 0.0001 ) * ( uCard.w * aShade.y * ( 1.0 - smoothstep( 0.3, 1.5, length( aside ) ) ) );
 		#endif
 		// one reading of the canopy shade per card: a card is lit or it is not
 		float sun = trailSunAt( centre );
-		// under the canopy less of the sky and of the light between the leaves gets down
-		float sky = mix( 0.5, 1.0, trailOpenAt( centre ).x );
-		#ifdef CROWN
+		#ifndef CROWN
+			// under the canopy less of the sky and of the light between the leaves gets down, and the foot of a plant stands in its own shade
+			float sky = mix( 0.5, 1.0, trailOpenAt( centre ).x ) * mix( 0.55, 1.0, aShade.y );
+			sun *= mix( 0.65, 1.0, aShade.y );
+		#else
+			float sky = 1.0;
 			// leaves between the card and the sun, as a share of the crown's radius, inside a ball of leaves
 			float r = aShade.x;
 			float toSun = dot( n, uSunDir );
@@ -172,6 +190,7 @@ uniform vec3 uSunLight;
 uniform vec3 uSkyLight;
 uniform vec3 uGroundLight;
 uniform vec4 uLeaf; // light off the lit face, light through the leaf, coverage at which a leaf ends, atlas size in texels
+uniform float uSoft; // mip levels a far crown reads below its own, so it is a mass of leaves and not a few large ones
 varying vec2 vUv;
 varying vec3 vTint;
 varying vec3 vNormal;
@@ -182,11 +201,11 @@ varying vec3 vLight;
 #include <common>
 #include <fog_pars_fragment>
 void main() {
-	vec4 leaf = texture2D( uAtlas, vUv );
+	vec4 leaf = texture2D( uAtlas, vUv, uSoft );
 	// far cards read the small mips, where the mean coverage drops under the cut: lift it so a far crown keeps its leaves
 	vec2 texel = vUv * uLeaf.w;
 	float mip = max( 0.0, 0.5 * log2( max( dot( dFdx( texel ), dFdx( texel ) ), dot( dFdy( texel ), dFdy( texel ) ) ) ) );
-	float cover = leaf.a * ( 1.0 + 0.3 * mip );
+	float cover = leaf.a * ( 1.0 + 0.3 * ( mip + uSoft ) );
 	#ifdef EDGE
 		// a flat card seen along its plane is a line: let it go
 		vec3 face = normalize( cross( dFdx( vWorld ), dFdy( vWorld ) ) );
@@ -199,7 +218,8 @@ void main() {
 		float alpha = 1.0;
 		if ( cover < uLeaf.z ) discard;
 	#endif
-	vec3 albedo = leaf.rgb * vTint;
+	// the rim of a leaf is darker than its face, as a curled edge is
+	vec3 albedo = leaf.rgb * vTint * mix( 0.55, 1.0, smoothstep( uLeaf.z, uLeaf.z + 0.4, leaf.a ) );
 	vec3 n = normalize( vNormal );
 	float wrap = 0.5 + 0.5 * dot( n, uSunDir );
 	float back = vLight.z * vLight.z;
@@ -207,7 +227,7 @@ void main() {
 	vec3 through = albedo * sqrt( albedo ) * uLeaf.y * ( 0.22 + 0.78 * back );
 	vec3 sun = uSunLight * vLight.x * ( albedo * ( wrap * wrap * uLeaf.x * ( 1.0 - 0.5 * back ) ) + through );
 	// a leaf takes the sky on both faces, and shade under a lit canopy is full of light that other leaves passed on
-	vec3 sky = ( uSkyLight * ( 0.6 + 0.4 * n.y ) + uGroundLight * ( 0.6 - 0.4 * n.y ) + uSunLight * vec3( 0.2, 0.16, 0.08 ) ) * vLight.y;
+	vec3 sky = ( uSkyLight * ( 0.6 + 0.4 * n.y ) + uGroundLight * ( 0.6 - 0.4 * n.y ) + uSunLight * vec3( 0.28, 0.23, 0.12 ) ) * vLight.y;
 	gl_FragColor = vec4( albedo * sky + sun, alpha );
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
@@ -230,13 +250,13 @@ const NO_SUN = 'vec2 trailOpenAt( vec3 p ) { return vec2( 1.0, 10.0 ); }\nfloat 
 
 // env: { renderer, course, scatter, tier, textures, atmosphere }
 export function createFoliage(env) {
-  const { renderer, textures, atmosphere } = env;
+  const { textures, atmosphere } = env;
   const made = [];
   const shared = atmosphere ? atmosphere.uniforms : lonely();
   const sun = atmosphere && atmosphere.sun ? atmosphere.sun : { glsl: NO_SUN, uniforms: {} };
   const vertex = VERTEX(sun.glsl);
-  // coverage needs a multisampled canvas; without one the leaf edge is a plain cut
-  const smooth = renderer ? renderer.getContext().getContextAttributes().antialias === true : true;
+  // a plain cut: coverage from alpha left a pale line wherever one card ended in front of another
+  const smooth = false;
   const singles = tileUV(ATLAS.singles, 0);
 
   return {
@@ -247,7 +267,7 @@ export function createFoliage(env) {
     //   fade: [from, to] in m from the bike, the card shrinks to nothing over that distance; edge: a card seen edge on lets go
     //   single: the card shows one of the four single leaves of the atlas, by its instance
     //   grow: the plant sinks into the ground at the edge of what is drawn (uWindow, set by the caller)
-    //   front, through: share of the sun off the lit face and through the leaf; shade: self shade per crown radius
+    //   front, through: share of the sun off the lit face and through the leaf; shade: self shade per crown radius; soft: mip levels of blur
     //   particle: a single leaf placed by the instance matrix; box: [x, y, z] in m makes it a falling leaf driven by iSeed
     material(options = {}) {
       const defines = {};
@@ -277,6 +297,7 @@ export function createFoliage(env) {
           uAtlas: { value: textures.atlas },
           uCard: { value: new Vector4(1, options.flutter ?? 0.05, options.shade ?? 1.5, 0) },
           uLeaf: { value: new Vector4(options.front ?? 0.6, options.through ?? 0.9, ALPHA, textures.size || 1024) },
+          uSoft: { value: options.soft ?? 0 },
           uFade: { value: new Vector2(fade[0], fade[1]) },
           uWindow: { value: new Vector3(1e6, 2e6, 1e6) },
           uRect: { value: new Vector4(singles[0], singles[1], singles[2] - singles[0], singles[3] - singles[1]) },

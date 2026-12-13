@@ -19,10 +19,10 @@ const VISTA = { ledge: 1, field: 1 }; // zones that look out over the valley
 const FALLOFF = 0.055; // per m of height: the fog thins to a third 20 m up
 const EYE = 1.6; // m above the ground at which a zone's fog density is meant
 const FOLLOW = 1.5; // s, low-pass of fog, exposure and shafts when the zone changes
-const SUN = 11; // sunlit litter comes out about four times as bright as shaded litter with the two below
-const HEMI = 0.95;
-const ENVIRONMENT = 0.8;
-const SOFT = 0.07; // half width of the cookie edge, in cookie value
+const SUN = 11; // sunlit litter comes out about five times as bright as shaded litter with the two below
+const HEMI = 0.7;
+const ENVIRONMENT = 0.6;
+const SOFT = 0.15; // half width of the cookie edge, in cookie value: the sun is half a degree wide and the canopy is far above
 const REACH = 8; // m toward the sun at which the canopy over a point is read
 const POOL = [3.5, 0.85]; // m radius and openness of the sun pool on the bridge
 const OPEN = { w: 256, h: 64, x0: -40, x1: 760, z0: -96, z1: 96 };
@@ -98,6 +98,10 @@ uniform vec3 uTrailU;
 uniform vec3 uTrailV;
 uniform vec2 uTrailReach;
 uniform vec4 uTrailPool;
+// a vertex stage has no mip bias: it reads the level by name unless the program says otherwise
+#ifndef TRAIL_COOKIE
+	#define TRAIL_COOKIE( uv ) textureLod( uTrailCookie, uv, 1.6 ).r
+#endif
 // x: share of open sky over p, y: height of p above the ground
 vec2 trailOpenAt( vec3 p ) {
 	vec4 m = texture2D( uTrailOpen, ( p.xz + uTrailReach - uTrailBox.xy ) * uTrailBox.zw );
@@ -108,7 +112,8 @@ vec2 trailOpenAt( vec3 p ) {
 }
 // 0 in canopy shade, 1 in the sun
 float trailSunAt( vec3 p ) {
-	float c = texture2D( uTrailCookie, vec2( dot( p, uTrailU ), dot( p, uTrailV ) ) ).r;
+	// a blurred mip: a fleck of sun has a penumbra a hand wide
+	float c = TRAIL_COOKIE( vec2( dot( p, uTrailU ), dot( p, uTrailV ) ) );
 	// a low sun crosses more canopy than the sky straight above shows: the lit share is the openness to the power 1.5
 	float open = trailOpenAt( p ).x;
 	float edge = mix( 1.0 + ${SOFT}, - ${SOFT}, open * sqrt( open ) );
@@ -164,7 +169,7 @@ vec2 crownAt( vec2 q, float row, out vec4 is ) {
 	vec2 off = vec2( fract( x ) - 0.5 - 0.36 * ( is.b - 0.5 ), q.y - row - 0.5 - 0.3 * ( is.a - 0.5 ) );
 	float reach = length( off * vec2( 1.5, 1.05 ) ) / ( 0.8 + 0.5 * is.g );
 	// lit from above: the cap is bright, and it darkens down to where the crown in front begins
-	return vec2( mix( 1.22, 0.5, smoothstep( - 0.7, 0.45, off.y ) ), 1.0 - reach );
+	return vec2( mix( 1.14, 0.8, smoothstep( - 0.7, 0.45, off.y ) ), 1.0 - reach );
 }
 // A hill of the valley from the side. is: m away, m of crest above the near floor, m of ups and downs, depth of the mist behind it as an angle; sunIs: the sun to the right of the view, and ahead of it.
 vec3 hillside( vec3 behind, float az, float el, float drop, vec4 is, float row, vec3 mist, vec3 blue, vec2 sunIs ) {
@@ -208,7 +213,8 @@ vec3 hillside( vec3 behind, float az, float el, float drop, vec4 is, float row, 
 	col = mix( col, mix( ${glsl(0xd29a32)}, ${glsl(0xa8573a)}, step( 0.5, crownIs.a ) ), 0.8 * smoothstep( 0.66, 0.7, crownIs.r ) * seen * ( 1.0 - green ) );
 	// the sunward side of a crown is brighter, and leaf masses break its light
 	float lit = crown.x * ( 1.0 + 0.5 * sunIs.x * ( fract( q.x + 0.5 * mod( here, 2.0 ) ) - 0.5 ) ) * ( 0.8 + 0.4 * lump.r ) * ( 0.85 + 0.3 * crownIs.g );
-	float shade = mix( 0.8, mix( 0.34, lit, inside ), seen );
+	// the dark between two crowns is shade on leaves, not a line drawn round each
+	float shade = mix( 0.86, mix( 0.7, lit, inside ), seen );
 	// the crest is lit and the foot lies in the hill's own shade; a hill between the eye and the sun shows its shaded side
 	col *= shade * mix( 0.66, 1.0, smoothstep( top - 2.0 * is.z / is.x, top, el ) ) * ( 0.96 - 0.14 * sunIs.y );
 	// distance takes the colour: dusty brown first, then the blue of the ridges
@@ -229,7 +235,8 @@ void main() {
 	if ( d.y >= 0.0 ) {
 		float el = asin( d.y );
 		float az = atan( d.z, d.x );
-		col = mix( haze, ${glsl(0x4a85df)}, 1.0 - exp( - 2.2 * d.y ) );
+		// under the trees the air is full of mist: the sky stays pale a long way up, and it is a clear blue only over the valley
+		col = mix( haze, mix( ${glsl(0x4a85df)}, ${glsl(0x9dbbe6)}, 0.6 * thick ), 1.0 - exp( - mix( 2.2, 0.9, thick ) * d.y ) );
 		// thin high cloud, drawn out along one direction
 		vec2 q = d.xz / ( d.y + 0.14 );
 		float cloud = 0.6 * texture2D( uNoise, q * vec2( 0.05, 0.13 ) + vec2( 0.13, 0.4 ) ).a + 0.4 * texture2D( uNoise, q * vec2( 0.17, 0.41 ) ).r;
@@ -284,7 +291,7 @@ void main() {
 		col = mix( col, ${glsl(0x4b5636)}, 0.85 * green );
 		col = mix( col, ${glsl(0xd29139)}, 0.6 * crown * smoothstep( 0.0, 0.9, side ) * ( 1.0 - green ) );
 		// shade between crowns and on the side away from the sun; far away only the mean is left
-		col *= mix( 0.74, mix( 0.56, mix( 0.66, 1.1, smoothstep( - 0.7, 0.6, side ) ), crown ) * ( 0.85 + 0.3 * crownIs.b ), seen );
+		col *= mix( 0.78, mix( 0.68, mix( 0.76, 1.08, smoothstep( - 0.7, 0.6, side ) ), crown ) * ( 0.85 + 0.3 * crownIs.b ), seen );
 		col *= 0.8 + 0.4 * textureLod( uNoise, p / 200.0, log2( max( foot / 1.56, 1.0 ) ) ).b;
 		// hills of the valley floor: the slope that faces the low sun is lit
 		float hill = textureLod( uNoise, p / 2600.0, 0.0 ).a - textureLod( uNoise, ( p + 70.0 * sunAz ) / 2600.0, 0.0 ).a;
@@ -693,7 +700,7 @@ export function createAtmosphere(env) {
     }
     Object.assign(shader.uniforms, sun.uniforms, { uTrailFloor: floor, uTrailFogSun: uniforms.uSunDir });
     shader.fragmentShader = `#define TRAIL_FOG_SUN\n${fragment
-      .replace(COMMON, `${COMMON}\n${SUN_PARS}uniform float uTrailFloor;\n`)
+      .replace(COMMON, `${COMMON}\n#define TRAIL_COOKIE( uv ) texture2D( uTrailCookie, uv, 1.6 ).r\n${SUN_PARS}uniform float uTrailFloor;\n`)
       .replace(LIGHTS, SUN_AT_FRAGMENT + ShaderChunk.lights_fragment_begin.replace(SUN_CALL, SUN_SCALE))}`;
   }
 

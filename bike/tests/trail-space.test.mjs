@@ -633,7 +633,7 @@ test('trail scenes: into the trail and back, the studio is what it was, to the l
   assert.equal(drawn.poses.frame, sim.poses.frame, 'which shares every body but the three the bars carry');
   for (const name of ['steer', 'forkLower', 'frontWheel']) assert.notEqual(drawn.poses[name], sim.poses[name]);
   assert.ok(stateNumbers(sim).every(Number.isFinite));
-  assert.equal(app.trail.cameras.name, 'chase');
+  assert.equal(app.trail.cameras.name, 'director', 'the director has the camera unless the address names another');
   // the sun stands where the trail's light comes from, at the bike
   const toSun = stage.sun.position.clone().sub(stage.sun.target.position).normalize();
   assert.ok(toSun.distanceTo(new THREE.Vector3(0.720, 0.342, 0.604).normalize()) < 1e-9);

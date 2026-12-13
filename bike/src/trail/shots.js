@@ -9,8 +9,10 @@ const SUBJECT = 0.6; // m above the rail: the middle of the bike, which the shot
 const PORTRAIT_FRAME = 0.3; // share of the frame height, from the bottom, where the subject sits in portrait
 const FAR = 10; // m from the bar camera to its target
 const LANE_SLACK = 3; // m past the end of a lane where a side camera still keeps to it
+const LANE_JOIN = 8; // m of riding over which a side camera held by name comes onto a lane and off it again
 const BESIDE_GRID = 0.25; // m between the cached heights of the ground beside the tread
 const FIXED_HOLD = 0.5; // share of the half width of the picture that a locked-off camera lets the bike run ahead of its pan
+const BIKE_REACH = 1.1; // m from the middle of the bike to past the end of either tyre
 
 // Distances in m, lenses in degrees of vertical field of view, times in s; portrait: what changes when the view is taller than wide; rush: degrees the lens opens at speed
 export const SHOTS = {
@@ -18,12 +20,13 @@ export const SHOTS = {
   // at the edge of the cleared corridor: the hillside keeps no other ground free of trunks at the start
   opening: { kind: 'pass', ahead: 3.2, right: 0.65, up: 0.5, hold: 4.2, ease: 0.8, until: 12, then: 'chase', fov: 38, portrait: { fov: 50 } },
   // rail: on the centre line `back` behind the bike plus `lag` seconds of travel, `up` above the rail, `out` toward the outside of a bend; looks `ahead` of the bike, `look` above the rail
-  chase: { kind: 'rail', back: 4.6, up: 1.6, out: 0.25, lag: 0.35, ahead: 2.5, look: 0.9, fov: 60, rush: 4, portrait: { back: 5.2, up: 1.9, fov: 75 } },
-  chaseLow: { kind: 'rail', back: 3.8, up: 0.9, out: 0.25, lag: 0.35, ahead: 2.5, look: 0.7, fov: 60, rush: 4, portrait: { back: 4.4, up: 1.1, fov: 75 } },
-  chaseHigh: { kind: 'rail', back: 5, up: 2.2, out: 0.25, lag: 0.35, ahead: 2.5, look: 0.9, fov: 50, rush: 4, portrait: { back: 5.6, up: 2.5, fov: 63 } },
+  chase: { kind: 'rail', back: 3.6, up: 1.45, out: 0.25, lag: 0.3, ahead: 2.5, look: 0.9, fov: 60, rush: 4, portrait: { back: 4.3, up: 1.75, fov: 75 } },
+  chaseLow: { kind: 'rail', back: 3.1, up: 0.85, out: 0.25, lag: 0.3, ahead: 2.5, look: 0.7, fov: 60, rush: 4, portrait: { back: 3.8, up: 1.05, fov: 75 } },
+  chaseHigh: { kind: 'rail', back: 4.2, up: 2.0, out: 0.25, lag: 0.3, ahead: 2.5, look: 0.9, fov: 50, rush: 4, portrait: { back: 4.9, up: 2.3, fov: 63 } },
   chaseOver: { kind: 'rail', back: 6, up: 3.2, out: 0, lag: 0.35, ahead: 1.5, look: 0.7, fov: 55, rush: 0, portrait: { back: 6.6, up: 3.5, fov: 68 } },
   // fallback: the shot used in its place where the drone is off
-  drone: { kind: 'rail', back: 8, up: 12, out: 0, lag: 0, ahead: 0, look: SUBJECT, fov: 50, rush: 0, fallback: 'chaseOver', portrait: { back: 8, up: 12, fov: 62 } },
+  // under the crowns, not over them: the boles stand round the picture and the leaves close its top
+  drone: { kind: 'rail', back: 9.5, up: 9, out: 0, lag: 0, ahead: 0, look: SUBJECT, fov: 42, rush: 0, fallback: 'chaseOver', portrait: { back: 9.5, up: 9, fov: 56 } },
   // where the orbit rig starts from when it is chosen by name, and its lens
   orbit: { kind: 'rail', back: 4.2, up: 1.9, out: 0, lag: 0, ahead: 0, look: 0.85, fov: 40, rush: 0, portrait: { back: 4.2, up: 1.9, fov: 52 } },
   // bar: `ahead` of the middle of the bike, `up` above the tread, pitched by `pitch` degrees, taking `follow` of the slope and the lean; `smooth`: the low-pass the caller gives both
@@ -251,8 +254,14 @@ function side(shot, tall, course, out) {
   // in a lane the camera keeps inside it by the clearance the scatter leaves around a camera
   for (let k = 0; k < MASKS.lanes.length; k++) {
     const lane = MASKS.lanes[k];
-    if (lane.side !== shot.side || s < lane.s0 - LANE_SLACK || s > lane.s1 + LANE_SLACK) continue;
-    at = Math.min(Math.max(at, lane.s0 + MASKS.cameraClear), lane.s1 - MASKS.cameraClear);
+    const lo = lane.s0 + MASKS.cameraClear;
+    const hi = lane.s1 - MASKS.cameraClear;
+    const off = lane.s1 + LANE_SLACK;
+    if (lane.side !== shot.side || s <= lane.s0 - LANE_JOIN || s >= off + LANE_JOIN) continue;
+    // held by name it runs onto the lane ahead of the bike, waits at the far end and then catches the bike up, with no step anywhere
+    if (s < lane.s0) at += ((lo - lane.s0) * (s - lane.s0 + LANE_JOIN)) / LANE_JOIN;
+    else if (s > off) at = hi + shot.ahead + ((off + LANE_JOIN - hi) * (s - off)) / LANE_JOIN;
+    else at = Math.min(Math.max(at, lo), hi);
     reach = Math.min(reach, lane.reach - MASKS.cameraClear);
   }
   mem[AT] = at;
@@ -293,15 +302,18 @@ function fixed(shot, tall, course, out) {
   p[0] = at[shot.spot * 3];
   p[1] = at[shot.spot * 3 + 1];
   p[2] = at[shot.spot * 3 + 2];
-  // the pan trails the bike by `lag` seconds of travel, but never lets it out of the middle of the picture
+  // the pan trails the bike by `lag` seconds of travel, but never lets it out of the middle of the picture, nor a tyre out of the picture where the whole bike fits
   mem[AT] = mem[S] - shot.lag * mem[V];
   sample(course);
   const lx = mem[SX] - p[0];
   const lz = mem[SZ] - p[2];
-  const toBike = Math.atan2(b[2] - p[2], b[0] - p[0]);
+  const bx = b[0] - p[0];
+  const bz = b[2] - p[2];
+  const toBike = Math.atan2(bz, bx);
   let turn = Math.atan2(lz, lx) - toBike;
   turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
-  const most = FIXED_HOLD * Math.atan(mem[ASPECT] * Math.tan((fov * DEG) / 2));
+  const half = Math.atan(mem[ASPECT] * Math.tan((fov * DEG) / 2));
+  const most = Math.min(FIXED_HOLD * half, Math.max(half - Math.atan(BIKE_REACH / Math.sqrt(bx * bx + bz * bz)), 0));
   turn = Math.min(Math.max(turn, -most), most);
   const flat = Math.sqrt(lx * lx + lz * lz);
   q[0] = p[0] + flat * Math.cos(toBike + turn);

@@ -417,7 +417,11 @@ test('trail course: a wall stands outside each tight bend, and the tread is a be
     assert.ok(Math.abs(fill - BENCH.fill) < 2e-3, `fill of ${fill} m at ${s} m`);
     assert.ok(Math.abs(course.surface(s, -4) - course.surface(s, -3) - fall) < 2e-3 && Math.abs(course.surface(s, 3) - course.surface(s, 4) - fall) < 2e-3);
   }
-  assert.ok(lowest < 0.25 && highest > 0.35, 'the height of the bank wanders over its range');
+  // within a quarter of its range of both ends
+  const quarter = (BENCH.cut[1] - BENCH.cut[0]) / 4;
+  assert.ok(lowest < BENCH.cut[0] + quarter && highest > BENCH.cut[1] - quarter, 'the height of the bank wanders over its range');
+  // a shoulder, not a ditch: nowhere as steep as one in two, so leaves lie on it and the ground mesh follows it
+  assert.ok(1.5 * BENCH.cut[1] / BENCH.cutRun + HILL_FALL < 0.5 && 1.5 * BENCH.fill / BENCH.fillRun + HILL_FALL < 0.5);
   // in the field the tread lies in the slope with no bench
   const hw = lerp(tables.halfWidth, 700);
   assert.ok(Math.abs(course.surface(700, -hw - 0.3) - course.surface(700, -hw) - 0.3 * fallAt(700)) < 1e-3);
