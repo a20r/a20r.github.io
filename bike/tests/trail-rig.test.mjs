@@ -321,6 +321,67 @@ test('trail rig: adopt() is continuous: the orbit starts where a placed camera s
     }
     assert.ok(step < (1.6 * CRUISE) / 60, `largest move in one frame ${step.toFixed(3)} m`);
     assert.ok(rig.target.distanceTo(ride.point) < 0.3, `look point ${rig.target.distanceTo(ride.point).toFixed(3)} m from the bike`);
+    const off = forward(camera).angleTo(rig.target.clone().sub(camera.position));
+    assert.ok(off < 1e-6, `at ${s} m the view ends ${off / DEG} degrees off the look point`);
+  }
+});
+
+// angle between two orientations, roll included
+const apart = (a, b) => 2 * Math.acos(Math.min(1, Math.abs(a.dot(b))));
+
+test('trail rig: the first frame after adopt() is the view that was taken over; then the view alone turns onto the bike, from rest', () => {
+  const course = createCourse({ seed: 7 });
+  const p = [0, 0, 0];
+  // m back, up, ahead and up of the point looked at, roll: the chase shot wide and tall with the lag of its rail, one that looks well past the bike, one rolled like a bar camera
+  const PLACED = [[6.9, 1.6, 2.5, 0.9, 0], [7.5, 1.9, 2.5, 0.9, 0], [7.5, 1.9, 9, 2.6, 0], [1.2, 1.3, 6, 0.4, 25 * DEG]];
+  for (const s of [100, 256]) {
+    for (const [back, up, ahead, look, roll] of PLACED) {
+      for (const dt of [1 / 60, 1 / 20]) {
+        const ride = descent(course, s, (at) => ({ groundHeight: (x, z) => course.groundY(x, z) + 0.25, groundRef: () => course.gradeLine(at()) }));
+        const { rig, camera } = ride;
+        const where = `at ${s} m, ${back} m back, frames of ${dt.toFixed(3)} s`;
+        rig.limits({ maxDist: 30, maxEl: 75 });
+        rig.view('three-quarter', { instant: true });
+        ride.run(90);
+        // the bike stands, as under a pause: the ground under it sinks no more, and the follow point and the heading settle on it
+        ride.frame.vy = 0;
+        for (let i = 0; i < 300; i++) rig.update(1 / 60, ride.point, ride.frame);
+        course.toWorld(ride.s - back, 0, p);
+        camera.position.set(p[0], course.gradeLine(ride.s - back) + up, p[2]);
+        course.toWorld(ride.s + ahead, 0, p);
+        camera.lookAt(p[0], course.gradeLine(ride.s + ahead) + look, p[2]);
+        if (roll) camera.rotateZ(roll);
+        const placed = camera.position.clone();
+        const held = camera.quaternion.clone();
+        const onBike = () => forward(camera).angleTo(ride.point.clone().sub(camera.position));
+        const offset = onBike();
+        assert.ok(offset > 2 * DEG, `${where}: the placed camera looks ${offset / DEG} degrees past the bike`);
+        rig.adopt();
+        // a command that asks for nothing, as a finger that has not moved yet; it makes the rig quick
+        rig.orbit(0, 0);
+        rig.update(dt, ride.point, ride.frame);
+        // the limits of the interaction test: 5 mm and 0.05 degrees
+        assert.ok(camera.position.distanceTo(placed) < 0.005, `${where}: the first frame moves the camera ${camera.position.distanceTo(placed) * 1000} mm`);
+        assert.ok(apart(camera.quaternion, held) < 0.05 * DEG, `${where}: the first frame turns the view ${apart(camera.quaternion, held) / DEG} degrees`);
+        let most = 0;
+        let second = 0;
+        for (let i = 0; i < Math.ceil(1.2 / dt); i++) {
+          const before = camera.quaternion.clone();
+          rig.update(dt, ride.point, ride.frame);
+          const turned = apart(camera.quaternion, before);
+          if (i === 0) second = turned;
+          most = Math.max(most, turned);
+          assert.ok(camera.position.distanceTo(placed) < 0.005, `${where}: the camera moves ${camera.position.distanceTo(placed) * 1000} mm while its view turns`);
+        }
+        const whole = apart(held, camera.quaternion);
+        // starts gently, never quicker than the ease's peak of 1.5 times the mean rate over 0.8 s
+        assert.ok(second < 0.2 * most + 1e-9, `${where}: the second frame turns ${second / DEG} of at most ${most / DEG} degrees a frame`);
+        assert.ok(most < ((1.5 * whole) / 0.8) * dt * 1.02 + 1e-9, `${where}: ${most / DEG} degrees in one frame of ${whole / DEG} in all`);
+        assert.ok(onBike() < 1e-6, `${where}: the view ends ${onBike() / DEG} degrees off the bike`);
+        const level = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).y;
+        assert.ok(Math.abs(level) < 1e-6, `${where}: the view ends rolled, its right side ${level} up`);
+      }
+    }
   }
 });
 

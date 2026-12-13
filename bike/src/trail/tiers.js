@@ -10,6 +10,9 @@ export const TIERS = {
   low: { pixelRatio: 1.25, far: 60, lod: 24, density: 0.7, cards: 0.5, cardSize: 1.15, cover: 0.6, shafts: false, mist: false, leaves: 60, spray: 32, dust: 0, shadow: 0, casters: 'none', drone: false, textureSize: 512 },
 };
 
+// the most a whole frame may cost, all passes: [draw calls, triangles]
+export const BUDGETS = { desktop: [310, 1050000], phone: [260, 800000], low: [215, 600000] };
+
 const PHONE_SIDE = 600; // CSS px: a touch device whose shorter side is under this is a phone
 const LOW_MEMORY = 4; // GB, as the browser reports it
 const LOW_CORES = 4;
