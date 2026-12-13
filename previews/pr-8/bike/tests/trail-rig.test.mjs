@@ -385,6 +385,70 @@ test('trail rig: the first frame after adopt() is the view that was taken over; 
   }
 });
 
+test('trail rig: while the trail stands the rig keeps its lag behind the bike: nothing drifts, a view taken over two frames into a pause starts where it was, and the ride goes on from there', () => {
+  const course = createCourse({ seed: 7 });
+  const p = [0, 0, 0];
+  for (const s of [100, 256]) {
+    const ride = descent(course, s, (at) => ({ groundHeight: (x, z) => course.groundY(x, z) + 0.25, groundRef: () => course.gradeLine(at()) }));
+    const { rig, camera } = ride;
+    const where = `at ${s} m`;
+    rig.limits({ maxDist: 30, maxEl: 75 });
+    rig.view('three-quarter', { instant: true });
+    ride.run(180);
+    const lag = rig.target.clone().sub(ride.point);
+    assert.ok(lag.length() > 0.01, `${where}: the follow point is ${lag.length()} m from the riding bike`);
+    // the chase shot as the scene places it after every frame of the rig, a little behind its rail
+    const shot = () => {
+      course.toWorld(ride.s - 6.9, 0, p);
+      camera.position.set(p[0], course.gradeLine(ride.s - 6.9) + 1.6, p[2]);
+      course.toWorld(ride.s + 2.5, 0, p);
+      camera.lookAt(p[0], course.gradeLine(ride.s + 2.5) + 0.9, p[2]);
+      rig.adopt();
+    };
+    // the pause falls between two frames: the bike stands where it was, the rig still behind it
+    ride.frame.vy = 0;
+    ride.frame.still = true;
+    for (let i = 0; i < 2; i++) {
+      rig.update(1 / 60, ride.point, ride.frame);
+      shot();
+    }
+    assert.ok(rig.target.clone().sub(ride.point).distanceTo(lag) < 1e-9, `${where}: the lag of the follow point changes by ${rig.target.clone().sub(ride.point).distanceTo(lag)} m under a pause`);
+    const placed = camera.position.clone();
+    const held = camera.quaternion.clone();
+    rig.orbit(0, 0);
+    rig.update(1 / 60, ride.point, ride.frame);
+    assert.ok(camera.position.distanceTo(placed) < 0.005, `${where}: two frames into a pause the first frame moves the camera ${camera.position.distanceTo(placed) * 1000} mm`);
+    assert.ok(apart(camera.quaternion, held) < 0.05 * DEG, `${where}: two frames into a pause the first frame turns the view ${apart(camera.quaternion, held) / DEG} degrees`);
+    // the view turns onto the bike and then nothing moves, however long the pause
+    for (let i = 0; i < 120; i++) rig.update(1 / 60, ride.point, ride.frame);
+    assert.ok(camera.position.distanceTo(placed) < 0.005, `${where}: the camera drifts ${camera.position.distanceTo(placed) * 1000} mm in two seconds of a pause`);
+    const stood = camera.position.clone();
+    const looked = camera.quaternion.clone();
+    for (let i = 0; i < 120; i++) rig.update(1 / 60, ride.point, ride.frame);
+    assert.ok(camera.position.distanceTo(stood) < 1e-9 && apart(camera.quaternion, looked) < 1e-6, `${where}: a settled view moves ${camera.position.distanceTo(stood)} m under a pause`);
+
+    // another part chosen under the pause: the view glides to it, and the lag behind the bike is kept
+    const part = ride.point.clone().add(new THREE.Vector3(0.3, 0.2, 0.1));
+    const from = rig.target.clone();
+    rig.retarget();
+    rig.frame(0.3);
+    rig.update(1 / 60, part, ride.frame);
+    assert.ok(rig.target.distanceTo(from) < 0.5 * part.distanceTo(ride.point), `${where}: the look point jumps ${rig.target.distanceTo(from)} m to a part chosen under a pause`);
+    for (let i = 0; i < 180; i++) rig.update(1 / 60, part, ride.frame);
+    assert.ok(rig.target.distanceTo(part.clone().add(lag)) < 1e-3, `${where}: the look point ends ${rig.target.distanceTo(part.clone().add(lag))} m from the part chosen`);
+    rig.retarget();
+    rig.update(1 / 60, ride.point, ride.frame);
+    for (let i = 0; i < 180; i++) rig.update(1 / 60, ride.point, ride.frame);
+
+    // resumed, the rig rides on at the speed it had: no lurch on the first frame
+    ride.frame.still = false;
+    const before = camera.position.clone();
+    ride.run(1);
+    const step = camera.position.distanceTo(before);
+    assert.ok(step > 0.5 * (CRUISE / 60) && step < 1.5 * (CRUISE / 60), `${where}: the first frame after the pause moves the camera ${step} m, the bike ${CRUISE / 60} m`);
+  }
+});
+
 test('trail rig: adopt() keeps the place of a camera that looks far from the bike, and of one that looks away from it', () => {
   const { rig, camera } = makeRig();
   const point = new THREE.Vector3(3, 1, -2);

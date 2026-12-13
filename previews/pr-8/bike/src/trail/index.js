@@ -30,6 +30,10 @@ const COMPILE_LIMIT = 30000; // ms the shaders get behind the veil; after that t
 const THIN = 0.0125; // m: two texels of a 1024 shadow map over its 6.4 m box
 const COUNT_EVERY = 30; // frames between two readings of what the layers say they draw
 const STILL_FRAMES = 3; // frames drawn after a freeze before the still counts as on the canvas
+const HAUL_SPEED = 1; // m/s backwards, the most a force left on the bike may drag it at
+const HAUL_TIME = 0.5; // s of that before the force lets go
+const HAUL_REACH = 10; // m back from the furthest point of a hold that any hand may take the bike
+const HAUL_END = 12; // m before the finish line where a force left behind lets go of a bike that rides on
 
 const DEG = Math.PI / 180;
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
@@ -95,7 +99,7 @@ function createPacer() {
 export function createTrailScene(ctx) {
   const { app, sim, studioTerrain, stage, rig, bike, space, settings } = ctx;
   const intent = { brake: false, pedal: false, held: false };
-  const frame = { heading: 0, vy: 0 }; // what the rig is told about the trail each frame
+  const frame = { heading: 0, vy: 0, still: false }; // what the rig is told about the trail each frame
   const hooked = new Set(); // bike materials the scenery has its hooks on
   const flags = new Map(); // bike mesh -> the castShadow it came with
   const thinness = new WeakMap(); // bike mesh -> too thin for the reduced shadow pass
@@ -132,6 +136,8 @@ export function createTrailScene(ctx) {
   let frames = 0; // drawn since the page entered
   let froze = false; // the bike stands where a freeze put it
   let still = 0; // frames to draw before that still is on the canvas
+  let reached = NaN; // m along the trail, the furthest the bike got in the hold under way
+  let hauled = 0; // s a force left on the bike has dragged it backwards
   // ms: all of prepare() by the clock and the building in it, its longest stretch without a frame (and on a page too slow to animate, where slices are longer),
   // the longest single step of a building generator and whose it was, the parts that cannot be cut, the last enter() and its shader compile; slices and late are counts
   const timings = { prepare: 0, work: 0, slice: 0, stretched: 0, slices: 0, late: 0, step: [0, ''], blocks: {}, enter: 0, compile: 0 };
@@ -483,8 +489,31 @@ export function createTrailScene(ctx) {
     }
   }
 
+  // A hand may stop the bike and pull it back a little, not drag it up the trail or over the line: it lets go, and the session's rules ride on from there.
+  function letGo(dt) {
+    const hand = ctx.interaction;
+    if (!intent.held) {
+      reached = NaN;
+      hauled = 0;
+      return;
+    }
+    const s = 0.5 * (sim.poses.rearWheel.p[0] + sim.poses.frontWheel.p[0]);
+    if (!(s <= reached)) reached = s;
+    // a drag is the owner's doing while it lasts; a force left behind has nobody watching it
+    hauled = !hand.dragging && sim.telemetry.speed < -HAUL_SPEED ? hauled + dt : 0;
+    // the last metres are the rider's, to stop at the line: a force left behind lets go where they begin, a drag at the line
+    const over = sim.telemetry.speed > HAUL_SPEED && s >= course.finish - (hand.dragging ? 0 : HAUL_END);
+    if (hauled < HAUL_TIME && s > reached - HAUL_REACH && !over) return;
+    hand.cancel();
+    hand.clearPins();
+    intent.held = false;
+    reached = NaN;
+    hauled = 0;
+  }
+
   function beforeStep(dt) {
     intent.held = !!(ctx.interaction && ctx.interaction.holding);
+    letGo(dt);
     session.beforeStep(dt, intent);
   }
 
@@ -523,6 +552,8 @@ export function createTrailScene(ctx) {
     frame.heading = now.heading;
     // the follow point sinks with the trail; told so, the rig does not lag behind it
     frame.vy = dtReal > 0 && rail === rail ? clamp((line - rail) / dtReal, -30, 30) : 0;
+    // a paused ride stands: the rig keeps its lag behind the bike, so the picture holds and a view asked for starts from it
+    frame.still = !!settings.paused;
     rail = line;
     if (cameras.name !== chosen) {
       chosen = cameras.name;

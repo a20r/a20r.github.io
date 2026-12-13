@@ -18,7 +18,7 @@ import { createAudio } from './audio.js';
 import { createQuality } from './quality.js';
 import { createSceneTerrain } from './scene-terrain.js';
 import { createSpace } from './space.js';
-import { createScenes, readAddress } from './scenes.js';
+import { createScenes } from './scenes.js';
 
 const MODES = ['stand', 'upright', 'free'];
 const TOOLS = ['drag', 'pin', 'impulse', 'orbit'];
@@ -603,10 +603,7 @@ export const app = {
 window.bikeApp = app;
 app.ready = boot();
 // The scene the address asks for. Asked first, it is entered after the interface has laid out the studio it will come back to.
-app.ready.then(() => {
-  const wanted = readAddress(location.search);
-  if (wanted.name !== 'studio') scenes.go(wanted.name, wanted.options).catch((err) => console.error(err));
-}, () => {});
+app.ready.then(() => scenes.fromAddress().catch((err) => console.error(err)), () => {});
 app.ready.catch((err) => {
   if (err && err.code === 'no-webgl') {
     showMessage('This page needs WebGL 2, which is not available in this browser.');
