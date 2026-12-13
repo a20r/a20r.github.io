@@ -120,6 +120,8 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     const stiffness = force / REACH;
     g.reacted = reactedBy(g.hit.body);
     g.lead = 0;
+    // target minus grabbed point as last steered, for a force left under a scene's transform
+    g.shown = space ? [0, 0, 0] : null;
     g.spring = sim.addSpring({
       body: g.hit.body,
       point: g.hit.local,
@@ -174,6 +176,11 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     if (!raycaster.ray.intersectPlane(plane, target)) target.copy(grab);
     const stretch = target.distanceTo(grab);
     if (stretch > MAX_STRETCH) target.sub(grab).multiplyScalar(MAX_STRETCH / stretch).add(grab);
+    if (g.shown) {
+      g.shown[0] = target.x - grab.x;
+      g.shown[1] = target.y - grab.y;
+      g.shown[2] = target.z - grab.z;
+    }
     let mass = REF_MASS, ratio = 1;
     if (g.reacted === 'frame') {
       mass = crankMass(radius);
@@ -207,11 +214,25 @@ export function createInteraction({ canvas, camera, sim, bike, rig, parts, setti
     return s.maxForce;
   }
 
+  // The pull of a drag as the pointer last showed it, without its damper, into `pull`; returns its size.
+  function shownPull(g, s) {
+    for (let k = 0; k < 3; k++) pull[k] = s.stiffness * g.shown[k];
+    const n = Math.hypot(pull[0], pull[1], pull[2]);
+    if (!(n > s.maxForce)) return n;
+    for (let k = 0; k < 3; k++) pull[k] *= s.maxForce / n;
+    return s.maxForce;
+  }
+
   function endDrag(g, keep) {
     const s = g.spring;
     g.spring = null;
     if (keep && settings.tool === 'pin') {
       let point = g.hit.local, force = s.force, newtons = s.magnitude, damping = 0;
+      if (g.reacted !== 'frame' && space && !space.identity) {
+        // a scene carries the bike along under the pointer: the damper of the drag acts against that travel, so the pull alone stays, where the pointer showed it
+        newtons = shownPull(g, s);
+        force = pull;
+      }
       if (g.reacted === 'frame') {
         // the cranks are light and quick, so at the moment of letting go the damper of the drag can outweigh its pull: the pull alone stays
         newtons = pullOf(g, s);

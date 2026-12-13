@@ -22,6 +22,7 @@ const MAX_EL_DEG = 88.5;
 const MAX_EL = MAX_EL_DEG * DEG;
 const MAX_PAN = 2.5;
 const HEADING_TIME = 0.4; // s, low-pass of the heading a scene adds to the azimuth
+const ADOPT_TIME = 0.8; // s for a view taken over from another camera to turn onto the follow point
 const TURN = 2 * Math.PI;
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
@@ -37,6 +38,8 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
   const dir = new THREE.Vector3();
   const right = new THREE.Vector3();
   const up = new THREE.Vector3();
+  const aim = new THREE.Quaternion(); // what turns the orbit's view into one taken over, in the camera's own axes
+  const turn = new THREE.Quaternion();
   const size = { w: 1, h: 1 };
   const inset = { top: 0, right: 0, bottom: 0, left: 0 };
   const shift = { x: 0, y: 0 };
@@ -48,6 +51,7 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
   let head = 0; // heading of the scene's frame, added to the azimuth; stays 0 while update() is given no frame
   let headed = false;
   let inputs = 0; // commands taken so far, so a scene can tell that the user or the app asked for a view
+  let blend = -1; // s since a view taken over began to turn onto the follow point; negative while none does
 
   const tanHalf = () => Math.tan((camera.fov * DEG) / 2);
   // tangent of the half angles of the part of the view the insets leave free
@@ -175,6 +179,7 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
     cur.el = goal.el;
     cur.dist = goal.dist;
     cur.pan.copy(goal.pan);
+    blend = -1;
   }
 
   // Tell the rig that the follow point itself changed, so the jump is not read as bike speed.
@@ -262,6 +267,16 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
     const floor = groundHeight(camera.position.x, camera.position.z) + 0.05;
     if (camera.position.y < floor) camera.position.y = floor;
     camera.lookAt(target);
+    if (blend >= 0) {
+      // a view taken over turns onto the follow point from rest; its first frame is the view as it was
+      const x = blend / ADOPT_TIME;
+      if (x < 1) {
+        camera.quaternion.multiply(turn.identity().slerp(aim, 1 - x * x * (3 - 2 * x)));
+        blend += dt > 0 ? dt : 0;
+      } else {
+        blend = -1;
+      }
+    }
     camera.updateMatrixWorld();
   }
 
@@ -276,16 +291,12 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
     goal.el = Math.min(goal.el, maxEl);
   }
 
-  // Take over from a camera something else has placed: the orbit starts where the camera stands and its look eases onto the follow point.
+  // Take over from a camera something else has placed: the orbit starts where the camera stands, and only its view turns, onto the follow point.
   function adopt() {
-    camera.updateMatrixWorld();
-    camera.getWorldDirection(dir);
-    // the point of the view line nearest the follow point is the one the camera is taken to look at
-    const along = (anchor.x - camera.position.x) * dir.x + (anchor.y - camera.position.y) * dir.y + (anchor.z - camera.position.z) * dir.z;
-    cur.pan.copy(camera.position).addScaledVector(dir, Math.max(along, MIN_DIST)).sub(anchor);
-    if (cur.pan.length() > MAX_PAN) cur.pan.setLength(MAX_PAN);
-    // from that point back to the camera, which keeps its place whatever the pan limit did to the point
-    dir.copy(camera.position).sub(anchor).sub(cur.pan);
+    // the orbit about the follow point that has the camera where it is; a pan would carry the camera along as it eased out
+    dir.copy(camera.position).sub(anchor);
+    cur.pan.set(0, 0, 0);
+    goal.pan.set(0, 0, 0);
     cur.dist = dir.length();
     if (cur.dist > 1e-9) dir.multiplyScalar(1 / cur.dist);
     else dir.set(0, 0, 1);
@@ -293,8 +304,13 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
     cur.az = Math.atan2(dir.x, dir.z) - head;
     goal.az = cur.az;
     goal.dist = clamp(cur.dist, MIN_DIST, maxDist);
-    goal.pan.set(0, 0, 0);
     goal.el = clamp(cur.el, minElevation(), maxEl);
+    // what turns the view of that orbit into the one the camera has, roll included; update() lets it go
+    turn.copy(camera.quaternion);
+    camera.lookAt(anchor);
+    aim.copy(camera.quaternion).invert().multiply(turn);
+    camera.quaternion.copy(turn);
+    blend = 0;
     tau = SLOW;
   }
 
@@ -314,6 +330,7 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
     goal.dist = v.goalDist;
     goal.pan.copy(v.goalPan);
     tau = v.tau;
+    blend = -1;
     anchorVel.set(0, 0, 0);
     started = false;
     retargeted = false;

@@ -40,7 +40,7 @@ const rgb = (r, g, b, a = 1) => `rgba(${r | 0},${g | 0},${b | 0},${a})`;
 const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const pick = (rnd, list) => list[Math.floor(rnd() * list.length)];
 
-const SLICE = 4; // ms of work prepare() does between two yields; a slice may take 12
+const SLICE = 3; // ms of work prepare() does between two yields; a slice may take 12
 
 // null where there is no document (node): the set still has its shape, and nothing can be drawn
 function canvas(w, h) {
@@ -865,9 +865,11 @@ function* computeCookie(size, rnd, pace) {
   };
   // a broad swell under everything, so no two places tie and the lit share grows smoothly with the openness
   yield* stamp(26, [size * 0.2, size * 0.36], [0.5, 0.9], 0.1);
-  yield* stamp(46, [size * 0.045, size * 0.15], [0.4, 0.7], 1);
+  yield* stamp(36, [size * 0.045, size * 0.13], [0.4, 0.7], 1);
+  // gaps between branches, 1 to 2 m across: they break the shade between the pools
+  yield* stamp(170, [size * 0.016, size * 0.042], [0.4, 0.8], 0.85);
   // flecks of 0.15 to 0.5 m, strong enough to stay lit under a closed canopy
-  yield* stamp(280, [size * 0.006, size * 0.02], [0.5, 0.9], 0.9);
+  yield* stamp(340, [size * 0.006, size * 0.02], [0.5, 0.9], 1);
   // leaf clusters inside the gaps
   yield* stamp(220, [size * 0.01, size * 0.03], [0.6, 1], -0.26);
   if (pace.due()) yield;

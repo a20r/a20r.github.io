@@ -1006,10 +1006,10 @@ export function build(ctx) {
     cage.applyMatrix4(new THREE.Matrix4().makeBasis(dtDir, dtTop, Z).setPosition(dtDir.clone().multiplyScalar(cageAt)));
     g.add(cage);
     const purple = mats.plasticPurple;
-    const yBase = rDT + 0.0033; // underside of the cradle, a hair above the boss tops
+    const yBase = rDT + 0.0033; // underside of the spine, a hair above the boss tops
     const rBottle = 0.0372; // inner face of every strap, round a 74 mm bottle parallel to the down tube
     const wall = 0.0036;
-    const spine = 0.0055;
+    const spine = 0.0055; // height of the bottle's lowest line above the underside of the spine
     const yAxis = yBase + spine + rBottle;
     const mmPerDeg = ((rBottle + wall / 2) * Math.PI * 1000) / 180;
     const wrap = (x, deg, r, out = new THREE.Vector3()) => {
@@ -1059,54 +1059,107 @@ export function build(ctx) {
 
     // The owner's cage wraps the whole way round the bottle, so every arm is built on both sides.
     const bothWays = (ctrl) => [ctrl, ctrl.map(([x, deg, lift = 0]) => [x, -deg, lift])];
-    // Cradle: a wall on each side that climbs a little toward the top end.
-    const xLo = -73;
-    const xHi = 72;
-    const wallTop = curve1([[xLo, 36], [-54, 36], [-27, 40], [0, 44], [24, 43], [44, 46], [58, 48], [66, 45], [xHi, 39]]);
-    add(strap([[xLo, 0], [xHi, 0]], 40, (t) => {
-      const w = wallTop(xLo + (xHi - xLo) * t) * mmPerDeg;
-      return [-w, w];
-    }, spine, 14), purple, cage);
-    // Flat mounting pad under the cradle, with a pocket over each boss.
-    const padHalf = 0.011;
+    // Spine: a narrow bar on the bosses with a skirt down each side of the tube, a rail under each side of the bottle and a bolt channel between the rails.
+    const xLo = -69;
+    const xHi = 67;
+    const yFloor = yBase + 0.0025;
+    const skirt = curve1([[xLo, 18.2], [-10, 18.2], [55, 22], [xHi, 22]]);
+    const railTop = curve1([[xLo, 28.3], [-10, 28.3], [45, 29.6], [xHi, 29.6]]);
+    // Section corners as [z, y] in mm, from the underside round the drive side, over the top and back.
+    const spineSection = (x) => {
+      const s = skirt(x);
+      const t = railTop(x);
+      const half = [[9.5, yBase * 1000], [9.5, s], [12.2, s], [13, s + 0.8], [13, t - 0.8], [12.2, t], [7, Math.min(t, 28.4)], [7, x > -62 && x < 44 ? yFloor * 1000 : 27.6]];
+      return [...half, ...half.map(([z, y]) => [-z, y]).reverse()];
+    };
+    const spineX = [xLo, -63, -61, -45, -30, -10, 5, 20, 35, 43, 45, 55, xHi];
+    // Every corner is written twice so that each face of the bar keeps its own shading.
+    add(faceOut(gridGeo(spineX.length - 1, 33, (i, j, P) => {
+      const [z, y] = j === 0 || j === 33 ? [0, yBase * 1000] : spineSection(spineX[i])[(j - 1) >> 1];
+      P.set(spineX[i] / 1000, y / 1000, z / 1000);
+    }), 9, Z), purple, cage);
+    const spineEnd = new THREE.ShapeGeometry(new THREE.Shape(spineSection(xHi).map(([z, y]) => new THREE.Vector2(-z / 1000, y / 1000))));
+    add(spineEnd.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0)).setPosition(xHi / 1000, 0, 0)), purple, cage);
+    // Bolt slots in the channel floor, painted on like the frame's other holes.
+    for (const [a, b] of [[-0.056, -0.047], [-0.039, -0.009], [0.009, 0.02], [0.027, 0.038]]) {
+      const slot = new THREE.Shape([...arcPoints(b - 0.003, 0, 0.003, -Math.PI / 2, Math.PI / 2, 6), ...arcPoints(a + 0.003, 0, 0.003, Math.PI / 2, Math.PI * 1.5, 6)].map(([x, y]) => new THREE.Vector2(x, y)));
+      add(new THREE.ShapeGeometry(slot).rotateX(-Math.PI / 2).translate(0, yFloor + 0.00005, 0), dark, cage);
+    }
+    // Flat mounting pad between the skirts, with a pocket over each boss.
+    const padHalf = 0.0093;
     const padT = 0.0034;
     const pad = U.plate([
-      ...arcPoints(xHi / 1000 - padHalf, 0, padHalf, -Math.PI / 2, Math.PI / 2, 8),
-      ...arcPoints(xLo / 1000 + padHalf, 0, padHalf, Math.PI / 2, Math.PI * 1.5, 8),
+      ...arcPoints(xHi / 1000 - 0.001 - padHalf, 0, padHalf, -Math.PI / 2, Math.PI / 2, 8),
+      ...arcPoints(xLo / 1000 + 0.0015 + padHalf, 0, padHalf, Math.PI / 2, Math.PI * 1.5, 8),
     ], padT, purple, [-0.032, 0.032].map((x) => U.circlePoints(x, 0, 0.0064, 16)), 0.0008);
     pad.rotation.x = Math.PI / 2;
     pad.position.y = yBase + 0.0017 - padT / 2;
     cage.add(pad);
     // Straps that cross sit a fraction of a millimetre apart in height so that their faces never coincide.
-    // Hoop: from the stop up one side to the bottle's widest point, over the top under the shock's valve, and down the other side to the stop.
-    const rise = [[-70, 58], [-59, 62], [-46.5, 67], [-34, 72], [-22, 76.5], [-10, 82.5], [-2, 91], [4.1, 104], [10, 115], [16.2, 128], [21.3, 142], [25.5, 162, 1]];
-    add(strap(
-      [...rise, [28.5, 180, 3], ...rise.map(([x, deg, lift = 0]) => [x, 360 - deg, lift]).reverse()],
-      120,
-      taper([[0, 17], [0.13, 13], [0.25, 13], [0.34, 12.5], [0.4, 11], [0.46, 8.5], [0.5, 7], [0.54, 8.5], [0.6, 11], [0.66, 12.5], [0.75, 13], [0.87, 13], [1, 17]]),
-    ), purple, cage);
-    // Upper arm from the top end of the cradle to the hoop, and a web from the hoop back to the cradle.
-    for (const ctrl of bothWays([
-      [69, 24, 0.4], [68.5, 38, 0.4], [66.5, 49, 0.2], [61, 58], [54, 66.5], [45.6, 74], [35, 81], [23.4, 87], [12, 89.5, -0.1], [2, 90, -0.25], [-4, 89, -0.25],
-    ])) add(strap(ctrl, 36, taper([[0, 9], [0.1, 12], [0.25, 14], [1, 14]])), purple, cage);
-    for (const ctrl of bothWays([[-3, 86, -0.5], [-2, 84, -0.5], [0.5, 72, -0.5], [4.5, 57, -0.3], [8, 42, 0.4], [9.5, 30, 0.4]])) add(strap(ctrl, 14, 18), purple, cage);
-    // Stop at the low end: a band across each side and a floor plate for the bottle to stand on.
-    for (const ctrl of bothWays([[-66, 22, 0.4], [-66, 40, 0.1], [-66, 55, -0.25], [-66, 68, -0.25]])) add(strap(ctrl, 10, 13), purple, cage);
-    const floor = U.plate([
-      ...arcPoints(yAxis, 0, rBottle + wall, Math.PI + 0.78, Math.PI - 0.78, 14),
-      ...arcPoints(yAxis, 0, 0.024, Math.PI - 0.78, Math.PI + 0.78, 8),
-    ], 0.003, purple, [], 0.0006);
-    floor.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), Z, new THREE.Vector3(1, 0, 0)).setPosition(xLo / 1000 + 0.0015, 0, 0));
-    cage.add(floor);
-    // Moulded rib along each upper arm and along the lower part of the hoop.
-    const rib = (ctrl, count) => new THREE.CatmullRomCurve3(ctrl.map(([x, deg]) => new THREE.Vector3(x, deg, 0))).getSpacedPoints(count).map((q) => {
-      const a = (q.y * Math.PI) / 180;
-      return { p: wrap(q.x, q.y, rBottle + wall + 0.0002), n: new THREE.Vector3(0, -Math.cos(a), Math.sin(a)) };
-    });
-    for (const ctrl of bothWays([[6, 89.5], [23, 86.6], [35.8, 82], [46.3, 75], [55.5, 66], [63.7, 54], [68, 44], [69, 36]])) add(ribbonGeo(rib(ctrl, 24), 0.002, 0.0016), purple, cage);
-    for (const ctrl of bothWays([[-10, 86.5], [-22, 81], [-34, 76.5], [-46.5, 71.5], [-59, 67]])) add(ribbonGeo(rib(ctrl, 18), 0.002, 0.0016), purple, cage);
+    // Hoop: one band from the foot up one side to the bottle's widest point, over the top under the shock's valve, and down the other side to the foot.
+    const rise = [[-70.5, 57], [-59, 61], [-51.9, 63.8], [-41.8, 67], [-31.7, 71], [-21.6, 77.3], [-11.5, 83], [-5, 89], [1, 101], [7.6, 114], [14, 128], [18.8, 142], [22.3, 162, 1]];
+    const hoop = [...rise, [25, 180, 3], ...rise.map(([x, deg, lift = 0]) => [x, 360 - deg, lift]).reverse()];
+    add(strap(hoop, 120, taper([[0, 10], [0.08, 8], [0.15, 8], [0.24, 10], [0.76, 10], [0.85, 8], [0.92, 8], [1, 10]])), purple, cage);
+    // Maker's wordmark, raised on the non-drive half of the front band: each letter is its advance and its strokes in mm, x along the line and y up the letter.
+    const letters = [
+      [4, [[0, 6], [1.6, 0], [3.2, 6]]],
+      [3.4, [[0.2, 2], [2.6, 2], [2.6, 3.3], [1.4, 4], [0.2, 3.3], [0.2, 0.7], [1.4, 0], [2.6, 0.5]]],
+      [1.6, [[0.4, 6], [0.4, 0]]],
+      [3.4, [[1.4, 4], [0.2, 3.3], [0.2, 0.7], [1.4, 0], [2.6, 0.7], [2.6, 3.3], [1.4, 4]]],
+      [3.4, [[2.6, 3.4], [1.4, 4], [0.2, 3.3], [0.2, 0.7], [1.4, 0], [2.6, 0.6]]],
+      [1.6, [[0.4, 4], [0.4, 0]], [[0.4, 5.2], [0.4, 5.7]]],
+      [2.8, [[0.9, 5.6], [0.9, 0.6], [1.6, 0], [2.2, 0.2]], [[0, 4], [2, 4]]],
+      [3, [[0.2, 4], [1.4, 0.2]], [[2.6, 4], [0.6, -1.8]]],
+    ];
+    const band = new THREE.CatmullRomCurve3(hoop.map(([x, deg, lift = 0]) => new THREE.Vector3(x, deg * mmPerDeg, lift)));
+    const bandLength = band.getLength();
+    // Point on the band: u mm along the line from the start of the mark toward the top of the hoop, v mm up the letter, h mm above the outer face.
+    const onBand = (u, v, h) => {
+      const t = 0.5 + (43 - u) / bandLength;
+      const p = band.getPointAt(t);
+      const d = band.getTangentAt(t);
+      const len = Math.hypot(d.x, d.y);
+      return wrap(p.x + (v * d.y) / len, (p.y - (v * d.x) / len) / mmPerDeg, rBottle + wall + (p.z + h) / 1000);
+    };
+    const mark = [];
+    let pen = 0;
+    for (const [advance, ...lines] of letters) {
+      for (const line of lines) {
+        for (let i = 1; i < line.length; i++) {
+          // Each stroke leans with the lettering and becomes a box that stands half a millimetre proud of the band.
+          const [a, b] = [line[i - 1], line[i]].map(([x, y]) => [pen + x + 0.2 * y, y - 3]);
+          const l = Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.45;
+          const ex = (b[0] - a[0]) / l;
+          const ey = (b[1] - a[1]) / l;
+          const base = [[a[0] - ex + ey, a[1] - ey - ex], [b[0] + ex + ey, b[1] + ey - ex], [b[0] + ex - ey, b[1] + ey + ex], [a[0] - ex - ey, a[1] - ey + ex]];
+          const c = [...base.map(([u, v]) => onBand(u, v, -0.1)), ...base.map(([u, v]) => onBand(u, v, 0.5))];
+          for (const [p, q, r, s] of [[4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]) mark.push(c[p], c[q], c[r], c[p], c[r], c[s]);
+        }
+      }
+      pen += advance;
+    }
+    const markGeo = new THREE.BufferGeometry().setFromPoints(mark);
+    markGeo.computeVertexNormals();
+    add(markGeo, purple, cage);
+    // Head arch: both upper arms are one band that crosses the top end of the spine, flared on its window side where it lands on the rails.
+    const arm = [[69.2, 12], [68.9, 23.9], [61.4, 42.6], [51.9, 54.8], [43.2, 63.4], [33.3, 70.6], [23.4, 75.8], [13.4, 79.8, -0.1], [3.5, 81.8, -0.25], [-5, 84.5, -0.25]];
+    const crown = curve1([[0, 4.75], [0.33, 4.75], [0.42, 14], [0.58, 14], [0.67, 4.75], [1, 4.75]]);
+    add(strap([...arm.map(([x, deg, lift = 0]) => [x, -deg, lift]).reverse(), [69.4, 0], ...arm], 76, (t) => [-4.75, crown(t)]), purple, cage);
+    // Web from the hoop back to the spine.
+    for (const ctrl of bothWays([[-6, 82, -0.5], [-3.5, 72, -0.5], [0, 57, -0.3], [4.5, 42], [7.5, 30], [9.5, 14]])) add(strap(ctrl, 16, 9), purple, cage);
+    // Foot: a flat T-shaped shelf with a straight front edge for the bottle to stand on, its stem over the low end of the spine and its ends under the hoop.
+    // The outline is [height above the tube axis, z], drawn half a millimetre small because the bevel grows it.
+    const rimAt = (y) => Math.PI - Math.acos((yAxis - y) / (rBottle + wall - 0.0002));
+    const halfFoot = [
+      [yBase + 0.0002, 0.0097], [0.0184, 0.0097], [0.0184, 0.0128],
+      ...arcPoints(0.03, 0.0213, 0.0085, -Math.PI / 2, 0, 6),
+      ...arcPoints(yAxis, 0, rBottle + wall - 0.0002, rimAt(0.0385), rimAt(0.047), 4),
+    ];
+    const foot = U.plate([...halfFoot, ...halfFoot.map(([y, z]) => [y, -z]).reverse()], 0.0075, purple, [], 0.0005);
+    foot.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), Z, new THREE.Vector3(1, 0, 0)).setPosition(-0.07125, 0, 0));
+    cage.add(foot);
     for (const x of [-0.032, 0.032]) {
-      const at = new THREE.Vector3(x, yBase + spine - 0.0018, 0);
+      const at = new THREE.Vector3(x, yFloor, 0);
       const up = new THREE.Vector3(0, 1, 0);
       add(place(lathe([[0.0046, 0], [0.0046, 0.0012], [0.0036, 0.0026], [0, 0.0026]], 20), at, up), mats.steel, cage);
       add(place(new THREE.CircleGeometry(0.002, 6).rotateX(-Math.PI / 2), at.clone().setY(at.y + 0.00265), up), dark, cage);
