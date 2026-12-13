@@ -50,6 +50,7 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
   let maxEl = MAX_EL;
   let head = 0; // heading of the scene's frame, added to the azimuth; stays 0 while update() is given no frame
   let headed = false;
+  let told = 0; // the heading update() was last given
   let inputs = 0; // commands taken so far, so a scene can tell that the user or the app asked for a view
   let blend = -1; // s since a view taken over began to turn onto the follow point; negative while none does
 
@@ -187,8 +188,8 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
     retargeted = true;
   }
 
-  // vy: vertical speed of the ground under the point, so a steady descent leaves no lag. Returns true when the point jumped.
-  function follow(dt, point, vy) {
+  // vy: vertical speed of the ground under the point, so a steady descent leaves no lag. held: the lag stays as it is. Returns true when the point jumped.
+  function follow(dt, point, vy, held) {
     if (!started) {
       anchor.copy(point);
       lastTarget.copy(point);
@@ -204,6 +205,12 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
       anchor.y += dy;
       anchor.z += dz;
       anchorVel.set(0, 0, 0);
+    } else if (held) {
+      anchor.x += dx;
+      anchor.y += dy;
+      anchor.z += dz;
+      // another point to follow is eased onto through the pan, which the command that chose it sends to zero
+      if (retargeted) cur.pan.set(cur.pan.x - dx, cur.pan.y - dy, cur.pan.z - dz);
     } else if (dt > 0) {
       // the anchor keeps pace horizontally but only drifts vertically, so suspension motion and hops stay visible
       if (!retargeted) {
@@ -224,22 +231,27 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
     return jumped;
   }
 
-  // The heading eases along the shortest arc; the first one, and one after a jump of the point, is taken as it is.
-  function turnHead(dt, heading, now) {
-    if (now || !headed || !(dt > 0)) {
+  // The heading eases along the shortest arc; the first one, and one after a jump of the point, is taken as it is. held: it turns with the trail and keeps its lag.
+  function turnHead(dt, heading, now, held) {
+    if (now || !headed || (!held && !(dt > 0))) {
       head = heading;
+    } else if (held) {
+      const d = heading - told;
+      head += d - Math.round(d / TURN) * TURN;
     } else {
       const d = heading - head;
       head += (d - Math.round(d / TURN) * TURN) * (1 - Math.exp(-dt / HEADING_TIME));
     }
+    told = heading;
     headed = true;
   }
 
-  // frame: { heading, vy } of a scene whose ground turns and falls away; without it the rig works in the axes of the studio.
+  // frame: { heading, vy, still } of a scene whose ground turns and falls away (still: its clock stands, so the rig keeps its lag and the view does not drift); without it the rig works in the axes of the studio.
   function update(dt, point, frame) {
-    const jumped = follow(dt, point, frame ? +frame.vy || 0 : 0);
+    const still = !!(frame && frame.still);
+    const jumped = follow(dt, point, frame ? +frame.vy || 0 : 0, still);
     if (frame) {
-      turnHead(dt, +frame.heading || 0, jumped);
+      turnHead(dt, +frame.heading || 0, jumped, still);
     } else if (headed) {
       head = 0;
       headed = false;

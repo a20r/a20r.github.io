@@ -998,8 +998,7 @@ export function build(ctx) {
   }
 
   // ----------------------------------------------------------- bottle cage
-  // Cage that wraps the whole way round the bottle, its drive side traced from the owner's side photo in unrolled bottle
-  // coordinates: x in mm along the tube from the boss midpoint, degrees round the bottle from the tube toward the drive side.
+  // Cage that wraps the whole way round the bottle, its drive side fitted to the owner's side photo, in unrolled bottle coordinates: x in mm along the tube from the boss midpoint, degrees round the bottle from the tube toward the drive side.
   {
     const g = new THREE.Group();
     const cage = new THREE.Group();
@@ -1052,10 +1051,6 @@ export function build(ctx) {
       const pos = geo.attributes.position;
       return faceOut(geo, probe, new THREE.Vector3(0, pos.getY(probe) - yAxis, pos.getZ(probe)));
     };
-    const taper = (table) => {
-      const w = curve1(table);
-      return (t) => [-w(t) / 2, w(t) / 2];
-    };
 
     // The owner's cage wraps the whole way round the bottle, so every arm is built on both sides.
     const bothWays = (ctrl) => [ctrl, ctrl.map(([x, deg, lift = 0]) => [x, -deg, lift])];
@@ -1065,11 +1060,12 @@ export function build(ctx) {
     const yFloor = yBase + 0.0025;
     const skirt = curve1([[xLo, 18.2], [-10, 18.2], [55, 22], [xHi, 22]]);
     const railTop = curve1([[xLo, 28.3], [-10, 28.3], [45, 29.6], [xHi, 29.6]]);
+    const railInner = 28.4; // each rail's inner corner stays a tenth of a millimetre under the bottle's surface
     // Section corners as [z, y] in mm, from the underside round the drive side, over the top and back.
     const spineSection = (x) => {
       const s = skirt(x);
       const t = railTop(x);
-      const half = [[9.5, yBase * 1000], [9.5, s], [12.2, s], [13, s + 0.8], [13, t - 0.8], [12.2, t], [7, Math.min(t, 28.4)], [7, x > -62 && x < 44 ? yFloor * 1000 : 27.6]];
+      const half = [[9.5, yBase * 1000], [9.5, s], [12.2, s], [13, s + 0.8], [13, t - 0.8], [12.2, t], [7, Math.min(t, railInner)], [7, x > -62 && x < 44 ? yFloor * 1000 : 27.6]];
       return [...half, ...half.map(([z, y]) => [-z, y]).reverse()];
     };
     const spineX = [xLo, -63, -61, -45, -30, -10, 5, 20, 35, 43, 45, 55, xHi];
@@ -1080,8 +1076,8 @@ export function build(ctx) {
     }), 9, Z), purple, cage);
     const spineEnd = new THREE.ShapeGeometry(new THREE.Shape(spineSection(xHi).map(([z, y]) => new THREE.Vector2(-z / 1000, y / 1000))));
     add(spineEnd.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0)).setPosition(xHi / 1000, 0, 0)), purple, cage);
-    // Bolt slots in the channel floor, painted on like the frame's other holes.
-    for (const [a, b] of [[-0.056, -0.047], [-0.039, -0.009], [0.009, 0.02], [0.027, 0.038]]) {
+    // Bolt slots in the channel floor, painted on like the frame's other holes; the top one is long enough to show past its bolt head.
+    for (const [a, b] of [[-0.056, -0.047], [-0.039, -0.009], [0.009, 0.02], [0.025, 0.041]]) {
       const slot = new THREE.Shape([...arcPoints(b - 0.003, 0, 0.003, -Math.PI / 2, Math.PI / 2, 6), ...arcPoints(a + 0.003, 0, 0.003, Math.PI / 2, Math.PI * 1.5, 6)].map(([x, y]) => new THREE.Vector2(x, y)));
       add(new THREE.ShapeGeometry(slot).rotateX(-Math.PI / 2).translate(0, yFloor + 0.00005, 0), dark, cage);
     }
@@ -1095,12 +1091,16 @@ export function build(ctx) {
     pad.rotation.x = Math.PI / 2;
     pad.position.y = yBase + 0.0017 - padT / 2;
     cage.add(pad);
-    // Straps that cross sit a fraction of a millimetre apart in height so that their faces never coincide.
-    // Hoop: one band from the foot up one side to the bottle's widest point, over the top under the shock's valve, and down the other side to the foot.
-    const rise = [[-70.5, 57], [-59, 61], [-51.9, 63.8], [-41.8, 67], [-31.7, 71], [-21.6, 77.3], [-11.5, 83], [-5, 89], [1, 101], [7.6, 114], [14, 128], [18.8, 142], [22.3, 162, 1]];
-    const hoop = [...rise, [25, 180, 3], ...rise.map(([x, deg, lift = 0]) => [x, 360 - deg, lift]).reverse()];
-    add(strap(hoop, 120, taper([[0, 10], [0.08, 8], [0.15, 8], [0.24, 10], [0.76, 10], [0.85, 8], [0.92, 8], [1, 10]])), purple, cage);
-    // Maker's wordmark, raised on the non-drive half of the front band: each letter is its advance and its strokes in mm, x along the line and y up the letter.
+    // Hoop: one band from the foot up one side, over the top under the shock's valve and down the other side; its legs lean in at the foot, where a bottle's base is rounded.
+    const rise = [[-73, 52.1, -2.85], [-59, 60.3, -1], [-51.9, 63.6, -0.2], [-41.8, 67], [-31.7, 71], [-21.6, 77.3], [-11.5, 83], [-5, 89], [1, 101], [7.6, 114], [14, 128], [18.8, 142], [20.6, 152], [21.9, 162, 0.2], [22.9, 171, 0.5]];
+    const hoop = [...rise, [23.3, 180, 0.6], ...rise.map(([x, deg, lift = 0]) => [x, 360 - deg, lift]).reverse()];
+    // Hoop edges about its path, s running from a foot to the top: the window side of each leg widens into the shelf while the outer edge stays on the side photo.
+    const hoopEdges = (t) => {
+      const s = Math.min(t, 1 - t);
+      return [-5 - 2.5 * smooth((0.2 - s) / 0.12) - 6.6 * Math.max(0, 1 - s / 0.1) ** 2, 5 - smooth((0.24 - s) / 0.09)];
+    };
+    add(strap(hoop, 120, hoopEdges), purple, cage);
+    // Maker's wordmark, raised on the non-drive half of the front band: each letter is its advance and its strokes, x along the line and y up the letter, with capitals 6 units tall.
     const letters = [
       [4, [[0, 6], [1.6, 0], [3.2, 6]]],
       [3.4, [[0.2, 2], [2.6, 2], [2.6, 3.3], [1.4, 4], [0.2, 3.3], [0.2, 0.7], [1.4, 0], [2.6, 0.5]]],
@@ -1115,7 +1115,7 @@ export function build(ctx) {
     const bandLength = band.getLength();
     // Point on the band: u mm along the line from the start of the mark toward the top of the hoop, v mm up the letter, h mm above the outer face.
     const onBand = (u, v, h) => {
-      const t = 0.5 + (43 - u) / bandLength;
+      const t = 0.5 + (41 - u) / bandLength;
       const p = band.getPointAt(t);
       const d = band.getTangentAt(t);
       const len = Math.hypot(d.x, d.y);
@@ -1126,8 +1126,8 @@ export function build(ctx) {
     for (const [advance, ...lines] of letters) {
       for (const line of lines) {
         for (let i = 1; i < line.length; i++) {
-          // Each stroke leans with the lettering and becomes a box that stands half a millimetre proud of the band.
-          const [a, b] = [line[i - 1], line[i]].map(([x, y]) => [pen + x + 0.2 * y, y - 3]);
+          // Each stroke leans with the lettering, at 0.85 mm a unit so that the descender stays on the band, and becomes a box half a millimetre proud of it.
+          const [a, b] = [line[i - 1], line[i]].map(([x, y]) => [0.85 * (pen + x + 0.2 * y), 0.85 * (y - 2.1)]);
           const l = Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.45;
           const ex = (b[0] - a[0]) / l;
           const ey = (b[1] - a[1]) / l;
@@ -1141,19 +1141,19 @@ export function build(ctx) {
     const markGeo = new THREE.BufferGeometry().setFromPoints(mark);
     markGeo.computeVertexNormals();
     add(markGeo, purple, cage);
-    // Head arch: both upper arms are one band that crosses the top end of the spine, flared on its window side where it lands on the rails.
-    const arm = [[69.2, 12], [68.9, 23.9], [61.4, 42.6], [51.9, 54.8], [43.2, 63.4], [33.3, 70.6], [23.4, 75.8], [13.4, 79.8, -0.1], [3.5, 81.8, -0.25], [-5, 84.5, -0.25]];
-    const crown = curve1([[0, 4.75], [0.33, 4.75], [0.42, 14], [0.58, 14], [0.67, 4.75], [1, 4.75]]);
-    add(strap([...arm.map(([x, deg, lift = 0]) => [x, -deg, lift]).reverse(), [69.4, 0], ...arm], 76, (t) => [-4.75, crown(t)]), purple, cage);
-    // Web from the hoop back to the spine.
-    for (const ctrl of bothWays([[-6, 82, -0.5], [-3.5, 72, -0.5], [0, 57, -0.3], [4.5, 42], [7.5, 30], [9.5, 14]])) add(strap(ctrl, 16, 9), purple, cage);
-    // Foot: a flat T-shaped shelf with a straight front edge for the bottle to stand on, its stem over the low end of the spine and its ends under the hoop.
-    // The outline is [height above the tube axis, z], drawn half a millimetre small because the bevel grows it.
-    const rimAt = (y) => Math.PI - Math.acos((yAxis - y) / (rBottle + wall - 0.0002));
+    // Head arch: both upper arms are one band across the top end of the spine, flared on its window side over the rails; its ends dip a hair under the hoop so that the faces never coincide.
+    const arm = [[68.9, 12], [69, 24.5], [67.3, 33], [63, 42.7], [52.7, 55.7], [43.8, 64.8], [33.7, 71.1], [23.5, 75.6], [13.4, 79.8, -0.1], [3.5, 81.8, -0.25], [-5, 84.5, -0.25]];
+    const crown = (t) => [-5, 5 + 10 * smooth((0.0767 - Math.abs(t - 0.5)) / 0.0415)];
+    add(strap([...arm.map(([x, deg, lift = 0]) => [x, -deg, lift]).reverse(), [68.9, 0], ...arm], 76, crown), purple, cage);
+    // Web from the hoop back to the spine, half a millimetre under the hoop and the arm where it crosses them.
+    for (const ctrl of bothWays([[-6, 82, -0.5], [-2.5, 72, -0.5], [3, 57, -0.3], [7, 42], [8.5, 30], [9.5, 14]])) add(strap(ctrl, 16, 9), purple, cage);
+    // Foot: a flat T-shaped shelf with a straight front edge for the bottle to stand on, outlined as [height above the tube axis, z] half a millimetre small because the bevel grows it.
+    const rRim = rBottle + wall - 0.0027; // the crossbar ends follow the outer faces of the legs, which lean in here
+    const rimAt = (y) => Math.PI - Math.acos((yAxis - y) / rRim);
     const halfFoot = [
       [yBase + 0.0002, 0.0097], [0.0184, 0.0097], [0.0184, 0.0128],
-      ...arcPoints(0.03, 0.0213, 0.0085, -Math.PI / 2, 0, 6),
-      ...arcPoints(yAxis, 0, rBottle + wall - 0.0002, rimAt(0.0385), rimAt(0.047), 4),
+      ...arcPoints(0.0255, 0.0208, 0.008, -Math.PI / 2, 0, 6),
+      ...arcPoints(yAxis, 0, rRim, rimAt(0.0335), rimAt(0.0481), 5),
     ];
     const foot = U.plate([...halfFoot, ...halfFoot.map(([y, z]) => [y, -z]).reverse()], 0.0075, purple, [], 0.0005);
     foot.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), Z, new THREE.Vector3(1, 0, 0)).setPosition(-0.07125, 0, 0));

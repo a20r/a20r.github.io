@@ -262,6 +262,12 @@ export function createScenes(ctx) {
         await next.prepare((value) => emit('progress', { name, value }), options);
         ready.set(name, next);
       }
+      // asked back to where the switch started while the scene loaded: it stays ready, and nothing else changes
+      if (queued && queued.name === from.name) {
+        address(from.name);
+        emit('cancel', { name, from: from.name });
+        return from;
+      }
       const { sim, stage, interaction } = ctx;
       const mode = sim.mode;
       // from here to the end of enter() there is no whole scene for a frame to step or draw
@@ -309,7 +315,7 @@ export function createScenes(ctx) {
     }
   }
 
-  // Resolves with the scene once it is current. options: what the scene's enter() takes. events: 'start', 'progress', 'scene', 'error'.
+  // Resolves with the scene once it is current. options: what the scene's enter() takes. events: 'start', 'progress', 'scene', 'cancel', 'error'.
   function go(name, options = {}) {
     if (!known(name)) return Promise.reject(new Error(`scenes: no scene named ${name}`));
     if (busy) {
@@ -330,11 +336,22 @@ export function createScenes(ctx) {
     });
   }
 
+  // To the scene the address names. A name nobody registered counts as the studio and leaves the address.
+  function fromAddress() {
+    if (!win || !win.location) return Promise.resolve(current);
+    const wanted = readAddress(win.location.search);
+    if (wanted.name === current.name && !busy) return Promise.resolve(current);
+    if (known(wanted.name)) return go(wanted.name, wanted.options);
+    const url = new URL(win.location.href);
+    for (const key of LEAVE) url.searchParams.delete(key);
+    if (win.history) win.history.replaceState(win.history.state, '', url);
+    return go('studio');
+  }
+
   if (win && win.addEventListener) {
     // Back and Forward: the address has changed already, the scene follows it
     win.addEventListener('popstate', () => {
-      const wanted = readAddress(win.location.search);
-      if (known(wanted.name)) go(wanted.name, wanted.options).catch((err) => console.error(err));
+      fromAddress().catch((err) => console.error(err));
     });
   }
 
@@ -343,6 +360,6 @@ export function createScenes(ctx) {
     get busy() { return busy; },
     // true between leaving one scene and standing in the next, when the frame loop has to wait
     get switching() { return switching; },
-    register, go, on,
+    register, go, fromAddress, on,
   };
 }

@@ -653,6 +653,23 @@ test('trail scenes: into the trail and back, the studio is what it was, to the l
   loop(ctx, trail, state, anchor);
   assert.equal(stage.camera.fov, 60, 'and the chase shot takes the camera back');
 
+  // two frames into a pause the picture stands still, and a touch that has not moved yet leaves it so: the limits of the interaction test
+  app.set('paused', true);
+  for (let i = 0; i < 2; i++) loop(ctx, trail, state, anchor);
+  const stood = [stage.camera.position.clone(), stage.camera.quaternion.clone()];
+  rig.orbit(0, 0);
+  loop(ctx, trail, state, anchor);
+  assert.equal(app.trail.cameras.name, 'orbit');
+  const moved = stage.camera.position.distanceTo(stood[0]);
+  const turned = 2 * Math.acos(Math.min(1, Math.abs(stage.camera.quaternion.dot(stood[1]))));
+  assert.ok(moved < 0.005 && turned < 0.05 * DEG, `the first frame of the free camera moves it ${(moved * 1000).toFixed(2)} mm and turns it ${(turned / DEG).toFixed(4)} degrees`);
+  app.set('paused', false);
+  app.trail.cameras.set('chase');
+  loop(ctx, trail, state, anchor);
+  // the trail has a ladder of its own for main.js to feed, so slow frames here never step the studio's
+  assert.equal(typeof trail.quality.sample, 'function');
+  assert.equal(studio.quality, null);
+
   // reset respawns at the last station passed; a step while paused moves the rider's clock too
   trail.spawn({ at: 300 });
   assert.equal(app.trail.session.phase, 'settling');
@@ -744,4 +761,355 @@ test('trail scenes: a scene that cannot be entered gives way to the studio', asy
   await assert.rejects(scenes.go('missing'), /offline/);
   assert.equal(scenes.current.name, 'studio');
   assert.equal(lookOf(ctx), before);
+});
+
+// ------------------------------------------------- a hand on the riding bike
+
+// A stand-in for the pointer tools that leaves real forces on the sim, as a pin does.
+function fakeHand(sim) {
+  return {
+    pins: [], dragging: false, let: 0,
+    get holding() { return this.dragging || this.pins.length > 0; },
+    leave(body, force) { this.pins.push(sim.addForce({ body, point: [0, 0, 0], force })); },
+    cancel() { this.dragging = false; },
+    clearPins() {
+      if (this.pins.length) this.let++;
+      for (const pin of this.pins) sim.removeForce(pin);
+      this.pins.length = 0;
+    },
+    // the sim dropped its forces with a reset
+    forget() { this.pins.length = 0; },
+  };
+}
+
+test('trail scenes: a force left on the riding bike never hauls it up the trail: it lets go and the ride goes on', async (t) => {
+  const { ctx, scenes } = fakeApp();
+  const { sim, app } = ctx;
+  const hand = fakeHand(sim);
+  ctx.interaction = hand;
+  const trail = await scenes.go('trail', { at: 0, tier: 'desktop' });
+  const { session, course } = app.trail;
+  const state = { poses: sim.poses, time: 0, dt: 0 };
+  const anchor = new THREE.Vector3();
+  const where = () => 0.5 * (sim.poses.rearWheel.p[0] + sim.poses.frontWheel.p[0]);
+  const heard = [];
+  for (const name of ['stall', 'push', 'crash', 'respawn']) session.on(name, () => heard.push(name));
+  // [spawn station, where the force goes on, the force on the saddle]: the long pin of the check, one before the ledge, one that lifts as it pulls
+  for (const [station, at, force] of [[40, 62, [-399, 29, 4]], [592, 606, [-400, 0, 0]], [244, 256, [-300, 260, 0]]]) {
+    trail.spawn({ at: station });
+    heard.length = 0;
+    hand.let = 0;
+    for (let i = 0; i < 1800 && !(where() >= at && session.phase === 'riding'); i++) loop(ctx, trail, state, anchor);
+    assert.ok(where() >= at, `the bike rides to ${at} m`);
+    hand.leave('saddle', force);
+    let back = Infinity;
+    let fastest = 0;
+    let gone = -1;
+    // a minute with nobody touching anything
+    for (let i = 0; i < 3600; i++) {
+      loop(ctx, trail, state, anchor);
+      back = Math.min(back, where());
+      fastest = Math.min(fastest, sim.telemetry.speed);
+      if (gone < 0 && !hand.holding) gone = (i + 1) * FRAME_DT;
+      assert.ok(stateNumbers(sim).every(Number.isFinite));
+    }
+    t.diagnostic(`${force} N at ${at} m: let go after ${gone.toFixed(2)} s, furthest back ${back.toFixed(1)} m, fastest backwards ${(-fastest).toFixed(1)} m/s, then ${heard.join(' ') || 'no event'}; ${session.phase} at ${where().toFixed(0)} m`);
+    assert.equal(hand.let, 1, 'the force was let go once');
+    assert.ok(gone > 0 && gone < 8, `let go after ${gone} s`);
+    assert.ok(back > at - 12 && back > course.sMin, `the bike got back to ${back.toFixed(1)} m`);
+    assert.ok(fastest > -4, `it went backwards at ${-fastest} m/s`);
+    assert.ok(session.phase === 'riding' || session.phase === 'finished', `a minute later the phase is ${session.phase}`);
+    assert.ok(where() > at + 50, `and the bike is at ${where().toFixed(0)} m`);
+  }
+
+  // a force that pushes the bike on is nobody's trouble and stays
+  trail.spawn({ at: 40 });
+  hand.let = 0;
+  for (let i = 0; i < 1800 && !(where() >= 62 && session.phase === 'riding'); i++) loop(ctx, trail, state, anchor);
+  hand.leave('saddle', [250, -200, 0]);
+  for (let i = 0; i < 600; i++) loop(ctx, trail, state, anchor);
+  assert.equal(hand.pins.length, 1);
+  assert.equal(hand.let, 0);
+  assert.ok(where() > 100, `pushed on, the bike is at ${where().toFixed(0)} m`);
+  hand.clearPins();
+
+  // pushed on to the end, the force lets go where the last metres begin: the rider stops the bike on the course and the run counts
+  const finished = [];
+  session.on('finish', (e) => finished.push(e));
+  trail.spawn({ at: 592 });
+  for (let i = 0; i < 1800 && !(where() >= 606 && session.phase === 'riding'); i++) loop(ctx, trail, state, anchor);
+  hand.let = 0;
+  hand.leave('saddle', [400, 0, 0]);
+  let quickest = 0;
+  let letAt = NaN;
+  for (let i = 0; i < 3600 && session.phase !== 'finished'; i++) {
+    loop(ctx, trail, state, anchor);
+    quickest = Math.max(quickest, sim.telemetry.speed);
+    if (letAt !== letAt && !hand.holding) letAt = where();
+  }
+  t.diagnostic(`400 N forward from 606 m: up to ${quickest.toFixed(1)} m/s, let go at ${letAt.toFixed(2)} m, ${session.phase} at ${where().toFixed(2)} m`);
+  assert.equal(hand.let, 1, 'the force that pushed on was let go once');
+  assert.ok(letAt >= course.finish - 12 && letAt < course.finish - 11.5, `it let go at ${letAt} m`);
+  assert.equal(session.phase, 'finished');
+  assert.equal(finished.length, 1);
+  assert.ok(where() < course.length, `the bike rests at ${where().toFixed(2)} m of ${course.length}`);
+
+  // a drag may take the riding bike up to the line, not over it
+  trail.spawn({ at: 684 });
+  for (let i = 0; i < 1800 && !(where() >= 694 && session.phase === 'riding'); i++) loop(ctx, trail, state, anchor);
+  hand.let = 0;
+  hand.dragging = true;
+  hand.leave('saddle', [450, 0, 0]);
+  letAt = NaN;
+  for (let i = 0; i < 3600 && session.phase !== 'finished'; i++) {
+    loop(ctx, trail, state, anchor);
+    if (letAt !== letAt && !hand.holding) letAt = where();
+  }
+  t.diagnostic(`a drag forward from 694 m: let go at ${letAt.toFixed(2)} m, ${session.phase} at ${where().toFixed(2)} m`);
+  assert.ok(letAt >= course.finish && letAt < course.finish + 0.5, `the drag let go at ${letAt} m`);
+  assert.equal(session.phase, 'finished');
+  assert.equal(finished.length, 2);
+  assert.ok(where() < course.length, `the bike rests at ${where().toFixed(2)} m of ${course.length}`);
+  hand.clearPins();
+
+  // a drag is the owner's doing: it may take the bike back, as far as the reach and no further
+  trail.spawn({ at: 114 });
+  for (let i = 0; i < 1800 && !(where() >= 130 && session.phase === 'riding'); i++) loop(ctx, trail, state, anchor);
+  hand.let = 0;
+  hand.dragging = true;
+  hand.leave('saddle', [-450, 0, 0]);
+  let furthest = where();
+  let back = Infinity;
+  let held = 0;
+  let backwards = 0;
+  for (let i = 0; i < 1800 && hand.holding; i++) {
+    loop(ctx, trail, state, anchor);
+    furthest = Math.max(furthest, where());
+    back = Math.min(back, where());
+    held = (i + 1) * FRAME_DT;
+    if (sim.telemetry.speed < -1) backwards += FRAME_DT;
+  }
+  t.diagnostic(`a drag backwards: held ${held.toFixed(2)} s, ${backwards.toFixed(2)} s of it faster than 1 m/s backwards, from ${furthest.toFixed(1)} m back to ${back.toFixed(1)} m`);
+  assert.equal(hand.holding, false, 'the drag was let go');
+  assert.ok(backwards > 1.5, `the drag took the bike backwards for ${backwards} s, longer than a force left behind may`);
+  assert.ok(back > furthest - 10.5 && back < furthest - 9.5, `back to ${back.toFixed(1)} m from ${furthest.toFixed(1)} m`);
+  await scenes.go('studio');
+});
+
+// The pointer tools of the app on the trail: the real interaction, sim, session and pose, a stub canvas, one marker per body under a root that
+// the space carries (unless carried is false), and a camera that stands beside the bike and travels with it. The frames run in the order of main.js.
+async function handOn(w, tool, carried = true) {
+  const { createInteraction } = await import('../src/app/interact.js');
+  const { sim, session, pose, intent } = w;
+  const W = 1280, H = 720;
+  const MARKS = { frame: [0.3, 0.45, 0.02], saddle: [0, 0.1, 0] };
+  const space = createSpace();
+  const listeners = {};
+  const canvas = {
+    style: {},
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: W, height: H }),
+    setPointerCapture: () => {},
+  };
+  const camera = new THREE.PerspectiveCamera(40, W / H, 0.1, 400);
+  const root = new THREE.Group();
+  root.matrixAutoUpdate = false;
+  const bodies = {};
+  for (const body of Object.keys(MARKS)) {
+    bodies[body] = new THREE.Group();
+    const mark = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), new THREE.MeshBasicMaterial());
+    mark.position.fromArray(MARKS[body]);
+    mark.userData.body = body;
+    bodies[body].add(mark);
+    root.add(bodies[body]);
+  }
+  const settings = { tool, force: 400, impulse: 10 };
+  const saved = { window: globalThis.window, document: globalThis.document };
+  globalThis.window = { addEventListener: () => {} };
+  globalThis.document = { activeElement: null, body: {} };
+  const interaction = createInteraction({
+    canvas, camera, sim, bike: { root, bodies }, settings, space,
+    rig: { orbit: () => {}, pan: () => {}, dolly: () => {} },
+    parts: { info: (o) => ({ part: o.userData.body, label: o.userData.body, body: o.userData.body }), nearestBody: () => 'frame', setHovered: () => {} },
+    emit: () => {}, onTap: () => {}, onDoubleTap: () => {},
+  });
+  const v = new THREE.Vector3();
+  const eye = new THREE.Vector3();
+  // the picture of a frame: the bike where the pose puts it, the camera 4 m off its drive side
+  function draw() {
+    if (carried) {
+      const p = pose.update(FRAME_DT, intent.held);
+      space.set(p.matrix, p);
+      root.matrix.fromArray(p.matrix);
+    }
+    for (const body of Object.keys(bodies)) {
+      bodies[body].position.fromArray(sim.poses[body].p);
+      bodies[body].quaternion.fromArray(sim.poses[body].q);
+    }
+    root.updateMatrixWorld(true);
+    const at = sim.pointWorld('frame', [0.16, 0.2, 0]);
+    camera.position.copy(space.toWorld(eye.set(at[0], at[1] + 0.3, at[2] + 4)));
+    camera.lookAt(space.toWorld(v.set(at[0], at[1], at[2])));
+    camera.updateMatrixWorld(true);
+  }
+  // client pixel of a point of sim space, as the picture shows it
+  const screen = (p) => {
+    space.toWorld(v.set(p[0], p[1], p[2])).project(camera);
+    return { clientX: (v.x * 0.5 + 0.5) * W, clientY: (0.5 - v.y * 0.5) * H };
+  };
+  let clock = 0;
+  const pointer = (type, at) => listeners[type]({ type, pointerType: 'mouse', pointerId: 1, button: 0, timeStamp: clock, ...at });
+  draw();
+  return {
+    interaction, space, settings,
+    press: (body) => pointer('pointerdown', screen(sim.pointWorld(body, MARKS[body]))),
+    // the pointer goes to a point of sim space, then one frame of the app
+    frame(p) {
+      clock += 1000 * FRAME_DT;
+      if (p) pointer('pointermove', screen(p));
+      interaction.update(performance.now());
+      intent.held = interaction.holding;
+      session.beforeStep(FRAME_DT, intent);
+      sim.step(FRAME_DT);
+      draw();
+    },
+    release: (p) => pointer('pointerup', screen(p)),
+    grabbed: (body) => sim.pointWorld(body, MARKS[body]),
+    close() {
+      globalThis.window = saved.window;
+      globalThis.document = saved.document;
+    },
+  };
+}
+
+test('trail tools: a force left on the riding, leaning bike points where the pointer pulled, not back along the trail', async () => {
+  // metres in sim space from the grabbed point to the pointer: ahead, ahead and up, straight up, back and down
+  for (const [body, pull] of [['frame', [0.3, 0, 0]], ['frame', [0.25, 0.2, 0]], ['saddle', [0, 0.3, 0]], ['saddle', [-0.2, -0.2, 0]], ['frame', [0.04, 0.03, 0]]]) {
+    const w = setup({ at: 244 });
+    const hand = await handOn(w, 'pin');
+    try {
+      const { sim, session } = w;
+      const s = () => 0.5 * (sim.poses.rearWheel.p[0] + sim.poses.frontWheel.p[0]);
+      for (let i = 0; i < 1200 && !(s() >= 256 && session.phase === 'riding'); i++) hand.frame();
+      assert.ok(sim.telemetry.speed > 5 && Math.abs(hand.space.lean) > 15 * DEG, `riding at ${sim.telemetry.speed.toFixed(1)} m/s, leaning ${(hand.space.lean / DEG).toFixed(0)} degrees`);
+      hand.press(body);
+      // a quick pull: the pointer leads the grabbed point by the same stretch for a fifth of a second, while the bike rides on
+      const lead = () => hand.grabbed(body).map((x, k) => x + pull[k]);
+      for (let i = 0; i < 12; i++) hand.frame(lead());
+      assert.ok(sim.telemetry.speed > 3, `still riding at ${sim.telemetry.speed.toFixed(1)} m/s when the force is left`);
+      hand.release(lead());
+      const pins = hand.interaction.pinList();
+      assert.equal(pins.length, 1, `${body} ${pull}: one force is left`);
+      const f = pins[0].force;
+      const stretch = Math.hypot(...pull);
+      // the drag's spring reaches its cap of 400 N at 0.25 m of stretch
+      const expected = Math.min(400, (400 / 0.25) * stretch);
+      const along = (f[0] * pull[0] + f[1] * pull[1] + f[2] * pull[2]) / (pins[0].newtons * stretch);
+      assert.ok(Math.acos(Math.min(1, along)) < 6 * DEG, `${body} pulled ${pull}: the force left is ${f.map((x) => x.toFixed(0))} N, ${(Math.acos(Math.min(1, along)) / DEG).toFixed(1)} degrees off the pull`);
+      assert.ok(Math.abs(pins[0].newtons - expected) < 0.08 * expected + 4, `${body} pulled ${pull}: ${pins[0].newtons.toFixed(0)} N for a stretch of ${stretch.toFixed(2)} m`);
+      assert.equal(hand.interaction.holding, true);
+    } finally {
+      hand.close();
+    }
+  }
+});
+
+test('trail tools: without a scene transform a force left on a moving bike is the last force of the drag, as it always was', async () => {
+  const w = setup({ at: 244 });
+  const hand = await handOn(w, 'pin', false);
+  try {
+    const { sim, session } = w;
+    const s = () => 0.5 * (sim.poses.rearWheel.p[0] + sim.poses.frontWheel.p[0]);
+    for (let i = 0; i < 1200 && !(s() >= 256 && session.phase === 'riding'); i++) hand.frame();
+    assert.equal(hand.space.identity, true);
+    let spring = null;
+    const real = sim.addSpring;
+    sim.addSpring = (o) => (spring = real(o));
+    hand.press('frame');
+    const lead = () => hand.grabbed('frame').map((x, k) => x + [0.3, 0, 0][k]);
+    for (let i = 0; i < 12; i++) hand.frame(lead());
+    const last = spring.force.slice();
+    hand.release(lead());
+    const pins = hand.interaction.pinList();
+    assert.equal(pins.length, 1);
+    assert.deepStrictEqual(pins[0].force, last);
+    // at this speed that is the damper of the drag: it points back although the pointer pulled ahead
+    assert.ok(last[0] < -300, `the last force of the drag was ${last.map((x) => x.toFixed(0))} N`);
+  } finally {
+    hand.close();
+  }
+});
+
+test('trail scenes: a switch asked back while its scene loads changes nothing, and the scene stays ready', async () => {
+  const { ctx, events, scenes } = fakeApp();
+  const before = lookOf(ctx);
+  let loads = 0;
+  let enters = 0;
+  let open = null;
+  const gate = new Promise((resolve) => { open = resolve; });
+  scenes.register('slow', async () => {
+    loads++;
+    await gate;
+    return {
+      name: 'slow', modes: null, terrain: ctx.studioTerrain, prepare: async () => {},
+      async enter() { enters++; },
+      exit() {},
+      spawn: null, beforeStep() {}, pose: (state) => state, camera: () => false, present() {}, groundHeight: () => 0, groundRef: () => 0, quality: null, sink: null,
+    };
+  });
+  const heard = [];
+  for (const event of ['start', 'scene', 'cancel', 'error']) scenes.on(event, (data) => heard.push(`${event} ${data.name}`));
+  const there = scenes.go('slow');
+  const back = scenes.go('studio');
+  open();
+  assert.equal((await there).name, 'studio', 'the request that was overtaken resolves with the scene that won');
+  assert.equal((await back).name, 'studio');
+  assert.equal(scenes.current.name, 'studio');
+  assert.equal(scenes.busy, false);
+  assert.equal(enters, 0, 'the scene was never entered');
+  assert.deepEqual(heard, ['start slow', 'cancel slow']);
+  assert.equal(events.length, 0, 'the app heard of no reset and no switch');
+  assert.equal(lookOf(ctx), before);
+  // the next visit enters the scene that was loaded then
+  assert.equal((await scenes.go('slow')).name, 'slow');
+  assert.deepEqual([loads, enters], [1, 1]);
+  await scenes.go('studio');
+  assert.equal(lookOf(ctx), before);
+});
+
+test('trail scenes: an address that names no scene is the studio, and the name leaves the address', async () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const calls = [];
+  const location = { href: 'https://bike.test/bike/index.html?scene=moon&at=5&dpr=1', get search() { return new URL(this.href).search; } };
+  const go = (kind) => (state, title, url) => {
+    calls.push(`${kind} ${new URL(url).search}`);
+    location.href = String(url);
+  };
+  globalThis.window = { location, history: { state: null, pushState: go('push'), replaceState: go('replace') }, addEventListener() {} };
+  try {
+    const { ctx, events, scenes } = fakeApp();
+    const heard = [];
+    for (const event of ['start', 'scene', 'error']) scenes.on(event, (data) => heard.push(`${event} ${data.name}`));
+    assert.equal((await scenes.fromAddress()).name, 'studio');
+    assert.deepEqual(calls, ['replace ?dpr=1'], 'the name and the options that came with it are gone, without a new history entry');
+    assert.deepEqual(heard, []);
+    assert.equal(events.length, 0);
+    // the studio's own address asks for nothing
+    assert.equal((await scenes.fromAddress()).name, 'studio');
+    assert.equal(calls.length, 1);
+    // a scene the address does name is gone to, and the address is left as it stands
+    scenes.register('yard', () => ({
+      name: 'yard', modes: null, terrain: ctx.studioTerrain, prepare: async () => {}, async enter() {}, exit() {},
+      spawn: null, beforeStep() {}, pose: (state) => state, camera: () => false, present() {}, groundHeight: () => 0, groundRef: () => 0, quality: null, sink: null,
+    }));
+    location.href = 'https://bike.test/bike/index.html?dpr=1&scene=yard';
+    assert.equal((await scenes.fromAddress()).name, 'yard');
+    assert.equal(calls.length, 1);
+    // leaving takes the name out of the address with a new entry, so Back returns
+    await scenes.go('studio');
+    assert.deepEqual(calls, ['replace ?dpr=1', 'push ?dpr=1']);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'window', had);
+    else delete globalThis.window;
+  }
 });
