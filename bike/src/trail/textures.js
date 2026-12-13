@@ -592,11 +592,11 @@ function* drawPlank(g, size, rnd, pace) {
     g.rect(0, y0, size, h);
     g.clip();
     // paler and cooler than the lumber looks: the low sun adds the yellow
-    g.fillStyle = board ? '#d9d5c4' : '#e3dfd0';
+    g.fillStyle = board ? '#e8e4d6' : '#f0ece0';
     g.fillRect(0, y0, size, h);
     for (let i = 0; i < 46; i++) {
       const y = y0 + rnd() * h;
-      g.strokeStyle = rnd() < 0.6 ? `rgba(150,126,96,${0.12 + rnd() * 0.2})` : `rgba(240,236,222,${0.15 + rnd() * 0.2})`;
+      g.strokeStyle = rnd() < 0.6 ? `rgba(168,146,118,${0.12 + rnd() * 0.2})` : `rgba(240,236,222,${0.15 + rnd() * 0.2})`;
       g.lineWidth = 0.6 + rnd() * 2;
       g.beginPath();
       g.moveTo(0, y);
@@ -843,7 +843,7 @@ function* computeCookie(size, rnd, pace) {
   const n = size * size;
   const f = new Float32Array(n);
   // gaps in the canopy: wide in u and squat in v, because the low sun stretches v along the ground
-  const stamp = (count, radius, squat, gain) => {
+  const stamp = function* (count, radius, squat, gain) {
     for (let i = 0; i < count; i++) {
       const cx = rnd() * size;
       const cy = rnd() * size;
@@ -851,6 +851,8 @@ function* computeCookie(size, rnd, pace) {
       const rv = ru * (squat[0] + rnd() * (squat[1] - squat[0]));
       const amp = gain * (0.6 + rnd() * 0.4);
       for (let y = Math.floor(cy - rv); y <= cy + rv; y++) {
+        // by rows: the first wide stamp runs before the loop is compiled and is slow
+        if ((y & 7) === 0 && pace.due()) yield;
         const dy = (y - cy) / rv;
         const row = ((y % size) + size) % size * size;
         for (let x = Math.floor(cx - ru); x <= cx + ru; x++) {
@@ -862,18 +864,12 @@ function* computeCookie(size, rnd, pace) {
     }
   };
   // a broad swell under everything, so no two places tie and the lit share grows smoothly with the openness
-  for (let k = 0; k < 26; k++) {
-    stamp(1, [size * 0.2, size * 0.36], [0.5, 0.9], 0.1);
-    if (pace.due()) yield;
-  }
-  for (let k = 0; k < 23; k++) {
-    stamp(2, [size * 0.045, size * 0.15], [0.4, 0.7], 1);
-    if (pace.due()) yield;
-  }
+  yield* stamp(26, [size * 0.2, size * 0.36], [0.5, 0.9], 0.1);
+  yield* stamp(46, [size * 0.045, size * 0.15], [0.4, 0.7], 1);
   // flecks of 0.15 to 0.5 m, strong enough to stay lit under a closed canopy
-  stamp(280, [size * 0.006, size * 0.02], [0.5, 0.9], 0.9);
+  yield* stamp(280, [size * 0.006, size * 0.02], [0.5, 0.9], 0.9);
   // leaf clusters inside the gaps
-  stamp(220, [size * 0.01, size * 0.03], [0.6, 1], -0.26);
+  yield* stamp(220, [size * 0.01, size * 0.03], [0.6, 1], -0.26);
   if (pace.due()) yield;
   // bend the round stamps into the ragged shapes of gaps between crowns; the trunks come after, so they stay straight
   const round = f.slice();
@@ -894,6 +890,8 @@ function* computeCookie(size, rnd, pace) {
   };
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
+      // inside the row too: the first rows run before this loop is compiled
+      if ((x & 63) === 0 && pace.due()) yield;
       const sx = x + size * (0.075 * drift(x, y, 9, seed) + 0.03 * drift(x, y, 26, seed + 1)) + size;
       const sy = y + size * (0.075 * drift(x, y, 9, seed + 2) + 0.03 * drift(x, y, 26, seed + 3)) + size;
       const ix = Math.floor(sx);
@@ -906,11 +904,12 @@ function* computeCookie(size, rnd, pace) {
       const c1 = (ix + 1) % size;
       f[y * size + x] = (round[r0 + c0] * (1 - tx) + round[r0 + c1] * tx) * (1 - ty) + (round[r1 + c0] * (1 - tx) + round[r1 + c1] * tx) * ty;
     }
-    if (pace.due()) yield;
   }
+  if (pace.due()) yield;
   // trunks between the sun and the ground: soft-edged bars with soft ends, darker for the near ones
   let low = 0;
   for (let i = 0; i < n; i++) if (f[i] < low) low = f[i];
+  if (pace.due()) yield;
   const taper = size * 0.04;
   for (let x = rnd() * size * 0.08; x < size - size * 0.03;) {
     const half = size * (0.004 + rnd() * rnd() * 0.011);
@@ -933,13 +932,17 @@ function* computeCookie(size, rnd, pace) {
   // rank of every texel through a histogram: the result is uniform on 0 to 1
   let top = 0;
   for (let i = 0; i < n; i++) if (f[i] - low > top) top = f[i] - low;
+  if (pace.due()) yield;
   const BINS = 8192;
   const hist = new Uint32Array(BINS + 1);
-  for (let i = 0; i < n; i++) hist[1 + Math.min(BINS - 1, Math.floor(((f[i] - low) / top) * BINS))]++;
+  for (let i = 0; i < n; i++) {
+    if ((i & 8191) === 0 && pace.due()) yield;
+    hist[1 + Math.min(BINS - 1, Math.floor(((f[i] - low) / top) * BINS))]++;
+  }
   for (let b = 1; b <= BINS; b++) hist[b] += hist[b - 1];
-  if (pace.due()) yield;
   const out = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
+    if ((i & 8191) === 0 && pace.due()) yield;
     const t = ((f[i] - low) / top) * BINS;
     const b = Math.min(BINS - 1, Math.floor(t));
     out[i] = Math.round((255 * (hist[b] + (hist[b + 1] - hist[b]) * (t - b))) / n);
