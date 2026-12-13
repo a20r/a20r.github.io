@@ -1,7 +1,7 @@
 // Owner: W6. The trees: five archetypes built in code at two levels of detail, instanced from the scatter records and refilled around the bike.
 
 import { BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, MeshLambertMaterial, Vector3 } from 'three';
-import { ARCHETYPES, DRAWN, FLAGS, RECORD, SIZES, SPECIES, TINTS, TRIANGLES } from './scatter.js';
+import { ARCHETYPES, DRAWN, FLAGS, RECORD, SIZES, SPECIES, TINTS, TRIANGLES, drawnFrom } from './scatter.js';
 import { ATLAS, TILE, tileUV } from './textures.js';
 import { TIERS } from './tiers.js';
 import { lcg } from './rng.js';
@@ -13,18 +13,22 @@ const SUNK = 0.4; // m the foot of a trunk starts under the ground, so a slope s
 
 // what a species does to the grey of its bark texture
 const BARK = {
-  sugarMaple: 0xffffff, redMaple: 0xe6e2e0, ash: 0xf4eedc, beech: 0xffffff, yellowBirch: 0xd9b074, paperBirch: 0xffffff, aspen: 0xe9ecd2, hemlock: 0xb8a8a0, spruce: 0xb0aaa4, pine: 0xd0b8a8,
+  sugarMaple: 0xe4eaf4, redMaple: 0xd0d4dc, ash: 0xe6e6da, beech: 0xeef2fa, yellowBirch: 0xd9b074, paperBirch: 0xffffff, aspen: 0xe9ecd2, hemlock: 0xa89c9a, spruce: 0xa4a4a4, pine: 0xc4b0a4,
 };
 
 // The shape of each broadleaf archetype, in m for a tree of the height in SIZES. bole: where the first limbs leave; rise: degrees above level at which
 // a limb starts and how far it turns up along its length; ball: centre height and radii of the crown; flat: how much the leaf cards lie level.
 const SHAPES = {
-  maple: { bark: 'maple', tiles: 'maple', chest: 0.275, sides: 8, bole: [8.6, 12.4], top: 19.5, limbs: 5, limbSides: 5, limbSteps: 4, reach: [6.2, 7.6], rise: [38, 30], twigs: 2, ball: [16.6, 6.4, 7.6], card: 2.25, flat: 0.3, sway: 0.2 },
-  pole: { bark: 'maple', tiles: 'oval', chest: 0.11, sides: 7, bole: [10.2, 13.6], top: 16.6, limbs: 4, limbSides: 4, limbSteps: 3, reach: [2.8, 3.8], rise: [58, 14], twigs: 6, ball: [14.3, 3.0, 4.3], card: 1.55, flat: 0.25, sway: 0.3 },
-  beech: { bark: 'beech', tiles: 'oval', chest: 0.135, sides: 8, bole: [4.4, 11], top: 14.2, limbs: 6, limbSides: 4, limbSteps: 3, reach: [4.2, 5.4], rise: [14, 16], twigs: 4, ball: [9.8, 5.0, 6.2], card: 1.9, flat: 0.5, sway: 0.2 },
-  birch: { bark: 'birch', tiles: 'oval', chest: 0.105, sides: 7, bole: [8.6, 12.8], top: 15.6, limbs: 4, limbSides: 4, limbSteps: 3, reach: [3.2, 4.2], rise: [62, -34], twigs: 5, ball: [13.2, 3.1, 4.6], card: 1.7, flat: 0.2, sway: 0.6, bow: 0.9 },
+  maple: { bark: 'maple', tiles: 'maple', chest: 0.275, sides: 8, bole: [8.6, 12.4], top: 19.5, limbs: 5, limbSides: 5, limbSteps: 4, reach: [6.2, 7.6], rise: [32, 44], twigs: 2, ball: [16.6, 6.4, 7.6], card: 2.0, flat: 0.3, sway: 0.2 },
+  pole: { bark: 'maple', tiles: 'oval', chest: 0.11, sides: 7, bole: [10.2, 13.6], top: 16.6, limbs: 4, limbSides: 4, limbSteps: 3, reach: [2.8, 3.8], rise: [58, 14], twigs: 6, ball: [14.3, 3.0, 4.3], card: 1.4, flat: 0.25, sway: 0.3 },
+  beech: { bark: 'beech', tiles: 'oval', chest: 0.135, sides: 8, bole: [4.4, 11], top: 14.2, limbs: 6, limbSides: 4, limbSteps: 3, reach: [4.2, 5.4], rise: [14, 16], twigs: 4, ball: [9.8, 5.0, 6.2], card: 1.7, flat: 0.5, sway: 0.2 },
+  birch: { bark: 'birch', tiles: 'oval', chest: 0.105, sides: 7, bole: [8.6, 12.8], top: 15.6, limbs: 4, limbSides: 4, limbSteps: 3, reach: [3.2, 4.2], rise: [62, -34], twigs: 5, ball: [13.2, 3.1, 4.6], card: 1.55, flat: 0.2, sway: 0.6, bow: 0.9 },
 };
+const PALE = { paperBirch: 1.5, aspen: 1.15 }; // bark that is brighter than a texture times white can be
 const CONIFER = { bark: 'conifer', chest: 0.165, tiers: [[3.6, 3.5, 7], [5.6, 3.3, 7], [7.8, 2.9, 6], [10.2, 2.4, 6], [12.6, 1.8, 5], [14.8, 1.2, 4]], top: 18 };
+
+// The stand beyond the band of the records, m uphill of the trail: without it the forest is a strip and ends in sky. tints: [index into TINTS, share]
+const BEYOND = { from: 42, to: 84, field: 68, perMetre: 1.1, scale: [0.8, 1.25], tints: [[0, 0.38], [1, 0.25], [4, 0.17], [3, 0.1], [5, 0.07], [2, 0.03]] };
 
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const unit = (v) => {
@@ -51,8 +55,8 @@ function tube(wood, path, radii, sides, { around = 1, tone = 1, flare = 0 } = {}
     for (let j = 0; j <= sides; j++) {
       const a = (j / sides) * 2 * Math.PI;
       const n = add([u[0] * Math.cos(a), u[1] * Math.cos(a), u[2] * Math.cos(a)], w, Math.sin(a));
-      // roots: the foot is wider where a root leaves it
-      const r = radii[i] * (i === 0 ? 1 + flare * (0.55 + 0.45 * Math.cos(3 * a + 1)) : 1);
+      // roots: the foot is wider where a root leaves it, and the ring above it still shows them
+      const r = radii[i] * (i < 2 ? 1 + flare * (i ? 0.4 : 1) * (0.55 + 0.45 * Math.cos(3 * a + 1)) : 1);
       wood.position.push(path[i][0], path[i][1], path[i][2]);
       wood.out.push(n[0] * r, n[1] * r, n[2] * r);
       wood.normal.push(n[0], n[1], n[2]);
@@ -149,10 +153,11 @@ export function broadleaf(kind, level, seed = 7) {
 
   if (level === 1) {
     const ys = [-SUNK, 1.3, fork, mix(fork, shape.top, 0.5), shape.top];
-    tube(wood, ys.map(axis), [R * 1.5, R, R * 0.62, R * 0.36, R * 0.1], 5, { around });
+    tube(wood, [ys[0], ys[1], ys[3], ys[4]].map(axis), [R * 1.5, R, R * 0.45, R * 0.1], 4, { around });
   } else {
-    const ys = [-SUNK, 0.3, 1.3, mix(1.3, fork, 0.5), fork, shape.bole[1]];
-    tube(wood, ys.map(axis), [R * 1.3, R * 1.15, R, girth(mix(1.3, fork, 0.5)), girth(fork), R * 0.5], shape.sides, { around, flare: 0.6 });
+    // the flare of the roots ends a hand above the ground: a trunk is a column, not a tent
+    const ys = [-SUNK, 0.1, 0.55, mix(1.3, fork, 0.5), fork, shape.bole[1]];
+    tube(wood, ys.map(axis), [R * 1.4, R * 1.16, R * 1.04, girth(mix(1.3, fork, 0.5)), girth(fork), R * 0.5], shape.sides, { around, flare: 0.4 });
     const ls = [shape.bole[1], mix(shape.bole[1], shape.top, 0.4), mix(shape.bole[1], shape.top, 0.75), shape.top];
     tube(wood, ls.map(axis), [R * 0.5, R * 0.36, R * 0.2, R * 0.05], shape.limbSides, { around });
   }
@@ -171,18 +176,19 @@ export function broadleaf(kind, level, seed = 7) {
     const bend = ((rng() - 0.5) * 0.5) / steps;
     let heading = azimuth;
     for (let i = 1; i <= steps; i++) {
-      slope += (shape.rise[1] * RAD) / steps;
-      heading += bend;
+      // a limb grows toward the light it finds: no two stretches of it run the same way
+      slope += (shape.rise[1] * RAD) / steps + (rng() - 0.5) * 0.3;
+      heading += bend + (rng() - 0.5) * 0.42;
       const p = path[i - 1];
       const d = length / steps;
       path.push([p[0] + d * Math.cos(slope) * Math.cos(heading), p[1] + d * Math.sin(slope), p[2] + d * Math.cos(slope) * Math.sin(heading)]);
     }
     limbs.push({ path, dir, length });
     if (level === 0) {
-      const r0 = R * mix(0.42, 0.3, l / shape.limbs);
+      const r0 = R * mix(0.36, 0.26, l / shape.limbs);
       const picks = [];
       for (let i = 0; i <= shape.limbSteps; i++) picks.push(Math.round((i * steps) / shape.limbSteps));
-      tube(wood, picks.map((i) => path[i]), picks.map((i) => r0 * mix(1, 0.14, i / steps)), shape.limbSides, { around, tone: 0.94 });
+      tube(wood, picks.map((i) => path[i]), picks.map((i) => r0 * mix(1, 0.1, (i / steps) ** 0.7)), shape.limbSides, { around, tone: 0.94 });
     }
   }
   // twigs: side branches off the limbs, two segments each
@@ -201,7 +207,8 @@ export function broadleaf(kind, level, seed = 7) {
 
   // leaf cards: most hang on the outer half of a limb, the rest close the top around the leader
   const count = TRIANGLES.cards[k][level];
-  const size = shape.card * (level === 1 ? 2.05 : 1);
+  // a far crown has fewer cards and the same leaf area
+  const size = shape.card * Math.sqrt(TRIANGLES.cards[k][0] / count);
   const onTop = Math.round(count * 0.22);
   for (let c = 0; c < count; c++) {
     let centre;
@@ -236,7 +243,7 @@ export function broadleaf(kind, level, seed = 7) {
     const right = [(e1[0] * Math.cos(spin) + e2[0] * Math.sin(spin)) * h, (e1[1] * Math.cos(spin) + e2[1] * Math.sin(spin)) * h, (e1[2] * Math.cos(spin) + e2[2] * Math.sin(spin)) * h];
     const up = cross(face, right);
     const pick = rng();
-    const tile = pick < (level === 1 ? 0.25 : 0.55) ? tiles[0] : tiles[1];
+    const tile = pick < (level === 1 ? 0.35 : 0.55) ? tiles[0] : tiles[1];
     card(cards, centre, right, up, tile, ball, rng);
   }
   return geometryOf(wood, cards, rng);
@@ -256,7 +263,7 @@ export function conifer(level, seed = 7) {
   if (level === 1) {
     tube(wood, [-SUNK, 2.5, 9, H - 1].map(axis), [R * 1.4, R * 0.95, R * 0.55, R * 0.08], 4, { around });
   } else {
-    tube(wood, [-SUNK, 0.3, 1.3, 6, 12, H - 0.5].map(axis), [R * 1.3, R * 1.15, R, R * 0.74, R * 0.42, R * 0.05], 6, { around, flare: 0.5 });
+    tube(wood, [-SUNK, 0.1, 0.6, 6, 12, H - 0.5].map(axis), [R * 1.4, R * 1.15, R * 1.03, R * 0.74, R * 0.42, R * 0.05], 6, { around, flare: 0.35 });
     // dead stubs below the first live tier
     for (let s = 0; s < 6; s++) {
       const a = rng() * 2 * Math.PI;
@@ -280,7 +287,7 @@ export function conifer(level, seed = 7) {
     const turn = rng() * 2 * Math.PI;
     // no two boughs of a tier leave at the same height, reach as far or hang as steeply: the outline is ragged
     const arms = [];
-    for (let i = 0; i < many; i++) arms.push({ a: turn + (i / many) * 2 * Math.PI + (rng() - 0.5) * 0.7, y: y + (rng() - 0.5) * 0.8 * gap, length: reach * mix(0.6, 1.15, rng()) * (level === 1 ? 1.2 : 1), fall: mix(0.3, 0.75, rng()) });
+    for (let i = 0; i < many; i++) arms.push({ a: turn + (i / many) * 2 * Math.PI + (rng() - 0.5) * 0.7, y: y + (rng() - 0.5) * 0.8 * gap, length: reach * mix(0.6, 1.15, rng()) * (level === 1 ? 1.15 : 1), fall: mix(0.3, 0.75, rng()) });
     for (let c = 0; c < mine; c++) {
       const arm = arms[c % many];
       const part = level === 1 ? c % 2 : Math.floor(c / many) % 4;
@@ -319,7 +326,31 @@ export function conifer(level, seed = 7) {
   return geometryOf(wood, cards, rng);
 }
 
+// A tree of the stand beyond the records: a thin trunk under three broad cards that face the trail.
+function beyondTree(seed) {
+  const rng = lcg(seed * 977 + 6 * 131 + 5);
+  const wood = emptyWood();
+  const cards = [];
+  const tiles = [tileUV([0, 0, 2, 2]), tileUV([2, 0, 2, 2])];
+  tube(wood, [[0, -SUNK, 0], [0.2, 10, 0.1], [0, 16.5, -0.2]], [0.2, 0.13, 0.03], 3);
+  const ball = [[0, 13, 0], [5, 5.5, 5]];
+  for (let c = 0; c < 3; c++) {
+    const a = (c / 3 + 0.2 * rng()) * 2 * Math.PI;
+    const yaw = (rng() - 0.5) * 0.9;
+    const h = 4.6 * mix(0.85, 1.15, rng());
+    card(cards, [2.2 * Math.cos(a), 11 + 2.4 * c, 2.2 * Math.sin(a)], [h * Math.cos(yaw), 0, h * Math.sin(yaw)], [0, h, 0], tiles[c % 2], ball, rng);
+  }
+  return geometryOf(wood, cards, rng);
+}
+
 // first record whose X is not under x
+// Marks the first n numbers of an instance buffer for the next upload.
+function sent(attribute, n) {
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, n);
+  attribute.needsUpdate = true;
+}
+
 function firstFrom(trees, x) {
   let lo = 0;
   let hi = trees.length / RECORD;
@@ -335,8 +366,8 @@ function firstFrom(trees, x) {
 function timberShader(shader, uniforms) {
   Object.assign(shader.uniforms, uniforms);
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', `#include <common>\nattribute vec3 aOut;\nattribute float aGirth;\nuniform float uTime;\nuniform vec3 uBikePos;\nuniform vec3 uWindow;\n${WIND_GLSL}`)
-    .replace('#include <begin_vertex>', 'vec3 transformed = position + aOut * aGirth;')
+    .replace('#include <common>', `#include <common>\nattribute vec3 aOut;\nattribute float aGirth;\nuniform float uTime;\nuniform vec3 uBikePos;\nuniform vec3 uWindow;\nvarying float vTrailRoot;\n${WIND_GLSL}`)
+    .replace('#include <begin_vertex>', 'vec3 transformed = position + aOut * aGirth;\n\tvTrailRoot = position.y;')
     .replace('#include <project_vertex>', `vec4 mvPosition = vec4( transformed, 1.0 );
 	#ifdef USE_INSTANCING
 		mvPosition = instanceMatrix * mvPosition;
@@ -347,10 +378,23 @@ function timberShader(shader, uniforms) {
 		vec3 trailFromBike = trailFoot - uBikePos;
 		float trailGrown = ( 1.0 - smoothstep( uWindow.x, uWindow.y, length( trailFromBike.xz ) ) ) * smoothstep( - uWindow.z, 10.0 - uWindow.z, trailFromBike.x );
 		mvPosition.xyz = trailFoot + ( mvPosition.xyz - trailFoot ) * trailGrown;
+		mvPosition.xyz += trailBend( trailFoot, mvPosition.y - trailFoot.y );
 		mvPosition.xyz += trailSway( trailFoot, mvPosition.y - trailFoot.y, uTime );
 	#endif
 	mvPosition = viewMatrix * mvPosition;
 	gl_Position = projectionMatrix * mvPosition;`);
+  // furrowed bark shades itself in the sun, and a trunk under a lit canopy stands in light from all round
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vTrailRoot;')
+    // bark in broad patches as well as furrows, and leaves and soil against the foot instead of a line where the trunk meets the ground
+    .replace('#include <color_fragment>', `#include <color_fragment>
+	#ifdef USE_MAP
+		float trailPatch = texture2D( map, vMapUv * vec2( 0.37, 0.21 ) + 0.4 ).g / max( texture2D( map, vMapUv, 9.0 ).g, 0.05 );
+		diffuseColor.rgb *= mix( 1.0, trailPatch, 0.5 );
+		diffuseColor.rgb = mix( vec3( 0.085, 0.052, 0.028 ), diffuseColor.rgb, smoothstep( 0.0, 0.16, vTrailRoot + 0.2 * ( trailPatch - 1.0 ) ) );
+		diffuseColor.rgb *= mix( 0.5, 1.0, smoothstep( 0.0, 0.55, vTrailRoot ) );
+	#endif`)
+    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.directDiffuse *= 0.5;\n\treflectedLight.indirectDiffuse *= 1.7;');
 }
 
 // env: { renderer, course, scatter, tier, textures, atmosphere, foliage }
@@ -363,9 +407,12 @@ export function createTrees(env) {
   const base = TIERS[env.tier] || TIERS.desktop;
   const state = { far: base.far, lod: base.lod, density: base.density, cards: base.cards, cardSize: base.cardSize };
   const window = { value: new Vector3(base.far - EDGE[0], base.far - EDGE[1], DRAWN.behind) };
+  let past = 0; // m the bike is beyond the last tree
   const shared = atmosphere ? atmosphere.uniforms : { uTime: { value: 0 }, uBikePos: { value: new Vector3() } };
   const timberUniforms = { uTime: shared.uTime, uBikePos: shared.uBikePos, uWindow: window };
-  const compile = (shader) => timberShader(shader, timberUniforms);
+  // one text for every hook: materials that differ only in their uniforms then share a program
+  const hookOf = (uniforms) => (shader) => timberShader(shader, uniforms);
+  const compile = hookOf(timberUniforms);
 
   // per record: where it stands, the colour of its leaves and of its bark, and its girth against the archetype's
   const matrices = new Float32Array(total * 16);
@@ -373,6 +420,7 @@ export function createTrees(env) {
   const barkTint = new Float32Array(total * 3);
   const girths = new Float32Array(total);
   const slots = []; // per archetype and level: { wood, cards, woodTriangles, cardCount, capacity }
+  const beyond = { count: 0, triangles: 0 }; // the far stand: drawn whole, the window of the tier shrinks what is out of reach
   const disposables = [];
   let drawn = 0;
   const at = [0, 0, 0];
@@ -399,15 +447,16 @@ export function createTrees(env) {
       leafTint.set([mix(pair[0].r, pair[1].r, shade), mix(pair[0].g, pair[1].g, shade), mix(pair[0].b, pair[1].b, shade)], i * 3);
       const bark = barks[treeSpecies[i]] || barks[0];
       // one trunk is a little darker than the next
-      const tone = 0.78 + 0.24 * trees[o + 7];
+      const tone = (0.7 + 0.22 * trees[o + 7]) * (PALE[SPECIES[treeSpecies[i]]] || 1);
       barkTint.set([bark.r * tone, bark.g * tone, bark.b * tone], i * 3);
       const chest = treeKind[i] === 4 ? CONIFER.chest : SHAPES[ARCHETYPES[treeKind[i]]].chest;
       girths[i] = treeRadius[i] / (chest * s);
-      if (i % 600 === 599) yield 0.3 * (i / total);
+      if (i % 200 === 199) yield 0.3 * (i / total);
     }
     // the most of each archetype and level a refill can hold on this tier
     const most = new Uint16Array(ARCHETYPES.length * 2);
     const tally = new Uint16Array(ARCHETYPES.length * 2);
+    let scanned = 0;
     const span = scatter.ranges && scatter.ranges.x ? scatter.ranges.x : [trees[0], trees[(total - 1) * RECORD]];
     for (let x = span[0]; x <= span[1]; x += STEP) {
       tally.fill(0);
@@ -417,21 +466,25 @@ export function createTrees(env) {
         if (near) tally[treeKind[i] * 2]++;
       }
       for (let s = 0; s < most.length; s++) most[s] = Math.max(most[s], tally[s]);
+      if (++scanned % 20 === 0) yield 0.3 + 0.1 * ((x - span[0]) / (span[1] - span[0] || 1));
     }
     yield 0.4;
+    const timbers = [];
     for (let k = 0; k < ARCHETYPES.length; k++) {
       const kind = ARCHETYPES[k];
       const shape = k === 4 ? CONIFER : SHAPES[kind];
       const timber = new MeshLambertMaterial({ map: textures.bark[shape.bark], vertexColors: true });
+      timbers.push(timber);
       timber.name = `trail-bark-${kind}`;
       timber.onBeforeCompile = compile;
       if (atmosphere) atmosphere.attach(timber);
       disposables.push(timber);
       for (let level = 0; level < 2; level++) {
         const built = k === 4 ? conifer(level, scatter.seed) : broadleaf(kind, level, scatter.seed);
+        yield 0.4 + 0.6 * ((k * 2 + level + 0.5) / (ARCHETYPES.length * 2));
         const capacity = Math.max(8, most[k * 2 + level] + 8);
         built.wood.setAttribute('aGirth', new InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1).setUsage(DynamicDrawUsage));
-        const leaf = foliage.material({ crown: true, wind: true, clear: level === 0, edge: level === 0, grow: true, through: k === 4 ? 0.3 : 0.9, front: k === 4 ? 0.75 : 0.6, shade: k === 4 ? 1.1 : 1.5, flutter: k === 4 ? 0.03 : 0.05 });
+        const leaf = foliage.material({ crown: true, wind: true, clear: level === 0, edge: level === 0, grow: true, through: k === 4 ? 0.3 : 0.9, front: k === 4 ? 0.75 : 0.6, shade: k === 4 ? 1.1 : 1.2, flutter: k === 4 ? 0.03 : 0.05, soft: level === 1 && k !== 4 ? 0.7 : 0 });
         leaf.uniforms.uWindow = window;
         const slot = { ...built, capacity, level, kind: k, leaf };
         for (const [part, geometry, material] of [['wood', built.wood, timber], ['cards', built.cards, leaf]]) {
@@ -451,7 +504,79 @@ export function createTrees(env) {
         yield 0.4 + 0.6 * ((k * 2 + level + 1) / (ARCHETYPES.length * 2));
       }
     }
+    yield* plantBeyond(tints, timbers);
     setCards();
+  }
+
+  // The far stand is not in the records: nothing rides into it and nothing collides with it.
+  function* plantBeyond(tints, timbers) {
+    const { course } = env;
+    if (!course || !course.density) return;
+    const rng = lcg(scatter.seed * 31 + 77);
+    const P = [0, 0, 0];
+    const zone = {};
+    const spots = [];
+    let steps = 0;
+    for (let s = course.sMin; s < course.sMax; s += 1 / BEYOND.perMetre) {
+      const out = mix(BEYOND.from, BEYOND.to, rng() ** 0.8);
+      const draws = [rng(), rng(), rng(), rng(), rng(), rng()];
+      course.toWorld(s, 0, P);
+      const x = P[0] + (draws[0] - 0.5) * 3;
+      const z = P[2] - out;
+      course.zoneAt(s, zone);
+      const field = (zone.a === 'field' ? 1 - zone.t : 0) + (zone.b === 'field' ? zone.t : 0);
+      // above the field the stand is the tree line along its top edge
+      if (draws[1] < field) spots.push(x, course.groundY(x, P[2] - BEYOND.field), P[2] - BEYOND.field - 0.3 * (out - BEYOND.from), draws[2], draws[3], draws[4], draws[5]);
+      else if (course.density(x, z) >= 0.3) spots.push(x, course.groundY(x, z), z, draws[2], draws[3], draws[4], draws[5]);
+      if (++steps % 60 === 0) yield 0.99;
+    }
+    const n = spots.length / 7;
+    if (!n) return;
+    const built = beyondTree(scatter.seed);
+    built.wood.setAttribute('aGirth', new InstancedBufferAttribute(new Float32Array(n).fill(1), 1));
+    // the same options and the same hook as a far tree, so the stand adds no program; its window never closes: over the field the air is clear
+    // and the hillside is seen from further than the trees of the records are drawn
+    const leaf = foliage.material({ crown: true, wind: true, grow: true, through: 0.9, front: 0.6, shade: 1, flutter: 0.03, soft: 1 });
+    const timber = timbers[1].clone();
+    timber.name = 'trail-bark-beyond';
+    const open = { uTime: shared.uTime, uBikePos: shared.uBikePos, uWindow: { value: new Vector3(1e6, 2e6, 1e6) } };
+    timber.onBeforeCompile = hookOf(open);
+    if (atmosphere) atmosphere.attach(timber);
+    disposables.push(timber);
+    const meshes = [new InstancedMesh(built.wood, timber, n), new InstancedMesh(built.cards, leaf, n)];
+    for (const mesh of meshes) mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3);
+    const m = new Float32Array(16);
+    for (let i = 0; i < n; i++) {
+      const o = i * 7;
+      // the cards keep facing the trail: a tree turns a little, or half way round
+      const yaw = (spots[o + 3] - 0.5) * 0.8 + (spots[o + 4] < 0.5 ? Math.PI : 0);
+      const size = mix(BEYOND.scale[0], BEYOND.scale[1], spots[o + 5]);
+      const c = Math.cos(yaw) * size;
+      const sn = Math.sin(yaw) * size;
+      m.set([c, 0, -sn, 0, 0, size, 0, 0, sn, 0, c, 0, spots[o], spots[o + 1], spots[o + 2], 1]);
+      let pick = spots[o + 6];
+      let k = 0;
+      while (k < BEYOND.tints.length - 1 && pick >= BEYOND.tints[k][1]) pick -= BEYOND.tints[k++][1];
+      const pair = tints[BEYOND.tints[k][0]];
+      const shade = spots[o + 4];
+      const tone = 0.62 + 0.2 * spots[o + 3];
+      for (const mesh of meshes) mesh.instanceMatrix.array.set(m, i * 16);
+      meshes[0].instanceColor.array.set([0.86 * tone, 0.88 * tone, 0.92 * tone], i * 3);
+      meshes[1].instanceColor.array.set([mix(pair[0].r, pair[1].r, shade), mix(pair[0].g, pair[1].g, shade), mix(pair[0].b, pair[1].b, shade)], i * 3);
+    }
+    meshes.forEach((mesh, part) => {
+      mesh.name = `trail-beyond-${part ? 'cards' : 'wood'}`;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = part ? 3 : 0;
+      group.add(mesh);
+      disposables.push(mesh.geometry, mesh);
+    });
+    beyond.count = n;
+    beyond.triangles = n * (built.woodTriangles + 2 * built.cardCount);
+  }
+
+  function setWindow() {
+    window.value.set(state.far - EDGE[0] + past, state.far - EDGE[1] + past, DRAWN.behind + past);
   }
 
   function setCards() {
@@ -467,7 +592,7 @@ export function createTrees(env) {
     if (!slots.length) return;
     for (const slot of slots) slot.trees = slot.leafy = 0;
     drawn = 0;
-    for (let i = firstFrom(trees, x - DRAWN.behind), e = firstFrom(trees, x + state.far); i < e; i++) {
+    for (let i = firstFrom(trees, drawnFrom(scatter, x)), e = firstFrom(trees, x + state.far); i < e; i++) {
       const o = i * RECORD;
       if (!(trees[o + 7] < state.density)) continue;
       const level = Math.hypot(trees[o] - x, trees[o + 2] - z) < state.lod ? 0 : 1;
@@ -492,17 +617,11 @@ export function createTrees(env) {
       slot.cardsMesh.count = slot.leafy;
       slot.woodMesh.visible = slot.trees > 0;
       slot.cardsMesh.visible = slot.leafy > 0;
-      for (const [mesh, count] of [[slot.woodMesh, slot.trees], [slot.cardsMesh, slot.leafy]]) {
-        for (const [attribute, size] of [[mesh.instanceMatrix, 16], [mesh.instanceColor, 3]]) {
-          attribute.clearUpdateRanges();
-          attribute.addUpdateRange(0, count * size);
-          attribute.needsUpdate = true;
-        }
-      }
-      const girth = slot.wood.attributes.aGirth;
-      girth.clearUpdateRanges();
-      girth.addUpdateRange(0, slot.trees);
-      girth.needsUpdate = true;
+      sent(slot.woodMesh.instanceMatrix, slot.trees * 16);
+      sent(slot.woodMesh.instanceColor, slot.trees * 3);
+      sent(slot.cardsMesh.instanceMatrix, slot.leafy * 16);
+      sent(slot.cardsMesh.instanceColor, slot.leafy * 3);
+      sent(slot.wood.attributes.aGirth, slot.trees);
     }
   }
 
@@ -513,6 +632,9 @@ export function createTrees(env) {
       if (!pose || !Number.isFinite(pose.sRef)) return;
       // where the bike is in the world: the pose matrix places the bike's own coordinates, which run along the course
       env.course.toWorld(pose.sRef, 0, at);
+      // out in the field the window stretches back to the wood: what stood at the edge stays standing
+      past = at[0] - DRAWN.behind - drawnFrom(scatter, at[0]);
+      setWindow();
       const cell = Math.floor(at[0] / STEP);
       if (cell === lastCell && !dirty) return;
       lastCell = cell;
@@ -523,7 +645,7 @@ export function createTrees(env) {
     apply(next = {}) {
       const preset = TIERS[next.tier] || base;
       for (const key of ['far', 'lod', 'density', 'cards', 'cardSize']) state[key] = Number.isFinite(next[key]) ? next[key] : preset[key];
-      window.value.set(state.far - EDGE[0], state.far - EDGE[1], DRAWN.behind);
+      setWindow();
       setCards();
       dirty = true;
     },
@@ -539,6 +661,10 @@ export function createTrees(env) {
           calls++;
           triangles += slot.leafy * slot.cardsDrawn * 2;
         }
+      }
+      if (beyond.count) {
+        calls += 2;
+        triangles += beyond.triangles;
       }
       return { calls, triangles, trees: drawn };
     },

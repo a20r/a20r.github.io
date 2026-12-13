@@ -7,7 +7,7 @@ export const CHUNK = 20; // m of trail per chunk
 export const CHUNKS = 40; // from course.sMin to 760 m
 // order of the splat weights: the first seven sum to 1, windrow brightens the litter on top of them
 export const WEIGHTS = ['litter', 'loam', 'leafDust', 'moss', 'rock', 'needleDuff', 'grass', 'windrow'];
-export const INNER = [0, 0.15, 0.35, 0.6, 0.9, 1.4, 2.2, 3, 4]; // m from the centre line: columns in trail coordinates, mirrored
+export const INNER = [0, 0.15, 0.35, 0.6, 0.85, 1.15, 1.6, 2.6, 4]; // m from the centre line: columns in trail coordinates, mirrored; five of them across the shoulder of the bench
 export const OUTER = [2, 5, 10, 18, 30, 50, 80]; // m along world Z beyond the 4 m edge, on each side
 export const COLS = 2 * (INNER.length + OUTER.length) - 1;
 // m between rows: coarse, then fine, then finest wherever a chord of macro(s) between two rows would miss a table knot by more than the tolerance;
@@ -15,17 +15,19 @@ export const COLS = 2 * (INNER.length + OUTER.length) - 1;
 export const ROWS = { coarse: 0.5, fine: 0.25, finest: 0.05, tolerance: 0.0015, brook: 3.5 };
 // the bridge deck: planks per bridge, m between planks, m of plank thickness, and m the ground lies under the plank tops
 export const PLANKS = { count: 30, gap: 0.02, thick: 0.04, sink: 0.16 };
-// chunks kept drawn: from this far behind the bike to this far past the tier's far distance, m of trail
-export const KEPT = { behind: 40, ahead: 10 };
+// chunks kept drawn: from this far behind the bike to this far past the tier's far distance, m of trail; along: the share of a level look down the trail that counts as all of it
+export const KEPT = { behind: 40, ahead: 10, along: 0.8 };
 
 const [LITTER, LOAM, DUST, MOSS, ROCK, DUFF, GRASS, WINDROW] = [0, 1, 2, 3, 4, 5, 6, 7];
 const MIX = 7; // weights that share the ground between them
 const DUST_SHARE = 0.25; // of the riding line that is pale leaf dust
-// the floor of each zone: its material, a second one that lies in patches and its share of the floor, and how readily moss grows
+const PATCH = 0.65; // of a patch that is its own material: the rest stays the floor around it, so leaves lie on grass and on rock
+// the floor of each zone: its material, a second one that lies in patches and its share of the floor, how readily moss grows, and how much of a patch
+// is its own material where that is not PATCH: under birches the grass comes up through the leaves and is no lawn
 const FLOORS = {
   sugarbush: [LITTER, LITTER, 0, 0.4],
   hardwood: [LITTER, LITTER, 0, 0.5],
-  birch: [LITTER, GRASS, 0.25, 0.3],
+  birch: [LITTER, GRASS, 0.25, 0.3, 0.6],
   hemlock: [DUFF, LITTER, 0.15, 1],
   ledge: [LITTER, ROCK, 0.25, 0.6],
   field: [GRASS, GRASS, 0, 0],
@@ -144,15 +146,16 @@ function makePlan(course) {
   return {
     s: Float64Array.from(s), knot: Int32Array.from(knot), side: Int8Array.from(side), link: Uint8Array.from(link), face: Uint8Array.from(face),
     edge, decks, drop, brookX: course.position(BROOK.s)[0],
-    centre: null, frames: null, planks: null,
+    centre: null, inner: null, frames: null, planks: null,
   };
 }
 
 const P2 = [0, 0];
+const P3 = [0, 0, 0];
 const NEAR = [0, 0];
 
-// World position of every vertex of row i in doubles, 3 per column.
-function fillRow(course, plan, i, out, o) {
+// World position of the vertices of row i in doubles, 3 per column: columns c0 up to c1, each at its own place in out.
+function fillRow(course, plan, i, out, o, c0 = 0, c1 = COLS) {
   const s = plan.s[i];
   const side = plan.side[i];
   const k = plan.knot[i];
@@ -163,7 +166,8 @@ function fillRow(course, plan, i, out, o) {
   const drop = side !== 0 ? plan.drop.get(k) || 0 : 0;
   let deck = null;
   for (const d of plan.decks) if ((k > d.i0 && k < d.i1) || (k === d.i0 && side > 0) || (k === d.i1 && side < 0)) deck = d;
-  for (let c = 0; c < COLS; c++, o += 3) {
+  o += c0 * 3;
+  for (let c = c0; c < c1; c++, o += 3) {
     const d = colD[c];
     const x = P2[0] + d * sin;
     const z = P2[1] + d * cos + colOff[c];
@@ -194,7 +198,8 @@ const WT = new Float64Array(WEIGHTS.length);
 function floorOf(id, x, z, out) {
   const f = FLOORS[id] || FLOORS.hardwood;
   out.fill(0);
-  const patch = f[2] > 0 ? smoothstep(1 - f[2] - 0.12, 1 - f[2] + 0.12, noise2(x / 7, z / 7, 26)) : 0;
+  // two sizes of noise, so a patch has a ragged outline and not an oval one
+  const patch = f[2] > 0 ? PATCH * (f[4] || 1) * smoothstep(1 - f[2] - 0.12, 1 - f[2] + 0.12, noise2(x / 7, z / 7, 26) + 0.3 * (noise2(x / 1.6, z / 1.6, 27) - 0.5)) : 0;
   out[f[0]] = 1 - patch;
   out[f[1]] += patch;
   return f[3];
@@ -239,6 +244,13 @@ function weigh(course, plan, s, d, x, z, face, out, o) {
   // leaves heaped along both tread edges
   w[WINDROW] = bare && !face ? leafy * Math.exp(-(((a - hw - 0.42) / 0.28) ** 2)) * (0.4 + 0.6 * noise2(s * 0.7, right ? 0.3 : 5.9, 25)) : 0;
   for (let j = 0; j < WEIGHTS.length; j++) out[o + j] = w[j];
+}
+
+// Splat weights of the ground at s along the trail and d to the right of it, WEIGHTS.length of them from out[o]: what a ground vertex there would carry.
+export function weightsAt(course, s, d, out = new Float32Array(WEIGHTS.length), o = 0) {
+  course.toWorld(s, d, P3);
+  weigh(course, planOf(course), s, d, P3[0], P3[2], 0, out, o);
+  return out;
 }
 
 // Chunk k covers CHUNK m from sMin + k * CHUNK and shares its end rows with its neighbours; vertex r * cols + c is row r (station s[r]), column c toward +Z.
@@ -340,10 +352,15 @@ export function groundRows(course) {
 }
 
 // The chunks kept drawn with the bike at s and the tier's far distance: [first, last].
-export function chunksKept(course, s, far) {
-  const first = Math.floor((s - KEPT.behind - course.sMin) / CHUNK);
-  const end = Math.floor((s + far + KEPT.ahead - course.sMin) / CHUNK);
-  return [clamp(first, 0, CHUNKS - 1), clamp(end, 0, CHUNKS - 1)];
+// look: how far the camera looks down the trail, 1 along it, -1 back up it; the kept stretch keeps its length and slides the way the camera looks.
+export function chunksKept(course, s, far, look = 1, out = [0, 0]) {
+  const t = (clamp(look / KEPT.along, -1, 1) + 1) / 2;
+  const ahead = KEPT.behind + (far + KEPT.ahead - KEPT.behind) * t;
+  const first = Math.floor((s - (KEPT.behind + far + KEPT.ahead - ahead) - course.sMin) / CHUNK);
+  const end = Math.floor((s + ahead - course.sMin) / CHUNK);
+  out[0] = clamp(first, 0, CHUNKS - 1);
+  out[1] = clamp(end, 0, CHUNKS - 1);
+  return out;
 }
 
 // Where each bump mesh stands, 7 per bump: c, hw, h, skew, kind as in course.bumps, then the height under its centre and the rise per metre of its base.
@@ -382,6 +399,55 @@ export function planks(course) {
   return plan.planks;
 }
 
+// The last row at or before s: the row after a face when s is on one.
+function rowAt(plan, s) {
+  const rs = plan.s;
+  let lo = 0;
+  let hi = rs.length - 1;
+  while (lo < hi) {
+    const m = (lo + hi + 1) >> 1;
+    if (rs[m] <= s) lo = m;
+    else hi = m - 1;
+  }
+  return lo;
+}
+
+const SPAN = 2 * EDGE + 1; // columns within 4 m of the centre line
+const ROW = new Float64Array(STRIDE);
+// Where the heights of row i within 4 m of the centre line begin in plan.inner; a row is worked out when it is first asked for.
+function innerRow(course, plan, i) {
+  if (!plan.inner) plan.inner = new Float32Array(plan.s.length * SPAN).fill(NaN);
+  const o = i * SPAN;
+  if (plan.inner[o] !== plan.inner[o]) {
+    fillRow(course, plan, i, ROW, 0, MID - EDGE, MID + EDGE + 1);
+    for (let c = 0; c < SPAN; c++) plan.inner[o + c] = ROW[(MID - EDGE + c) * 3 + 1];
+  }
+  return o;
+}
+
+// Height of the drawn ground at s along the trail and d to the right of it, for |d| up to 4 m: the mesh as stored, read on the triangle that holds the point.
+// What stands on the ground beside the wheel line takes its foot from here, so it neither floats nor sinks where the mesh cuts a corner of groundY.
+export function groundAt(course, s, d) {
+  const plan = planOf(course);
+  const rs = plan.s;
+  const i = rowAt(plan, s);
+  const x = clamp(d, -INNER[EDGE], INNER[EDGE]);
+  // the column at or before x and the one after it, counted from the -4 m edge
+  let c = 0;
+  while (c < SPAN - 2 && colD[MID - EDGE + c + 1] <= x) c++;
+  const w = (x - colD[MID - EDGE + c]) / (colD[MID - EDGE + c + 1] - colD[MID - EDGE + c]);
+  const o = innerRow(course, plan, i) + c;
+  const a = plan.inner[o];
+  const a1 = plan.inner[o + 1];
+  if (!(i < rs.length - 1 && rs[i + 1] > rs[i] && s > rs[i])) return a + (a1 - a) * w;
+  const u = (s - rs[i]) / (rs[i + 1] - rs[i]);
+  const p = innerRow(course, plan, i + 1) + c;
+  const b = plan.inner[p];
+  const b1 = plan.inner[p + 1];
+  // a quad is cut from its far corner on this row to its near corner on the next, as buildGroundChunk indexes it
+  return u + w <= 1 ? a + (b - a) * u + (a1 - a) * w : b1 + (a1 - b1) * (1 - u) + (b - b1) * (1 - w);
+}
+
 // Height of the drawn surface on the wheel line: the upper envelope of the ground rows as stored, the bump meshes and the plank tops.
 export function sectionAt(course, s) {
   const plan = planOf(course);
@@ -393,15 +459,8 @@ export function sectionAt(course, s) {
       plan.centre[i] = row[MID * 3 + 1];
     }
   }
-  // the last row at or before s: after a face when s is on one
   const rs = plan.s;
-  let lo = 0;
-  let hi = rs.length - 1;
-  while (lo < hi) {
-    const m = (lo + hi + 1) >> 1;
-    if (rs[m] <= s) lo = m;
-    else hi = m - 1;
-  }
+  const lo = rowAt(plan, s);
   let y = plan.centre[lo];
   if (lo < rs.length - 1 && rs[lo + 1] > rs[lo] && s > rs[lo]) y += ((plan.centre[lo + 1] - y) * (s - rs[lo])) / (rs[lo + 1] - rs[lo]);
 

@@ -101,8 +101,8 @@ export const TREAD_SMOOTH = 4; // m, moving average over the half width
 export const BANK = { share: 0.6, max: 15, speed: 9.5, smooth: 3 };
 // berm wall on the outside of a bend: begins under `radius`, full height from `full` (m), rises over `run` m from the tread edge; taper: m of moving average along the trail
 export const BERM = { radius: 14, full: 10, height: 0.6, run: 0.75, taper: 3 };
-// the tread is a bench: a cut bank uphill (height range, over cutRun m) and a fill slope downhill; wave: m between highs of the bank; none from `end`
-export const BENCH = { cut: [0.2, 0.4], cutRun: 0.35, fill: 0.2, fillRun: 0.6, wave: 9, end: [652, 664] };
+// the tread is a bench: a soft shoulder uphill (height range, over cutRun m) and a fill slope downhill; wave: m between highs of the shoulder; none from `end`
+export const BENCH = { cut: [0.05, 0.16], cutRun: 1.1, fill: 0.1, fillRun: 1.0, wave: 9, end: [652, 664] };
 export const HILL_FALL = 0.2; // the hillside falls toward +Z at this grade
 // blend: |d| over which the cross-section gives way to the hillside; noise: [amplitude, wavelength] in m, fading in over `fade` m from the trail
 // stepRun: the hillside takes the height of a step over this distance to either side of it
@@ -116,19 +116,19 @@ export const ZONE_BLEND = 15; // m over which neighbouring zone presets blend
 const SLOPE_MIX = { sugarMaple: 0.45, beech: 0.20, yellowBirch: 0.15, redMaple: 0.08, ash: 0.05, paperBirch: 0.04, hemlock: 0.03 };
 export const ZONES = {
   sugarbush: {
-    label: 'Sugarbush', stems: [300, 500], spacing: [4.5, 6], canopy: [22, 28], firstBranch: [9, 14], openness: 0.40, cover: 0.60, fog: [0.45, 70], exposure: 1.0,
+    label: 'Sugarbush', stems: [300, 500], spacing: [4.5, 6], canopy: [22, 28], firstBranch: [9, 14], openness: 0.40, cover: 0.60, fog: [0.45, 46], exposure: 1.16,
     species: { sugarMaple: 0.80, beech: 0.10, yellowBirch: 0.05, ash: 0.05 },
   },
   hardwood: {
-    label: 'Hardwood slope', stems: [800, 1500], spacing: [2.5, 3.5], canopy: [16, 22], firstBranch: null, openness: 0.35, cover: 0.65, fog: [0.45, 60], exposure: 1.0,
+    label: 'Hardwood slope', stems: [800, 1500], spacing: [2.5, 3.5], canopy: [16, 22], firstBranch: null, openness: 0.35, cover: 0.65, fog: [0.45, 42], exposure: 1.16,
     species: SLOPE_MIX,
   },
   birch: {
-    label: 'Birch stand', stems: [400, 400], spacing: null, canopy: null, firstBranch: null, openness: 0.55, cover: 0.65, fog: [0.45, 70], exposure: 0.95,
+    label: 'Birch stand', stems: [400, 400], spacing: null, canopy: null, firstBranch: null, openness: 0.55, cover: 0.65, fog: [0.45, 46], exposure: 1.08,
     species: { paperBirch: 0.50, redMaple: 0.20, sugarMaple: 0.10, aspen: 0.10, pine: 0.10 },
   },
   hemlock: {
-    label: 'Hemlock ravine', stems: null, spacing: null, canopy: null, firstBranch: null, openness: 0.12, cover: 0.88, fog: [0.45, 40], exposure: 1.15,
+    label: 'Hemlock ravine', stems: null, spacing: null, canopy: null, firstBranch: null, openness: 0.12, cover: 0.88, fog: [0.45, 27], exposure: 1.22,
     species: { hemlock: 0.60, yellowBirch: 0.15, sugarMaple: 0.10, beech: 0.10, spruce: 0.05 },
   },
   ledge: {
@@ -148,7 +148,7 @@ export const CAMERAS = [
   { id: 'berm3', from: 246, s: 256, d: -1.0, h: 0.4, fov: 40 },
   { id: 'brook', from: 420, s: 435, d: 5, h: 0.6, fov: 40 },
   { id: 'ledge', from: 520, s: 540, d: -4, h: 0.5, fov: 40 },
-  { id: 'field', from: 664, s: 716, d: 3, h: 0.8, fov: 40 },
+  { id: 'field', from: 664, s: 708, d: -3.4, h: 0.9, fov: 36 }, // uphill of the tread: the bike comes out of the woods, passes, and stops with the valley behind it
 ];
 
 // where the canopy density is forced down; the spans of field and birch are read from the place table, not stated as masks in the plan

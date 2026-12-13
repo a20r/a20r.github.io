@@ -1,14 +1,20 @@
 // The ground of the trail as data: the drawn section on the wheel line against what the tyres ride, and the chunk
-// meshes against the rules that keep them whole: shared edges, no fold, nothing facing down.
+// meshes against the rules that keep them whole: shared edges, no fold, nothing facing down. Then the two layers
+// built from it, the ground and the features: rays cast down on them against the profile, and what they draw.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { register } from 'node:module';
 import { createCourse } from '../src/trail/course.js';
 import { BROOK, HILL, FEATURES } from '../src/trail/course-data.js';
 import {
   CHUNK, CHUNKS, WEIGHTS, INNER, OUTER, COLS, ROWS, PLANKS, KEPT,
-  buildGroundChunk, sectionAt, groundRows, chunksKept, bumpFrames, planks,
+  buildGroundChunk, sectionAt, groundRows, chunksKept, bumpFrames, planks, groundAt, weightsAt,
 } from '../src/trail/ground-data.js';
+
+// the layers import three.js by its bare name, which the page's import map points at the vendored build
+const vendor = new URL('../vendor/', import.meta.url).href;
+register(`data:text/javascript,${encodeURIComponent(`const V = ${JSON.stringify(vendor)}; export async function resolve(s, c, n) { if (s === 'three') return { url: V + 'three.module.js', shortCircuit: true }; if (s.startsWith('three/addons/')) return { url: V + s.slice(6), shortCircuit: true }; return n(s, c); }`)}`);
 
 const course = createCourse();
 const { sMin } = course;
@@ -445,6 +451,92 @@ test('trail ground: the chunks kept drawn are seven to ten on the two full tiers
   assert.deepEqual(chunksKept(course, 720, 125), [36, 39]);
 });
 
+test('trail ground: the chunks kept slide the way the camera looks and keep their number', () => {
+  for (const far of [125, 80, 60]) {
+    for (let s = 150; s <= 560; s += 7.3) {
+      const ahead = chunksKept(course, s, far);
+      assert.deepEqual(chunksKept(course, s, far, 1), ahead, 'a look down the trail is the default');
+      assert.deepEqual(chunksKept(course, s, far, KEPT.along), ahead, 'and so is a look that is mostly down the trail');
+      const back = chunksKept(course, s, far, -1);
+      assert.ok(sMin + back[0] * CHUNK <= s - far - KEPT.ahead && sMin + (back[1] + 1) * CHUNK > s + KEPT.behind, `a look back from ${s} m with far ${far}`);
+      assert.ok(Math.abs(back[1] - back[0] - (ahead[1] - ahead[0])) <= 1, 'as many chunks either way');
+      const side = chunksKept(course, s, far, 0);
+      assert.ok(side[0] >= back[0] && side[0] <= ahead[0] && side[1] >= back[1] && side[1] <= ahead[1], 'a look across lies between the two');
+    }
+  }
+});
+
+test('trail ground: groundAt is the mesh as stored, on its vertices and across its triangles', () => {
+  let checked = 0;
+  for (const k of [0, 3, 14, 21, 23, 27, 39]) {
+    const chunk = chunks[k];
+    for (let r = 0; r < chunk.rows - 1; r++) {
+      const s = chunk.s[r];
+      const next = chunk.s[r + 1];
+      if (faced(chunk, r) || faced(chunk, r + 1)) continue;
+      for (let j = -(INNER.length - 1); j < INNER.length - 1; j++) {
+        const c = MID + j;
+        const d = Math.sign(j) * INNER[Math.abs(j)];
+        const d1 = Math.sign(j + 1) * INNER[Math.abs(j + 1)];
+        const a = chunk.position[vertex(chunk, r, c) + 1];
+        const a1 = chunk.position[vertex(chunk, r, c + 1) + 1];
+        const b = chunk.position[vertex(chunk, r + 1, c) + 1];
+        const b1 = chunk.position[vertex(chunk, r + 1, c + 1) + 1];
+        assert.equal(groundAt(course, s, d), a, `the vertex at ${s} m, ${d} m`);
+        // the middle of the edge that cuts the quad, then a point in each of its two triangles
+        const near = (y, want, what) => assert.ok(Math.abs(y - want) < 2e-6, `${what} at ${s} m, ${d} m: ${y} against ${want}`);
+        near(groundAt(course, (s + next) / 2, (d + d1) / 2), (a1 + b) / 2, 'the diagonal');
+        near(groundAt(course, s + (next - s) / 4, d + (d1 - d) / 4), a + (b - a) / 4 + (a1 - a) / 4, 'the near triangle');
+        near(groundAt(course, s + ((next - s) * 3) / 4, d + ((d1 - d) * 3) / 4), b1 + (a1 - b1) / 4 + (b - b1) / 4, 'the far triangle');
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked > 5000, `${checked} quads`);
+  // on the wheel line it is the ground under the bumps and the planks
+  for (let s = 0.13; s < 720; s += 1.9) {
+    if (onDeck(s) || course.steps.some((st) => Math.abs(s - st.s) < 0.01)) continue;
+    assert.ok(groundAt(course, s, 0) <= sectionAt(course, s) + 1e-9);
+    assert.ok(Math.abs(groundAt(course, s, 0) - course.macro(s)) < 0.003, `the ground at ${s} m`);
+  }
+  // beyond the edge it holds the edge
+  assert.equal(groundAt(course, 100, 9), groundAt(course, 100, 4));
+  assert.equal(groundAt(course, 100, -9), groundAt(course, 100, -4));
+});
+
+test('trail ground: weightsAt is what a ground vertex carries, and a patch keeps some of its floor', () => {
+  const w = new Float32Array(NW);
+  for (const k of [1, 6, 12, 17, 25, 33, 37]) {
+    const chunk = chunks[k];
+    for (let r = 0; r < chunk.rows; r += 3) {
+      if (faced(chunk, r)) continue;
+      for (let j = -(INNER.length - 1); j < INNER.length; j++) {
+        weightsAt(course, chunk.s[r], Math.sign(j) * INNER[Math.abs(j)], w);
+        const o = (r * COLS + MID + j) * NW;
+        for (let q = 0; q < NW; q++) assert.ok(Math.abs(w[q] - chunk.weight[o + q]) < 1e-6, `${WEIGHTS[q]} at ${chunk.s[r]} m, column ${j}`);
+      }
+    }
+  }
+  assert.equal(weightsAt(course, 30, 0.6).length, NW);
+  // grass lies in patches among the birches, never as a lawn: leaves keep a third of it, and rock patches on the ledge likewise
+  const zone = {};
+  let grassy = 0;
+  let most = 0;
+  for (const chunk of chunks) {
+    for (let r = 0; r < chunk.rows; r++) {
+      course.zoneAt(chunk.s[r], zone);
+      if (zone.a === 'field' || zone.b === 'field') continue;
+      for (let c = 0; c < COLS; c++) {
+        const g = chunk.weight[(r * COLS + c) * NW + W.grass];
+        if (g > 0.3) grassy++;
+        if (g > most) most = g;
+      }
+    }
+  }
+  assert.ok(grassy > 50, `${grassy} grassy vertices outside the field`);
+  assert.ok(most <= 0.65 + 1e-6, `grass ${most} in a patch`);
+});
+
 // ------------------------------------------------------------- determinism
 
 test('trail ground: the same course gives the same arrays, and the seed moves no ground', () => {
@@ -477,4 +569,310 @@ test('trail ground: a chunk builds in a few milliseconds', (t) => {
   const warm = (performance.now() - t0) / CHUNKS;
   t.diagnostic(`warm: ${warm.toFixed(2)} ms a chunk`);
   assert.ok(warm < 12, `${warm} ms a chunk`);
+});
+
+// ------------------------------------------------------------- the layers
+
+// Both layers as the scenery builds them, on lazy textures and an atmosphere that only holds the sun.
+async function layers() {
+  const THREE = await import('three');
+  const { createTextures } = await import('../src/trail/textures.js');
+  const { createGround, contactOf, groundMaterialOf } = await import('../src/trail/ground.js');
+  const { createFeatures } = await import('../src/trail/features.js');
+  const attached = [];
+  const env = { renderer: null, course, scatter: null, tier: 'desktop', textures: createTextures({ size: 512, lazy: true }) };
+  env.atmosphere = { attach: (m) => attached.push(m), detach() {}, uniforms: { uSunDir: { value: new THREE.Vector3(0.72, 0.342, 0.604).normalize() } } };
+  const ground = createGround(env);
+  const features = createFeatures(env);
+  const steps = { ground: [], features: [] };
+  for (const step of ground.prepare()) steps.ground.push(step);
+  for (const step of features.prepare()) steps.features.push(step);
+  return { THREE, env, ground, features, steps, attached, contactOf, groundMaterialOf };
+}
+const built = await layers();
+const lookDown = (camera, s, back = false) => {
+  const p = [0, 0, 0];
+  course.toWorld(s, 0, p);
+  camera.position.set(p[0], course.macro(s) + 2, p[2]);
+  course.toWorld(s + (back ? -6 : 6), 0, p);
+  camera.lookAt(p[0], course.macro(s), p[2]);
+  camera.updateMatrixWorld();
+};
+const poseAt = (s) => ({ sRef: s, speed: 7, heading: course.heading(s), slope: course.slope(s), lean: 0, steer: 0, place: null, matrix: course.simToWorld(s, 0) });
+
+test('trail layers: the ground is the chunks of the data under one material, edges shared, with the bank and the splat attributes', () => {
+  const { ground, features, steps, attached, groundMaterialOf, env } = built;
+  assert.equal(ground.group.children.length, CHUNKS);
+  for (const name of ['ground', 'features']) {
+    assert.ok(steps[name].length > 0 && steps[name].every((v, i) => v >= 0 && v <= 1 && (i === 0 || v >= steps[name][i - 1])), `${name} reports its progress`);
+    assert.equal(steps[name][steps[name].length - 1], 1);
+  }
+  const material = groundMaterialOf(env);
+  assert.ok(attached.includes(material), 'the atmosphere has its hook on the ground');
+  assert.ok(features.group.children.every((m) => attached.includes(m.material)), 'and on every feature');
+  for (let k = 0; k < CHUNKS; k++) {
+    const mesh = ground.group.children[k];
+    const g = mesh.geometry;
+    const chunk = chunks[k];
+    assert.equal(mesh.material, material);
+    assert.ok(mesh.receiveShadow, 'the bike throws its shadow on the ground');
+    assert.ok(same(g.attributes.position.array, chunk.position) && same(g.index.array, chunk.index), `chunk ${k} is the data`);
+    for (const name of ['aTrail', 'aSplatA', 'aSplatB', 'aBank']) assert.equal(g.attributes[name].count, chunk.rows * COLS, name);
+    // the weights survive their bytes, and the tread coordinates are s and d
+    for (let v = 0; v < chunk.rows * COLS; v += 37) {
+      for (let j = 0; j < 4; j++) {
+        assert.ok(Math.abs(g.attributes.aSplatA.array[v * 4 + j] / 255 - chunk.weight[v * NW + j]) < 0.003);
+        assert.ok(Math.abs(g.attributes.aSplatB.array[v * 4 + j] / 255 - chunk.weight[v * NW + 4 + j]) < 0.003);
+      }
+    }
+    for (let r = 0; r < chunk.rows; r += 5) {
+      assert.equal(g.attributes.aTrail.array[(r * COLS + MID) * 2], Math.fround(chunk.s[r]));
+      assert.equal(g.attributes.aTrail.array[(r * COLS + MID) * 2 + 1], 0);
+      assert.equal(g.attributes.aTrail.array[(r * COLS + MID + 3) * 2 + 1], Math.fround(INNER[3]));
+      assert.equal(g.attributes.aTrail.array[(r * COLS) * 2 + 1], -(INNER[INNER.length - 1] + OUTER[OUTER.length - 1]));
+    }
+    if (k === 0) continue;
+    // both chunks that share a row give its vertices the same attributes, so no seam shows
+    const before = ground.group.children[k - 1].geometry;
+    const last = (chunks[k - 1].rows - 1) * COLS;
+    for (const name of ['position', 'normal', 'aTrail', 'aSplatA', 'aSplatB', 'aBank']) {
+      const size = g.attributes[name].itemSize;
+      assert.ok(same(g.attributes[name].array.subarray(0, COLS * size), before.attributes[name].array.subarray(last * size, (last + COLS) * size)), `${name} on the edge of chunks ${k - 1} and ${k}`);
+    }
+  }
+  // the shoulder uphill of the tread is gentle and keeps its leaves: neither it, the tread nor the hillside is a bank
+  const mesh = ground.group.children[Math.floor((30 - sMin) / CHUNK)];
+  const r = chunks[Math.floor((30 - sMin) / CHUNK)].s.indexOf(30);
+  const bank = (c) => mesh.geometry.attributes.aBank.array[r * COLS + c] / 255;
+  for (let c = 0; c < COLS; c++) assert.equal(bank(c), 0, `no bank at 30 m, column ${c}`);
+  // the wall outside a tight bend is one: packed soil on its face, and only on the outside
+  const at = 256;
+  const berm = ground.group.children[Math.floor((at - sMin) / CHUNK)];
+  const row = chunks[Math.floor((at - sMin) / CHUNK)].s.indexOf(at);
+  const wall = (c) => berm.geometry.attributes.aBank.array[row * COLS + c] / 255;
+  const outside = Math.sign(course.curvature(at));
+  let steepest = 0;
+  for (let j = 1; j < INNER.length; j++) steepest = Math.max(steepest, wall(MID + outside * j));
+  assert.ok(steepest > 0.6, `the berm wall at ${at} m is a bank: ${steepest}`);
+  for (let j = 0; j < INNER.length; j++) assert.ok(wall(MID - outside * j) < 0.05, 'the inside of the bend is not');
+});
+
+test('trail layers: 800 rays cast down on the wheel line meet the drawn ground and features within 5 mm of the profile', (t) => {
+  const { THREE, ground, features } = built;
+  const scene = new THREE.Group();
+  scene.add(ground.group, features.group);
+  scene.updateMatrixWorld(true);
+  const targets = [...ground.group.children, ...features.group.children];
+  const ray = new THREE.Raycaster();
+  const down = new THREE.Vector3(0, -1, 0);
+  const from = new THREE.Vector3();
+  const p = [0, 0, 0];
+  const hit = (s, d = 0) => {
+    course.toWorld(s, d, p);
+    ray.set(from.set(p[0], course.macro(s) + 3, p[2]), down);
+    ray.far = 8;
+    const hits = ray.intersectObjects(targets, false);
+    return hits.length ? hits[0] : null;
+  };
+  const stations = [];
+  for (let i = 0; i < 400; i++) stations.push(0.37 + (i * 719) / 400);
+  const frames = bumpFrames(course);
+  for (let o = 0; o < frames.length; o += 7) for (const q of [-0.9, -0.5, -0.13, 0, 0.21, 0.55, 0.97]) stations.push(frames[o] + q * frames[o + 1]);
+  for (const deck of decks) for (let s = deck.s0 - 1; s <= deck.s1 + 1; s += 0.0537) stations.push(s);
+  for (const st of course.steps) for (const e of [-0.3, -0.05, -0.011, 0.011, 0.05, 0.3]) stations.push(st.s + e);
+  let worst = 0;
+  let where = 0;
+  let count = 0;
+  const by = {};
+  for (const s of stations) {
+    // the gaps between planks are drawn and not ridden, and a hair of s decides the side of a step
+    if ((onDeck(s) && !onPlank(s)) || course.steps.some((st) => Math.abs(s - st.s) < 0.01)) continue;
+    const h = hit(s) || hit(s, 1e-5);
+    assert.ok(h, `a ray at ${s} m hits nothing`);
+    const miss = Math.abs(h.point.y - course.profile(s));
+    const name = h.object.name.replace(/-\d+$/, '');
+    by[name] = (by[name] || 0) + 1;
+    count++;
+    if (miss > worst) {
+      worst = miss;
+      where = s;
+    }
+  }
+  t.diagnostic(`${count} rays: worst ${(worst * 1000).toFixed(2)} mm at ${where.toFixed(3)} m; hits ${JSON.stringify(by)}`);
+  assert.ok(count >= 800, `${count} rays`);
+  assert.ok(worst < 0.005, `${(worst * 1000).toFixed(2)} mm at ${where} m`);
+  for (const name of ['trail-ground', 'trail-bumps', 'trail-bridge', 'trail-ripples']) assert.ok(by[name] > 10, `${by[name]} rays on ${name}`);
+  // on a plank the top is the deck to a tenth of a millimetre, and a bump top is the bump
+  for (let o = 0; o < decking.length; o += 4) {
+    const s = (decking[o] + decking[o + 1]) / 2;
+    const h = hit(s);
+    assert.equal(h.object.name, 'trail-bridge');
+    assert.ok(Math.abs(h.point.y - course.profile(s)) < 2e-4, `plank at ${s} m`);
+  }
+  for (let o = 0; o < frames.length; o += 7) {
+    const h = hit(frames[o]) || hit(frames[o], 1e-5);
+    assert.ok(Math.abs(h.point.y - course.profile(frames[o])) < 2e-4, `the top of the bump at ${frames[o]} m`);
+  }
+  // a root keeps its section across the exact band, sheared along its skew: its top line is level with the top on the wheel line, on a tread that may be banked
+  let band = 0;
+  for (let o = 0; o < frames.length; o += 7) {
+    if (frames[o + 4] !== 0) continue;
+    const lie = Math.tan(Math.max(-0.6, Math.min(0.6, frames[o + 3])));
+    for (const d of [-0.14, -0.07, 0.07, 0.14]) {
+      const top = hit(frames[o] + lie * d, d);
+      const foot = hit(frames[o] + lie * d - frames[o + 1] * 1.4, d);
+      assert.ok(top && top.object.name.startsWith('trail-bumps'), `the root at ${frames[o]} m reaches ${d} m`);
+      const rise = course.surface(frames[o] + lie * d, d) - course.surface(frames[o] + lie * d - frames[o + 1] * 1.4, d);
+      band = Math.max(band, Math.abs(top.point.y - foot.point.y - rise - frames[o + 2]));
+    }
+  }
+  t.diagnostic(`root tops across the exact band: worst ${(band * 1000).toFixed(2)} mm`);
+  assert.ok(band < 0.004, `${band} m`);
+  // nothing but the tread on the wheel line at a ledge: the blocks stand beside it
+  for (const st of course.steps) for (const e of [-0.6, -0.2, 0.2, 0.6]) assert.ok(hit(st.s + e).object.name.startsWith('trail-ground'));
+});
+
+test('trail layers: what is drawn stays inside the budgets on every tier, and follows the camera', (t) => {
+  const { THREE, ground, features } = built;
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 400);
+  // features: the five draw calls and 7,400 triangles of the plan's table 7.4, and less on the weaker tiers; ground: the chunks kept
+  const limits = { desktop: [125, 5, 7400, 10], phone: [80, 4, 6000, 8], low: [60, 3, 4000, 7] };
+  for (const tier in limits) {
+    const [far, calls, triangles, kept] = limits[tier];
+    const state = { far, shadow: tier === 'low' ? 0 : 1024, casters: tier === 'low' ? 'none' : 'all' };
+    ground.apply(state);
+    features.apply(state);
+    const worst = { calls: 0, triangles: 0, at: 0, ground: 0, groundCalls: 0 };
+    for (let s = 0; s <= 720; s += 2) {
+      lookDown(camera, s);
+      ground.update(1 / 60, poseAt(s), camera);
+      features.update(1 / 60, poseAt(s), camera);
+      const f = features.counts();
+      const g = ground.counts();
+      const [first, last] = chunksKept(course, s, far);
+      assert.equal(g.calls, last - first + 1);
+      assert.equal(g.calls, ground.group.children.filter((m) => m.visible).length);
+      assert.equal(f.calls, features.group.children.filter((m) => m.visible).length);
+      if (f.triangles > worst.triangles) {
+        worst.triangles = f.triangles;
+        worst.at = s;
+      }
+      worst.calls = Math.max(worst.calls, f.calls);
+      worst.ground = Math.max(worst.ground, g.triangles);
+      worst.groundCalls = Math.max(worst.groundCalls, g.calls);
+    }
+    t.diagnostic(`${tier}: features at most ${worst.calls} calls, ${worst.triangles} triangles (at ${worst.at} m); ground at most ${worst.groundCalls} calls, ${worst.ground} triangles`);
+    assert.ok(worst.calls <= calls && worst.triangles <= triangles, `features on ${tier}: ${worst.calls} calls, ${worst.triangles} triangles`);
+    assert.ok(worst.groundCalls <= kept && worst.ground <= 30000, `ground on ${tier}: ${worst.groundCalls} calls, ${worst.ground} triangles`);
+  }
+  // the bridge and the ledge show from as far as the ground under them, the bumps from nearer
+  const state = { far: 125, shadow: 2048, casters: 'all' };
+  ground.apply(state);
+  features.apply(state);
+  const shown = (s, back = false) => {
+    lookDown(camera, s, back);
+    features.update(1 / 60, poseAt(s), camera);
+    return features.group.children.filter((m) => m.visible).map((m) => m.name);
+  };
+  assert.ok(shown(320).includes('trail-bridge') && !shown(300).includes('trail-bridge'));
+  assert.ok(shown(420).includes('trail-ledges') && shown(545).includes('trail-ledges'));
+  assert.ok(shown(250).includes('trail-bumps-306') && !shown(230).includes('trail-bumps-306'));
+  assert.ok(shown(380, true).includes('trail-bumps-322') && !shown(380).includes('trail-bumps-322'), 'a look back keeps what lies back up the trail');
+  lookDown(camera, 300, true);
+  ground.update(1 / 60, poseAt(300), camera);
+  assert.deepEqual([ground.group.children.findIndex((m) => m.visible), ground.counts().calls], [chunksKept(course, 300, 125, -1)[0], chunksKept(course, 300, 125, -1)[1] - chunksKept(course, 300, 125, -1)[0] + 1]);
+});
+
+test('trail layers: the shade under the tyres sits on the wheel line under each wheel, and goes with the wheel off the ground', () => {
+  const { THREE, env, ground, contactOf } = built;
+  const contact = contactOf(env);
+  assert.equal(contactOf(env), contact, 'one for the ground and the features');
+  const spots = contact.uniforms.uTrailContact.value;
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 400);
+  // without a bike in the scene: half a wheelbase to either side of the reference, on the profile
+  lookDown(camera, 100);
+  ground.update(1 / 60, poseAt(100), camera);
+  const p = [0, 0];
+  for (const spot of spots) {
+    course.fromWorld(spot.x, spot.z, p);
+    assert.ok(Math.abs(Math.abs(p[0] - 100) - 0.591) < 0.01 && Math.abs(p[1]) < 1e-6, `a tyre at ${p[0]} m`);
+    assert.ok(Math.abs(spot.y - course.profile(p[0])) < 1e-6 && spot.w > 0.3 && spot.w < 0.8);
+  }
+  // with wheel bodies in the scene the ellipses go under them, and fade as a wheel lifts
+  const scene = new THREE.Scene();
+  const wheels = ['body:rearWheel', 'body:frontWheel'].map((name) => Object.assign(new THREE.Group(), { name }));
+  const place = (lift) => {
+    wheels.forEach((wheel, i) => {
+      const s = 100 + (i ? 0.59 : -0.59);
+      const q = [0, 0, 0];
+      course.toWorld(s, 0, q);
+      wheel.position.set(q[0], course.profile(s) + (i ? 0.376 : 0.355) / Math.hypot(course.grade(s), 1) + lift, q[2]);
+    });
+    scene.updateMatrixWorld(true);
+  };
+  scene.add(ground.group, ...wheels);
+  place(0);
+  ground.update(1 / 60, poseAt(100), camera);
+  const strength = spots[0].w;
+  for (const spot of spots) {
+    course.fromWorld(spot.x, spot.z, p);
+    assert.ok(Math.abs(Math.abs(p[0] - 100) - 0.59) < 0.08 && Math.abs(p[1]) < 0.02, `under the wheel at ${p[0]} m, ${p[1]} m`);
+    assert.ok(Math.abs(spot.y - course.profile(p[0])) < 1e-6);
+  }
+  place(0.15);
+  ground.update(1 / 60, poseAt(100), camera);
+  assert.ok(spots[0].w < strength * 0.75 && spots[0].w > 0, `a wheel 0.15 m up: ${spots[0].w} of ${strength}`);
+  place(0.4);
+  ground.update(1 / 60, poseAt(100), camera);
+  assert.equal(spots[0].w, 0, 'no shade under a wheel 0.4 m up');
+  // with no shadow map the ellipses are all that holds the bike down, so they are darker
+  place(0);
+  ground.apply({ far: 60, shadow: 0, casters: 'none' });
+  ground.update(1 / 60, poseAt(100), camera);
+  assert.ok(spots[0].w > strength);
+  ground.apply({ far: 125, shadow: 2048, casters: 'all' });
+  scene.remove(ground.group);
+});
+
+test('trail layers: the features are few meshes, closed over the ground, and leave nothing behind', async () => {
+  const { features, ground, env, groundMaterialOf } = built;
+  const names = features.group.children.map((m) => m.name);
+  assert.deepEqual(names.filter((n) => !n.startsWith('trail-bumps-')), ['trail-ripples', 'trail-ledges', 'trail-bridge']);
+  assert.ok(names.length <= 12, `${names.length} meshes`);
+  for (const mesh of features.group.children) {
+    const position = mesh.geometry.attributes.position.array;
+    const index = mesh.geometry.index.array;
+    assert.ok(position.every(Number.isFinite) && mesh.geometry.attributes.normal.array.every(Number.isFinite), mesh.name);
+    for (let i = 0; i < index.length; i++) assert.ok(index[i] < position.length / 3);
+    assert.ok(mesh.receiveShadow && !mesh.castShadow && !mesh.matrixAutoUpdate);
+    assert.equal(mesh.material, mesh.name === 'trail-ripples' ? groundMaterialOf(env) : features.group.children[0].material);
+    // every vertex within 4.6 m of the centre line, and none more than 0.5 m over the tread beside it
+    const p = [0, 0];
+    for (let v = 0; v < position.length; v += 3) {
+      course.fromWorld(position[v], position[v + 2], p);
+      assert.ok(Math.abs(p[1]) < 4.6, `${mesh.name} reaches ${p[1]} m from the centre line`);
+      assert.ok(position[v + 1] - course.macro(p[0]) < 1.3 && position[v + 1] - course.macro(p[0]) > -2.2, `${mesh.name} at ${p[0]} m`);
+    }
+  }
+  // the ledge blocks keep clear of the wheel line
+  const ledges = features.group.children.find((m) => m.name === 'trail-ledges').geometry.attributes.position.array;
+  const q = [0, 0];
+  for (let v = 0; v < ledges.length; v += 3) {
+    course.fromWorld(ledges[v], ledges[v + 2], q);
+    assert.ok(Math.abs(q[1]) > 0.35, `a block ${q[1]} m from the wheel line at ${q[0]} m`);
+  }
+  // a second build gives the same meshes
+  const { createFeatures } = await import('../src/trail/features.js');
+  const again = createFeatures(env);
+  for (const step of again.prepare()) assert.ok(step >= 0 && step <= 1);
+  assert.equal(again.group.children.length, features.group.children.length);
+  again.group.children.forEach((mesh, i) => {
+    assert.ok(same(mesh.geometry.attributes.position.array, features.group.children[i].geometry.attributes.position.array), `${mesh.name} built twice`);
+  });
+  again.dispose();
+  assert.equal(again.group.children.length, 0);
+  assert.deepEqual(again.counts(), { calls: 0, triangles: 0 });
+  features.dispose();
+  ground.dispose();
+  assert.equal(features.group.children.length + ground.group.children.length, 0);
 });

@@ -50,7 +50,7 @@ const MIN_FRAMES = 6;
 const SLOW = 1 / 42; // s, average frame time that counts as slow
 const HICCUP = 0.2; // s, a frame this long is a stall unless several come in a row
 const STALLS = 3;
-const GAIN = 0.08; // a step that shortens the frame by less than this share is undone, and the ladder stops
+const GAIN = 0.08; // a step that shortens the frame by less than this share is undone, and the next rung is tried in its place
 const FLOOR = 1 / 30; // s, slower than this on the last rung and the readout says so
 const NEAR = 0.05; // a step that would lower the pixel ratio by no more than this is not worth taking
 
@@ -76,37 +76,35 @@ const RUNGS = [
 export function createLadder({ tier = 'desktop', apply = () => {}, locked = false, deviceRatio = Infinity } = {}) {
   const name = TIER_NAMES.includes(tier) ? tier : 'desktop';
   const device = deviceRatio > 0 ? deviceRatio : Infinity;
-  // every state the ladder can be in, worked out once: states[0] is the tier preset
-  const states = [{ tier: name, ...TIERS[name] }];
-  states[0].pixelRatio = Math.min(states[0].pixelRatio, device);
+  // the settings in force, one object per step so what was applied earlier still reads as it did; kept[0] is the tier preset
+  const kept = [{ tier: name, ...TIERS[name] }];
+  kept[0].pixelRatio = Math.min(kept[0].pixelRatio, device);
   const numbers = [0];
-  for (const r of RUNGS) {
-    const last = states[states.length - 1];
-    if (r.done(last, device)) continue;
-    const next = { ...last };
-    r.set(next, device);
-    states.push(next);
-    numbers.push(r.rung);
-  }
-  let at = 0;
+  let next = 0; // the first row of RUNGS not yet tried
   let frames = 0;
   let sum = 0;
   let stalls = 0;
   let skip = 2; // windows to ignore: start-up and the frames right after a change
   let slow = 0;
-  let trial = null; // { from, before } while the effect of a step down is measured
-  let stopped = !!locked;
+  let trial = 0; // the frame time before the step under trial, 0 while none is
+  const stopped = !!locked;
   let tooSlow = false;
 
-  function move(next) {
-    at = next;
+  // the next row that would change the settings in force, or RUNGS.length
+  function pending() {
+    const state = kept[kept.length - 1];
+    while (next < RUNGS.length && RUNGS[next].done(state, device)) next++;
+    return next;
+  }
+
+  function settle() {
     skip = 1;
-    apply(states[at]);
+    apply(kept[kept.length - 1]);
   }
 
   // elapsed: real seconds since the last frame
   function sample(elapsed) {
-    if (stopped || states.length < 2 || !(elapsed >= 0) || elapsed === Infinity) return;
+    if (stopped || !(elapsed >= 0) || elapsed === Infinity) return;
     if (elapsed > HICCUP) {
       // one long frame is a shader compile or a collected heap; a run of them is the frame rate
       if (++stalls < STALLS) return;
@@ -122,20 +120,30 @@ export function createLadder({ tier = 'desktop', apply = () => {}, locked = fals
       skip--;
       return;
     }
-    tooSlow = at === states.length - 1 && avg > FLOOR;
-    if (trial) {
-      if (avg > trial.before * (1 - GAIN)) {
-        move(trial.from);
-        stopped = true;
-      }
-      trial = null;
+    if (trial > 0) {
+      const gained = avg <= trial * (1 - GAIN);
+      trial = 0;
       slow = 0;
+      if (!gained) {
+        // this step bought nothing: back to what was there, and the next slow windows try the rung after it
+        kept.pop();
+        numbers.pop();
+        settle();
+      }
+      tooSlow = pending() === RUNGS.length && avg > FLOOR;
       return;
     }
+    const left = pending() < RUNGS.length;
+    tooSlow = !left && avg > FLOOR;
     slow = avg > SLOW ? slow + 1 : 0;
-    if (slow >= 2 && at < states.length - 1) {
-      trial = { from: at, before: avg };
-      move(at + 1);
+    if (slow >= 2 && left) {
+      const row = RUNGS[next++];
+      const state = { ...kept[kept.length - 1] };
+      row.set(state, device);
+      kept.push(state);
+      numbers.push(row.rung);
+      trial = avg;
+      settle();
     }
   }
 
@@ -148,16 +156,16 @@ export function createLadder({ tier = 'desktop', apply = () => {}, locked = fals
   }
 
   return {
-    // 0 is the tier preset; each step down adds one
-    get rung() { return at; },
-    // the number the plan gives the last step taken, 1 to 9; 0 on the tier preset
-    get planRung() { return numbers[at]; },
-    get state() { return states[at]; },
-    // no step is left below this one
-    get bottom() { return at === states.length - 1; },
-    // forced from the address, or a step bought nothing and was undone
+    // 0 is the tier preset; each step down that is in force adds one
+    get rung() { return kept.length - 1; },
+    // the number the plan gives the last step in force, 1 to 9; 0 on the tier preset
+    get planRung() { return numbers[numbers.length - 1]; },
+    get state() { return kept[kept.length - 1]; },
+    // no rung is left to try below this one
+    get bottom() { return pending() === RUNGS.length; },
+    // forced from the address: such a ladder never steps
     get locked() { return stopped; },
-    // on the last rung and still under 30 frames per second
+    // every rung has been tried and the scene still runs under 30 frames per second
     get tooSlow() { return tooSlow; },
     sample,
     rest,
