@@ -8,6 +8,7 @@ import { createPartsPane } from './parts-pane.js';
 import { createControlsPane } from './controls-pane.js';
 import { createDataPane } from './data-pane.js';
 import { createLayout } from './layout.js';
+import { createSceneUI } from './scene-ui.js';
 
 const MODE_NAMES = { stand: 'In the work stand', upright: 'Held upright', free: 'Free to fall over' };
 
@@ -19,9 +20,12 @@ function createUI(root) {
     controls: createControlsPane({ kit }),
     data: createDataPane({ app }),
   };
-  const topbar = createTopbar({ app, view: (name) => layout.view(name) });
+  const sceneUI = createSceneUI(app, root);
+  const topbar = createTopbar({ app, view: (name) => layout.view(name), scene: sceneUI });
   const toolbar = createToolbar({ app, describe: panes.parts.describe, showParts: () => layout.showPane('parts') });
   layout = createLayout({ root, app, topbar, panes, toolbar });
+  // after the layout, so the scene's layers lie over the studio's
+  sceneUI.mount(toolbar.note);
 
   app.on('telemetry', (tick) => {
     kit.tick();
@@ -50,6 +54,7 @@ function createUI(root) {
   app.on('pins', (pins) => toolbar.setPins(pins.length));
   app.on('drag', (d) => toolbar.onDrag(d));
   app.on('reset', () => kit.release());
+  app.on('scene', () => topbar.sync());
 
   // a touch of the scene or a ride key retires the line of hints
   const scene = document.getElementById('scene');

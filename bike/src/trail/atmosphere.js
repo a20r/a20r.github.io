@@ -14,10 +14,12 @@ export const BIKE_MIN_SUN = 0.35; // share of the sun the bike keeps in full sha
 
 const FOG = 0xf3ece0;
 const FOG_TINT = 0xffe9b8; // haze on the sun's side
+const RIDGE_FOOT = 0xa67e5e; // the foot of the nearest ridge of the sky, where its stands of colour run together
 const VALLEY = 0x706357; // what distance ends in where the trees open over the valley: far forest in clear air, not mist
 const VISTA = { ledge: 1, field: 1 }; // zones that look out over the valley
 const FALLOFF = 0.055; // per m of height: the fog thins to a third 20 m up
 const EYE = 1.6; // m above the ground at which a zone's fog density is meant
+const HAZE = { gain: 1.45, most: 0.04 }; // a misty morning: the woods hold this much more fog than the zone table states, up to this density per m; over the valley the air stays as clear as stated
 const FOLLOW = 1.5; // s, low-pass of fog, exposure and shafts when the zone changes
 const SUN = 11; // sunlit litter comes out about five times as bright as shaded litter with the two below
 const HEMI = 0.7;
@@ -166,10 +168,11 @@ float skyline( float az, float row, float turns ) {
 vec2 crownAt( vec2 q, float row, out vec4 is ) {
 	float x = q.x + 0.5 * mod( row, 2.0 );
 	is = textureLod( uNoise, ( vec2( floor( x ), row ) * vec2( 5.0, 3.0 ) + 0.5 ) / 128.0, 0.0 );
-	vec2 off = vec2( fract( x ) - 0.5 - 0.36 * ( is.b - 0.5 ), q.y - row - 0.5 - 0.3 * ( is.a - 0.5 ) );
-	float reach = length( off * vec2( 1.5, 1.05 ) ) / ( 0.8 + 0.5 * is.g );
-	// lit from above: the cap is bright, and it darkens down to where the crown in front begins
-	return vec2( mix( 1.14, 0.8, smoothstep( - 0.7, 0.45, off.y ) ), 1.0 - reach );
+	// no two crowns the same size or in line: a wood has no rows
+	vec2 off = vec2( fract( x ) - 0.5 - 0.6 * ( is.b - 0.5 ), q.y - row - 0.5 - 0.55 * ( is.a - 0.5 ) );
+	float reach = length( off * vec2( 1.5, 1.05 ) ) / ( 0.55 + 1.0 * is.g );
+	// lit from above: the cap is brighter than the foot, some crowns more than others
+	return vec2( mix( 1.0 + 0.12 * is.r, 0.88, smoothstep( - 0.7, 0.45, off.y ) ), 1.0 - reach );
 }
 // A hill of the valley from the side. is: m away, m of crest above the near floor, m of ups and downs, depth of the mist behind it as an angle; sunIs: the sun to the right of the view, and ahead of it.
 vec3 hillside( vec3 behind, float az, float el, float drop, vec4 is, float row, vec3 mist, vec3 blue, vec2 sunIs ) {
@@ -181,14 +184,16 @@ vec3 hillside( vec3 behind, float az, float el, float drop, vec4 is, float row, 
 	float top = mean + is.z * ( skyline( az, row, low ) + 0.3 * skyline( az, row + 0.17, 4.0 * low ) ) / is.x;
 	// mist lies level in the hollow behind and its top billows; where the hollow holds little it sinks out of sight behind the crest
 	float level = mean + is.w * ( 0.3 + 2.4 * skyline( az + 2.0, row + 0.53, low ) + 0.5 * skyline( az, row + 0.41, 5.0 * low ) + 0.22 * skyline( az, row + 0.77, 19.0 * low ) );
-	behind = mix( behind, mist, 0.88 * ( 1.0 - smoothstep( level - 0.45 * is.w, level + 0.45 * is.w, el ) ) );
+	// behind the far hills it lies in banks with clear air between them, so no line of it runs the width of the valley
+	float banks = is.x > 500.0 ? 0.25 + 0.75 * smoothstep( - 0.14, 0.1, skyline( az + 0.7, row + 0.31, 3.0 * low ) ) : 1.0;
+	behind = mix( behind, mist, 0.88 * banks * ( 1.0 - smoothstep( level - 0.45 * is.w, level + 0.45 * is.w, el ) ) );
 	if ( el > top + 2.5 * size ) return behind;
 	// rows of crowns below the crest, each row half a crown along from the last; the rows wander, so no contour lines show
 	float depth = ( top - el ) / ( 0.6 * size );
 	float turn = az * 0.159155 * around;
 	vec4 wander = textureLod( uNoise, vec2( turn, depth ) / 32.0 + row, 0.0 );
 	vec4 lump = textureLod( uNoise, vec2( turn, depth ) * 0.21 + row, 0.0 );
-	vec2 q = vec2( turn + 1.2 * ( wander.b - 0.5 ) + 0.5 * ( lump.g - 0.5 ), depth + 2.4 * ( wander.g - 0.5 ) + 0.5 * ( lump.b - 0.5 ) );
+	vec2 q = vec2( turn + 1.6 * ( wander.b - 0.5 ) + 1.3 * ( lump.g - 0.5 ), depth + 2.4 * ( wander.g - 0.5 ) + 1.2 * ( lump.b - 0.5 ) );
 	// the crown of the row in front hides this row's; a pixel neither covers is the dark between crowns
 	float here = floor( q.y );
 	// no row stands above the first
@@ -213,8 +218,10 @@ vec3 hillside( vec3 behind, float az, float el, float drop, vec4 is, float row, 
 	col = mix( col, mix( ${glsl(0xd29a32)}, ${glsl(0xa8573a)}, step( 0.5, crownIs.a ) ), 0.8 * smoothstep( 0.66, 0.7, crownIs.r ) * seen * ( 1.0 - green ) );
 	// the sunward side of a crown is brighter, and leaf masses break its light
 	float lit = crown.x * ( 1.0 + 0.5 * sunIs.x * ( fract( q.x + 0.5 * mod( here, 2.0 ) ) - 0.5 ) ) * ( 0.8 + 0.4 * lump.r ) * ( 0.85 + 0.3 * crownIs.g );
+	// crowns stand in masses: whole groups of them lighter or in shade, which the eye reads before any one crown
+	lit *= 0.78 + 0.44 * smoothstep( 0.3, 0.7, stand.g );
 	// the dark between two crowns is shade on leaves, not a line drawn round each
-	float shade = mix( 0.86, mix( 0.7, lit, inside ), seen );
+	float shade = mix( 0.86, mix( 0.8, lit, inside ), seen );
 	// the crest is lit and the foot lies in the hill's own shade; a hill between the eye and the sun shows its shaded side
 	col *= shade * mix( 0.66, 1.0, smoothstep( top - 2.0 * is.z / is.x, top, el ) ) * ( 0.96 - 0.14 * sunIs.y );
 	// distance takes the colour: dusty brown first, then the blue of the ridges
@@ -242,6 +249,11 @@ void main() {
 		float cloud = 0.6 * texture2D( uNoise, q * vec2( 0.05, 0.13 ) + vec2( 0.13, 0.4 ) ).a + 0.4 * texture2D( uNoise, q * vec2( 0.17, 0.41 ) ).r;
 		cloud = smoothstep( 0.5, 0.8, cloud ) * smoothstep( 0.03, 0.22, d.y );
 		col = mix( col, vec3( 1.0, 0.975, 0.94 ) * tint, 0.55 * cloud );
+		// higher up, mares' tails: fine streaks along the same wind, in fields with clear sky between them
+		vec2 w = q + 0.25 * ( texture2D( uNoise, q * 0.23 + 0.3 ).gb - 0.5 );
+		float wisp = 0.5 * texture2D( uNoise, w * vec2( 0.31, 1.7 ) + 0.27 ).g + 0.32 * texture2D( uNoise, w * vec2( 0.9, 4.3 ) ).b + 0.18 * texture2D( uNoise, w * vec2( 2.3, 8.6 ) + 0.6 ).r;
+		float fields = smoothstep( 0.36, 0.6, texture2D( uNoise, q * vec2( 0.11, 0.19 ) + 0.71 ).r );
+		col = mix( col, vec3( 1.0, 0.98, 0.95 ) * tint, 0.34 * smoothstep( 0.4, 0.8, wisp ) * fields * smoothstep( 0.1, 0.38, d.y ) );
 		float aa = uSkyPixel * 1.2 + 0.0004;
 		float farTop = 0.088 + 0.05 * skyline( az, 0.11, 1.0 ) + 0.007 * skyline( az, 0.37, 8.0 );
 		float midTop = 0.058 + 0.056 * skyline( az + 1.7, 0.53, 1.0 ) + 0.008 * skyline( az, 0.71, 6.0 );
@@ -256,12 +268,14 @@ void main() {
 		vec4 stands = textureLod( uNoise, vec2( az * 0.159155 * 44.0, el * 7.0 ), 0.0 );
 		ridge = mix( ${glsl(0xb58d6d)}, ${glsl(0xa0714e)}, smoothstep( 0.36, 0.64, stands.g ) );
 		ridge = mix( ridge, ${glsl(0x85805f)}, 0.6 * smoothstep( 0.52, 0.7, stands.b ) ) * ( 0.9 + 0.2 * stands.r );
-		ridge = mix( ridge, haze, mix( 0.02, 0.2, thick ) + 0.1 * glow + 0.3 * ( 1.0 - smoothstep( 0.0, nearTop, el ) ) );
+		// at its foot the stands run together into one colour, which the land under the horizon takes up
+		ridge = mix( ${glsl(RIDGE_FOOT)}, ridge, smoothstep( 0.0, 0.014, el ) );
+		ridge = mix( ridge, haze, mix( 0.02, 0.5, thick ) + 0.1 * glow + 0.3 * ( 1.0 - smoothstep( 0.0, nearTop, el ) ) );
 		col = mix( col, ridge, smoothstep( nearTop + aa, nearTop - aa, el ) );
 		// valley mist swallows the feet of the ridges: all of them where the air is thick, banks with lumpy tops and gaps between them where it is clear
-		float bankTop = mix( 0.006 + 0.012 * ( skyline( az, 0.45, 9.0 ) + 0.5 ), 0.024, thick );
-		float bank = mix( 0.3 + 0.62 * smoothstep( - 0.12, 0.08, skyline( az + 1.0, 0.91, 3.0 ) ), 1.0, thick );
-		col = mix( col, mix( haze, ${glsl(0xf0f2e8)}, 0.5 * uSkyVista ), bank * ( 1.0 - smoothstep( 0.25 * bankTop, bankTop, el ) ) );
+		float bankTop = mix( 0.003 + 0.024 * ( skyline( az, 0.45, 7.0 ) + 0.5 ) + 0.008 * skyline( az, 0.3, 23.0 ), 0.024, thick );
+		float bank = mix( 0.06 + 0.74 * smoothstep( - 0.1, 0.12, skyline( az + 1.0, 0.91, 5.0 ) ), 1.0, thick );
+		col = mix( col, mix( haze, ${glsl(0xf0f2e8)}, 0.5 * uSkyVista ), bank * ( 1.0 - smoothstep( 0.0, max( bankTop, 0.002 ), el ) ) );
 		float disc = smoothstep( 0.99996, 0.99999, dot( d, uSunDir ) );
 		vec3 sun = min( vec3( 1.0, 0.9, 0.7 ) * ( 2.0 * disc + 0.5 * pow( toSun, 400.0 ) + 0.3 * pow( toSun, 50.0 ) + 0.15 * pow( toSun, 8.0 ) ), 1.0 );
 		col = 1.0 - ( 1.0 - col ) * ( 1.0 - sun );
@@ -311,7 +325,9 @@ void main() {
 			vec3 mist = ${glsl(0xf0f2e8)} * tint;
 			vec2 ahead = normalize( d.xz );
 			vec2 sunIs = vec2( ahead.x * sunAz.y - ahead.y * sunAz.x, dot( ahead, sunAz ) );
-			vec3 hills = mix( blue, mist, 0.45 );
+			// the far side of the valley floor under the ridges: mist in the same banks as above the horizon, the blue of distance between them
+			float lying = 0.06 + 0.74 * smoothstep( - 0.1, 0.12, skyline( az + 1.0, 0.91, 5.0 ) ) * smoothstep( - 0.006 - 0.03 * ( skyline( az + 2.3, 0.59, 7.0 ) + 0.5 ), 0.0, el );
+			vec3 hills = mix( mix( ${glsl(RIDGE_FOOT)}, haze, 0.32 + 0.1 * glow ), mix( haze, mist, 0.5 ), lying );
 			hills = hillside( hills, az, el, drop, vec4( 2600.0, 33.0, 45.0, 0.006 ), 0.07, mist, blue, sunIs );
 			hills = hillside( hills, az, el, drop, vec4( 1300.0, 26.0, 50.0, 0.012 ), 0.27, mist, blue, sunIs );
 			hills = hillside( hills, az, el, drop, vec4( 650.0, 23.0, 40.0, 0.022 ), 0.47, mist, blue, sunIs );
@@ -319,10 +335,14 @@ void main() {
 			// they come out of the mist late, when the fog in front of them has all but cleared: nothing near is then paler than they are
 			col = mix( col, hills, smoothstep( 0.4, 1.0, uSkyVista ) * smoothstep( first - 0.04, first, el ) );
 		}
-		col = mix( col, haze, exp( d.y / 0.008 ) );
+		// the haze at the horizon is one band only in the woods; over the valley it is the banks drawn above
+		col = mix( col, haze, exp( d.y / 0.008 ) * ( 1.0 - 0.85 * smoothstep( 0.4, 1.0, uSkyVista ) ) );
 	}
 	gl_FragColor = vec4( col, 1.0 );
 }`;
+
+// the fog density drawn for a zone's own: thicker in the woods, as stated where the trees open
+const hazeOf = (density, vista) => Math.min(density * (HAZE.gain + (1 - HAZE.gain) * Math.min(1, Math.max(0, vista))), Math.max(density, HAZE.most));
 
 // ---------------------------------------------------------------- light shafts
 
@@ -792,7 +812,7 @@ export function createAtmosphere(env) {
       now.shaft += (shaftAt(s) - now.shaft) * k;
       now.vista += (vistaOf(zone) - now.vista) * k;
       const above = camera.position.y - course.groundY(camera.position.x, camera.position.z) - EYE;
-      fog.density = now.fog * Math.exp(-FALLOFF * Math.min(40, Math.max(-2, above)));
+      fog.density = hazeOf(now.fog, now.vista) * Math.exp(-FALLOFF * Math.min(40, Math.max(-2, above)));
       look.exposure = now.exposure;
       // one far colour for the ground, the trees and the land the sky draws behind them; it turns before the hills show
       const lead = Math.min(1, now.vista / 0.5);

@@ -22,6 +22,9 @@ const [LITTER, LOAM, DUST, MOSS, ROCK, DUFF, GRASS, WINDROW] = [0, 1, 2, 3, 4, 5
 const MIX = 7; // weights that share the ground between them
 const DUST_SHARE = 0.25; // of the riding line that is pale leaf dust
 const PATCH = 0.65; // of a patch that is its own material: the rest stays the floor around it, so leaves lie on grass and on rock
+// the cut uphill of the tread: m from the tread edge over which its slope is read, the rise per m at which soil begins to show and at which it is all soil, m from the edge the bare soil reaches
+export const CUT = { run: 0.55, slope: [0.22, 0.36], reach: [0.05, 0.3, 0.75, 1.35] };
+export const RIM_MOSS = 0.5; // share of the rim of the brook that is moss where it grows at all: it grows in patches
 // the floor of each zone: its material, a second one that lies in patches and its share of the floor, how readily moss grows, and how much of a patch
 // is its own material where that is not PATCH: under birches the grass comes up through the leaves and is no lawn
 const FLOORS = {
@@ -226,8 +229,12 @@ function weigh(course, plan, s, d, x, z, face, out, o) {
   for (let j = 0; j < MIX; j++) w[j] += (tread[j] - w[j]) * worn;
   // bedrock shows around the slab and the ledge
   if (kind === 'rock') pure(w, ROCK, 1 - smoothstep(1.2, 2.8, a + (noise2(x * 0.6, z * 0.6, 22) - 0.5) * 1.2));
-  // bare soil on the cut bank, uphill of the tread
-  if (!right && a > hw) pure(w, LOAM, 0.7 * smoothstep(hw + 0.05, hw + 0.25, a) * (1 - smoothstep(hw + 0.45, hw + 1, a)) * noise2(s * 0.5, 1.7, 23) * (1 - smoothstep(BENCH.end[0], BENCH.end[1], s)));
+  // bare soil on the cut bank, uphill of the tread: in places anywhere, and all along where the cut is steep
+  if (!right && a > hw) {
+    const steep = smoothstep(CUT.slope[0], CUT.slope[1], (course.surface(s, -hw - CUT.run) - course.surface(s, -hw)) / CUT.run);
+    const band = smoothstep(hw + CUT.reach[0], hw + CUT.reach[1], a) * (1 - smoothstep(hw + CUT.reach[2], hw + CUT.reach[3], a + 0.3 * (noise2(s * 1.1, 9.2, 28) - 0.5)));
+    pure(w, LOAM, Math.max(0.7 * noise2(s * 0.5, 1.7, 23), 0.92 * steep) * band * (1 - smoothstep(BENCH.end[0], BENCH.end[1], s)));
+  }
   // packed dirt on a berm wall, outside a tight bend
   const k = course.curvature(s);
   if (k * d > 0 && Math.abs(k) > 1 / BERM.radius) pure(w, LOAM, smoothstep(1 / BERM.radius, 1 / BERM.full, Math.abs(k)) * (1 - smoothstep(hw + BERM.run, hw + BERM.run + 0.5, a)));
@@ -235,7 +242,7 @@ function weigh(course, plan, s, d, x, z, face, out, o) {
   const across = Math.abs(x - plan.brookX);
   const bed = 1 - smoothstep(BROOK.bed / 2, BROOK.width / 2, across);
   pure(w, ROCK, 0.8 * bed);
-  let moss = 0.6 * (1 - bed) * (1 - smoothstep(BROOK.width / 2, BROOK.width / 2 + 1.2, across));
+  let moss = RIM_MOSS * (1 - bed) * (1 - smoothstep(BROOK.width / 2, BROOK.width / 2 + 1.2, across)) * smoothstep(0.35, 0.6, noise2(x * 0.7, z * 0.7, 29));
   if (a > 1.2) moss = Math.max(moss, 0.7 * (mossA + (mossB - mossA) * ZONE.t) * smoothstep(0.74, 0.84, noise2(x * 0.11, z * 0.11, 24)));
   pure(w, MOSS, moss);
   if (face) pure(w, face === 1 ? ROCK : LOAM, 1);

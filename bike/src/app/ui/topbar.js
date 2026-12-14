@@ -19,6 +19,7 @@ const KEYS = [
   ['R', 'Reset'],
   ['1, 2, 3', 'Stand, held upright, free'],
   ['P', 'Pause'],
+  ['T', 'Trail and back'],
   ['Esc', 'Let go, or clear the selection'],
 ];
 const MOUSE = [
@@ -40,7 +41,8 @@ const TOUCH = [
 const list = (rows) => h('dl', { class: 'keys' }, rows.map(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
 const section = (title, ...content) => h('div', { class: 'menu-section' }, h('p', { class: 'label' }, title), content);
 
-export function createTopbar({ app, view }) {
+// scene: the scene interface, for its switch in the bar and its keys in the menu
+export function createTopbar({ app, view, scene = null }) {
   const home = h('a', { class: 'btn is-icon is-quiet home', href: '../', 'aria-label': 'Home page', title: 'Home page' }, icon('back'));
   const homeRow = h('a', { class: 'btn', href: '../' }, icon('back', 16), 'Home page');
   // the Fraunces subset cannot place a macron over the e, so the page draws the bar itself
@@ -57,6 +59,9 @@ export function createTopbar({ app, view }) {
     get: () => app.sim.mode,
     set: (v) => app.setMode(v),
   });
+  // the stylesheet takes the mode control out of the bar where the scene sets the mode itself
+  mode.el.classList.add('mode-seg');
+  const swap = scene ? [scene.bar] : [];
 
   const reset = h('button', { type: 'button', class: 'btn reset', 'aria-label': 'Reset', title: 'Back to the start, at rest' }, icon('reset', 16), h('span', { class: 'txt' }, 'Reset'));
   reset.addEventListener('click', () => app.reset());
@@ -119,18 +124,20 @@ export function createTopbar({ app, view }) {
 
   // 'wide' shows everything in the bar, 'desktop' moves the views into the menu, 'compact' keeps mode and reset only.
   function setLayout(kind, touch) {
-    const help = touch ? section('Touch', list(TOUCH)) : [section('Keys', list(KEYS)), section('Mouse', list(MOUSE))];
+    const help = [touch ? section('Touch', list(TOUCH)) : [section('Keys', list(KEYS)), section('Mouse', list(MOUSE))]].flat();
+    // last in the menu, so the studio's sections keep their order
+    const ride = [scene && scene.help(touch)].filter(Boolean);
     (kind === 'compact' ? timeRow : time).replaceChildren(pause, speed.el);
     if (kind === 'wide') {
-      el.replaceChildren(home, title, grow(), mode.el, rule(), reset, time, rule(), viewsInline, menuBtn);
-      menu.replaceChildren(...[help].flat());
+      el.replaceChildren(home, title, ...swap, grow(), mode.el, rule(), reset, time, rule(), viewsInline, menuBtn);
+      menu.replaceChildren(...help, ...ride);
     } else if (kind === 'desktop') {
-      el.replaceChildren(home, title, grow(), mode.el, rule(), reset, time, grow(), menuBtn);
-      menu.replaceChildren(section('View', viewsGrid), ...[help].flat());
+      el.replaceChildren(home, title, ...swap, grow(), mode.el, rule(), reset, time, grow(), menuBtn);
+      menu.replaceChildren(section('View', viewsGrid), ...help, ...ride);
     } else {
       // the home link is in the menu here; the one in the bar shows only when the page could not start
-      el.replaceChildren(home, title, grow(), mode.el, reset, menuBtn);
-      menu.replaceChildren(section('View', viewsGrid), section('Time', timeRow), ...[help].flat(), h('div', { class: 'menu-section menu-row' }, homeRow));
+      el.replaceChildren(home, title, ...swap, grow(), mode.el, reset, menuBtn);
+      menu.replaceChildren(section('View', viewsGrid), section('Time', timeRow), ...help, h('div', { class: 'menu-section menu-row' }, homeRow), ...ride);
     }
     close();
   }
@@ -139,6 +146,8 @@ export function createTopbar({ app, view }) {
     mode.sync();
     speed.sync();
     setAttr(pause, 'aria-pressed', app.settings.paused ? 'true' : 'false');
+    // a scene with a course resets to the station it last passed
+    setAttr(reset, 'title', app.scene && app.scene.spawn ? 'Back to the last station passed' : 'Back to the start, at rest');
   }
 
   return { el, menu, setLayout, sync };

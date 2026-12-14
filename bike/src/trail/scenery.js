@@ -303,6 +303,7 @@ export function createScenery({ renderer, scene, camera, course, scatter, tier, 
   let settings = null; // the ladder state last applied
   let reached = 0; // progress of the build so far
   let built = false;
+  let shelved = false; // the renderer has its memory back and the scenery waits to be sent again
 
   // the look: the textures and the atmosphere over them; without them, or when asked, the plain look
   let textures = null;
@@ -617,6 +618,62 @@ export function createScenery({ renderer, scene, camera, course, scatter, tier, 
       }
       for (const standIn of standIns) if (standIn.layer) tally(standIn.name, standIn.layer.counts());
       return sum;
+    },
+    // true between release() and restore()
+    get shelved() { return shelved; },
+    // Hands the renderer its memory back while the scene is away. Geometries and textures stay with the page and are sent again when next drawn;
+    // the environment map exists on the GPU only, so restore() makes it again.
+    release() {
+      if (shelved || !renderer) return;
+      shelved = true;
+      const seen = new Set();
+      const free = (item) => {
+        if (!item || seen.has(item)) return;
+        seen.add(item);
+        item.dispose();
+      };
+      const texturesIn = (value) => {
+        if (!value) return;
+        if (value.isTexture) {
+          // what a render target holds cannot be sent again
+          if (!value.isRenderTargetTexture) free(value);
+        } else if (Array.isArray(value)) for (const v of value) texturesIn(v);
+      };
+      group.traverse((o) => {
+        if (o.geometry) free(o.geometry);
+        // the instance buffers
+        if (o.isInstancedMesh) free(o);
+        if (!o.material) return;
+        for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
+          for (const key in material) texturesIn(material[key]);
+          if (material.uniforms) for (const key in material.uniforms) texturesIn(material.uniforms[key] && material.uniforms[key].value);
+        }
+      });
+      if (textures) textures.dispose();
+      // its own dispose leaves the atmosphere whole but for the environment map
+      if (real && entries.some((entry) => entry.layer === atmosphere)) atmosphere.dispose();
+    },
+    // After release(): makes again what could not be kept and sends the textures one a step, so the first frame does not send them all. Yields its progress from 0 to 1.
+    * restore() {
+      if (!shelved) return;
+      shelved = false;
+      if (!real) return;
+      const entry = entries.find((e) => e.layer === atmosphere);
+      if (entry) {
+        try {
+          for (const done of atmosphere.prepare()) yield 0.6 * clamp(+done || 0, 0, 1);
+        } catch (error) {
+          drop(entry, 'being made again', error);
+        }
+      }
+      if (textures.upload) {
+        try {
+          for (const done of textures.upload(renderer)) yield 0.6 + 0.4 * clamp(+done || 0, 0, 1);
+        } catch (error) {
+          console.error('trail scenery: the textures could not be sent again', error);
+        }
+      }
+      yield 1;
     },
     dispose() {
       for (const entry of entries.splice(0)) {

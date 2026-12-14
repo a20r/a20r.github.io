@@ -2,9 +2,9 @@
 
 import { BufferAttribute, BufferGeometry, Group, Mesh, MeshLambertMaterial, Sphere, Vector3, Vector4 } from 'three';
 import { WHEEL } from '../spec.js';
-import { WHEELBASE } from './course-data.js';
+import { BROOK, WHEELBASE } from './course-data.js';
 import { buildGroundChunk, chunksKept, CHUNKS, INNER, OUTER, WEIGHTS } from './ground-data.js';
-import { TILE } from './textures.js';
+import { ATLAS, TILE } from './textures.js';
 
 // the shade under a tyre: m toward the sun and away from it and across, how dark, m of height over which it goes, m of wheel lift at which it is gone
 const CONTACT = { toward: 0.16, away: 0.42, across: 0.13, shade: 0.5, alone: 0.68, reach: 0.22, lift: 0.3 };
@@ -13,6 +13,11 @@ const WHEEL_RADII = [WHEEL.rear.tyreRadius, WHEEL.front.tyreRadius];
 const DUST = [0.2, 0.15, 0.085]; // leaf dust on the riding line, linear albedo
 const SWEPT = [0.45, 0.03, 0.28]; // share of its leaves the riding line keeps, and m from the centre line over which the rest come back
 const BANK = [0.62, 0.84]; // the cosine of the slope across the trail at which a bank is all bare soil, and at which leaves lie on it as anywhere
+const RELIEF = { fine: 0.36, mid: 0.24, leaf: [0.4, 1.14], least: 0.22, most: 2.1 }; // slope of the hummocks of the floor at two sizes, the sun a gap between leaves and a leaf top get, and the limits of the whole
+const LOOSE = { cell: 0.2, size: [0.5, 0.68], most: 0.62, shadow: 0.014, gone: [0.02, 0.06] }; // single fallen leaves: m of ground to a leaf, its size as a share of that, the share of the places that hold one at most, m its shadow is cast, m under a pixel over which it goes
+const FIELD = { lie: 1.2, swath: 2.6, shade: 0.11, edge: [9, 20] }; // the hayfield: rad from +X the mower ran, m a pass is wide, how much one pass differs from the next, m from the path over which mown grass gives way to standing hay
+const CUT_BANK = [0.3, 0.5, 1.2, 1.7]; // m uphill of the centre line over which the soil of the cut begins and ends
+const WATER_EDGE = { cobble: [0.7, 1.1], soil: [1.5, 2.1], wet: [0.55, 1.5] }; // m from the middle of the brook: where cobbles give way to soil, where bare soil gives way to the floor of the woods, and where the wet dries out
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 const smoothstep = (a, b, x) => {
@@ -41,6 +46,9 @@ float trailContactAt( vec3 p ) {
 }
 `;
 
+// the way to the sun in world space: the atmosphere's own vector, or the direction of the design where there is none
+export const sunOf = (env) => (env.atmosphere && env.atmosphere.uniforms ? env.atmosphere.uniforms.uSunDir.value : new Vector3(0.72, 0.342, 0.604));
+
 const contacts = new WeakMap();
 const SPOT = [0, 0, 0];
 const NEAR = [0, 0];
@@ -51,7 +59,7 @@ export function contactOf(env) {
   let contact = contacts.get(env);
   if (contact) return contact;
   const { course } = env;
-  const sun = env.atmosphere && env.atmosphere.uniforms ? env.atmosphere.uniforms.uSunDir.value : new Vector3(0.72, 0.342, 0.604);
+  const sun = sunOf(env);
   const flat = Math.hypot(sun.x, sun.z) || 1;
   const uniforms = {
     uTrailContact: { value: [new Vector4(0, -1e4, 0, 0), new Vector4(0, -1e4, 0, 0)] },
@@ -116,6 +124,43 @@ export function contactOf(env) {
   return contact;
 }
 
+// ---------------------------------------------------------------- single fallen leaves
+
+// Leaves that lie one by one, on rock and wherever a carpet would be wrong: whole leaves of the card atlas, each with its shadow, and not cut out of the litter.
+// glsl declares trailLooseLeaf( noise, atlas, p, px, py, share, sun, shade ): p in m on the ground, px and py its change over one pixel, share of the cells
+// that hold a leaf, sun the way to the sun on the ground. It gives the leaf's colour and how much of the pixel it covers; shade is its shadow beside it.
+export const LOOSE_LEAVES = `
+vec4 trailLooseLeaf( sampler2D noise, sampler2D atlas, vec2 p, vec2 px, vec2 py, float share, vec2 sun, out float shade ) {
+	shade = 0.0;
+	float foot = max( length( px ), length( py ) );
+	float seen = 1.0 - smoothstep( ${LOOSE.gone[0].toFixed(3)}, ${LOOSE.gone[1].toFixed(3)}, foot );
+	if ( seen <= 0.0 || share <= 0.0 ) return vec4( 0.0 );
+	vec2 id = floor( p / ${LOOSE.cell.toFixed(2)} );
+	// one texel of the noise a cell, far enough apart to be unlike its neighbours; its bytes spread out to even numbers
+	vec4 h = textureLod( noise, ( id * 7.0 + 0.5 ) / 128.0, 0.0 );
+	vec4 k = fract( h * vec4( 19.0, 13.0, 11.0, 7.0 ) + h.gbar * vec4( 29.0, 31.0, 37.0, 41.0 ) );
+	if ( k.a > ${LOOSE.most.toFixed(2)} * share ) return vec4( 0.0 );
+	float size = ${LOOSE.cell.toFixed(2)} * mix( ${LOOSE.size[0].toFixed(2)}, ${LOOSE.size[1].toFixed(2)}, k.g );
+	vec2 q = p - ( id + 0.5 + 0.3 * ( h.gb - 0.5 ) ) * ${LOOSE.cell.toFixed(2)};
+	float turn = 6.2832 * fract( 5.3 * k.g + 3.1 * k.a );
+	mat2 spin = mat2( cos( turn ), sin( turn ), - sin( turn ), cos( turn ) ) / size;
+	// one of the four single leaves of the atlas
+	vec2 tile = vec2( ${(ATLAS.singles[0] / 4).toFixed(3)}, ${(ATLAS.singles[1] / 4).toFixed(3)} ) + 0.125 * vec2( step( 0.5, k.r ), step( 0.5, k.b ) );
+	vec2 gx = spin * px * 0.125;
+	vec2 gy = spin * py * 0.125;
+	vec2 uv = spin * q;
+	vec4 leaf = textureGrad( atlas, tile + 0.125 * ( clamp( uv, - 0.47, 0.47 ) + 0.5 ), gx, gy );
+	float cover = smoothstep( 0.3, 0.6, leaf.a ) * step( max( abs( uv.x ), abs( uv.y ) ), 0.47 ) * seen;
+	vec2 uc = spin * ( q + ${LOOSE.shadow.toFixed(3)} * sun );
+	float fall = textureGrad( atlas, tile + 0.125 * ( clamp( uc, - 0.47, 0.47 ) + 0.5 ), gx, gy ).a * step( max( abs( uc.x ), abs( uc.y ) ), 0.47 );
+	shade = smoothstep( 0.2, 0.7, fall ) * ( 1.0 - cover ) * seen;
+	// gold, orange-tan, bleached, or an old brown one
+	float kind = fract( 2.0 * k.b );
+	vec3 tint = kind < 0.34 ? vec3( 0.6, 0.4, 0.09 ) : kind < 0.62 ? vec3( 0.5, 0.25, 0.06 ) : kind < 0.84 ? vec3( 0.56, 0.43, 0.2 ) : vec3( 0.2, 0.1, 0.04 );
+	return vec4( tint * leaf.rgb * mix( 0.8, 1.15, fract( 2.0 * k.r ) ), cover );
+}
+`;
+
 // ---------------------------------------------------------------- the splat material
 
 const VERTEX_PARS = `
@@ -145,7 +190,11 @@ uniform sampler2D uRock;
 uniform sampler2D uMoss;
 uniform sampler2D uDuff;
 uniform sampler2D uGrass;
+uniform sampler2D uCobble;
+uniform sampler2D uGroundAtlas;
 uniform sampler2D uGroundNoise;
+uniform vec3 uGroundSun;
+uniform float uGroundBrook;
 varying vec3 vGround;
 varying vec2 vTrail;
 varying vec4 vSplatA;
@@ -166,6 +215,7 @@ const FRAGMENT_COLOUR = `
 	vec4 gBroad = texture2D( uGroundNoise, gp / 173.0 );
 	vec4 gMid = texture2D( uGroundNoise, gp.yx / 37.0 + 0.31 );
 	vec4 gFine = texture2D( uGroundNoise, gp / 4.1 + 0.67 );
+	vec2 gSunAz = normalize( uGroundSun.xz );
 
 	// leaf litter: the tile twice, at two sizes and turned; a patch of floor takes one of them, and where two patches meet the leaf that lies on top
 	vec2 gq = mat2( 0.788, 0.616, - 0.616, 0.788 ) * gp;
@@ -176,13 +226,19 @@ const FRAGMENT_COLOUR = `
 	float gLuma = groundLuma( gLitter );
 	float gLeaf = clamp( ( sqrt( gLuma ) - 0.14 ) / 0.42, 0.0, 1.0 );
 	// the palest leaves are gold and not cream once the sun is on them
-	gLitter = max( mix( vec3( gLuma ), gLitter, 0.94 + 0.5 * smoothstep( 0.15, 0.5, gLuma ) ), 0.0 ) * vec3( 1.04, 1.02, 0.96 );
-	// drifts: lighter and darker over metres, gold where the leaves fell last, rust where they have lain wet
-	gLitter *= mix( 0.5, 1.14, 0.6 * gBroad.r + 0.4 * gMid.g );
-	gLitter = mix( gLitter, gLitter * vec3( 1.18, 1.03, 0.62 ), 0.75 * smoothstep( 0.45, 0.8, gBroad.g ) );
-	gLitter = mix( gLitter, gLitter * vec3( 0.7, 0.57, 0.5 ), 0.8 * smoothstep( 0.42, 0.8, gBroad.b ) );
+	gLitter = max( mix( vec3( gLuma ), gLitter, 0.96 + 0.5 * smoothstep( 0.15, 0.5, gLuma ) ), 0.0 ) * vec3( 1.04, 1.02, 0.94 );
+	// drifts: lighter and darker over metres, gold where the leaves fell last, brown where they have lain wet
+	gLitter *= mix( 0.66, 1.22, 0.6 * gBroad.r + 0.4 * gMid.g );
+	gLitter = mix( gLitter, gLitter * vec3( 1.16, 1.06, 0.66 ), 0.8 * smoothstep( 0.4, 0.72, gBroad.g ) );
+	gLitter = mix( gLitter, gLitter * vec3( 0.78, 0.68, 0.6 ), 0.6 * smoothstep( 0.56, 0.86, gBroad.b ) );
 	float gHeap = clamp( vSplatB.w * ( 0.55 + 0.9 * gFine.r ), 0.0, 1.0 );
 	gLitter = mix( gLitter, gLitter * 1.2 + vec3( 0.03, 0.02, 0.006 ), gHeap );
+
+	// the brook: how far the pixel is from its middle, the line the wet reaches frayed
+	float gAcross = abs( vGround.x - uGroundBrook ) + 0.45 * ( gMid.g - 0.5 ) + 0.16 * ( gFine.b - 0.5 );
+	float gWet = 1.0 - smoothstep( ${WATER_EDGE.wet[0].toFixed(2)}, ${WATER_EDGE.wet[1].toFixed(2)}, gAcross );
+	float gStony = 1.0 - smoothstep( ${WATER_EDGE.cobble[0].toFixed(2)}, ${WATER_EDGE.cobble[1].toFixed(2)}, gAcross );
+	float gScoured = 1.0 - smoothstep( ${WATER_EDGE.soil[0].toFixed(2)}, ${WATER_EDGE.soil[1].toFixed(2)}, gAcross );
 
 	// what the leaves lie on
 	vec3 gLoam = texture2D( uDirt, vTrail / ${TILE.dirt.toFixed(1)} + vec2( 0.0, 0.5 ) ).rgb;
@@ -195,9 +251,29 @@ const FRAGMENT_COLOUR = `
 	// tyres grind the leaves on the riding line to a pale dust, which also evens the dirt out
 	float gDust = vSplatA.z / max( vSplatA.y + vSplatA.z, 0.001 );
 	gLoam = mix( gLoam, vec3( ${DUST.map((v) => v.toFixed(3)).join(', ')} ) * ( 0.85 + 0.3 * gFine.g ), clamp( gDust * ( 0.8 + 1.2 * gFine.b ), 0.0, 1.0 ) );
+	// by the water the soil is black with wet
+	gLoam *= mix( 1.0, 0.4, gWet );
+	// the cut uphill of the tread is soil the spade left: damp, and with the stones of the hill in it
+	float gCut = vSplatA.y * smoothstep( ${CUT_BANK[0].toFixed(2)}, ${CUT_BANK[1].toFixed(2)}, - vTrail.y ) * ( 1.0 - smoothstep( ${CUT_BANK[2].toFixed(2)}, ${CUT_BANK[3].toFixed(2)}, - vTrail.y ) );
+	vec3 gCobble = vec3( 0.0 );
+	float gStone = 0.0;
+	if ( gCut > 0.004 || gScoured > 0.004 ) {
+		gCobble = textureGrad( uCobble, gp / ${TILE.cobble.toFixed(1)}, gdx / ${TILE.cobble.toFixed(1)}, gdy / ${TILE.cobble.toFixed(1)} ).rgb;
+		gStone = groundLuma( gCobble );
+	}
+	if ( gCut > 0.004 ) {
+		gLoam *= mix( 1.0, 0.74, gCut );
+		gLoam = mix( gLoam, gCobble * vec3( 0.62, 0.55, 0.45 ), gCut * smoothstep( 0.09, 0.14, gStone ) * smoothstep( 0.5, 0.62, 0.6 * gFine.g + 0.4 * gMid.r ) );
+	}
 	vec3 gBase = gLoam * ( vSplatA.y + vSplatA.z );
 	if ( vSplatA.w > 0.004 ) {
-		gBase += vSplatA.w * textureGrad( uMoss, gp / ${TILE.moss.toFixed(1)}, gdx / ${TILE.moss.toFixed(1)}, gdy / ${TILE.moss.toFixed(1)} ).rgb * mix( 0.75, 1.2, gMid.g );
+		// cushions at two sizes, so a bank of moss is not one flat green
+		vec3 gMoss = textureGrad( uMoss, gp / ${TILE.moss.toFixed(1)}, gdx / ${TILE.moss.toFixed(1)}, gdy / ${TILE.moss.toFixed(1)} ).rgb;
+		gMoss *= mix( 0.6, 1.25, gMid.g ) * mix( 0.8, 1.15, gFine.r );
+		gMoss = mix( gMoss, gMoss * vec3( 1.25, 1.1, 0.6 ), 0.5 * smoothstep( 0.5, 0.8, gFine.a ) );
+		// it is no lawn: leaf mould shows between the cushions, and in bare places a few steps across
+		gMoss = mix( gMoss, gLoam * 0.75, 0.85 * max( smoothstep( 0.5, 0.66, 0.55 * gFine.g + 0.45 * gMid.r ), smoothstep( 0.46, 0.58, gMid.b ) ) );
+		gBase += vSplatA.w * gMoss;
 	}
 	if ( vSplatB.x > 0.004 ) {
 		// bedrock lies in beds: the tile stretched along them
@@ -207,43 +283,102 @@ const FRAGMENT_COLOUR = `
 		vec3 gRock = textureGrad( uRock, gr, grx, gry ).rgb;
 		// a rock face on the bank shows its beds level and is not stretched down it
 		if ( vBank > 0.02 ) gRock = mix( gRock, textureGrad( uRock, gb * 1.43, gbx * 1.43, gby * 1.43 ).rgb * 0.85, vBank );
-		gRock *= mix( 0.5, 1.02, gMid.a ) * mix( 0.8, 1.06, gFine.g ) * vec3( 0.9, 0.87, 0.82 );
-		// joints: bedrock is cracked into plates, and soil and needles lie in the cracks
-		gRock *= 1.0 - 0.6 * smoothstep( 0.478, 0.5, gFine.a ) * ( 1.0 - smoothstep( 0.5, 0.522, gFine.a ) ) * ( 1.0 - smoothstep( 0.03, 0.09, gFoot ) );
-		gRock = mix( gRock, vec3( 0.36, 0.4, 0.3 ) * gRock / 0.26, 0.4 * smoothstep( 0.6, 0.72, gMid.r ) );
+		// weathered: darker than fresh stone, darker again in the hollows where the damp stays
+		gRock *= mix( 0.34, 0.86, gMid.a ) * mix( 0.72, 1.08, gFine.g ) * vec3( 0.9, 0.88, 0.84 );
+		// moss holds in the hollows and lichen greys the dry crowns
+		gRock = mix( gRock, vec3( 0.105, 0.135, 0.045 ) * mix( 0.7, 1.3, gFine.r ), 0.75 * ( 1.0 - smoothstep( 0.2, 0.42, gMid.a + 0.25 * ( gFine.b - 0.5 ) ) ) );
+		gRock = mix( gRock, vec3( 0.36, 0.4, 0.3 ) * gRock / 0.2, 0.35 * smoothstep( 0.62, 0.78, gMid.r + 0.3 * ( gFine.a - 0.5 ) ) );
 		gBase += vSplatB.x * gRock;
 	}
 	if ( vSplatB.z > 0.004 ) {
-		vec3 gGrass = textureGrad( uGrass, gp / ${TILE.grass.toFixed(1)}, gdx / ${TILE.grass.toFixed(1)}, gdy / ${TILE.grass.toFixed(1)} ).rgb * mix( 0.7, 1.2, gMid.g ) * mix( 0.76, 1.16, gFine.b );
-		// October grass: duller than a lawn, gone to straw in drifts
-		gGrass = mix( vec3( groundLuma( gGrass ) ), gGrass, 0.8 ) * vec3( 1.08, 1.0, 0.86 );
-		gGrass = mix( gGrass, gGrass * vec3( 1.5, 1.22, 0.72 ), 0.6 * smoothstep( 0.35, 0.8, gBroad.b ) );
+		// mown grass at two sizes, so it neither repeats nor smears into streaks far off
+		vec3 gGrass = textureGrad( uGrass, gp / ${TILE.grass.toFixed(1)}, gdx / ${TILE.grass.toFixed(1)}, gdy / ${TILE.grass.toFixed(1)} ).rgb;
+		float gBlade = groundLuma( gGrass );
+		// the big size only where the small one would repeat: close to the eye it would blur the blades
+		gGrass = mix( gGrass, textureGrad( uGrass, gq / ${(TILE.grass * 3.1).toFixed(2)}, gdx / ${(TILE.grass * 3.1).toFixed(2)}, gdy / ${(TILE.grass * 3.1).toFixed(2)} ).rgb, mix( 0.12, 0.45, smoothstep( 0.006, 0.05, gFoot ) ) );
+		gGrass *= mix( 0.74, 1.22, gMid.g ) * mix( 0.84, 1.16, gFine.b );
+		// swaths: the mower went up and down the field, and each pass lies a little differently
+		float gPass = dot( gp, vec2( ${Math.cos(FIELD.lie).toFixed(3)}, ${Math.sin(FIELD.lie).toFixed(3)} ) ) / ${FIELD.swath.toFixed(1)} + 0.25 * ( gBroad.r - 0.5 );
+		float gSwath = sin( 3.1416 * gPass );
+		gGrass *= 1.0 + ${FIELD.shade.toFixed(2)} * sign( gSwath ) * smoothstep( 0.0, 0.5, abs( gSwath ) ) * ( 1.0 - smoothstep( 0.25, 1.4, gFoot ) );
+		// October: clover still green in rounds, the rest gone to straw in drifts
+		gGrass = mix( gGrass, gGrass * vec3( 1.5, 1.2, 0.74 ), 0.75 * smoothstep( 0.38, 0.74, gBroad.b + 0.3 * ( gMid.a - 0.5 ) ) );
+		gGrass = mix( gGrass, gGrass * vec3( 0.66, 0.9, 0.62 ), 0.7 * smoothstep( 0.6, 0.76, gMid.r + 0.2 * ( gFine.a - 0.5 ) ) );
+		// away from the path the hay was left standing: dry, pale and uneven, and darker in its hollows
+		float gTall = smoothstep( ${FIELD.edge[0].toFixed(1)}, ${FIELD.edge[1].toFixed(1)}, abs( vTrail.y ) + 9.0 * ( gBroad.a - 0.5 ) + 2.0 * ( gMid.b - 0.5 ) );
+		vec3 gHay = vec3( 0.23, 0.2, 0.08 ) * mix( 0.6, 1.25, 0.6 * gFine.g + 0.4 * gMid.a ) * clamp( 0.45 + 5.5 * gBlade, 0.5, 2.2 );
+		gGrass = mix( gGrass, gHay, 0.7 * gTall );
+		// beside the worn line the grass is trodden short and pale
+		gGrass = mix( gGrass, vec3( 0.3, 0.25, 0.1 ) * mix( 0.8, 1.2, gFine.g ), 0.55 * ( 1.0 - smoothstep( 0.2, 0.85, abs( vTrail.y ) + 0.3 * ( gFine.r - 0.5 ) ) ) * smoothstep( 0.5, 0.9, vSplatB.z + vSplatA.y ) );
 		gBase += vSplatB.z * gGrass;
 	}
 	float gLeafy = vSplatA.x + vSplatB.y;
 	// under a full cover of leaves there is soil
 	gBase = mix( gLoam, gBase / max( 1.0 - gLeafy, 0.001 ), smoothstep( 0.0, 0.08, 1.0 - gLeafy ) );
+	// how much of what is not leaves is rock or moss
+	float gRocky = clamp( ( vSplatB.x + vSplatA.w ) / max( 1.0 - gLeafy, 0.05 ), 0.0, 1.0 );
+	if ( gScoured > 0.004 ) {
+		// the brook has washed its banks: dark soil with stones in it, then cobbles and gravel down to the water and under it
+		// gravel between the stones: the same tile a third the size
+		vec3 gGravel = textureGrad( uCobble, gq / ${(TILE.cobble * 0.37).toFixed(2)}, gdx / ${(TILE.cobble * 0.37).toFixed(2)}, gdy / ${(TILE.cobble * 0.37).toFixed(2)} ).rgb;
+		gCobble = mix( gGravel * 1.2, gCobble * 1.5, smoothstep( 0.3, 0.6, gFine.r + 2.0 * ( gStone - 0.07 ) ) ) * mix( 0.75, 1.15, gMid.b );
+		// up the bank the stones are few and big, and stand out of the soil in ones and twos
+		vec3 gBig = textureGrad( uCobble, gq / ${(TILE.cobble * 2.6).toFixed(2)} + 0.43, gdx / ${(TILE.cobble * 2.6).toFixed(2)}, gdy / ${(TILE.cobble * 2.6).toFixed(2)} ).rgb;
+		float gOut = max( gStony, smoothstep( 0.07, 0.12, groundLuma( gBig ) ) * smoothstep( 0.43, 0.57, 0.5 * gFine.g + 0.5 * gMid.r ) );
+		gCobble = mix( gBig * mix( 0.75, 1.15, gMid.b ), gCobble, gStony );
+		// the soil between them is till: grit and small stones all through it
+		vec3 gBankSoil = gLoam * mix( 0.62, 0.45, gWet ) * ( 0.55 + 4.5 * groundLuma( gGravel ) );
+		// moss keeps to the stones just clear of the water
+		gCobble = mix( gCobble, vec3( 0.085, 0.12, 0.04 ) * mix( 0.6, 1.3, gFine.a ), 0.6 * smoothstep( 0.5, 0.68, gMid.a ) * gWet * ( 1.0 - gWet ) * 4.0 * smoothstep( 0.06, 0.14, gStone ) );
+		gBase = mix( gBase, mix( gBankSoil, gCobble * mix( 1.0, 0.5, gWet ), gOut ), gScoured );
+		gRocky = mix( gRocky, 1.0, gScoured );
+	}
 	vec3 gFloor = gLitter;
 	if ( vSplatB.y > 0.004 ) {
-		// needles lie in drifts, darker where they stay damp
-		vec3 gDuff = textureGrad( uDuff, gp / ${TILE.duff.toFixed(1)}, gdx / ${TILE.duff.toFixed(1)}, gdy / ${TILE.duff.toFixed(1)} ).rgb * mix( 0.24, 0.92, 0.55 * gMid.b + 0.45 * gFine.g ) * mix( 0.62, 1.0, gBroad.r );
-		// bright leaves have blown in on the needles
-		float gBlown = smoothstep( 0.6, 0.76, gLeaf + 0.5 * ( gMid.a - 0.5 ) ) * ( 1.0 - 0.6 * smoothstep( 0.02, 0.12, gFoot ) );
+		// needles lie in a mat, dark where they stay damp and paler where they have dried
+		vec3 gDuff = textureGrad( uDuff, gp / ${TILE.duff.toFixed(1)}, gdx / ${TILE.duff.toFixed(1)}, gdy / ${TILE.duff.toFixed(1)} ).rgb * mix( 0.36, 1.12, 0.55 * gMid.b + 0.45 * gFine.g ) * mix( 0.66, 1.05, gBroad.r );
+		// old needles are grey-brown, not rust
+		gDuff = mix( vec3( groundLuma( gDuff ) ), gDuff, 0.62 ) * vec3( 0.96, 1.0, 1.06 );
+		gDuff *= mix( 1.0, 0.5, gWet );
+		// bright leaves have blown in on the needles and lie in drifts
+		float gBlown = smoothstep( 0.5, 0.68, gLeaf + 0.6 * ( gMid.a - 0.5 ) + 0.3 * ( gBroad.g - 0.5 ) ) * ( 1.0 - 0.6 * smoothstep( 0.02, 0.12, gFoot ) );
 		gFloor = mix( gLitter, mix( gDuff, gLitter, gBlown ), vSplatB.y / max( gLeafy, 0.001 ) );
 	}
 
 	// leaves over the rest: a share of cover is that share of leaves, the top ones first, each with its own outline
 	// the share of leaves a vertex states is frayed by noise, so a patch does not take the shape of the mesh
 	float gShare = clamp( gLeafy + 1.5 * gLeafy * ( 1.0 - gLeafy ) * ( 0.6 * ( gMid.a - 0.5 ) + 0.6 * ( gFine.r - 0.5 ) ), 0.0, 1.0 );
+	// on rock the leaves lie in drifts or not at all: a thin scatter cut from the carpet reads as leaves printed on the stone
+	gShare = mix( gShare, smoothstep( 0.46, 0.7, gShare ), gRocky );
 	// leaves do not lie on a bank as steep as the cut uphill of the tread: it shows its soil
-	float gCover = gShare * ( 1.0 - 0.94 * vBank ) * mix( ${SWEPT[0].toFixed(2)}, 1.0, smoothstep( ${SWEPT[1].toFixed(2)}, ${SWEPT[2].toFixed(2)}, abs( vTrail.y ) ) );
+	float gCover = gShare * ( 1.0 - 0.94 * vBank ) * ( 1.0 - 0.9 * gScoured ) * mix( ${SWEPT[0].toFixed(2)}, 1.0, smoothstep( ${SWEPT[1].toFixed(2)}, ${SWEPT[2].toFixed(2)}, abs( vTrail.y ) ) );
 	float gEdge = clamp( 0.07 + 5.0 * gFoot, 0.07, 0.5 );
 	float gTop = mix( gEdge, 1.0 - gEdge, clamp( gLeaf + 0.3 * ( gFine.a - 0.5 ), 0.0, 1.0 ) );
 	float gMask = smoothstep( 1.0 - gCover - gEdge, 1.0 - gCover + gEdge, gTop );
 	// a leaf on bare ground lies a little clear of it
 	float gUnder = smoothstep( 1.0 - gCover - gEdge - 0.16, 1.0 - gCover + gEdge, gTop ) - gMask;
 	vec3 gColour = mix( gBase * ( 1.0 - 0.45 * gUnder ), gFloor, gMask );
+	if ( gRocky > 0.2 ) {
+		// single leaves on the bare rock, more of them toward a drift and in the wet
+		float gCast;
+		float gThin = ( 0.2 + 0.5 * gLeafy + 0.25 * gWet ) * smoothstep( 0.2, 0.6, gRocky ) * ( 1.0 - vBank ) * ( 0.5 + gMid.b );
+		vec4 gOne = trailLooseLeaf( uGroundNoise, uGroundAtlas, gp, gdx, gdy, gThin, gSunAz, gCast );
+		gColour = mix( gColour * ( 1.0 - 0.5 * gCast * ( 1.0 - gMask ) ), gOne.rgb, gOne.a * ( 1.0 - gMask ) );
+		// too far to tell one from another, they are a warm cast on the stone
+		gColour = mix( gColour, vec3( 0.42, 0.27, 0.08 ), 0.16 * gThin * smoothstep( ${LOOSE.gone[0].toFixed(3)}, ${LOOSE.gone[1].toFixed(3)}, gFoot ) * ( 1.0 - gMask ) );
+	}
+	// the floor is not flat: hummocks a pace across lean to the low sun or away from it, and it does not reach down between the leaves
+	vec2 gTilt = ${RELIEF.fine.toFixed(2)} * ( gFine.rg - 0.5 ) + ${RELIEF.mid.toFixed(2)} * ( gMid.ba - 0.5 );
+	float gSmooth = clamp( vSplatA.y + vSplatA.z + vSplatB.x * ( 1.0 - gMask ), 0.0, 1.0 );
+	float gCatch = 1.0 - dot( gTilt, gSunAz ) * mix( 1.0, 0.35, gSmooth ) * length( uGroundSun.xz ) / max( uGroundSun.y, 0.1 );
+	gCatch *= mix( 1.0, mix( ${RELIEF.leaf[0].toFixed(2)}, ${RELIEF.leaf[1].toFixed(2)}, gLeaf ), gMask );
+	gCatch = clamp( gCatch, ${RELIEF.least.toFixed(2)}, ${RELIEF.most.toFixed(2)} );
 	diffuseColor.rgb = gColour * ( 1.0 - trailContactAt( vGround ) );
+`;
+
+// after the lights: the direct sun on the floor takes the relief worked out with the colour
+const FRAGMENT_SUN = `
+	reflectedLight.directDiffuse *= gCatch;
 `;
 
 function groundMaterial(env, contact) {
@@ -257,7 +392,11 @@ function groundMaterial(env, contact) {
     uMoss: { value: textures.moss },
     uDuff: { value: textures.duff },
     uGrass: { value: textures.grass },
+    uCobble: { value: textures.cobble },
+    uGroundAtlas: { value: textures.atlas },
     uGroundNoise: { value: textures.noise },
+    uGroundSun: { value: sunOf(env) },
+    uGroundBrook: { value: env.course.position(BROOK.s)[0] },
     ...contact.uniforms,
   };
   material.onBeforeCompile = (shader) => {
@@ -266,8 +405,9 @@ function groundMaterial(env, contact) {
       .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERTEX_MAIN}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FRAGMENT_PARS}${contact.glsl}`)
-      .replace('#include <map_fragment>', FRAGMENT_COLOUR);
+      .replace('#include <common>', `#include <common>\n${FRAGMENT_PARS}${contact.glsl}${LOOSE_LEAVES}`)
+      .replace('#include <map_fragment>', FRAGMENT_COLOUR)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${FRAGMENT_SUN}`);
   };
   material.customProgramCacheKey = () => 'trail-ground';
   // fog, grade and the canopy shade over the sun come with the hook of the atmosphere
