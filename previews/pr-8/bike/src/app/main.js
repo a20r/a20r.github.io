@@ -1,6 +1,7 @@
 // Entry point: stage, simulation, model, frame loop and the app API for the UI layer (also at window.bikeApp).
 
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SPEC } from '../spec.js';
 import { shockState, measureGeometry, fk, restBase } from '../kinematics.js';
 import { buildBike } from '../model/bike.js';
@@ -116,6 +117,7 @@ let scenes = null;
 let sink = null; // where the keyboard reports the ride keys, when a scene listens
 let hud = null;
 let canvas = null;
+let studioEnvironment = null; // the studio's environment map, made on the GPU by the stage
 let selection = null;
 let raf = 0;
 let last = 0;
@@ -468,6 +470,32 @@ function hasWebGL() {
   }
 }
 
+// After a lost context an environment map, which lives on the GPU only, is black: the studio's is drawn again into its own target, the one the scene manager keeps.
+function contextRestored() {
+  const make = THREE.PMREMGenerator.prototype._allocateTarget;
+  if (studioEnvironment && typeof make === 'function') {
+    const pmrem = new THREE.PMREMGenerator(stage.renderer);
+    // a target like the one the stage drew into, around the same texture
+    pmrem._allocateTarget = function () {
+      const target = make.call(this);
+      target.texture = studioEnvironment;
+      return target;
+    };
+    const room = new RoomEnvironment();
+    pmrem.fromScene(room, 0.03);
+    pmrem.dispose();
+    room.dispose();
+  }
+  const scene = scenes ? scenes.current : null;
+  if (scene && scene.restored) scene.restored();
+}
+
+// The scene on screen lets its own objects go while the old context is gone, where deleting them is silent.
+function contextLost() {
+  const scene = scenes ? scenes.current : null;
+  if (scene && scene.lost) scene.lost();
+}
+
 async function boot() {
   canvas = document.getElementById('scene');
   if (!hasWebGL()) throw Object.assign(new Error('WebGL 2 is not available'), { code: 'no-webgl' });
@@ -475,6 +503,10 @@ async function boot() {
   const fixedRatio = parseFloat(query.get('dpr')) || null;
   stage = createStage(canvas, { pixelRatio: fixedRatio || Math.min(window.devicePixelRatio || 1, 2) });
   app.stage = stage;
+  studioEnvironment = stage.scene.environment;
+  // after the renderer's own listener, which sets the context up again
+  canvas.addEventListener('webglcontextrestored', contextRestored);
+  canvas.addEventListener('webglcontextlost', contextLost);
   stage.scene.fog = new THREE.Fog(stage.scene.background, 30, 95);
   quality = createQuality({
     renderer: stage.renderer,

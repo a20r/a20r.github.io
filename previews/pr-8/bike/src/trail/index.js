@@ -32,6 +32,7 @@ const HAUL_SPEED = 1; // m/s backwards, the most a force left on the bike may dr
 const HAUL_TIME = 0.5; // s of that before the force lets go
 const HAUL_REACH = 10; // m back from the furthest point of a hold that any hand may take the bike
 const HAUL_END = 12; // m before the finish line where a force left behind lets go of a bike that rides on
+const SLOW_ENTRY = 10000; // ms of the scene's own work in an entry, building and compiling, after which the ride starts a tier down; the page's frames between slices are not counted
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 
@@ -129,9 +130,11 @@ export function createTrailScene(ctx) {
   let still = 0; // frames to draw before that still is on the canvas
   let reached = NaN; // m along the trail, the furthest the bike got in the hold under way
   let hauled = 0; // s a force left on the bike has dragged it backwards
+  let entryWork = 0; // ms of building since the last entry ended, as the pacers count it
+  let lostOn = false; // the scenery was let go when the context went, and waits for it to come back
   // ms: all of prepare() by the clock and the building in it, its longest stretch without a frame (and on a page too slow to animate, where slices are longer),
   // the longest single step of a building generator and whose it was, the parts that cannot be cut, the last enter() and its shader compile; slices and late are counts
-  const timings = { prepare: 0, work: 0, slice: 0, stretched: 0, slices: 0, late: 0, step: [0, ''], blocks: {}, enter: 0, compile: 0 };
+  const timings = { prepare: 0, work: 0, slice: 0, stretched: 0, slices: 0, late: 0, step: [0, ''], blocks: {}, enter: 0, compile: 0, own: 0 };
 
   async function prepare(onProgress = () => {}, options = {}) {
     if (course) return;
@@ -202,6 +205,7 @@ export function createTrailScene(ctx) {
       timings.work = pacer.work;
       timings.prepare = performance.now() - started;
     }
+    entryWork = timings.work;
     onProgress(1);
   }
 
@@ -268,7 +272,10 @@ export function createTrailScene(ctx) {
       for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
         if (hooked.has(material)) continue;
         hooked.add(material);
-        if (attach) scenery.attach(material);
+        if (!attach) continue;
+        // the studio's programs of this material go now, not at exit: the trail compiles its own, and exit() disposes it again either way
+        if (!scenery.plain) material.dispose();
+        scenery.attach(material);
       }
     });
   }
@@ -307,9 +314,25 @@ export function createTrailScene(ctx) {
     cameras.update(0, now, session);
     scenery.update(0, now, camera);
     try {
-      // off the main thread where the browser can; elsewhere the programs are made here and the first frame waits for the driver
-      if (renderer.extensions.has('KHR_parallel_shader_compile')) await Promise.race([renderer.compileAsync(scene, camera), new Promise((resolve) => setTimeout(resolve, COMPILE_LIMIT))]);
-      else renderer.compile(scene, camera);
+      // the renderer compiles hidden objects too: the studio's own ground is left out, and the shadow proxy, which only the depth material draws
+      const roots = scene.children.filter((o) => o !== proxy.group && o.visible);
+      const all = async () => {
+        // off the main thread where the browser can; elsewhere the programs are made here and the first frame waits for the driver
+        if (renderer.extensions.has('KHR_parallel_shader_compile')) await Promise.race([Promise.all(roots.map((o) => renderer.compileAsync(o, camera, scene))), new Promise((resolve) => setTimeout(resolve, COMPILE_LIMIT))]);
+        else for (const o of roots) renderer.compile(o, camera, scene);
+      };
+      await all();
+      // a ladder that may still step takes the sun's shadow away on its last rung, and every lit material then needs other programs: they are made now too
+      if (!ladder.locked && stage.sun.castShadow) {
+        stage.sun.castShadow = false;
+        relight();
+        try {
+          await all();
+        } finally {
+          stage.sun.castShadow = true;
+          relight();
+        }
+      }
     } catch {
       // not fatal: the first frame compiles whatever is missing
     }
@@ -404,6 +427,8 @@ export function createTrailScene(ctx) {
     app.set('tool', 'orbit');
     app.set('showRider', false);
     app.set('paused', false);
+    // the studio's slow motion would play the ride slowed with the Slow chip off; scenes.js puts it back on exit
+    app.set('timeScale', 1);
     if (options.ui === false && typeof document !== 'undefined') {
       // no chrome, for captures; the whole picture is the view then
       chrome = document.getElementById('ui');
@@ -446,6 +471,10 @@ export function createTrailScene(ctx) {
     if (options.freeze !== undefined) freeze(options.freeze);
     else spawn({ at: +options.at || 0 });
     await compile();
+    // DESIGN 10.5: a slow entry starts the ride a tier down, judged by the scene's own work; a software renderer is slow at drawing the page, not at this
+    timings.own = entryWork + timings.compile;
+    entryWork = 0;
+    if (timings.own > SLOW_ENTRY && ladder.drop()) stats.tier = ladder.tier;
     timings.enter = performance.now() - started;
   }
 
@@ -459,6 +488,7 @@ export function createTrailScene(ctx) {
       }
     } finally {
       pacer.close();
+      entryWork += pacer.work;
     }
   }
 
@@ -484,6 +514,23 @@ export function createTrailScene(ctx) {
     debug.dispose();
     proxy.release();
     scenery.release();
+  }
+
+  // The WebGL context went with the scenery on screen: its objects are let go now, while a delete is a silent no-op, not in the new context.
+  function lost() {
+    if (!scenery || scenery.shelved || scenery.plain || !stage.renderer) return;
+    scenery.release();
+    lostOn = true;
+  }
+
+  // The WebGL context came back: what lives on the GPU only, the environment map of the look, is made again as at the next entry.
+  function restored() {
+    if (!scenery || scenery.plain || !stage.renderer) return;
+    if (!scenery.shelved) scenery.release();
+    else if (!lostOn) return;
+    lostOn = false;
+    for (const step of scenery.restore()) void step;
+    if (scenery.look.environment) stage.scene.environment = scenery.look.environment;
   }
 
   // Undoes what the scene manager does not save: the scene's own objects, hooks and marks.
@@ -517,6 +564,7 @@ export function createTrailScene(ctx) {
     chrome = null;
     proxied = false;
     delete app.trail;
+    lostOn = false;
     shelve();
   }
 
@@ -638,7 +686,7 @@ export function createTrailScene(ctx) {
     name: 'trail',
     modes: ['upright'],
     get terrain() { return terrain; },
-    prepare, enter, exit, shelve, spawn, beforeStep,
+    prepare, enter, exit, shelve, lost, restored, spawn, beforeStep,
     pose: place,
     camera, present,
     groundHeight: (x, z) => scenery.groundHeight(x, z) + FLOOR,

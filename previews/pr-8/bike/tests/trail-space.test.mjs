@@ -670,7 +670,8 @@ test('trail scenes: into the trail and back, the studio is what it was, to the l
   assert.equal(trail.terrain.io, studioTerrain.io);
   assert.equal(sim.mode, 'upright');
   assert.equal(sim.controls.riderMass, 80);
-  assert.deepEqual([ctx.settings.tool, ctx.settings.showRider, ctx.settings.paused, ctx.settings.timeScale], ['orbit', false, false, 0.25]);
+  // the studio's slow motion stays in the studio: the ride starts at full speed
+  assert.deepEqual([ctx.settings.tool, ctx.settings.showRider, ctx.settings.paused, ctx.settings.timeScale], ['orbit', false, false, 1]);
   assert.equal(app.trail.rider.cruise, 9);
   assert.equal(app.trail.session.phase, 'settling');
   assert.equal(app.trail.stats.tier, 'desktop');
@@ -1401,4 +1402,101 @@ test('trail scenes: an address that names no scene is the studio, and the name l
     if (had) Object.defineProperty(globalThis, 'window', had);
     else delete globalThis.window;
   }
+});
+
+test('trail scenes: an entry whose own work takes over 10 s starts the ride a tier down; a locked tier and a quick entry keep theirs', async () => {
+  const { TIERS } = await import('../src/trail/tiers.js');
+  const real = performance.now;
+  // a device a few hundred times slower at the scene's work: the clock the pacers read runs that much faster while the trail loads
+  const slowly = async (work) => {
+    const t0 = real.call(performance);
+    performance.now = () => t0 + (real.call(performance) - t0) * 400;
+    try {
+      return await work();
+    } finally {
+      performance.now = real;
+    }
+  };
+
+  const quick = fakeApp();
+  const before = lookOf(quick.ctx);
+  const trail = await quick.scenes.go('trail');
+  assert.ok(quick.ctx.app.trail.timings.own < 10000, `own work ${quick.ctx.app.trail.timings.own.toFixed(0)} ms`);
+  assert.deepEqual([quick.ctx.app.trail.stats.tier, trail.quality.tier, trail.quality.rung], ['desktop', 'desktop', 0]);
+  await quick.scenes.go('studio');
+
+  const slow = fakeApp();
+  const slowTrail = await slowly(() => slow.scenes.go('trail'));
+  const { timings, stats } = slow.ctx.app.trail;
+  assert.ok(timings.own > 10000, `own work ${timings.own.toFixed(0)} ms`);
+  assert.equal(stats.tier, 'phone');
+  assert.equal(slowTrail.quality.tier, 'phone');
+  // node has no screen: the pixel ratio is 1
+  assert.deepEqual(slowTrail.quality.state, { tier: 'phone', ...TIERS.phone, pixelRatio: 1 });
+  // what the step settled on is in force: the shadow map of the phone tier
+  assert.equal(slow.ctx.stage.sun.shadow.mapSize.x, TIERS.phone.shadow);
+  await slow.scenes.go('studio');
+  assert.equal(lookOf(slow.ctx), before, 'the studio is as it was');
+  // the next entry builds nothing and keeps the tier it dropped to
+  await slow.scenes.go('trail');
+  assert.ok(slow.ctx.app.trail.timings.own < 10000);
+  assert.equal(slow.ctx.app.trail.stats.tier, 'phone');
+  await slow.scenes.go('studio');
+
+  // a tier from the address locks the ladder, and a slow entry leaves it alone
+  const locked = fakeApp();
+  const lockedTrail = await slowly(() => locked.scenes.go('trail', { tier: 'desktop' }));
+  assert.ok(locked.ctx.app.trail.timings.own > 10000);
+  assert.deepEqual([locked.ctx.app.trail.stats.tier, lockedTrail.quality.tier, lockedTrail.quality.rung], ['desktop', 'desktop', 0]);
+  await locked.scenes.go('studio');
+});
+
+test('trail bike shadow: one low mesh per body of the model, posed from the bodies and cast in the shadow pass only', async () => {
+  const SPEC = await import('../src/spec.js');
+  const { createBikeShadow } = await import('../src/trail/bike-shadow.js');
+  const root = new THREE.Group();
+  const bodies = {};
+  for (const body of SPEC.BODIES) root.add((bodies[body.name] = new THREE.Group()));
+  const proxy = createBikeShadow({ bike: { root, bodies } });
+  assert.equal(proxy.calls, 10, 'every rigid body casts');
+  assert.equal(proxy.group.children.length, proxy.calls);
+  assert.equal(proxy.triangles, 984);
+  assert.equal(proxy.group.visible, false, 'never in the picture');
+  const box = new THREE.Box3();
+  for (const mesh of proxy.group.children) {
+    assert.equal(mesh.castShadow, true);
+    assert.equal(mesh.matrixAutoUpdate, false);
+    assert.ok(bodies[mesh.name.replace('trail-bike-shadow-', '')], `${mesh.name} belongs to a body`);
+    box.setFromBufferAttribute(mesh.geometry.getAttribute('position'));
+    for (const v of [box.min, box.max]) assert.ok(Math.max(Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)) < 0.65, `${mesh.name} stays within the bike`);
+  }
+  // a wheel is a hoop of about the tyre's size in its own plane, thin across it
+  for (const name of ['rearWheel', 'frontWheel']) {
+    box.setFromBufferAttribute(proxy.group.getObjectByName(`trail-bike-shadow-${name}`).geometry.getAttribute('position'));
+    assert.ok(box.max.x > 0.3 && box.max.x < 0.42 && box.max.y > 0.3 && box.max.y < 0.42 && box.max.z < 0.1, `${name}: ${box.max.toArray().map((x) => x.toFixed(2))}`);
+  }
+  // posed: each mesh takes its body's place in the world
+  bodies.frame.position.set(1, 0.6, -2);
+  bodies.frontWheel.position.set(1.6, 0.36, -2);
+  bodies.frontWheel.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 1.2);
+  root.position.set(5, 1, 0);
+  root.updateMatrixWorld(true);
+  proxy.update();
+  for (const mesh of proxy.group.children) {
+    const body = bodies[mesh.name.replace('trail-bike-shadow-', '')];
+    assert.deepEqual(mesh.matrixWorld.elements, body.matrixWorld.elements, mesh.name);
+  }
+  proxy.show(true);
+  assert.equal(proxy.group.visible, true, 'shown for the shadow pass');
+  proxy.show(false);
+  assert.equal(proxy.group.visible, false);
+  // a model without some bodies casts what it has
+  assert.equal(createBikeShadow({ bike: { root, bodies: { frame: bodies.frame } } }).calls, 1);
+  assert.equal(createBikeShadow({ bike: null }).calls, 0);
+  // release gives the buffers back and keeps the meshes; dispose lets go of all
+  proxy.release();
+  assert.equal(proxy.group.children.length, 10);
+  proxy.dispose();
+  assert.equal(proxy.group.children.length, 0);
+  assert.equal(proxy.calls, 0);
 });

@@ -21,6 +21,8 @@ const THROWN = {
   plank: { drop: 7 },
   grass: { blade: 9, dust: 4 },
 };
+// the names of each kind's things, listed once so a frame lists nothing
+const THROWN_WHAT = Object.fromEntries(Object.entries(THROWN).map(([kind, rates]) => [kind, Object.keys(rates)]));
 const CRUISE = 7; // m/s at which the rates above hold
 const FRONT = 0.35; // the front tyre's share of what the rear throws
 const GROUNDED = 0.25; // strength of the contact shade over which a tyre is on the ground
@@ -30,7 +32,7 @@ const DUST_LIFE = 1.25; // s a puff lasts: with the tier's count of puffs it bou
 // the brook: m from the trail within which a fall sprays, m from the brook at which the bike is near enough, puffs of mist and drops per fall each second
 const SPRAY = { reach: 9, near: 45, puff: 1.1, drop: 2.4 };
 // linear reflectance of what flies
-const TINTS = { crumb: [0.1, 0.06, 0.032], grit: [0.3, 0.28, 0.25], drop: [0.72, 0.78, 0.84], dust: [0.5, 0.41, 0.3], mist: [0.82, 0.86, 0.9], blade: [0.34, 0.33, 0.09] };
+const TINTS = { crumb: [0.1, 0.06, 0.032], grit: [0.3, 0.28, 0.25], drop: [0.72, 0.78, 0.84], dust: [0.5, 0.41, 0.3], mist: [0.82, 0.86, 0.9], blade: [0.34, 0.33, 0.09], red: [0.5, 0.07, 0.02], brown: [0.62, 0.3, 0.035] };
 const [LEAF, DOT, PUFF] = [0, 1, 3]; // how a particle is drawn and moves: a leaf that flutters down, a dot that flies, a puff that hangs
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
@@ -152,6 +154,7 @@ export function createParticles(env) {
   const wheels = [{ on: false, air: 0, owed: {}, x: NaN, y: 0, z: 0 }, { on: false, air: 0, owed: {}, x: NaN, y: 0, z: 0 }];
   const pace = { speed: NaN, brake: 0, puff: 0, drop: 0 };
   const axes = { f: [0, 0, 0], side: [0, 0, 0] }; // ahead and to the side of the bike, kept so a frame makes nothing new
+  const shaded = [0, 0, 0]; // the tint of a thrown leaf, read by emit() at once
   const SPRAY_ATTRIBUTES = ['aBirth', 'aMove', 'aLook', 'aTint'];
 
   // One particle into the ring: the oldest gives way. v: its velocity; life 0 picks the time a thrown thing takes to come down again.
@@ -162,17 +165,33 @@ export function createParticles(env) {
     spray.next = (i + 1) % cap;
     if (!life) {
       // step the flight until it is back at the height it left from
-      const [drag, sink] = MOTION[kind === LEAF ? LEAF : DOT];
+      const motion = MOTION[kind === LEAF ? LEAF : DOT];
+      const drag = motion[0];
+      const sink = motion[1];
       for (life = 0.08; life < 2.2; life += 0.04) {
         const glide = (1 - Math.exp(-drag * life)) / drag;
         if (vy * glide - sink * (life - glide) < -0.03) break;
       }
     }
     const born = clock.value - late;
-    spray.birth.set([x, y, z, born], i * 4);
-    spray.move.set([vx, vy, vz, kind], i * 4);
-    spray.look.set([size, life, rnd(), grow], i * 4);
-    spray.tint.set([tint[0], tint[1], tint[2], alpha], i * 4);
+    const o = i * 4;
+    const { birth, move, look, tint: colour } = spray;
+    birth[o] = x;
+    birth[o + 1] = y;
+    birth[o + 2] = z;
+    birth[o + 3] = born;
+    move[o] = vx;
+    move[o + 1] = vy;
+    move[o + 2] = vz;
+    move[o + 3] = kind;
+    look[o] = size;
+    look[o + 1] = life;
+    look[o + 2] = rnd();
+    look[o + 3] = grow;
+    colour[o] = tint[0];
+    colour[o + 1] = tint[1];
+    colour[o + 2] = tint[2];
+    colour[o + 3] = alpha;
     spray.dirty = true;
     spray.last = Math.max(spray.last, born + life);
   }
@@ -180,9 +199,11 @@ export function createParticles(env) {
   // What one tyre throws in this step. w: its record; c: its contact; f and side: along the trail and to its right; drive: how hard the tyre works.
   function throwFrom(w, c, kind, f, side, speed, drive, share, dt) {
     const rates = THROWN[kind] || THROWN.leaves;
+    const things = THROWN_WHAT[kind] || THROWN_WHAT.leaves;
     const fresh = !(Math.hypot(c.x - w.x, c.z - w.z) < 3);
     const gain = Math.min(1.2, 0.45 + speed / 9);
-    for (const what of Object.keys(rates)) {
+    for (let k = 0; k < things.length; k++) {
+      const what = things[k];
       let rate = rates[what] * drive * share * (settings.spray / MOST);
       if (what === 'dust') rate = Math.min(rate * (1 + 3 * pace.brake), settings.dust / DUST_LIFE / (1 + FRONT));
       w.owed[what] = (w.owed[what] || 0) + rate * dt;
@@ -197,10 +218,11 @@ export function createParticles(env) {
         const late = (1 - t) * dt;
         if (what === 'leaf' || what === 'blade') {
           const along = speed * (0.08 + 0.24 * rnd());
-          const tint = what === 'blade' ? TINTS.blade : rnd() < 0.2 ? [0.5, 0.07, 0.02] : [0.62, 0.3, 0.035];
+          const tint = what === 'blade' ? TINTS.blade : rnd() < 0.2 ? TINTS.red : TINTS.brown;
           const shade = 0.7 + 0.6 * rnd();
+          for (let j = 0; j < 3; j++) shaded[j] = tint[j] * shade;
           emit(LEAF, x, y, z, f[0] * along + side[0] * out * 1.1, (0.9 + 1.9 * rnd()) * gain, f[2] * along + side[2] * out * 1.1,
-            what === 'blade' ? 0.05 + 0.04 * rnd() : 0.09 + 0.06 * rnd(), 0, [tint[0] * shade, tint[1] * shade, tint[2] * shade], 1, 0, late);
+            what === 'blade' ? 0.05 + 0.04 * rnd() : 0.09 + 0.06 * rnd(), 0, shaded, 1, 0, late);
         } else if (what === 'crumb' || what === 'drop') {
           const along = speed * (0.12 + 0.4 * rnd());
           const tint = what === 'drop' ? TINTS.drop : kind === 'rock' ? TINTS.grit : TINTS.crumb;

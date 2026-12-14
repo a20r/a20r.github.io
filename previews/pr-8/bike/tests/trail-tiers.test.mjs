@@ -470,3 +470,32 @@ test('trail tiers: on the last rung the ladder says when the scene still runs un
   feed(top, 1 / 10, 3 * FRAMES);
   assert.equal(top.tooSlow, false);
 });
+
+test('trail tiers: drop() puts the next tier in force at once, keeps whatever was cheaper already, and leaves the rungs below it to try', () => {
+  const { ladder, applied } = make({ tier: 'desktop', deviceRatio: 2 });
+  assert.equal(ladder.tier, 'desktop');
+  assert.equal(ladder.drop(), true);
+  assert.equal(ladder.tier, 'phone');
+  assert.deepEqual(ladder.state, { tier: 'phone', ...TIERS.phone });
+  assert.deepEqual([ladder.rung, ladder.planRung, applied.length], [1, 0, 1]);
+  assert.equal(applied[0], ladder.state);
+  // the first window after it is not measured; then the ladder steps on from the phone preset, pixel ratio first
+  feed(ladder, SLUGGISH, 3 * FRAMES);
+  assert.deepEqual([ladder.rung, ladder.planRung, ladder.state.pixelRatio, ladder.tier], [2, 1, 1.5, 'phone']);
+  assert.equal(ladder.drop(), true);
+  assert.deepEqual(ladder.state, { tier: 'low', ...TIERS.low });
+  assert.equal(ladder.drop(), false, 'nothing below the low tier');
+  assert.equal(ladder.tier, 'low');
+
+  // at the bottom of the desktop ladder every setting is cheaper than the phone preset already: only the name changes
+  const { ladder: walked } = descend({ tier: 'desktop', deviceRatio: 2 });
+  const bottom = walked.state;
+  assert.equal(walked.drop(), true);
+  assert.deepEqual(walked.state, { ...bottom, tier: 'phone' });
+  assert.equal(walked.bottom, true);
+
+  // a ladder the address locked never drops
+  const { ladder: locked, applied: none } = make({ tier: 'desktop', locked: true });
+  assert.equal(locked.drop(), false);
+  assert.deepEqual([locked.tier, locked.rung, none.length], ['desktop', 0, 0]);
+});

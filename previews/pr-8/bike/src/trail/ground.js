@@ -15,7 +15,7 @@ const SWEPT = [0.45, 0.03, 0.28]; // share of its leaves the riding line keeps, 
 const BANK = [0.62, 0.84]; // the cosine of the slope across the trail at which a bank is all bare soil, and at which leaves lie on it as anywhere
 const RELIEF = { fine: 0.36, mid: 0.24, leaf: [0.4, 1.14], least: 0.22, most: 2.1 }; // slope of the hummocks of the floor at two sizes, the sun a gap between leaves and a leaf top get, and the limits of the whole
 const LOOSE = { cell: 0.2, size: [0.5, 0.68], most: 0.62, shadow: 0.014, gone: [0.02, 0.06] }; // single fallen leaves: m of ground to a leaf, its size as a share of that, the share of the places that hold one at most, m its shadow is cast, m under a pixel over which it goes
-const FIELD = { lie: 1.2, swath: 2.6, shade: 0.11, edge: [9, 20] }; // the hayfield: rad from +X the mower ran, m a pass is wide, how much one pass differs from the next, m from the path over which mown grass gives way to standing hay
+const FIELD = { lie: 1.2, swath: 2.6, shade: 0.05, edge: [5, 15] }; // the hayfield: rad from +X the mower ran, m a pass is wide, how much one pass differs from the next, m from the path over which mown grass gives way to standing hay
 const CUT_BANK = [0.3, 0.5, 1.2, 1.7]; // m uphill of the centre line over which the soil of the cut begins and ends
 const WATER_EDGE = { cobble: [0.7, 1.1], soil: [1.5, 2.1], wet: [0.55, 1.5] }; // m from the middle of the brook: where cobbles give way to soil, where bare soil gives way to the floor of the woods, and where the wet dries out
 
@@ -302,12 +302,14 @@ const FRAGMENT_COLOUR = `
 		float gSwath = sin( 3.1416 * gPass );
 		gGrass *= 1.0 + ${FIELD.shade.toFixed(2)} * sign( gSwath ) * smoothstep( 0.0, 0.5, abs( gSwath ) ) * ( 1.0 - smoothstep( 0.25, 1.4, gFoot ) );
 		// October: clover still green in rounds, the rest gone to straw in drifts
-		gGrass = mix( gGrass, gGrass * vec3( 1.5, 1.2, 0.74 ), 0.75 * smoothstep( 0.38, 0.74, gBroad.b + 0.3 * ( gMid.a - 0.5 ) ) );
+		gGrass = mix( gGrass, vec3( groundLuma( gGrass ) ) * vec3( 1.25, 1.08, 0.62 ), 0.45 );
+		gGrass = mix( gGrass, gGrass * vec3( 1.5, 1.2, 0.74 ), 0.85 * smoothstep( 0.3, 0.66, gBroad.b + 0.3 * ( gMid.a - 0.5 ) ) );
+		gGrass *= mix( 0.72, 1.08, smoothstep( 0.3, 0.7, gFine.g ) );
 		gGrass = mix( gGrass, gGrass * vec3( 0.66, 0.9, 0.62 ), 0.7 * smoothstep( 0.6, 0.76, gMid.r + 0.2 * ( gFine.a - 0.5 ) ) );
 		// away from the path the hay was left standing: dry, pale and uneven, and darker in its hollows
 		float gTall = smoothstep( ${FIELD.edge[0].toFixed(1)}, ${FIELD.edge[1].toFixed(1)}, abs( vTrail.y ) + 9.0 * ( gBroad.a - 0.5 ) + 2.0 * ( gMid.b - 0.5 ) );
-		vec3 gHay = vec3( 0.23, 0.2, 0.08 ) * mix( 0.6, 1.25, 0.6 * gFine.g + 0.4 * gMid.a ) * clamp( 0.45 + 5.5 * gBlade, 0.5, 2.2 );
-		gGrass = mix( gGrass, gHay, 0.7 * gTall );
+		vec3 gHay = mix( vec3( 0.25, 0.19, 0.08 ), vec3( 0.2, 0.12, 0.06 ), smoothstep( 0.55, 0.8, gMid.r ) ) * mix( 0.6, 1.25, 0.6 * gFine.g + 0.4 * gMid.a ) * clamp( 0.45 + 5.5 * gBlade, 0.5, 2.2 );
+		gGrass = mix( gGrass, gHay, 0.8 * gTall );
 		// beside the worn line the grass is trodden short and pale
 		gGrass = mix( gGrass, vec3( 0.3, 0.25, 0.1 ) * mix( 0.8, 1.2, gFine.g ), 0.55 * ( 1.0 - smoothstep( 0.2, 0.85, abs( vTrail.y ) + 0.3 * ( gFine.r - 0.5 ) ) ) * smoothstep( 0.5, 0.9, vSplatB.z + vSplatA.y ) );
 		gBase += vSplatB.z * gGrass;
@@ -321,7 +323,7 @@ const FRAGMENT_COLOUR = `
 		// the brook has washed its banks: dark soil with stones in it, then cobbles and gravel down to the water and under it
 		// gravel between the stones: the same tile a third the size
 		vec3 gGravel = textureGrad( uCobble, gq / ${(TILE.cobble * 0.37).toFixed(2)}, gdx / ${(TILE.cobble * 0.37).toFixed(2)}, gdy / ${(TILE.cobble * 0.37).toFixed(2)} ).rgb;
-		gCobble = mix( gGravel * 1.2, gCobble * 1.5, smoothstep( 0.3, 0.6, gFine.r + 2.0 * ( gStone - 0.07 ) ) ) * mix( 0.75, 1.15, gMid.b );
+		gCobble = mix( gGravel * 0.9, gCobble * 1.05, smoothstep( 0.3, 0.6, gFine.r + 2.0 * ( gStone - 0.07 ) ) ) * mix( 0.6, 1.15, gMid.b );
 		// up the bank the stones are few and big, and stand out of the soil in ones and twos
 		vec3 gBig = textureGrad( uCobble, gq / ${(TILE.cobble * 2.6).toFixed(2)} + 0.43, gdx / ${(TILE.cobble * 2.6).toFixed(2)}, gdy / ${(TILE.cobble * 2.6).toFixed(2)} ).rgb;
 		float gOut = max( gStony, smoothstep( 0.07, 0.12, groundLuma( gBig ) ) * smoothstep( 0.43, 0.57, 0.5 * gFine.g + 0.5 * gMid.r ) );

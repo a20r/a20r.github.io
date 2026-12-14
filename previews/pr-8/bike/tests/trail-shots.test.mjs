@@ -465,18 +465,18 @@ test('trail shots: the side cameras ride their lanes, inside them by the camera 
   }
 });
 
-test('trail shots: the drone looks down at about 42 degrees from 9 m up and 9.5 m back, under the crowns', () => {
+test('trail shots: the drone looks down at about 70 degrees from 20 m up and 7 m back, over the crowns', () => {
   for (let s = 190; s <= 246; s += 2) {
     const pose = poseAt(s, 7);
     const out = evaluate('drone', pose, course, WIDE, 0);
     const at = course.fromWorld(out.position[0], out.position[2]);
-    assert.ok(Math.abs(at[0] - (s - 9.5)) < 0.02 && Math.abs(at[1]) < 1e-6, 'on the centre line 9.5 m back');
-    assert.ok(Math.abs(out.position[1] - railY(s - 9.5) - 9) < 1e-9);
+    assert.ok(Math.abs(at[0] - (s - 7)) < 0.02 && Math.abs(at[1]) < 1e-6, 'on the centre line 7 m back');
+    assert.ok(Math.abs(out.position[1] - railY(s - 7) - 20) < 1e-9);
     const down = Math.atan2(out.position[1] - out.target[1], Math.hypot(out.target[0] - out.position[0], out.target[2] - out.position[2])) / DEG;
-    assert.ok(down > 38 && down < 46, `${down.toFixed(1)} degrees down at ${s}`);
+    assert.ok(down > 64 && down < 76, `${down.toFixed(1)} degrees down at ${s}`);
     const seen = project(out, WIDE, bikePoint(pose, MIDDLE));
     assert.ok(Math.abs(seen.x) < 0.12 && Math.abs(seen.y) < 0.12, 'the bike is in the middle');
-    assert.equal(out.fov, 42);
+    assert.equal(out.fov, 36);
   }
   assert.equal(SHOTS.drone.fallback, 'chaseOver');
 });
@@ -1111,6 +1111,35 @@ test('trail cameras: a crash takes the wide view whatever camera was on, and the
       for (let k = 0; k < 3; k++) assert.ok(Math.abs(now[k] - orbit[k]) < 1e-3, `the owner's view is back: ${fmt(now)} against ${fmt(orbit)}`);
     }
   }
+});
+
+test('trail cameras: the crash view sees the bike, with no trunk on the first 80 percent of its line to it, all along the course', (t) => {
+  const blocked = [];
+  let views = 0;
+  let slid = 0;
+  for (let s0 = 10; s0 < course.finish - 8; s0 += 6) {
+    const stage = stageOf();
+    let pose = null;
+    for (pose of rideOf(7, s0, s0 + 2, true)) stage.step(pose);
+    stage.session.phase = 'tumbling';
+    stage.step(pose);
+    assert.equal(stage.cameras.shot, 'crash');
+    views++;
+    const from = stage.camera.position;
+    const to = bikePoint(pose, MIDDLE);
+    const plain = evaluate('crash', pose, course, WIDE, 0).position;
+    if (Math.hypot(plain[0] - from.x, plain[2] - from.z) > 0.3) slid++;
+    for (let k = 1; k <= 16; k++) {
+      const u = (0.8 * k) / 16;
+      const gap = forest.gap(from.x + (to[0] - from.x) * u, from.z + (to[2] - from.z) * u, 1);
+      if (gap < 0) {
+        blocked.push(`${s0} m: ${(-gap).toFixed(2)} m into a collider ${(100 * u).toFixed(0)} percent of the way to the bike`);
+        break;
+      }
+    }
+  }
+  assert.deepEqual(blocked, [], `${blocked.length} of ${views} crash views look through a trunk`);
+  t.diagnostic(`${views} crash views from 10 to ${course.finish - 8} m, ${slid} moved off their plain spot to see the bike`);
 });
 
 test('trail cameras: with reduced motion nothing shakes and no lens opens; on a paused page the picture stands', () => {
