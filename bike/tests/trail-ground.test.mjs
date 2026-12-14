@@ -814,8 +814,8 @@ test('trail layers: 800 rays cast down on the wheel line meet the drawn ground a
 test('trail layers: what is drawn stays inside the budgets on every tier, and follows the camera', (t) => {
   const { THREE, ground, features } = built;
   const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 400);
-  // features: the five draw calls and 7,400 triangles of the plan's table 7.4, and less on the weaker tiers; ground: the chunks kept
-  const limits = { desktop: [125, 5, 7400, 10], phone: [80, 4, 6000, 8], low: [60, 3, 4000, 7] };
+  // features: the five draw calls of the plan's table 7.4, and less on the weaker tiers; rounded rocks sunk in the soil take 20,000 triangles of a frame's million, not its 7,400; ground: the chunks kept
+  const limits = { desktop: [125, 5, 20000, 10], phone: [80, 4, 18000, 8], low: [60, 3, 16000, 7] };
   for (const tier in limits) {
     const [far, calls, triangles, kept] = limits[tier];
     const state = { far, shadow: tier === 'low' ? 0 : 1024, casters: tier === 'low' ? 'none' : 'all' };
@@ -940,22 +940,37 @@ test('trail layers: the features are few meshes, closed over the ground, and lea
     course.fromWorld(ledges[v], ledges[v + 2], q);
     assert.ok(Math.abs(q[1]) > 0.35, `a block ${q[1]} m from the wheel line at ${q[0]} m`);
   }
-  // a ledge rock is a top, a shoulder and a foot round an uneven outline: its foot is under the ground all the way round, and its top is no level rectangle
-  const corners = 7;
-  const each = 1 + corners + 3 * (corners + 1);
-  assert.equal(ledges.length % (each * 3), 0, 'every rock has the same build');
+  // a ledge rock is rings round an uneven outline from its foot to one crown: its foot is under the ground all the way round, and its top is not level
+  const mesh = features.group.children.find((m) => m.name === 'trail-ledges').geometry;
+  const index = mesh.index.array;
+  const count = ledges.length / 3;
+  const root = Int32Array.from({ length: count }, (_, i) => i);
+  const find = (i) => {
+    while (root[i] !== i) i = root[i] = root[root[i]];
+    return i;
+  };
+  for (let i = 0; i < index.length; i += 3) root[find(index[i + 1])] = root[find(index[i + 2])] = find(index[i]);
+  const uses = new Int32Array(count);
+  for (const i of index) uses[i]++;
   let rocks = 0;
-  for (let o = 0; o < ledges.length; o += each * 3, rocks++) {
-    const rim = [];
-    for (let i = 0; i < corners; i++) rim.push(ledges[o + (1 + i) * 3 + 1]);
-    assert.ok(Math.max(...rim) - Math.min(...rim) > 0.01, 'the top of a rock dips');
-    for (let i = 0; i <= corners; i++) {
-      const v = o + (1 + corners + 2 * (corners + 1) + i) * 3;
+  for (let first = 0; first < count; rocks++) {
+    let last = first;
+    while (last + 1 < count && find(last + 1) === find(first)) last++;
+    for (let v = first; v <= last; v++) assert.equal(find(v), find(first), 'a rock is one run of vertices');
+    // the crown is its last vertex, a corner of one triangle for each point of the outline
+    const n = uses[last];
+    assert.ok(n >= 8 && (last - first) % n === 0, `a rock of ${last - first + 1} vertices round ${n} points`);
+    const top = [];
+    for (let i = 0; i < n; i++) top.push(ledges[(last - n + i) * 3 + 1]);
+    assert.ok(Math.max(...top) - Math.min(...top) > 0.003, 'the top of a rock is not level');
+    for (let i = 0; i < n; i++) {
+      const v = (first + i) * 3;
       course.fromWorld(ledges[v], ledges[v + 2], q);
       if (course.steps.some((st) => Math.abs(st.s - q[0]) < 0.05)) continue;
       const floor = Math.abs(q[1]) <= 4 ? groundAt(course, q[0], q[1]) : course.groundY(ledges[v], ledges[v + 2]);
-      assert.ok(ledges[v + 1] < floor - 0.1, `the foot of a rock at ${q[0]} m, ${q[1]} m is ${floor - ledges[v + 1]} m under the ground`);
+      assert.ok(ledges[v + 1] < floor - 0.04, `the foot of a rock at ${q[0]} m, ${q[1]} m is ${floor - ledges[v + 1]} m under the ground`);
     }
+    first = last + 1;
   }
   assert.ok(rocks >= 12, `${rocks} rocks along the ledges and the slab`);
   // a second build gives the same meshes

@@ -446,13 +446,13 @@ function* padAtlas(d, size, pace) {
 
 // Albedo of the leaf floor in peak colour: gold, yellow and orange-tan first, old brown leaves and wet dark ones between, a little red. [weight, colours]
 const LITTER = [
-  [0.27, ['#b98a44', '#c2914a', '#ad7c3c', '#c89c56', '#bd8f50'].map(hex)],
-  [0.17, ['#6f4a2e', '#7f5a3a', '#5c3e28', '#765034', '#674836'].map(hex)],
-  [0.22, ['#d4aa3e', '#cba238', '#dcbb5c', '#c9a648', '#e2bc4a'].map(hex)],
-  [0.11, ['#c67c30', '#cd8a3a', '#bb702c'].map(hex)],
-  [0.08, ['#38241a', '#2e1d12', '#44301f'].map(hex)],
+  [0.26, ['#b98a44', '#c2914a', '#ad7c3c', '#c89c56', '#bd8f50'].map(hex)],
+  [0.15, ['#6f4a2e', '#7f5a3a', '#5c3e28', '#765034', '#674836'].map(hex)],
+  [0.25, ['#d4aa3e', '#cba238', '#dcbb5c', '#c9a648', '#e2bc4a'].map(hex)],
+  [0.13, ['#c67c30', '#cd8a3a', '#bb702c'].map(hex)],
+  [0.12, ['#38241a', '#2e1d12', '#44301f'].map(hex)],
   [0.02, ['#a03424', '#ac4526', '#8a2e20'].map(hex)], // few: seen from above, red leaves are what shows the tile repeating
-  [0.13, ['#cdb884', '#c2ae7a', '#d6c494', '#c8b070'].map(hex)],
+  [0.07, ['#b39c6a', '#a89260', '#bba674', '#ad955a'].map(hex)], // few and not pale: bleached leaves read as pebbles
 ];
 
 function litterColour(rnd) {
@@ -509,20 +509,31 @@ function* drawLitter(g, size, rnd, pace) {
     });
     if (i % 8 === 7 && pace.due(g)) yield;
   }
-  // a few twigs on top
+  // twigs on top, some forked, each with its shadow
   g.lineCap = 'round';
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 70; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
     const a = rnd() * TAU;
-    const len = px * (0.15 + rnd() * 0.4);
-    g.strokeStyle = 'rgba(58,44,34,0.9)';
-    g.lineWidth = (1.5 + rnd() * 2) * (size / 1024);
+    const len = px * (0.1 + rnd() * 0.4);
+    const fork = rnd() < 0.5 ? [0.3 + rnd() * 0.5, (rnd() < 0.5 ? -1 : 1) * (0.4 + rnd() * 0.5), 0.3 + rnd() * 0.4] : null;
+    const width = (1.2 + rnd() * 2.2) * (size / 1024);
+    const tone = rnd() < 0.6 ? 'rgba(58,44,34,0.92)' : 'rgba(96,80,62,0.9)';
     wrap(size, size, x, y, len, (qx, qy) => {
-      g.beginPath();
-      g.moveTo(qx, qy);
-      g.lineTo(qx + Math.cos(a) * len, qy + Math.sin(a) * len);
-      g.stroke();
+      for (const [dx, dy, colour] of [[-width * 0.8, width * 0.7, 'rgba(14,8,4,0.45)'], [0, 0, tone]]) {
+        g.strokeStyle = colour;
+        g.lineWidth = width;
+        g.beginPath();
+        g.moveTo(qx + dx, qy + dy);
+        g.lineTo(qx + dx + Math.cos(a) * len, qy + dy + Math.sin(a) * len);
+        if (fork) {
+          const fx = qx + dx + Math.cos(a) * len * fork[0];
+          const fy = qy + dy + Math.sin(a) * len * fork[0];
+          g.moveTo(fx, fy);
+          g.lineTo(fx + Math.cos(a + fork[1]) * len * fork[2], fy + Math.sin(a + fork[1]) * len * fork[2]);
+        }
+        g.stroke();
+      }
     });
   }
 }
@@ -701,7 +712,8 @@ function* drawCobble(g, size, rnd, pace) {
     g.fill();
     if (i % 200 === 199 && pace.due(g)) yield;
   }
-  const tones = [[118, 120, 118], [96, 98, 100], [140, 134, 122], [112, 100, 84], [84, 86, 82], [150, 146, 138], [104, 84, 66]];
+  // stream stones are dark with wet and with the film on them, a few paler ones dried on top
+  const tones = [[96, 98, 94], [78, 80, 80], [112, 106, 96], [92, 82, 68], [68, 70, 66], [124, 118, 108], [86, 70, 56]];
   const placed = [];
   // big stones first so the small ones fill between them, then all are painted small to big
   for (let i = 0; i < 520; i++) {
@@ -719,27 +731,39 @@ function* drawCobble(g, size, rnd, pace) {
         }
       }
       if (!free) continue;
-      placed.push([x, y, r, rnd() * 3, 0.62 + rnd() * 0.34, pick(rnd, tones), 0.75 + rnd() * 0.45, rnd()]);
+      const outline = Array.from({ length: 9 }, () => 0.8 + rnd() * 0.32);
+      placed.push([x, y, r, rnd() * 3, 0.62 + rnd() * 0.34, pick(rnd, tones), 0.75 + rnd() * 0.45, rnd(), outline]);
       break;
     }
     if (i % 40 === 39 && pace.due()) yield;
   }
   placed.sort((p, q) => p[2] - q[2]);
   for (let i = 0; i < placed.length; i++) {
-    const [x, y, r, turn, flat, tone, gain, mossy] = placed[i];
+    const [x, y, r, turn, flat, tone, gain, mossy, outline] = placed[i];
+    // a worn stone: an uneven outline of nine points, never a disc
+    const stone = (qx, qy, grow) => {
+      g.beginPath();
+      for (let k = 0; k < outline.length; k++) {
+        const a = (k / outline.length) * TAU;
+        const px = Math.cos(a) * r * grow * outline[k];
+        const py = Math.sin(a) * r * flat * grow * outline[k];
+        const fx = qx + px * Math.cos(turn) - py * Math.sin(turn);
+        const fy = qy + px * Math.sin(turn) + py * Math.cos(turn);
+        if (k === 0) g.moveTo(fx, fy);
+        else g.lineTo(fx, fy);
+      }
+      g.closePath();
+      g.fill();
+    };
     wrap(size, size, x, y, r * 1.6, (qx, qy) => {
       g.fillStyle = 'rgba(8,6,4,0.6)';
-      g.beginPath();
-      g.ellipse(qx - r * 0.2, qy + r * 0.2, r * 1.04, r * flat * 1.04, turn, 0, TAU);
-      g.fill();
+      stone(qx - r * 0.2, qy + r * 0.2, 1.04);
       const grad = g.createRadialGradient(qx + r * 0.3, qy - r * 0.3, r * 0.1, qx, qy, r * 1.1);
-      grad.addColorStop(0, rgb(tone[0] * gain * 1.3, tone[1] * gain * 1.3, tone[2] * gain * 1.28));
+      grad.addColorStop(0, rgb(tone[0] * gain * 1.12, tone[1] * gain * 1.12, tone[2] * gain * 1.1));
       grad.addColorStop(0.6, rgb(tone[0] * gain, tone[1] * gain, tone[2] * gain));
-      grad.addColorStop(1, rgb(tone[0] * gain * 0.42, tone[1] * gain * 0.42, tone[2] * gain * 0.44));
+      grad.addColorStop(1, rgb(tone[0] * gain * 0.5, tone[1] * gain * 0.5, tone[2] * gain * 0.52));
       g.fillStyle = grad;
-      g.beginPath();
-      g.ellipse(qx, qy, r, r * flat, turn, 0, TAU);
-      g.fill();
+      stone(qx, qy, 1);
       // moss on the dry top of a big stone
       if (mossy < 0.3 && r > size * 0.02) {
         const m = g.createRadialGradient(qx + r * 0.1, qy - r * 0.1, 0, qx + r * 0.1, qy - r * 0.1, r * 0.7);
@@ -890,11 +914,12 @@ function* drawDuff(g, size, rnd, pace) {
 // Mown hayfield in October seen from above: short tufts with no grain to them, clover in darker rounds, straw and bare thatch between.
 function* drawGrass(g, size, rnd, pace) {
   const k = size / 256; // drawn for 256 texels a tile: on a larger tile every blade is as long in m
-  g.fillStyle = '#4c5e30';
+  // stubble and regrowth: olive under straw
+  g.fillStyle = '#5a5e32';
   g.fillRect(0, 0, size, size);
   yield* blobs(g, pace, rnd, size, size, 70, [10 * k, 46 * k], (r) => {
     const t = r();
-    return t < 0.4 ? [50, 78, 38, 0.45] : t < 0.75 ? [112, 122, 58, 0.36] : [142, 128, 74, 0.34];
+    return t < 0.35 ? [50, 78, 38, 0.45] : t < 0.65 ? [112, 122, 58, 0.36] : [150, 132, 78, 0.4];
   });
   g.lineCap = 'round';
   for (let i = 0; i < (k > 1 ? 4000 : 2600); i++) {
@@ -902,7 +927,7 @@ function* drawGrass(g, size, rnd, pace) {
     const y = rnd() * size;
     // a tuft: a few blades out of one point, every way round
     const t = rnd();
-    const c = t < 0.42 ? [92, 128, 60] : t < 0.72 ? [58, 88, 42] : t < 0.9 ? [150, 148, 80] : [190, 172, 108];
+    const c = t < 0.32 ? [92, 128, 60] : t < 0.55 ? [58, 88, 42] : t < 0.82 ? [160, 150, 84] : [194, 174, 110];
     const blades = Math.round((3 + Math.floor(rnd() * 4)) * (k > 1 ? 1.6 : 1));
     const reach = (2 + rnd() * 4.5) * k;
     const lit = 0.8 + rnd() * 0.4;
@@ -926,10 +951,17 @@ function* drawGrass(g, size, rnd, pace) {
     });
     if (i % 60 === 59 && pace.due(g)) yield;
   }
-  // cut stems and seed heads: pale specks
-  for (let i = 0; i < 1500 * k * k; i++) {
-    g.fillStyle = rnd() < 0.6 ? 'rgba(196,182,120,0.5)' : 'rgba(34,46,22,0.45)';
-    g.fillRect(rnd() * size, rnd() * size, 1 + rnd(), 1 + rnd());
+  // cut stems: pale specks, each with its shadow away from the sun
+  for (let i = 0; i < 2600 * k * k; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    const w = 1 + rnd();
+    if (rnd() < 0.7) {
+      g.fillStyle = 'rgba(30,34,16,0.4)';
+      g.fillRect(x - w, y + w * 0.6, w * 1.4, w);
+      g.fillStyle = 'rgba(206,190,128,0.6)';
+    } else g.fillStyle = 'rgba(34,46,22,0.45)';
+    g.fillRect(x, y, w, w);
     if (i % 300 === 299 && pace.due(g)) yield;
   }
 }
@@ -1031,56 +1063,95 @@ const GLYPHS = {
   U: [[[0, 0], [0, 0.7], [0.14, 0.92], [0.5, 1], [0.86, 0.92], [1, 0.7], [1, 0]]],
   N: [[[0, 1], [0, 0], [1, 1], [1, 0]]],
 };
+// the serifs a router leaves at the ends of the strokes, drawn thinner
+const SERIFS = {
+  S: [[[0.95, 0.02], [0.95, 0.22]], [[0.04, 0.78], [0.04, 0.99]]],
+  A: [[[-0.14, 1], [0.16, 1]], [[0.84, 1], [1.14, 1]]],
+  P: [[[-0.16, 1], [0.18, 1]], [[-0.16, 0], [0, 0]]],
+  R: [[[-0.16, 1], [0.18, 1]], [[-0.16, 0], [0, 0]], [[0.84, 1], [1.14, 1]]],
+  U: [[[-0.16, 0], [0.16, 0]], [[0.84, 0], [1.16, 0]]],
+  N: [[[-0.16, 1], [0.16, 1]], [[-0.16, 0], [0, 0]], [[0.84, 0], [1.16, 0]]],
+};
 
 function* drawSign(g, rnd, pace) {
   const W = g.canvas.width;
   const H = g.canvas.height;
   const bw = W * 0.75;
-  // the board: weathered grey wood, grain along its length
-  g.fillStyle = '#8f9796';
+  // the board: dark stained pine gone grey at its edges, grain along its length
+  g.fillStyle = '#4a3a2d';
   g.fillRect(0, 0, bw, H);
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 90; i++) {
     const y = rnd() * H;
-    g.strokeStyle = rnd() < 0.5 ? `rgba(60,64,62,${0.1 + rnd() * 0.2})` : `rgba(190,196,192,${0.1 + rnd() * 0.2})`;
-    g.lineWidth = 0.6 + rnd() * 1.6;
+    g.strokeStyle = rnd() < 0.55 ? `rgba(30,20,12,${0.15 + rnd() * 0.25})` : `rgba(120,98,74,${0.1 + rnd() * 0.2})`;
+    g.lineWidth = 0.5 + rnd() * 1.8;
     g.beginPath();
     g.moveTo(0, y);
-    g.bezierCurveTo(bw * 0.3, y + (rnd() - 0.5) * 6, bw * 0.7, y + (rnd() - 0.5) * 6, bw, y);
+    g.bezierCurveTo(bw * 0.3, y + (rnd() - 0.5) * 7, bw * 0.7, y + (rnd() - 0.5) * 7, bw, y + (rnd() - 0.5) * 3);
     g.stroke();
   }
   if (pace.due(g)) yield;
-  g.strokeStyle = 'rgba(40,42,40,0.7)';
-  g.lineWidth = 3;
-  g.strokeRect(1.5, 1.5, bw - 3, H - 3);
-  // blue square: the difficulty marker
-  const m = H * 0.36;
-  g.fillStyle = '#11589c';
-  g.fillRect(H * 0.16, (H - m) / 2, m, m);
-  // the routed name: a dark groove with a lit lower lip
+  // a knot or two, and the weather that has bleached the top edge and the ends
+  for (let i = 0; i < 2; i++) {
+    g.fillStyle = 'rgba(28,18,10,0.55)';
+    g.beginPath();
+    g.ellipse(bw * (0.1 + 0.8 * rnd()), H * (0.1 + 0.8 * rnd()), 2.5 + rnd() * 2, 1.5 + rnd(), 0, 0, TAU);
+    g.fill();
+  }
+  const fade = g.createLinearGradient(0, 0, 0, H * 0.25);
+  fade.addColorStop(0, 'rgba(150,142,130,0.55)');
+  fade.addColorStop(1, 'rgba(150,140,124,0)');
+  g.fillStyle = fade;
+  g.fillRect(0, 0, bw, H * 0.25);
+  for (const x of [0, bw - 10]) {
+    g.fillStyle = 'rgba(140,128,110,0.3)';
+    g.fillRect(x, 0, 10, H);
+  }
+  // a routed groove round the edge
+  g.strokeStyle = 'rgba(22,14,8,0.75)';
+  g.lineWidth = 2;
+  g.strokeRect(7, 7, bw - 14, H - 14);
+  g.strokeStyle = 'rgba(200,184,150,0.35)';
+  g.lineWidth = 1;
+  g.strokeRect(8.5, 8.5, bw - 14, H - 14);
+  // the routed name, painted cream in the groove: a dark wall above each stroke, the lit floor of it, then the paint
   const text = ['SAP', 'RUN'];
   const lh = H * 0.3;
-  const lw = lh * 0.62;
+  const lw = lh * 0.66;
+  const pitch = lw * 1.5;
   g.lineCap = 'round';
   g.lineJoin = 'round';
-  for (const [dx, dy, colour, width] of [[0.8, 1.2, 'rgba(214,220,216,0.7)', lh * 0.2], [0, 0, '#06182a', lh * 0.17]]) {
+  for (const [dx, dy, colour, width] of [[-1, -1.3, 'rgba(18,10,4,0.85)', lh * 0.22], [0.7, 0.9, 'rgba(120,100,72,0.6)', lh * 0.2], [0, 0, '#e3d6b6', lh * 0.15]]) {
     g.strokeStyle = colour;
-    g.lineWidth = width;
     text.forEach((word, row) => {
-      const x0 = H * 0.3 + m;
-      const y0 = row === 0 ? H * 0.14 : H * 0.56;
+      const x0 = (bw - (word.length - 1) * pitch - lw) / 2;
+      const y0 = row === 0 ? H * 0.13 : H * 0.57;
       [...word].forEach((ch, k) => {
-        for (const line of GLYPHS[ch]) {
-          g.beginPath();
-          line.forEach(([x, y], i) => {
-            const px = x0 + k * lw * 1.42 + x * lw + dx;
-            const py = y0 + y * lh + dy;
-            if (i) g.lineTo(px, py);
-            else g.moveTo(px, py);
-          });
-          g.stroke();
+        for (const [lines, scale] of [[GLYPHS[ch], 1], [SERIFS[ch], 0.6]]) {
+          g.lineWidth = width * scale;
+          for (const line of lines) {
+            g.beginPath();
+            line.forEach(([x, y], i) => {
+              const px = x0 + k * pitch + x * lw + dx;
+              const py = y0 + y * lh + dy;
+              if (i) g.lineTo(px, py);
+              else g.moveTo(px, py);
+            });
+            g.stroke();
+          }
         }
       });
     });
+  }
+  // two screw heads at the posts
+  for (const x of [bw * 0.12, bw * 0.88]) {
+    g.fillStyle = 'rgba(30,26,22,0.9)';
+    g.beginPath();
+    g.arc(x, H * 0.5, 2.6, 0, TAU);
+    g.fill();
+    g.fillStyle = 'rgba(160,150,135,0.7)';
+    g.beginPath();
+    g.arc(x - 0.6, H * 0.5 - 0.6, 1.1, 0, TAU);
+    g.fill();
   }
   // the blaze: a brushed rectangle of marker blue, thin at its edges
   g.fillStyle = '#11589c';

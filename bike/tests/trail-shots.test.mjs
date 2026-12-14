@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { register } from 'node:module';
 import { createCourse } from '../src/trail/course.js';
 import { CAMERAS, MASKS, G, WHEELBASE } from '../src/trail/course-data.js';
-import { buildScatter, eachCollider, pushOut } from '../src/trail/scatter.js';
+import { buildScatter, eachCollider, pushOut, RECORD } from '../src/trail/scatter.js';
 import { SHOTS, DIRECTOR, MOTION, directorShot, directorRow, withoutDrone, evaluate, rush, shake } from '../src/trail/shots.js';
 
 // cameras.js and the rig import three.js by its bare name, which the page's import map points at the vendored build
@@ -387,15 +387,15 @@ test('trail shots: the bar camera shows the bar and the front tyre and rolls wit
     assert.ok(Math.abs(out.up[0] * right[0] + out.up[2] * right[2] - Math.sin(0.3 * lean)) < 1e-9, 'up tips with the lean');
     assert.ok(Math.abs(out.up[1] - Math.cos(0.3 * lean)) < 1e-9);
     const d = course.fromWorld(out.position[0], out.position[2]);
-    assert.ok(Math.abs(d[0] - (s - 0.4)) < 0.02 && Math.abs(d[1] - 1.6 * Math.sin(0.3 * lean)) < 0.01, `stands over the bike: ${fmt(d)}`);
-    // straight ahead, 14 degrees down plus 30 percent of the slope
+    assert.ok(Math.abs(d[0] - (s - 0.5)) < 0.02 && Math.abs(d[1] - 1.6 * Math.sin(0.3 * lean)) < 0.01, `stands over the bike: ${fmt(d)}`);
+    // straight ahead, 13 degrees down plus 30 percent of the slope
     const fall = (out.position[1] - out.target[1]) / Math.hypot(out.target[0] - out.position[0], out.target[2] - out.position[2]);
-    assert.ok(Math.abs(Math.atan(fall) - (14 * DEG - 0.3 * pose.slope)) < 1e-9, 'pitch');
+    assert.ok(Math.abs(Math.atan(fall) - (13 * DEG - 0.3 * pose.slope)) < 1e-9, 'pitch');
     const ahead = [Math.cos(pose.heading), -Math.sin(pose.heading)];
     const flat = Math.hypot(out.target[0] - out.position[0], out.target[2] - out.position[2]);
     assert.ok(((out.target[0] - out.position[0]) * ahead[0] + (out.target[2] - out.position[2]) * ahead[1]) / flat > 0.9995, 'looks along the heading');
-    assert.equal(out.fov, 80);
-    assert.equal(evaluate('bar', pose, course, TALL, 0).fov, 90);
+    assert.equal(out.fov, 76);
+    assert.equal(evaluate('bar', pose, course, TALL, 0).fov, 88);
   }
   // the horizon stays in the upper half of the picture on the steepest grade
   const steep = poseAt(350, 7);
@@ -465,18 +465,25 @@ test('trail shots: the side cameras ride their lanes, inside them by the camera 
   }
 });
 
-test('trail shots: the drone looks down at about 70 degrees from 20 m up and 7 m back, over the crowns', () => {
+test('trail shots: the drone is a crane under the crown base, 5.5 m up and 9 m back, looking down the berms past the bike', () => {
   for (let s = 190; s <= 246; s += 2) {
     const pose = poseAt(s, 7);
     const out = evaluate('drone', pose, course, WIDE, 0);
     const at = course.fromWorld(out.position[0], out.position[2]);
-    assert.ok(Math.abs(at[0] - (s - 7)) < 0.02 && Math.abs(at[1]) < 1e-6, 'on the centre line 7 m back');
-    assert.ok(Math.abs(out.position[1] - railY(s - 7) - 20) < 1e-9);
+    assert.ok(Math.abs(at[0] - (s - 9)) < 0.02 && Math.abs(at[1]) < 1e-6, 'on the centre line 9 m back');
+    assert.ok(Math.abs(out.position[1] - railY(s - 9) - 5.5) < 1e-9);
     const down = Math.atan2(out.position[1] - out.target[1], Math.hypot(out.target[0] - out.position[0], out.target[2] - out.position[2])) / DEG;
-    assert.ok(down > 64 && down < 76, `${down.toFixed(1)} degrees down at ${s}`);
+    assert.ok(down > 18 && down < 40, `${down.toFixed(1)} degrees down at ${s}`);
     const seen = project(out, WIDE, bikePoint(pose, MIDDLE));
-    assert.ok(Math.abs(seen.x) < 0.12 && Math.abs(seen.y) < 0.12, 'the bike is in the middle');
-    assert.equal(out.fov, 36);
+    assert.ok(Math.abs(seen.x) < 0.5 && Math.abs(seen.y) < 0.5, `the bike is in the middle half at ${s}: ${seen.x.toFixed(2)}, ${seen.y.toFixed(2)}`);
+    assert.equal(out.fov, 50);
+    assert.deepEqual(out.up, [0, 1, 0], 'a picture from under the crowns is level');
+    const tall = evaluate('drone', pose, course, TALL, 0);
+    assert.deepEqual(tall.up, [0, 1, 0]);
+    assert.equal(tall.fov, 64);
+    assert.ok(Math.abs(tall.position[1] - railY(s - 9) - 6) < 1e-9, '6 m up in a tall picture');
+    const middle = project(tall, TALL, bikePoint(pose, MIDDLE));
+    assert.ok(Math.abs(middle.x) < 0.5, `the bike is in a tall picture too at ${s}: ${middle.x.toFixed(2)}`);
   }
   assert.equal(SHOTS.drone.fallback, 'chaseOver');
 });
@@ -746,7 +753,7 @@ function stageOf({ aspect = WIDE, tier = 'desktop', reduced = false, sim = null,
   const spot = [0, 0, 0];
   const uniforms = { uCutA: { value: new THREE.Vector3() }, uCutB: { value: new THREE.Vector3() } };
   const scenery = {
-    env: { tier, atmosphere: { uniforms } },
+    env: { tier, scatter, atmosphere: { uniforms } },
     groundHeight: (x, z) => course.groundY(x, z),
     pushOut(v) {
       spot[0] = v.x;
@@ -1140,6 +1147,43 @@ test('trail cameras: the crash view sees the bike, with no trunk on the first 80
   }
   assert.deepEqual(blocked, [], `${blocked.length} of ${views} crash views look through a trunk`);
   t.diagnostic(`${views} crash views from 10 to ${course.finish - 8} m, ${slid} moved off their plain spot to see the bike`);
+});
+
+test('trail cameras: no sapling stem or trunk crosses the middle of the bike in the crash view, all along the course', (t) => {
+  const stems = scatter.cover.sapling;
+  const { colliders } = scatter;
+  const crossed = [];
+  let views = 0;
+  for (let s0 = 10; s0 < course.finish - 8; s0 += 6) {
+    const stage = stageOf();
+    let pose = null;
+    for (pose of rideOf(7, s0, s0 + 2, true)) stage.step(pose);
+    stage.session.phase = 'tumbling';
+    stage.step(pose);
+    views++;
+    const from = stage.camera.position;
+    const to = bikePoint(pose, MIDDLE);
+    const lx = to[0] - from.x;
+    const lz = to[2] - from.z;
+    const length = Math.hypot(lx, lz);
+    for (let o = 0; o < stems.length; o += RECORD) {
+      const u = ((stems[o] - from.x) * lx + (stems[o + 2] - from.z) * lz) / (length * length);
+      if (u <= 0 || u >= 0.8) continue;
+      // a sapling whose top is under the line there hides nothing of the bike
+      if (stems[o + 1] + stems[o + 4] < from.y + (to[1] - from.y) * u - 0.4) continue;
+      const off = Math.abs(((stems[o] - from.x) * -lz + (stems[o + 2] - from.z) * lx) / length);
+      // the middle 1.2 m of the bike, seen from the camera, and the stem's own width
+      if (off < 0.6 * u + 0.1) crossed.push(`${s0} m: a sapling ${stems[o + 4].toFixed(1)} m tall ${off.toFixed(2)} m off the line ${(100 * u).toFixed(0)} percent of the way to the bike`);
+    }
+    // a trunk or a boulder: its edge, not its centre
+    for (let o = 0; o < colliders.length; o += 3) {
+      const u = ((colliders[o] - from.x) * lx + (colliders[o + 1] - from.z) * lz) / (length * length);
+      if (u <= 0 || u >= 0.8) continue;
+      const off = Math.abs(((colliders[o] - from.x) * -lz + (colliders[o + 1] - from.z) * lx) / length) - colliders[o + 2];
+      if (off < 0.6 * u) crossed.push(`${s0} m: a collider of radius ${colliders[o + 2].toFixed(2)} m ${off.toFixed(2)} m off the line ${(100 * u).toFixed(0)} percent of the way to the bike`);
+    }
+  }
+  assert.deepEqual(crossed, [], `${crossed.length} of ${views} crash views have a sapling or a trunk across the bike`);
 });
 
 test('trail cameras: with reduced motion nothing shakes and no lens opens; on a paused page the picture stands', () => {

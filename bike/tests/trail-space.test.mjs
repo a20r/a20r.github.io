@@ -11,7 +11,8 @@ import { G } from '../src/trail/course-data.js';
 import { createProfileTerrain } from '../src/trail/profile-terrain.js';
 import { createRider } from '../src/trail/rider.js';
 import { createSession } from '../src/trail/session.js';
-import { createPose } from '../src/trail/pose.js';
+import { createPose, tyreGround, pressFlat } from '../src/trail/pose.js';
+import { groundAt } from '../src/trail/ground-data.js';
 import { FRAME_DT } from './helpers.mjs';
 
 // space.js imports three.js by its bare name, which the page's import map points at the vendored build
@@ -213,6 +214,88 @@ test('trail space: the lean turns the bike about the line its tyres stand on, so
   assert.ok(over > 0.015, `in the berms the bike is moved over by up to ${(over * 1000).toFixed(1)} mm`);
   // where the bend tightens or opens the centre line is not the same distance away under both tyres, and the bike stands between
   assert.ok(off < 0.003, `and both tyres stand within ${(off * 1000).toFixed(2)} mm of the centre line`);
+});
+
+// The deepest a drawn tyre lies in the drawn ground over a ride, bare and pressed as the vertex hook presses it: torus points of the tyre's lower half.
+function tyreSink(w, seconds) {
+  const { sim, course, pose } = w;
+  const turned = { steer: { p: [0, 0, 0], q: [0, 0, 0, 1] }, forkLower: { p: [0, 0, 0], q: [0, 0, 0, 1] }, frontWheel: { p: [0, 0, 0], q: [0, 0, 0, 1] } };
+  const spot = [0, 0];
+  const drawnY = (x, z) => (course.fromWorld(x, z, spot), groundAt(course, spot[0], spot[1]));
+  const rot = (q, v) => new THREE.Vector3(...v).applyQuaternion(new THREE.Quaternion(...q));
+  const bumps = ['roots', 'rocks', 'waterbar', 'ripples', 'bridge', 'wall', 'slab', 'drop'];
+  const nearBump = (x) => course.features.some((f) => bumps.includes(f.type) && x > f.x0 - 1.5 && x < f.x1 + 1.5);
+  const ground = [0, 0, 0, 0, 0, 0];
+  const out = { bare: 0, pressed: 0, hubMoved: 0, samples: 0, flat: 0 };
+  frames(w, seconds * 60, (i) => {
+    const p = pose.update(FRAME_DT, false);
+    pose.turned(sim.poses, turned);
+    if (i % 3 || w.session.phase !== 'riding') return;
+    const m = new THREE.Matrix4().fromArray(p.matrix);
+    for (const [body, contact, dims] of [[sim.poses.rearWheel, sim.telemetry.tyre.rear, WHEEL.rear], [turned.frontWheel, sim.telemetry.tyre.front, WHEEL.front]]) {
+      if (!contact.active || nearBump(contact.point[0])) continue;
+      const on = tyreGround(course, p.matrix, contact.point, ground);
+      const c = new THREE.Vector3(...body.p).applyMatrix4(m);
+      const hub = [c.x, c.y, c.z, on ? dims.tyreRadius + 0.03 : 0];
+      out.flat += on ? 1 : 0;
+      const centre = [c.x, c.y, c.z];
+      out.hubMoved = Math.max(out.hubMoved, Math.hypot(...pressFlat(centre.slice(), hub, ground).map((v, k) => v - centre[k])));
+      const ex = rot(body.q, [1, 0, 0]), ey = rot(body.q, [0, 1, 0]), ez = rot(body.q, [0, 0, 1]);
+      const rt = dims.tyreSection / 2, rc = dims.tyreRadius - rt;
+      for (let a = 0; a < 90; a++) {
+        const r = ex.clone().multiplyScalar(Math.cos((a / 90) * 2 * Math.PI)).addScaledVector(ey, Math.sin((a / 90) * 2 * Math.PI));
+        if (r.y > -0.6) continue;
+        for (let b = 0; b < 16; b++) {
+          const th = (b / 16) * 2 * Math.PI;
+          const v = new THREE.Vector3(...body.p).addScaledVector(r, rc + rt * Math.cos(th)).addScaledVector(ez, rt * Math.sin(th)).applyMatrix4(m);
+          const q = [v.x, v.y, v.z];
+          out.bare = Math.max(out.bare, drawnY(q[0], q[2]) - q[1]);
+          pressFlat(q, hub, ground);
+          out.pressed = Math.max(out.pressed, drawnY(q[0], q[2]) - q[1]);
+        }
+      }
+      out.samples++;
+    }
+  });
+  return out;
+}
+
+test('trail pose: the drawn tyres are pressed flat on the drawn ground, where the bare ones sink in as far as the physics presses them', (t) => {
+  for (const [at, seconds] of [[0, 40], [300, 50]]) {
+    const r = tyreSink(setup({ at }), seconds);
+    t.diagnostic(`from ${at} m: ${r.samples} tyre samples on the ground, ${r.flat} pressed; deepest point of a tyre in the drawn ground ${(r.bare * 1000).toFixed(2)} mm bare, ${(r.pressed * 1000).toFixed(2)} mm pressed`);
+    assert.ok(r.samples > 1000 && r.flat > 0.98 * r.samples, 'the ride kept both tyres on the ground, and nearly all of it on ground a plane follows');
+    assert.ok(r.bare > 0.003, `the bare tyre sinks ${(r.bare * 1000).toFixed(2)} mm, as the physics has it`);
+    assert.ok(r.pressed < 0.002, `pressed, no point of a tyre lies more than 2 mm in the drawn ground: ${(r.pressed * 1000).toFixed(2)} mm`);
+    assert.equal(r.hubMoved, 0, 'the hub stays where the physics has it');
+  }
+});
+
+test('trail pose: a tyre on a root, a rock, a plank or the edge of a step is left round', () => {
+  const { course } = world();
+  const out = [0, 0, 0, 0, 0, 0];
+  // straight along the trail: the sim's x is s, so the transform is the plan of the course at that s
+  const plan = (s) => {
+    const a = [0, 0, 0], b = [0, 0, 0];
+    course.toWorld(s, 0, a);
+    course.toWorld(s + 0.01, 0, b);
+    const ux = (b[0] - a[0]) / 0.01, uz = (b[2] - a[2]) / 0.01, l = Math.hypot(ux, uz);
+    return [ux / l, 0, uz / l, 0, 0, 1, 0, 0, uz / l, 0, -ux / l, 0, a[0] - (ux / l) * s, 0, a[2] - (uz / l) * s, 1];
+  };
+  const spot = [0, 0];
+  const at = (s, rise) => {
+    const m = plan(s);
+    const p = [m[0] * s + m[12], 0, m[2] * s + m[14]];
+    course.fromWorld(p[0], p[2], spot);
+    return [s, groundAt(course, spot[0], spot[1]) + rise, 0];
+  };
+  assert.equal(tyreGround(course, plan(150), at(150, 0), out), true, 'on the plain trail');
+  assert.ok(Math.abs(out[4] - 1) < 0.05 && out[4] <= 1, 'the normal points up');
+  assert.equal(tyreGround(course, plan(150), at(150, 0.03), out), false, 'a contact 3 cm above the drawn ground stands on a root or a rock');
+  // the drop's lip: the drawn rows fall away under the step
+  let steep = 0;
+  for (let s = 539; s < 544; s += 0.02) if (!tyreGround(course, plan(s), at(s, 0), out)) steep++;
+  assert.ok(steep > 0, 'at the edge of the drop the tyre is left round');
 });
 
 test('trail pose: in a banked bend the ground drawn under both tyres is the ground the physics rides', (t) => {
@@ -1499,4 +1582,48 @@ test('trail bike shadow: one low mesh per body of the model, posed from the bodi
   proxy.dispose();
   assert.equal(proxy.group.children.length, 0);
   assert.equal(proxy.calls, 0);
+});
+
+test('trail scenes: a blow across the riding bike puts it down, drawn as a fall onto its side, and the ride goes on from the station behind', async (t) => {
+  const { ctx, scenes } = fakeApp();
+  const { sim, app, space } = ctx;
+  const own = sim.applyImpulse;
+  const trail = await scenes.go('trail', { at: 114, tier: 'desktop' });
+  const { session } = app.trail;
+  const state = { poses: sim.poses, time: 0, dt: 0 };
+  const anchor = new THREE.Vector3();
+  const where = () => 0.5 * (sim.poses.rearWheel.p[0] + sim.poses.frontWheel.p[0]);
+  const crashes = [];
+  session.on('crash', (e) => crashes.push(e));
+  for (let i = 0; i < 1200 && !(session.phase === 'riding' && where() > 125); i++) loop(ctx, trail, state, anchor);
+  assert.ok(where() > 125, 'the bike rides past 125 m');
+  // 60 N s across the saddle is 0.63 m/s for bike and rider: ridden out; 150 N s along the trail is the physics' alone
+  sim.applyImpulse('frame', [0, 0.5, 0], [0, 0, 60]);
+  sim.applyImpulse('frame', [0, 0.5, 0], [-150, 0, 0]);
+  assert.equal(crashes.length, 0);
+  for (let i = 0; i < 30; i++) loop(ctx, trail, state, anchor);
+  assert.equal(session.phase, 'riding');
+  assert.ok(Math.abs(space.lean) < 0.6, `the bike leans ${space.lean} rad`);
+  // 120 N s across, to the bike's left: 1.26 m/s
+  sim.applyImpulse('frame', [0, 0.5, 0], [0, 0, -120]);
+  assert.deepEqual(crashes.map((e) => e.reason), ['knock']);
+  const FALLEN = (65 * Math.PI) / 180;
+  let down = -1;
+  let widest = 0;
+  for (let i = 0; i < 72; i++) {
+    loop(ctx, trail, state, anchor);
+    widest = Math.max(widest, Math.abs(space.lean));
+    assert.ok(space.lean < 0.6, `frame ${i}: the bike falls to its left, lean ${space.lean}`);
+    if (down < 0 && space.lean <= -FALLEN + 1e-9) down = (i + 1) * FRAME_DT;
+  }
+  t.diagnostic(`on its side ${down.toFixed(2)} s after the blow`);
+  assert.ok(down > 0.2 && down < 1, `on its side after ${down} s`);
+  assert.ok(widest <= FALLEN + 1e-9, `it lies at ${widest} rad and no further`);
+  for (let i = 0; i < 600 && session.phase !== 'riding'; i++) loop(ctx, trail, state, anchor);
+  assert.equal(session.phase, 'riding');
+  assert.ok(where() < 125, `respawned behind, at ${where().toFixed(1)} m`);
+  loop(ctx, trail, state, anchor);
+  assert.ok(Math.abs(space.lean) <= (32 * Math.PI) / 180 + 1e-9, `upright again after the respawn, lean ${space.lean}`);
+  await scenes.go('studio');
+  assert.equal(sim.applyImpulse, own, 'the studio gets the sim as it was');
 });

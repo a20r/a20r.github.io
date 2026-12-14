@@ -17,6 +17,8 @@ const CARD_MS = 3500; // the last shot holds before the end card
 const REPLAY_S = 6; // s the end card is left alone before the run starts again
 const ERROR_MS = 6000;
 const LOADED = 0.9; // share of the progress line that building takes; entering has the rest
+const LEAF_COLOURS = ['#c8642a', '#d09a34', '#a83a22', '#7a3324', '#b0702c']; // sugar maple orange, gold, scarlet, maroon, rust
+const LEAVES = 9; // drifting over the veil while the trail loads
 
 const CAMERAS = { director: 'Director', chase: 'Chase', bar: 'Bar', wheel: 'Wheel', orbit: 'Orbit', side: 'Side', drone: 'Drone' };
 // labels of the studio controls the trail writes over: it steers, and while the automatic rider is on it also pedals and brakes
@@ -55,6 +57,58 @@ function clock(seconds) {
   return `${m}:${fixed(t - 60 * m, 1).padStart(4, '0')}`;
 }
 
+// A sugar maple leaf in a 100 by 100 box: five lobes with a few teeth, round sinuses and a stem; seed changes the lobes a little.
+function maple(seed) {
+  let x = seed * 9301 + 49297;
+  const rand = () => ((x = (x * 9301 + 49297) % 233280) / 233280);
+  const cx = 50, cy = 56;
+  const lobes = [[-118, 25], [-55, 38], [0, 44], [55, 38], [118, 25]].map(([a, l]) => [a + (rand() - 0.5) * 8, l * (0.92 + 0.16 * rand())]);
+  const at = (deg, r) => {
+    const t = (deg * Math.PI) / 180;
+    return `${(cx + r * Math.sin(t)).toFixed(1)} ${(cy - r * Math.cos(t)).toFixed(1)}`;
+  };
+  let d = `M${at(180, 9)}`;
+  for (let i = 0; i < lobes.length; i++) {
+    const [a, l] = lobes[i];
+    const before = i === 0 ? -165 : (lobes[i - 1][0] + a) / 2;
+    const after = i === lobes.length - 1 ? 165 : (a + lobes[i + 1][0]) / 2;
+    // a round sinus, then up the lobe past one tooth on each side to its point
+    d += ` Q${at(before, 9)} ${at(before + 6, 16)}`;
+    d += ` L${at(a - 17, l * 0.58)} L${at(a - 24, l * 0.72)} L${at(a - 7, l * 0.74)} L${at(a, l)}`;
+    d += ` L${at(a + 7, l * 0.74)} L${at(a + 24, l * 0.72)} L${at(a + 17, l * 0.58)} L${at(after - 6, 16)}`;
+  }
+  return `${d} Q${at(180, 9)} ${at(180, 9)}Z M${at(180, 6)} L${at(176, 34)}`;
+}
+
+// The veil's leaves: a few maple leaves drifting down at the sides, from fixed seeds so every load shows the same ones.
+function leaves() {
+  const svg = 'http://www.w3.org/2000/svg';
+  const out = [];
+  for (let i = 0; i < LEAVES; i++) {
+    const f = (k) => (((i + 1) * 7919 * (k + 3)) % 997) / 997;
+    const el = document.createElementNS(svg, 'svg');
+    el.setAttribute('viewBox', '0 0 100 100');
+    el.setAttribute('class', 'veil-leaf');
+    const path = document.createElementNS(svg, 'path');
+    path.setAttribute('d', maple(i + 1));
+    el.append(path);
+    const side = i % 2 ? 0.7 + 0.26 * f(1) : 0.03 + 0.24 * f(1);
+    const vars = {
+      '--x': `${(side * 100).toFixed(1)}%`, '--y': `${(8 + 80 * f(2)).toFixed(1)}%`, '--s': `${Math.round(26 + 30 * f(3))}px`,
+      '--r': `${Math.round(360 * f(4))}deg`, '--spin': `${Math.round(120 + 200 * f(5)) * (i % 3 ? 1 : -1)}deg`, '--drift': `${Math.round(-40 + 80 * f(6))}px`,
+      '--t': `${(11 + 7 * f(7)).toFixed(1)}s`, '--d': `${(-18 * f(8)).toFixed(1)}s`, '--c': LEAF_COLOURS[i % LEAF_COLOURS.length], '--o': (0.32 + 0.26 * f(9)).toFixed(2),
+    };
+    for (const k in vars) el.style.setProperty(k, vars[k]);
+    out.push(el);
+  }
+  return out;
+}
+
+// The tick the studio panes show: on the ride the speed is a magnitude, as on the readout, so a tumble or a roll back never reads as a negative speed.
+export function paneTick(tick, riding) {
+  return riding && tick && tick.speed < 0 ? { ...tick, speed: -tick.speed } : tick;
+}
+
 // True when a key press belongs to a field that takes text and not to the ride; a slider keeps only its arrows, as in keyboard.js.
 function typing(target) {
   if (!target || !target.tagName) return false;
@@ -90,6 +144,7 @@ export function createSceneUI(app, root) {
   let dragging = false; // a force tool has the bike
   let rode = null; // whether the automatic rider was on when the studio controls were last gone through
   let stirred = 0; // time stamp of the last pointer move taken note of
+  let tooled = false; // the studio's tools and panels are out on the trail
 
   const here = () => (app.scene ? app.scene.name : 'studio');
   const listen = (node, type, fn, options) => {
@@ -117,6 +172,8 @@ export function createSceneUI(app, root) {
   bar.buttons[1].title = 'Ride the trail (T)';
   const chip = h('button', { type: 'button', class: 'chip glass scene-chip' }, glyph('trail', 16), 'Ride the trail');
   chip.addEventListener('click', () => go('trail'));
+  // the row puts the chip at the left above the dock, under the other notes
+  const chipRow = h('div', { class: 'scene-chip-row' }, chip);
 
   // The switch shows both scenes where the bar has room for them, else only the one to go to.
   function fit() {
@@ -131,7 +188,7 @@ export function createSceneUI(app, root) {
   const veilLine = h('p', { class: 'veil-line', role: 'status' });
   const veilBar = h('div', { class: 'veil-bar', role: 'progressbar', 'aria-label': 'Loading', 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('span'));
   const veilBtn = h('button', { type: 'button', class: 'btn' }, 'Cancel');
-  const veil = h('div', { class: 'veil', hidden: true }, h('div', { class: 'veil-box' }, veilName, veilLine, veilBar, veilBtn));
+  const veil = h('div', { class: 'veil', hidden: true }, h('div', { class: 'veil-leaves', 'aria-hidden': 'true' }, leaves()), h('div', { class: 'veil-box' }, veilName, veilLine, veilBar, veilBtn));
 
   // value: 0 to 1, or null while nothing reports how far the work is
   function progress(value) {
@@ -285,10 +342,11 @@ export function createSceneUI(app, root) {
   const shockFill = h('span', { class: 'meter-fill' });
   const slowEl = h('p', { class: 'ride-slow', hidden: true }, 'Running slowly on this device');
   const progressEl = h('span', { class: 'ride-progress' });
+  // two lines: the speed over its unit at the left, the place, then the suspension and the distance
   const readout = h('div', { class: 'ride-readout glass', role: 'group', 'aria-label': 'Ride data' },
-    h('div', { class: 'ride-now' }, speedEl, h('span', { class: 'dim' }, 'mph'), distEl),
+    h('div', { class: 'ride-now' }, speedEl, h('span', { class: 'dim' }, 'mph')),
     placeEl,
-    h('div', { class: 'ride-travel' }, 'Fork', h('span', { class: 'meter-track' }, forkFill), 'Shock', h('span', { class: 'meter-track' }, shockFill)),
+    h('div', { class: 'ride-travel' }, 'Fork', h('span', { class: 'meter-track' }, forkFill), 'Shock', h('span', { class: 'meter-track' }, shockFill), distEl),
     slowEl, progressEl);
 
   function read(tick) {
@@ -322,8 +380,11 @@ export function createSceneUI(app, root) {
   slowBtn.el.classList.add('ride-chip');
   slowBtn.el.title = 'Slow motion while held (X)';
 
-  const again = h('button', { type: 'button', class: 'btn is-icon ride-chip', 'aria-label': 'Restart from the top', title: 'Restart from the top' }, glyph('top'));
-  again.addEventListener('click', () => app.trail && app.trail.replay());
+  const again = h('button', { type: 'button', class: 'btn ride-restart' }, glyph('top', 16), 'Restart from the top');
+  again.addEventListener('click', () => {
+    shut(false);
+    if (app.trail) app.trail.replay();
+  });
   const pauseIcon = icon('pause');
   const playIcon = glyph('play');
   const pause = h('button', { type: 'button', class: 'btn is-icon ride-chip', 'aria-label': 'Pause', 'aria-pressed': 'false' }, pauseIcon);
@@ -343,8 +404,11 @@ export function createSceneUI(app, root) {
   cruise.el.title = 'Cruise speed ([ and ])';
   const gear = h('button', { type: 'button', class: 'btn is-icon ride-chip', 'aria-label': 'Ride settings', title: 'Ride settings', 'aria-expanded': 'false', 'aria-controls': 'ride-sheet' }, glyph('sliders'));
   gear.addEventListener('click', () => (sheet.hidden ? open() : shut(true)));
-  const strip = h('div', { class: 'ride-strip glass', role: 'toolbar', 'aria-label': 'Ride' }, again, pause, cam.el, cruise.el, slowBtn.el, gear);
-  const ride = h('div', { class: 'ride' }, brake.el, pedal.el, strip);
+  const toolsBtn = h('button', { type: 'button', class: 'btn ride-chip is-tools', 'aria-pressed': 'false', title: 'Force tools and panels' }, 'Tools');
+  toolsBtn.addEventListener('click', () => setTools(!tooled));
+  const strip = h('div', { class: 'ride-strip glass', role: 'toolbar', 'aria-label': 'Ride' }, pause, cam.el, cruise.el, slowBtn.el, toolsBtn, gear);
+  // in the order a keyboard reaches them: left thumb, the chips, right thumb
+  const ride = h('div', { class: 'ride' }, brake.el, strip, pedal.el);
 
   // The next camera of the scene's list. From the owner's own orbit that is the director again.
   function nextCamera() {
@@ -386,6 +450,32 @@ export function createSceneUI(app, root) {
     slowBtn.el.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
 
+  // The studio's force tools, its panes and its sheet stand aside for the ride until asked for; folding them closes what is open in them.
+  function setTools(on) {
+    tooled = !!on;
+    toolsBtn.setAttribute('aria-pressed', tooled ? 'true' : 'false');
+    if (!active) return;
+    root.toggleAttribute('data-tools', tooled);
+    if (!tooled) {
+      if (root.dataset.layout === 'desktop') {
+        for (const toggle of root.querySelectorAll('.panel > .pane:not(.is-collapsed) .pane-toggle')) toggle.click();
+      } else {
+        const grip = root.querySelector('.sheet .grip');
+        // a tap on the grip steps the sheet down one stop; the state it shows changes only once the slide ends
+        const stops = { half: 1, full: 2 }[root.dataset.sheet] || 0;
+        for (let i = 0; i < stops && grip; i++) grip.click();
+      }
+    }
+    wake();
+  }
+
+  // A pane or the sheet opened another way, from the note of a selected part, brings the tools out with it.
+  const opened = new MutationObserver(() => {
+    if (!active || tooled) return;
+    const desk = root.dataset.layout === 'desktop';
+    if (desk ? root.querySelector('.panel > .pane:not(.is-collapsed)') : root.dataset.sheet && root.dataset.sheet !== 'closed') setTools(true);
+  });
+
   // ---- ride settings
   const autoSw = toggle({ label: 'Auto rider', get: () => !!(app.trail && app.trail.auto), set: (v) => setAuto(v) });
   const assistSw = toggle({ label: 'Rider body movement', get: () => !!(app.trail && app.trail.assist), set: (v) => app.trail && app.trail.setAssist(v) });
@@ -396,7 +486,7 @@ export function createSceneUI(app, root) {
   sheetClose.addEventListener('click', () => shut(true));
   const sheet = h('div', { class: 'ride-sheet glass', id: 'ride-sheet', role: 'dialog', 'aria-label': 'Ride settings', hidden: true },
     h('div', { class: 'ride-sheet-head' }, h('p', { class: 'label' }, 'Ride settings'), sheetClose),
-    autoSw.el, assistSw.el, directorSw.el,
+    autoSw.el, assistSw.el, directorSw.el, again,
     h('p', { class: 'fine' }, 'With the auto rider off, Pedal and Brake act directly.'));
 
   function open() {
@@ -659,6 +749,7 @@ export function createSceneUI(app, root) {
     active = true;
     root.dataset.scene = 'trail';
     fold();
+    root.toggleAttribute('data-tools', tooled);
     const { session } = trail;
     from = session.station;
     top = 0;
@@ -678,6 +769,7 @@ export function createSceneUI(app, root) {
   function depart() {
     active = false;
     delete root.dataset.scene;
+    root.removeAttribute('data-tools');
     for (const off of offs.splice(0)) off();
     for (const [row, was] of marked) unmark(row, was);
     rode = null;
@@ -745,8 +837,14 @@ export function createSceneUI(app, root) {
 
   // note: the row of notes above the dock, where the chip for phones goes
   function mount(note) {
-    if (note) note.append(chip);
-    root.append(readout, ride, toast, sheet, card, veil);
+    if (note) note.append(chipRow);
+    // right after the top bar, so the keyboard reaches the ride before the studio's panes
+    const topbarEl = root.querySelector(':scope > .topbar');
+    if (topbarEl) topbarEl.after(readout, ride);
+    else root.append(readout, ride);
+    root.append(toast, sheet, card, veil);
+    opened.observe(root, { attributes: true, attributeFilter: ['data-sheet', 'class'], subtree: true });
+    undo.push(() => opened.disconnect());
     const fitted = new ResizeObserver(fit);
     fitted.observe(root);
     // the notes stand on the ride strip, however many rows it takes
@@ -793,7 +891,7 @@ export function createSceneUI(app, root) {
     dispose() {
       if (active) depart();
       for (const off of undo.splice(0)) off();
-      for (const el of [chip, readout, ride, toast, sheet, card, veil, bar.el]) el.remove();
+      for (const el of [chipRow, readout, ride, toast, sheet, card, veil, bar.el]) el.remove();
       clearTimeout(waiting);
       clearTimeout(liftTimer);
       clearTimeout(hideTimer);

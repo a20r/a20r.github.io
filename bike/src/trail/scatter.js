@@ -22,7 +22,7 @@ export const FIELDS = {
   log: ['length in m, along (cos yaw, 0, -sin yaw)', 'radius in m'],
   wallStone: ['size in m', 'tilt in rad'], // and Y is the centre of the stone, tint the share of moss on it
 };
-export const BOULDER_SINK = 0.35; // share of its radius a boulder is drawn sunk into the ground
+export const BOULDER_SINK = 0.45; // share of its radius a boulder is drawn sunk into the ground
 
 // each archetype at scale 1: height in m; then the range of trunk radius at chest height and of scale that records are drawn from
 export const SIZES = [
@@ -69,9 +69,9 @@ const FIELD_EDGE = { redMaple: 0.4, paperBirch: 0.3, sugarMaple: 0.3 }; // the p
 const KIND_OF = { sugarMaple: 1, redMaple: 1, ash: 1, beech: 2, yellowBirch: 3, paperBirch: 3, aspen: 3, hemlock: 4, spruce: 4, pine: 4 };
 // crown colour by species: [index into TINTS, share]
 const CROWNS = {
-  sugarMaple: [[0, 0.45], [1, 0.4], [3, 0.15]],
+  sugarMaple: [[0, 0.42], [1, 0.3], [4, 0.13], [3, 0.15]], // mostly gold to yellow at peak, orange in fewer crowns
   redMaple: [[2, 0.7], [1, 0.15], [3, 0.15]],
-  ash: [[0, 0.5], [4, 0.2], [3, 0.3]],
+  ash: [[9, 0.4], [0, 0.2], [4, 0.1], [3, 0.3]], // white ash goes purple and bronze
   beech: [[5, 0.55], [4, 0.33], [3, 0.12]],
   yellowBirch: [[4, 0.85], [3, 0.15]],
   paperBirch: [[4, 0.85], [3, 0.15]],
@@ -107,6 +107,10 @@ const THICKETS = { every: [20, 40], stems: [10, 40], out: [4, 16], zones: ['hard
 const SAPLINGS = { perArea: 4, reach: 16, height: [0.3, 3], striped: [30, 50], seedlings: 0.25, shrubs: 0.35, hobblebush: 24, edge: 1.2 };
 // young trees in the eye-level band away from the tread, stems per metre of trail in clumps: without them a side view is a colonnade; edge: more of them where the wood meets the field
 const UNDERSTORY = { zones: { sugarbush: 0.9, hardwood: 1, birch: 0.9, ledge: 0.5, hemlock: 0.1, field: 0 }, out: [3, 24], clump: [2, 4], height: [1.2, 3], edge: [24, 2.5], tints: [[5, 0.3], [4, 0.22], [3, 0.16], [7, 0.14], [1, 0.12], [2, 0.06]] };
+// the wood meets the field along its wall in a band of shrubs and young trees, deeper in some places than in others: m along the wall between stems,
+// m out into the field [least, most], m back into the wood, heights; tints [index into TINTS, share]: sumac scarlet, young maple orange, dogwood and bracken rust
+// clump: m of wall a clump of shrubs in front covers, gap: m of open wall between clumps, so the edge is no planted hedge; few reds, more gold and faded yellow
+const FIELD_EDGE_SCRUB = { every: 0.22, out: [0.9, 5.5], back: [0.9, 7], low: [0.45, 1], high: [1.6, 3], clump: [0.9, 2.6], gap: [3, 8], front: [[0, 0.24], [4, 0.2], [7, 0.18], [8, 0.14], [2, 0.1], [1, 0.08], [3, 0.06]], wood: [[1, 0.35], [0, 0.2], [3, 0.18], [2, 0.15], [7, 0.12]] };
 const LEAVES = { perMetre: 5, beyond: 0.5, size: [0.09, 0.16] };
 const BOULDERS = { beside: 0.3, places: ['rocks', 'ledge'], elsewhere: 0.04, radius: [0.25, 1.15], edge: 1 };
 export const LOGS = { every: 50, length: [6, 13], radius: [0.12, 0.24], out: [4, 18], tries: 40, pitch: 0.5 }; // pitch: m between the collider circles along a fallen trunk
@@ -659,6 +663,8 @@ export function* scatterSteps(course, { seed = course.seed } = {}) {
     if (masked(x, z, 0.05, 0.2, canopy)) return;
     if (near[1] !== Infinity && Math.abs(near[1]) < halfWidth(near[0]) + SAPLINGS.edge + 0.2) return;
     if (barkGap(x, z, 0.3) < 0) return;
+    // none between a locked-off camera and the tread it watches the bike come along, sprays included
+    if (height > 0.5 && CAMERAS.some((c) => near[0] > c.from && near[0] < c.s && near[1] * c.d > 0 && Math.abs(near[1]) < Math.min(Math.abs(c.d), (Math.abs(c.d) * (near[0] - c.from)) / (c.s - c.from) + 0.3 + 0.35 * height))) return;
     put('sapling', x, z, yaw, height, 0, tint + shade, priority);
   }
   // beech thickets, copper, beside the trail in the hardwoods
@@ -746,6 +752,38 @@ export function* scatterSteps(course, { seed = course.seed } = {}) {
         // copper is young beech, which keeps to the hardwoods; under the sugar maples it is a maple seedling still green
         sapling(x, z, height, tint === 5 && (near[0] < 100 || !zoneIs(['hardwood', 'ledge', 'birch', 'hemlock'], near[0])) ? 3 : tint, true);
       }
+    }
+  }
+
+  // the edge of the field: shrubs out in front of the wall to an uneven line, young trees behind it under the lowered crowns
+  const edgeWall = walls.find((w) => w.s === fieldEdge);
+  if (edgeWall) {
+    const rf = stream(72);
+    const phase = [TAU * rf(), TAU * rf()];
+    const rc = stream(73);
+    const clumps = [];
+    for (let u = -WALL.reach + FIELD_EDGE_SCRUB.gap[0] * rc(); u < WALL.reach; ) {
+      const long = FIELD_EDGE_SCRUB.clump[0] + (FIELD_EDGE_SCRUB.clump[1] - FIELD_EDGE_SCRUB.clump[0]) * rc();
+      clumps.push(u, u + long);
+      u += long + FIELD_EDGE_SCRUB.gap[0] + (FIELD_EDGE_SCRUB.gap[1] - FIELD_EDGE_SCRUB.gap[0]) * rc();
+    }
+    const inClump = (u) => {
+      for (let k = 0; k < clumps.length; k += 2) if (u >= clumps[k] && u < clumps[k + 1]) return true;
+      return false;
+    };
+    for (let u = -WALL.reach; u < WALL.reach; u += FIELD_EDGE_SCRUB.every * (0.5 + rf())) {
+      const front = rf() < 0.5;
+      const wave = 0.5 + 0.5 * Math.sin(0.19 * u + phase[0]) * (0.6 + 0.4 * Math.sin(0.61 * u + phase[1]));
+      const depth = front ? FIELD_EDGE_SCRUB.out[0] + (FIELD_EDGE_SCRUB.out[1] - FIELD_EDGE_SCRUB.out[0]) * wave * rf() : -(FIELD_EDGE_SCRUB.back[0] + (FIELD_EDGE_SCRUB.back[1] - FIELD_EDGE_SCRUB.back[0]) * rf());
+      const tint = pick(front ? FIELD_EDGE_SCRUB.front : FIELD_EDGE_SCRUB.wood, rf());
+      // bracken and the outer shrubs are low; the tallest stand back against the wall and the trees
+      const tall = tint === 7 && front ? 0 : front ? 1 - 0.7 * (depth / FIELD_EDGE_SCRUB.out[1]) : 1;
+      const height = tall ? FIELD_EDGE_SCRUB.high[0] + (FIELD_EDGE_SCRUB.high[1] - FIELD_EDGE_SCRUB.high[0]) * tall * rf() ** 0.6 : FIELD_EDGE_SCRUB.low[0] + (FIELD_EDGE_SCRUB.low[1] - FIELD_EDGE_SCRUB.low[0]) * rf();
+      const x = edgeWall.x + depth * edgeWall.cos + u * edgeWall.sin;
+      const z = edgeWall.z - depth * edgeWall.sin + u * edgeWall.cos;
+      // the draws above are made either way, so the young trees behind the wall stand where they did
+      if (front && !inClump(u)) continue;
+      sapling(x, z, Math.max(SAPLINGS.height[0], height), tint, false);
     }
   }
 

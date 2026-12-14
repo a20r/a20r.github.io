@@ -26,6 +26,7 @@ const CRASH_PITCH = Math.PI / 3; // rad away from the local slope
 const PITCH_TIME = 0.2; // s
 const CONTACT_TIME = 0.3; // s of a part other than a tyre on the ground
 const TUMBLE = 1.2; // s the physics plays a crash out
+const KNOCK = 1; // m/s across the trail that a blow gives the bike and rider: a rider takes less in a step of the bars, more puts them down
 const FADE = 0.4; // s for the veil to close before a respawn
 const BEHIND = 5; // m, a crash respawns at the last station at least this far back
 const AGAIN = 30; // m, a second stall or crash this close to the last one respawns ahead
@@ -168,6 +169,15 @@ export function createSession({ sim, course, rider }) {
     // and it leaves nothing to watch: straight to the veil
     mem[WAIT] = finite ? TUMBLE : 0;
     emit('crash', { s: mem[FROM], reason, place });
+  }
+
+  // A blow from the side, dv the speed across the trail it gives the bike and rider in m/s. The physics holds the bike upright,
+  // so the session calls a blow that would put it down a crash; true when it did.
+  function knock(dv) {
+    if ((phase !== 'riding' && phase !== 'pushing') || !(Math.abs(dv) >= KNOCK)) return false;
+    const s = 0.5 * (sim.poses.rearWheel.p[0] + sim.poses.frontWheel.p[0]);
+    crash(s, 'knock', s - s === 0);
+    return true;
   }
 
   function stall(s, reason) {
@@ -352,6 +362,6 @@ export function createSession({ sim, course, rider }) {
     get station() { return stations[index]; },
     // sim seconds since the brakes released
     get clock() { return mem[CLOCK]; },
-    spawn, beforeStep, on,
+    spawn, beforeStep, knock, on,
   };
 }

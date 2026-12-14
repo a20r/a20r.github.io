@@ -807,6 +807,10 @@ button.chip { padding: 0 12px; cursor: pointer; }
 #ui:not([data-layout="desktop"]):not([data-scene="trail"]) .topbar .scene-seg { display: none; }
 .scene-chip { gap: 6px; font-weight: 500; }
 #ui[data-layout="desktop"] .scene-chip, #ui[data-scene="trail"] .scene-chip { display: none; }
+/* the chip has a line of its own under the other notes, at the left above the dock (DESIGN 4.3) */
+.note > .scene-chip-row { flex: 1 0 100%; display: flex; justify-content: flex-start; pointer-events: none; }
+.scene-chip-row > .scene-chip { pointer-events: auto; }
+#ui[data-layout="desktop"] .scene-chip-row, #ui[data-scene="trail"] .scene-chip-row { display: none; }
 #ui[data-scene="trail"] .topbar .mode-seg, #ui[data-scene="trail"] .topbar .mode-seg + .rule { display: none; }
 #ui:not([data-scene="trail"]) .menu .is-trail { display: none; }
 /* the trail's bar has room for the name where the studio's, with the mode control, has not */
@@ -836,7 +840,35 @@ button.chip { padding: 0 12px; cursor: pointer; }
 .veil.is-lifting { transition-duration: 0.5s; }
 .veil.is-instant { transition: none; }
 .veil[data-kind="leave"] { background: var(--scene-bg); color: var(--ink); }
-.veil-box { display: grid; justify-items: center; gap: 14px; width: min(300px, 100%); text-align: center; }
+/* low sun on a leaf floor below and gold crowns above, in the mist */
+.veil:not([data-kind="leave"]) {
+  background:
+    radial-gradient(130% 55% at 50% 112%, rgba(172, 96, 34, 0.3), rgba(172, 96, 34, 0) 70%),
+    radial-gradient(90% 42% at 10% -6%, rgba(206, 150, 54, 0.26), rgba(206, 150, 54, 0) 70%),
+    radial-gradient(80% 38% at 94% -4%, rgba(178, 78, 36, 0.18), rgba(178, 78, 36, 0) 70%),
+    #f3ece0;
+}
+.veil-leaves { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.veil[data-kind="leave"] .veil-leaves { display: none; }
+.veil-leaf {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--s);
+  height: var(--s);
+  fill: var(--c);
+  stroke: var(--c);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  opacity: var(--o);
+  transform: rotate(var(--r));
+  animation: veil-leaf var(--t) linear var(--d) infinite;
+}
+@keyframes veil-leaf {
+  from { transform: translate3d(0, calc(-1 * var(--y) - var(--s) - 4vh), 0) rotate(var(--r)); }
+  to { transform: translate3d(var(--drift), calc(104vh - var(--y)), 0) rotate(calc(var(--r) + var(--spin))); }
+}
+.veil-box { position: relative; display: grid; justify-items: center; gap: 14px; width: min(300px, 100%); text-align: center; }
 .veil-name { margin: 0; font: 560 34px/1.1 var(--serif); letter-spacing: -0.01em; }
 .veil-line { margin: 0; min-height: 1.4em; font-size: 14px; }
 .veil-bar { width: 100%; height: 3px; border-radius: 2px; background: rgba(53, 31, 5, 0.16); overflow: hidden; }
@@ -861,29 +893,33 @@ button.chip { padding: 0 12px; cursor: pointer; }
 
 /* ---- readout: speed, place and distance, suspension travel */
 .ride-readout, .ride, .ride-sheet, .ride-card { display: none; }
-/* wide enough for the longest place name in the larger type of a phone */
-#ui:not([data-layout="desktop"]) { --readout-w: 208px; }
+/* wide enough for the longest place name at 13 px beside the speed */
+#ui:not([data-layout="desktop"]) { --readout-w: 238px; }
 #ui[data-scene="trail"] .ride-readout {
   position: absolute;
   z-index: 1;
   top: calc(var(--top-h) + var(--gap) * 2 + var(--safe-t));
-  left: calc(var(--inset-l) + var(--gap) + var(--safe-l));
+  left: calc(var(--room-l, var(--inset-l)) + var(--gap) + var(--safe-l));
   display: grid;
-  gap: 4px;
-  width: var(--readout-w, 196px);
-  padding: 8px 11px 10px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 10px;
+  width: var(--readout-w, 232px);
+  padding: 6px 11px 8px 9px;
   border-radius: 12px;
   overflow: hidden;
   pointer-events: none;
   transition: top 0.4s ease, left 0.4s ease;
 }
-.ride-now { display: flex; align-items: baseline; gap: 5px; }
-.ride-speed { min-width: 2ch; font-size: 24px; font-weight: 600; line-height: 1; color: var(--ink); text-align: right; }
-.ride-dist { margin-left: auto; color: var(--ink); }
-.ride-place { overflow: hidden; color: var(--ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.ride-travel { display: grid; grid-template-columns: auto 1fr auto 1fr; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+/* the speed stands over its unit and takes both lines */
+.ride-now { grid-row: 1 / span 2; display: flex; flex-direction: column; align-items: center; line-height: 1; }
+.ride-speed { min-width: 2ch; font-size: 24px; font-weight: 600; line-height: 1; color: var(--ink); text-align: center; }
+.ride-now .dim { margin-top: 2px; font-size: 10.5px; }
+.ride-dist { margin-left: 2px; color: var(--ink); white-space: nowrap; }
+.ride-place { overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.ride-travel { display: grid; grid-template-columns: auto 1fr auto 1fr auto; align-items: center; gap: 5px; font-size: 11px; line-height: 1.3; color: var(--muted); }
 .ride-travel .meter-track { height: 4px; }
-.ride-slow { margin: 0; font-size: 11px; color: var(--muted); }
+.ride-slow { grid-column: 1 / -1; margin: 0; font-size: 11px; color: var(--muted); }
 .ride-slow[hidden] { display: none; }
 .ride-progress {
   position: absolute;
@@ -901,7 +937,23 @@ button.chip { padding: 0 12px; cursor: pointer; }
 /* an upright phone: the force slider shows only with a tool that uses it, so the dock is one row while the camera has the touch */
 #ui[data-scene="trail"][data-layout="sheet"] .dock .force:has(input:disabled) { display: none; }
 
-/* ---- ride strip: two thumb buttons and a row of chips; above the dock, thumb buttons at the edges */
+/* ---- the studio's force tools, panes and sheet stand aside for the ride until the Tools chip, or a note that opens a pane, asks for them */
+#ui[data-scene="trail"]:not([data-tools]) :is(.dock, .sheet-clip, .panel) { opacity: 0; visibility: hidden; }
+/* where the ride stands: at the bottom edge, or on the dock and the sheet's grip while they show */
+#ui[data-scene="trail"] { --ride-base: calc(var(--gap) + var(--safe-b)); }
+#ui[data-scene="trail"][data-tools][data-layout="sheet"] { --ride-base: calc(var(--dock-h) + var(--sheet-ext) + 8px); }
+#ui[data-scene="trail"][data-tools][data-layout="desktop"] { --ride-base: calc(var(--gap) + var(--safe-b) + var(--dock-h) + 8px); }
+#ui[data-scene="trail"][data-tools][data-layout="side"] { --ride-base: calc(var(--gap) + var(--safe-b) + var(--dock-h) + 6px); }
+/* landscape: the folded sheet leaves the right edge to the picture */
+#ui[data-scene="trail"][data-layout="side"] { --room-r: var(--safe-r); }
+#ui[data-scene="trail"][data-layout="side"][data-tools] { --room-r: var(--inset-r); }
+/* landscape: the bar keeps to its content at the left, so the top right of the picture stays open */
+#ui[data-scene="trail"][data-layout="side"] .topbar { right: auto; width: max-content; max-width: calc(100% - 2 * var(--gap) - var(--safe-l) - var(--room-r)); }
+#ui[data-scene="trail"][data-layout="side"] .menu { right: auto; left: calc(var(--gap) + var(--safe-l)); }
+.ride-chip.is-tools[aria-pressed="true"] { background: var(--selection); color: var(--ink); }
+.ride-restart { justify-content: flex-start; gap: 8px; margin-top: 6px; }
+
+/* ---- ride strip: two thumb buttons and a row of chips; at the bottom edge, thumb buttons at the sides */
 #ui[data-scene="trail"] .ride {
   position: absolute;
   z-index: 1;
@@ -926,6 +978,10 @@ button.chip { padding: 0 12px; cursor: pointer; }
 }
 .ride-thumb.is-pedal { order: 2; }
 #ui:not([data-touch]) .ride-thumb { width: 44px; height: 44px; font-size: 11px; }
+/* a thumb button floats over the picture: the hover tint goes over its panel, not over the forest behind it */
+@media (hover: hover) {
+  .ride-thumb:not([aria-pressed="true"]):hover { background: linear-gradient(var(--control-hover), var(--control-hover)), var(--panel); }
+}
 .ride-strip {
   order: 3;
   flex: 1 0 100%;
@@ -951,10 +1007,11 @@ button.chip { padding: 0 12px; cursor: pointer; }
 #ui[data-scene="trail"][data-layout="sheet"] .ride {
   left: calc(var(--gap) + var(--safe-l));
   right: calc(var(--gap) + var(--safe-r));
-  bottom: calc(var(--dock-h) + var(--sheet-ext) + 8px);
+  bottom: var(--ride-base);
 }
+#ui[data-layout="sheet"] .ride-strip { gap: 2px; }
 #ui[data-scene="trail"][data-layout="sheet"][data-sheet="full"] .ride { display: none; }
-#ui[data-scene="trail"][data-layout="sheet"] .note { bottom: calc(var(--dock-h) + var(--sheet-ext) + 16px + var(--ride-h, 0px)); }
+#ui[data-scene="trail"][data-layout="sheet"] .note { bottom: calc(var(--ride-base) + 8px + var(--ride-h, 0px)); }
 /* a narrow phone: the chips keep to one row without Slow */
 @media (max-width: 379px) {
   #ui[data-layout="sheet"] .ride-strip .is-hold { display: none; }
@@ -968,39 +1025,42 @@ button.chip { padding: 0 12px; cursor: pointer; }
 #ui[data-scene="trail"][data-layout="desktop"] .ride {
   left: calc(var(--inset-l) + var(--gap));
   right: calc(var(--inset-r) + var(--gap));
-  bottom: calc(var(--gap) + var(--safe-b) + var(--dock-h) + 8px);
+  bottom: var(--ride-base);
   flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
 }
 #ui[data-layout="desktop"] .ride-strip { order: 2; flex: 0 1 auto; }
 #ui[data-layout="desktop"] .ride-thumb.is-pedal { order: 3; }
-#ui[data-scene="trail"][data-layout="desktop"] .note { bottom: calc(var(--gap) + var(--safe-b) + var(--dock-h) + 16px + var(--ride-h, 0px)); }
+#ui[data-scene="trail"][data-layout="desktop"] .note { bottom: calc(var(--ride-base) + 8px + var(--ride-h, 0px)); }
 
-/* short landscape: thumb buttons at the lower corners beside the dock, the chips under the bar on the right */
+/* short landscape: thumb buttons at the lower corners, the chips between them at the bottom edge, or on the dock while it shows */
 #ui[data-scene="trail"][data-layout="side"] .ride { display: contents; }
 #ui[data-layout="side"] .ride-thumb { position: absolute; z-index: 1; bottom: calc(var(--gap) + var(--safe-b)); }
 #ui[data-layout="side"] .ride-thumb.is-brake { left: calc(var(--gap) + var(--safe-l)); }
-#ui[data-layout="side"] .ride-thumb.is-pedal { right: calc(var(--gap) + var(--inset-r)); }
+#ui[data-layout="side"] .ride-thumb.is-pedal { right: calc(var(--gap) + var(--room-r, var(--inset-r))); }
 #ui[data-layout="side"] .ride-strip {
   position: absolute;
   z-index: 1;
-  top: calc(var(--top-h) + var(--gap) * 2 + var(--safe-t));
-  right: calc(var(--gap) + var(--inset-r));
+  left: 0;
+  right: 0;
+  bottom: var(--ride-base);
+  width: fit-content;
+  margin-inline: auto;
   flex: none;
   flex-wrap: nowrap;
 }
 /* beside an open sheet or on a narrow phone the dock takes the whole width: the thumb buttons stand on it, and the chips wait for the sheet to close */
-#ui[data-layout="side"]:not([data-sheet="closed"]) .ride-thumb { bottom: calc(var(--gap) + var(--safe-b) + var(--dock-h) + 6px); }
+#ui[data-layout="side"][data-tools]:not([data-sheet="closed"]) .ride-thumb { bottom: calc(var(--gap) + var(--safe-b) + var(--dock-h) + 6px); }
 #ui[data-layout="side"]:not([data-sheet="closed"]) .ride-strip { display: none; }
 @media (max-width: 739px) {
-  #ui[data-layout="side"] .ride-thumb { bottom: calc(var(--gap) + var(--safe-b) + var(--dock-h) + 6px); }
+  #ui[data-layout="side"][data-tools] .ride-thumb { bottom: calc(var(--gap) + var(--safe-b) + var(--dock-h) + 6px); }
 }
 /* the smallest phones on their side: readout and chips share the row without Slow */
 @media (max-width: 620px) {
   #ui[data-layout="side"] .ride-strip .is-hold { display: none; }
 }
-#ui[data-scene="trail"][data-layout="side"] .note { padding: 0 64px; }
+#ui[data-scene="trail"][data-layout="side"] .note { bottom: calc(var(--ride-base) + 62px); padding: 0 64px; }
 
 /* ---- ride settings */
 #ui[data-scene="trail"] .ride-sheet:not([hidden]) {
@@ -1020,18 +1080,15 @@ button.chip { padding: 0 12px; cursor: pointer; }
 @media (max-height: 620px) {
   .ride-sheet .fine { display: none; }
 }
-#ui[data-layout="sheet"] .ride-sheet { right: calc(var(--gap) + var(--safe-r)); bottom: calc(var(--dock-h) + var(--sheet-ext) + 16px + var(--ride-h, 0px)); }
+#ui[data-layout="sheet"] .ride-sheet { right: calc(var(--gap) + var(--safe-r)); bottom: calc(var(--ride-base) + 8px + var(--ride-h, 0px)); }
 /* desktop: above the strip at the right, clear of the bike in the middle of the picture */
 #ui[data-layout="desktop"] .ride-sheet {
   right: calc(var(--inset-r) + var(--gap) + var(--safe-r));
-  bottom: calc(var(--gap) + var(--safe-b) + var(--dock-h) + 16px + var(--ride-h, 0px));
+  bottom: calc(var(--ride-base) + 8px + var(--ride-h, 0px));
 }
-#ui[data-layout="side"] .ride-sheet { top: calc(var(--top-h) + var(--gap) * 3 + var(--safe-t) + 56px); right: calc(var(--gap) + var(--inset-r)); }
+/* landscape: above the chips at the right, clear of the Pedal button */
+#ui[data-layout="side"] .ride-sheet { bottom: calc(var(--ride-base) + 62px); right: calc(var(--gap) + var(--room-r, var(--inset-r))); }
 #ui[data-layout="side"] .ride-sheet .fine { display: none; }
-/* on the shortest screens only the place of the chips is high enough for it */
-@media (max-height: 380px) {
-  #ui[data-layout="side"] .ride-sheet { top: calc(var(--top-h) + var(--gap) * 2 + var(--safe-t)); }
-}
 
 /* ---- a line about the session, under the readout */
 .ride-toast {
@@ -1054,25 +1111,23 @@ button.chip { padding: 0 12px; cursor: pointer; }
 }
 .ride-toast.is-on { opacity: 1; visibility: visible; transition-delay: 0s; }
 /* short landscape: under the row of readout and chips, or between the two where the screen is wide enough; it goes up with the readout as the bar steps aside */
-#ui[data-layout="side"] .ride-toast { top: calc(var(--top-h) + var(--gap) * 3 + var(--safe-t) + 54px); left: calc(var(--gap) * 2 + var(--safe-l) + var(--readout-w, 196px)); }
-@media (min-width: 840px) {
-  #ui[data-layout="side"][data-sheet="closed"] .ride-toast {
-    top: calc(var(--top-h) + var(--gap) * 2 + var(--safe-t));
-    right: calc(var(--gap) * 2 + var(--inset-r) + 366px);
-  }
+#ui[data-layout="side"] .ride-toast {
+  top: calc(var(--top-h) + var(--gap) * 2 + var(--safe-t));
+  left: calc(var(--gap) * 2 + var(--safe-l) + var(--readout-w, 238px));
+  right: calc(var(--gap) + var(--room-r, var(--inset-r)));
 }
-#ui[data-layout="side"][data-sheet="closed"].is-idle .ride-toast { top: calc(var(--gap) + var(--safe-t)); }
+#ui[data-layout="side"].is-idle .ride-toast { top: calc(var(--gap) + var(--safe-t)); }
 /* desktop: in the readout's row, clear of the middle of the picture and of the tabs of folded panels */
 #ui[data-layout="desktop"] .ride-toast {
   top: calc(var(--top-h) + var(--gap) * 2 + var(--safe-t));
-  left: calc(var(--inset-l) + var(--gap) * 2 + var(--safe-l) + var(--readout-w, 196px));
+  left: calc(var(--inset-l) + var(--gap) * 2 + var(--safe-l) + var(--readout-w, 232px));
   right: max(calc(var(--inset-r) + var(--gap) + var(--safe-r)), 160px);
 }
 /* upright phone and desktop: it stays under the readout, or goes to the top edge, once the bar is gone */
 #ui[data-layout="sheet"].is-idle .ride-toast { top: calc(var(--gap) + var(--safe-t) + 96px); }
 #ui[data-layout="desktop"].is-idle .ride-toast { top: calc(var(--gap) + var(--safe-t)); }
 /* a line said while the end card is up keeps clear of it: above the dock on a phone, beside the card elsewhere */
-#ui[data-card][data-layout="sheet"] .ride-toast { top: auto; bottom: calc(var(--dock-h) + var(--sheet-ext) + 16px); }
+#ui[data-card][data-layout="sheet"] .ride-toast { top: auto; bottom: calc(var(--ride-base) + 8px); }
 #ui[data-card]:not([data-layout="sheet"]) .ride-toast {
   top: calc(var(--top-h) + var(--gap) * 2 + var(--safe-t));
   left: calc(var(--inset-l) + var(--gap) * 2 + var(--safe-l) + 300px);
@@ -1098,7 +1153,7 @@ button.chip { padding: 0 12px; cursor: pointer; }
 }
 /* the bike stands in the middle of the last shot: the card keeps above it on a phone and takes the readout's place elsewhere; what it would cover waits */
 #ui[data-scene="trail"][data-layout="sheet"] .ride-card:not([hidden]) {
-  top: max(calc(var(--top-h) + var(--gap) * 2 + var(--safe-t)), calc(42% - 150px));
+  top: calc(var(--top-h) + var(--gap) * 2 + var(--safe-t));
   transform: translateX(-50%);
 }
 #ui[data-scene="trail"][data-layout="desktop"] .ride-card:not([hidden]),
@@ -1131,12 +1186,13 @@ button.chip { padding: 0 12px; cursor: pointer; }
 #ui[data-scene="trail"].is-idle .ride-readout { top: calc(var(--gap) + var(--safe-t)); left: calc(var(--gap) + var(--safe-l)); }
 /* desktop: the Parts pane folded for the ride keeps its heading at the top left, and the readout and end card stand under it */
 #ui[data-scene="trail"][data-touch] { --pane-head: 46px; }
-#ui[data-scene="trail"][data-layout="desktop"]:not(.is-idle):has(.panel-left > .pane.is-collapsed) .ride-readout,
-#ui[data-scene="trail"][data-layout="desktop"]:has(.panel-left > .pane.is-collapsed) .ride-card:not([hidden]) { top: calc(var(--top-h) + var(--gap) * 3 + var(--safe-t) + var(--pane-head, 42px)); }
+#ui[data-scene="trail"][data-tools][data-layout="desktop"]:not(.is-idle):has(.panel-left > .pane.is-collapsed) .ride-readout,
+#ui[data-scene="trail"][data-tools][data-layout="desktop"]:has(.panel-left > .pane.is-collapsed) .ride-card:not([hidden]) { top: calc(var(--top-h) + var(--gap) * 3 + var(--safe-t) + var(--pane-head, 42px)); }
 
 @media (prefers-reduced-motion: reduce) {
   .veil, .veil.is-lifting, .veil-bar > span, .ride-toast, .ride-toast.is-on, #ui[data-scene="trail"] .ride-readout { transition: none; }
   .veil-bar.is-open > span { width: 100%; animation: none; opacity: 0.5; }
+  .veil-leaf { animation: none; }
   #ui[data-scene="trail"] :is(.topbar, .panel, .sheet-clip, .note, .dock, .ride-thumb, .ride-strip),
   #ui[data-scene="trail"].is-idle :is(.topbar, .panel, .sheet-clip, .note, .dock, .ride-thumb, .ride-strip) { transition: none; }
 }

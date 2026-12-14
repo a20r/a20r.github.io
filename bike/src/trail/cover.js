@@ -6,6 +6,7 @@ import { ATLAS, TILE, tileUV } from './textures.js';
 import { TIERS } from './tiers.js';
 import { lcg } from './rng.js';
 import { FERN, LEAF } from './foliage.js';
+import { BROOK } from './course-data.js';
 
 const STEP = 4; // m the bike rides between refills
 const FADE = 0.72; // share of a kind's range at which it starts to shrink away
@@ -173,25 +174,35 @@ export function boulderGeometry(seed = 7) {
     const ca = mid(c, a);
     return [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]];
   });
-  // a stone is flatter on top and wider low down, and no two bumps are alike
+  // a glacial stone: rounded by long wear into a few broad swellings, flatter on top and wider low down; no facets
+  const phase = [0, 1, 2, 3].map(() => 2 * Math.PI * rng());
   points = points.map((p) => {
-    const r = mix(0.74, 1.08, rng()) * (p[1] > 0.5 ? 0.9 : 1);
+    const swell = 0.09 * Math.sin(2.1 * p[0] + phase[0]) * Math.cos(1.7 * p[2] + phase[1]) + 0.07 * Math.sin(2.9 * p[1] + 1.3 * p[0] + phase[2]) + 0.05 * Math.cos(2.3 * p[2] - 1.1 * p[1] + phase[3]);
+    const r = (0.94 + swell + 0.025 * (rng() - 0.5)) * (p[1] > 0.3 ? 1 - 0.14 * (p[1] - 0.3) : 1 + 0.05 * Math.min(1, -p[1]));
     return [p[0] * r, p[1] * r, p[2] * r];
   });
+  const faceNormal = (A, B, C) => unit([(B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]), (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]), (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])]);
+  // normals of the rounded stone: the mean of the faces round a corner, with a little of each face so the wear still reads
+  const smooth = points.map(() => [0, 0, 0]);
+  for (const [a, b, c] of faces) {
+    const n = faceNormal(points[a], points[b], points[c]);
+    for (const k of [a, b, c]) for (let j = 0; j < 3; j++) smooth[k][j] += n[j];
+  }
   const position = [];
   const normal = [];
   const uv = [];
   const moss = [];
+  const mossAt = points.map((p, k) => Math.min(1, Math.max(0, 0.42 + 0.58 * unit(smooth[k])[1] + 0.2 * (rng() - 0.5))));
   for (const [a, b, c] of faces) {
-    const [A, B, C] = [points[a], points[b], points[c]];
-    const flat = unit([(B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]), (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]), (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])]);
-    for (const P of [A, B, C]) {
-      const round = unit(P);
-      const n = unit([flat[0] * 0.55 + round[0] * 0.45, flat[1] * 0.55 + round[1] * 0.45, flat[2] * 0.55 + round[2] * 0.45]);
+    const flat = faceNormal(points[a], points[b], points[c]);
+    for (const k of [a, b, c]) {
+      const P = points[k];
+      const round = unit(smooth[k]);
+      const n = unit([flat[0] * 0.12 + round[0] * 0.88, flat[1] * 0.12 + round[1] * 0.88, flat[2] * 0.12 + round[2] * 0.88]);
       position.push(P[0], P[1], P[2]);
       normal.push(n[0], n[1], n[2]);
       uv.push((P[0] + 0.5 * P[2]) / TILE.rock, (P[1] + 0.5 * P[2]) / TILE.rock);
-      moss.push(Math.min(1, Math.max(0, 0.5 + 0.5 * flat[1] + 0.25 * (rng() - 0.5))));
+      moss.push(mossAt[k]);
     }
   }
   const geometry = new BufferGeometry();
@@ -263,19 +274,21 @@ function leafGeometry() {
 function solidShader(shader, uniforms, mossy) {
   Object.assign(shader.uniforms, uniforms);
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', `#include <common>\nuniform vec3 uBikePos;\nuniform vec2 uRange;\n${mossy ? 'attribute float aMoss;\nattribute vec2 aStone;\nvarying vec2 vStone;' : ''}`)
+    .replace('#include <common>', `#include <common>\nuniform vec3 uBikePos;\nuniform vec2 uRange;\n${mossy ? 'attribute float aMoss;\nattribute vec2 aStone;\nvarying vec2 vStone;\nvarying float vRise;' : ''}`)
     .replace('#include <begin_vertex>', `vec3 transformed = position;
 	#ifdef USE_INSTANCING
 		transformed *= 1.0 - smoothstep( uRange.x, uRange.y, distance( ( modelMatrix * instanceMatrix[ 3 ] ).xz, uBikePos.xz ) );
 	#endif
-	${mossy ? 'vStone = vec2( smoothstep( 0.95 - 0.55 * aStone.x, 1.2 - 0.55 * aStone.x, aMoss ), aStone.y );' : ''}`);
+	${mossy ? 'vStone = vec2( smoothstep( 0.95 - 0.55 * aStone.x, 1.2 - 0.55 * aStone.x, aMoss ), aStone.y );\n\tvRise = position.y;' : ''}`);
   if (!mossy) return;
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform sampler2D uMoss;\nvarying vec2 vStone;')
+    .replace('#include <common>', '#include <common>\nuniform sampler2D uMoss;\nvarying vec2 vStone;\nvarying float vRise;')
     .replace('#include <map_fragment>', `#include <map_fragment>
 	vec3 trailMoss = texture2D( uMoss, 1.7 * vMapUv ).rgb;
 	// moss is darker than the map on a lit stone and broken where the stone shows through
-	diffuseColor.rgb = mix( diffuseColor.rgb * vStone.y, mix( trailMoss, diffuseColor.rgb, 0.2 ) * 0.7, vStone.x * smoothstep( 0.25, 0.6, vStone.x + 1.2 * ( trailMoss.g - 0.3 ) ) );`);
+	diffuseColor.rgb = mix( diffuseColor.rgb * vStone.y, mix( trailMoss, diffuseColor.rgb, 0.2 ) * 0.7, vStone.x * smoothstep( 0.25, 0.6, vStone.x + 1.2 * ( trailMoss.g - 0.3 ) ) );
+	// the foot stays damp and dark where it meets the soil
+	diffuseColor.rgb *= mix( 0.45, 1.0, smoothstep( - 0.55, 0.25, vRise + 0.3 * ( trailMoss.g - 0.3 ) ) );`);
 }
 
 // first record whose X is not under x
@@ -305,6 +318,8 @@ export function createCover(env) {
   const at = [0, 0, 0];
   let lastCell = null;
   let dirty = true;
+  // X of the brook, which runs across the trail: a stone in it or on its banks is wet
+  const brookX = env.course && env.course.toWorld ? env.course.toWorld(BROOK.s, 0, [0, 0, 0])[0] : Infinity;
 
   const rangeOf = (kind) => DRAWN.range[kind] * (DRAWN.scaled.includes(kind) ? cover : 1);
   const setFades = () => {
@@ -333,7 +348,9 @@ export function createCover(env) {
         if (kind === 'boulder') {
           sy = s * list[o + 5];
           y += sy - BOULDER_SINK * s;
-          extra.set([list[o + 6], 0.8 + 0.4 * list[o + 7]], i * 2);
+          // darker than the bare rock texture, and darker still and with less moss where the brook keeps it wet
+          const wet = 1 - Math.min(1, Math.max(0, (Math.abs(list[o] - brookX) - BROOK.width / 2) / 2.5));
+          extra.set([list[o + 6] * (1 - 0.6 * wet), (0.6 + 0.32 * list[o + 7]) * (1 - 0.4 * wet)], i * 2);
         } else if (kind === 'log') {
           sy = sz = list[o + 5];
           y += 0.55 * sy;

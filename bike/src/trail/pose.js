@@ -3,20 +3,70 @@
 import { WHEEL, BODIES } from '../spec.js';
 import { G } from './course-data.js';
 import { gradeTable } from './rider.js';
+import { groundAt } from './ground-data.js';
 
 const LEAN_TIME = 0.25; // s, low-pass of the lean
 const LEAN_MAX = (32 * Math.PI) / 180;
 const STEER_TIME = 0.15; // s, low-pass of the bar turn and the time it takes to ease out under the owner's hand
+const FALL_HEIGHT = 1; // m from the tyres to the mass centre of the bike and rider, for a fall after a blow from the side
+const FALL_LEAN = (65 * Math.PI) / 180; // where a bike on its side comes to rest on a bar end and a pedal
 // centre circle of each tyre tube: the bike leans about the line both circles stand on
 const RC_REAR = WHEEL.rear.tyreRadius - WHEEL.rear.tyreSection / 2;
 const RC_FRONT = WHEEL.front.tyreRadius - WHEEL.front.tyreSection / 2;
 const STEER_AXIS = BODIES.find((b) => b.name === 'steer').joint.axis;
 const TURNED = ['steer', 'forkLower', 'frontWheel'];
 
+const SLOPE_STEP = 0.05; // m either side of a contact over which the drawn ground's tilt is read
+const ROWS_REACH = 4; // m from the centre line that the stored rows of the drawn ground cover
+const ON_FEATURE = 0.005; // m the physics' contact stands above the drawn ground on a root, a rock or a plank
+const STEEP = 0.8; // the least upward share of the ground's normal a tyre is pressed against: past it a contact is at a step's edge
+const spot = [0, 0];
+
+// Height of the drawn ground at world (x, z): the mesh as stored near the trail, the course's ground beyond it.
+function drawnY(course, x, z) {
+  course.fromWorld(x, z, spot);
+  return Math.abs(spot[1]) <= ROWS_REACH ? groundAt(course, spot[0], spot[1]) : course.groundY(x, z);
+}
+
+// The ground a drawn tyre is pressed flat against, in world space: through the sim's contact point carried into the world, or the drawn ground
+// where that lies higher, tilted as the drawn ground there. False on a root, a rock, a plank or the edge of a step, whose round or broken top no plane follows: the tyre is left round.
+// m: the sim-to-world matrix, column-major; point: the contact in sim space; out: [x, y, z, nx, ny, nz], filled.
+export function tyreGround(course, m, point, out) {
+  const x = point[0], y = point[1], z = point[2];
+  const px = m[0] * x + m[4] * y + m[8] * z + m[12];
+  const py = m[1] * x + m[5] * y + m[9] * z + m[13];
+  const pz = m[2] * x + m[6] * y + m[10] * z + m[14];
+  const drawn = drawnY(course, px, pz);
+  if (py - drawn > ON_FEATURE) return false;
+  out[0] = px; out[2] = pz;
+  const gx = (drawnY(course, px + SLOPE_STEP, pz) - drawnY(course, px - SLOPE_STEP, pz)) / (2 * SLOPE_STEP);
+  const gz = (drawnY(course, px, pz + SLOPE_STEP) - drawnY(course, px, pz - SLOPE_STEP)) / (2 * SLOPE_STEP);
+  const k = 1 / Math.sqrt(gx * gx + 1 + gz * gz);
+  if (k < STEEP) return false;
+  out[1] = py > drawn ? py : drawn;
+  out[3] = -gx * k; out[4] = k; out[5] = -gz * k;
+  return true;
+}
+
+// What the tyre's vertex hook does, for a point in world space: within reach of the hub and below the ground, it goes onto the ground along the normal.
+// p: [x, y, z], moved in place; hub: [x, y, z, reach]; ground: what tyreGround gives.
+export function pressFlat(p, hub, ground) {
+  const below = (p[0] - ground[0]) * ground[3] + (p[1] - ground[1]) * ground[4] + (p[2] - ground[2]) * ground[5];
+  if (!(below < 0)) return p;
+  const dx = p[0] - hub[0], dy = p[1] - hub[1], dz = p[2] - hub[2];
+  if (dx * dx + dy * dy + dz * dz >= hub[3] * hub[3]) return p;
+  p[0] -= ground[3] * below;
+  p[1] -= ground[4] * below;
+  p[2] -= ground[5] * below;
+  return p;
+}
+
 // filter states live in one array: a number kept in a closure variable is boxed at every write
 const LEAN = 0, STEER = 1, EASE = 2, LEAN_GOAL = 3, STEER_GOAL = 4;
 // what the course tables give at sRef, read by hand: a call that is not inlined would box the number
 const KAPPA = 5, PSI = 6, X0 = 7, Z0 = 8, SLOPE = 9;
+// a fall after a blow from the side: its side, 1, -1 or 0 for none, and the rate of the lean
+const FALL = 10, RATE = 11;
 
 export function createPose({ sim, course }) {
   const t = sim.telemetry;
@@ -31,7 +81,7 @@ export function createPose({ sim, course }) {
   const xT = course.tables.X;
   const zT = course.tables.Z;
   const gradeT = gradeTable(course);
-  const mem = new Float64Array(10);
+  const mem = new Float64Array(12);
   mem[EASE] = 1;
   // one object for the life of the scene, filled again at every update
   const pose = { sRef: 0, speed: 0, heading: 0, slope: 0, lean: 0, steer: 0, place: null, matrix: new Float64Array(16) };
@@ -118,7 +168,8 @@ export function createPose({ sim, course }) {
     // a state that is not finite keeps the last pose
     if (!goals()) return pose;
     const dt = dtReal > 0 ? dtReal : 0;
-    mem[LEAN] += (mem[LEAN_GOAL] - mem[LEAN]) * (1 - Math.exp(-dt / LEAN_TIME));
+    if (mem[FALL] === 0) mem[LEAN] += (mem[LEAN_GOAL] - mem[LEAN]) * (1 - Math.exp(-dt / LEAN_TIME));
+    else if (!hold) tip(dt);
     mem[STEER] += (mem[STEER_GOAL] - mem[STEER]) * (1 - Math.exp(-dt / STEER_TIME));
     // the sign as a whole number: a choice between -dt and dt would be boxed
     mem[EASE] = Math.min(Math.max(mem[EASE] + (hold ? -1 : 1) * (dt / STEER_TIME), 0), 1);
@@ -126,8 +177,27 @@ export function createPose({ sim, course }) {
     return pose;
   }
 
+  // A fall tips the bike as a stick tips over its foot, away from the lean the bend asks for, until it lies on its side.
+  function tip(dt) {
+    mem[RATE] += (G / FALL_HEIGHT) * Math.sin(mem[LEAN] - mem[LEAN_GOAL]) * dt;
+    mem[LEAN] += mem[RATE] * dt;
+    if (Math.abs(mem[LEAN]) >= FALL_LEAN) {
+      mem[LEAN] = Math.sign(mem[LEAN]) * FALL_LEAN;
+      mem[RATE] = 0;
+    }
+  }
+
+  // A blow from the side has put the bike down: dv is the speed across the trail it gave, in m/s, positive to the bike's right.
+  function fall(dv) {
+    if (!(dv - dv === 0) || dv === 0) return;
+    mem[FALL] = Math.sign(dv);
+    mem[RATE] = dv / FALL_HEIGHT;
+  }
+
   // After a spawn: lean and bar turn start at what the new place asks for and do not swing in from the old one.
   function snap() {
+    mem[FALL] = 0;
+    mem[RATE] = 0;
     if (!goals()) return;
     mem[LEAN] = mem[LEAN_GOAL];
     mem[STEER] = mem[STEER_GOAL];
@@ -166,5 +236,5 @@ export function createPose({ sim, course }) {
   }
 
   snap();
-  return { update, snap, turned };
+  return { update, snap, turned, fall };
 }

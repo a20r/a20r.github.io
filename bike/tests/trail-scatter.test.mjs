@@ -225,6 +225,18 @@ test('trail scatter: the camera lanes are clear by 0.6 m, and hold no sapling', 
   t.diagnostic(`nearest collider to a lane: ${closest.toFixed(3)} m`);
 });
 
+test('trail scatter: no sapling over half a metre stands between a locked-off camera and the tread it watches the bike come along', () => {
+  for (const c of CAMERAS) {
+    for (const o of records(cover.sapling)) {
+      const height = cover.sapling[o + 4];
+      course.fromWorld(cover.sapling[o], cover.sapling[o + 2], NEAR);
+      if (height <= 0.5 || NEAR[0] <= c.from || NEAR[0] >= c.s || NEAR[1] * c.d <= 0) continue;
+      const line = (Math.abs(c.d) * (NEAR[0] - c.from)) / (c.s - c.from);
+      assert.ok(Math.abs(NEAR[1]) >= Math.min(Math.abs(c.d), line + 0.3 + 0.35 * height), `${c.id}: a sapling ${height.toFixed(2)} m tall at ${NEAR[0].toFixed(1)} m, ${NEAR[1].toFixed(2)} m out`);
+    }
+  }
+});
+
 test('trail scatter: every authored camera position is clear by 0.6 m', (t) => {
   let closest = Infinity;
   spots.forEach((spot, k) => {

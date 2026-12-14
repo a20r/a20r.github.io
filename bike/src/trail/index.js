@@ -5,7 +5,8 @@ import { createCourse } from './course.js';
 import { createProfileTerrain } from './profile-terrain.js';
 import { createRider } from './rider.js';
 import { createSession } from './session.js';
-import { createPose } from './pose.js';
+import { createPose, tyreGround } from './pose.js';
+import { WHEEL, MASS } from '../spec.js';
 import { scatterSteps } from './scatter.js';
 import { deviceTier, createLadder } from './tiers.js';
 import { createScenery } from './scenery.js';
@@ -32,6 +33,8 @@ const HAUL_SPEED = 1; // m/s backwards, the most a force left on the bike may dr
 const HAUL_TIME = 0.5; // s of that before the force lets go
 const HAUL_REACH = 10; // m back from the furthest point of a hold that any hand may take the bike
 const HAUL_END = 12; // m before the finish line where a force left behind lets go of a bike that rides on
+const TYRE_REACH = 0.03; // m past a tyre's radius that its pressing reaches, for the knobs
+const BIKE_MASS = Object.values(MASS).reduce((sum, part) => sum + part.m, 0); // kg, for the speed a blow gives the bike and rider
 const SLOW_ENTRY = 10000; // ms of the scene's own work in an entry, building and compiling, after which the ride starts a tier down; the page's frames between slices are not counted
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
@@ -102,6 +105,8 @@ export function createTrailScene(ctx) {
   const flags = new Map(); // bike mesh -> the castShadow it came with
   const lit = [null, null]; // the selected and the hovered part when the bike's materials were last looked through
   const centre = new Vector3();
+  const tyreMaterials = new Set(); // the materials of the tyres' meshes, pressed flat on the ground
+  const contact = new Float64Array(6); // the ground under a tyre: tyreGround
   const nothing = new Object3D(); // what relight() hands the renderer to compile
   let course = null;
   let terrain = null;
@@ -132,6 +137,7 @@ export function createTrailScene(ctx) {
   let hauled = 0; // s a force left on the bike has dragged it backwards
   let entryWork = 0; // ms of building since the last entry ended, as the pacers count it
   let lostOn = false; // the scenery was let go when the context went, and waits for it to come back
+  let ownImpulse = null; // the sim's applyImpulse, while the trail reads the blows given through it
   // ms: all of prepare() by the clock and the building in it, its longest stretch without a frame (and on a page too slow to animate, where slices are longer),
   // the longest single step of a building generator and whose it was, the parts that cannot be cut, the last enter() and its shader compile; slices and late are counts
   const timings = { prepare: 0, work: 0, slice: 0, stretched: 0, slices: 0, late: 0, step: [0, ''], blocks: {}, enter: 0, compile: 0, own: 0 };
@@ -267,6 +273,15 @@ export function createTrailScene(ctx) {
 
   // Every material under the bike, also the tinted copies the parts module has swapped in. attach: hook the ones not seen before.
   function hookBike(attach) {
+    if (attach) {
+      tyreMaterials.clear();
+      bike.root.traverse((o) => {
+        if (o.userData.part !== 'tires') return;
+        o.traverse((m) => {
+          if (m.material) for (const material of Array.isArray(m.material) ? m.material : [m.material]) tyreMaterials.add(material);
+        });
+      });
+    }
     bike.root.traverse((o) => {
       if (!o.material) return;
       for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
@@ -275,7 +290,7 @@ export function createTrailScene(ctx) {
         if (!attach) continue;
         // the studio's programs of this material go now, not at exit: the trail compiles its own, and exit() disposes it again either way
         if (!scenery.plain) material.dispose();
-        scenery.attach(material);
+        scenery.attach(material, { tyre: tyreMaterials.has(material) });
       }
     });
   }
@@ -416,6 +431,10 @@ export function createTrailScene(ctx) {
     });
     hookBike(true);
     sunCast = stage.sun.castShadow;
+    if (!ownImpulse) {
+      ownImpulse = sim.applyImpulse;
+      sim.applyImpulse = blow;
+    }
     lit[0] = ctx.parts ? ctx.parts.selected : null;
     lit[1] = ctx.parts ? ctx.parts.hovered : null;
     settle(ladder.state);
@@ -557,6 +576,10 @@ export function createTrailScene(ctx) {
     }
     froze = false;
     space.reset();
+    if (ownImpulse) {
+      sim.applyImpulse = ownImpulse;
+      ownImpulse = null;
+    }
     intent.brake = false;
     intent.pedal = false;
     intent.held = false;
@@ -620,7 +643,36 @@ export function createTrailScene(ctx) {
       for (const name of TURNED) shown.poses[name] = { p: [0, 0, 0], q: [0, 0, 0, 1] };
     }
     pose.turned(state.poses, shown.poses);
+    const tyre = sim.telemetry.tyre;
+    press(0, tyre.rear, shown.poses.rearWheel.p, WHEEL.rear.tyreRadius);
+    press(1, tyre.front, shown.poses.frontWheel.p, WHEEL.front.tyreRadius);
     return shown;
+  }
+
+  // The drawn tyre of wheel i goes flat on the ground where the physics presses it in, by as much as the physics has it sink.
+  function press(i, tyre, hub, radius) {
+    const { trailTyreHub, trailTyreAt, trailTyreUp } = scenery.tyres;
+    const reach = trailTyreHub.value[i];
+    const m = now.matrix;
+    if (!tyre.active || !tyreGround(course, m, tyre.point, contact)) {
+      reach.w = 0;
+      return;
+    }
+    reach.set(
+      m[0] * hub[0] + m[4] * hub[1] + m[8] * hub[2] + m[12],
+      m[1] * hub[0] + m[5] * hub[1] + m[9] * hub[2] + m[13],
+      m[2] * hub[0] + m[6] * hub[1] + m[10] * hub[2] + m[14],
+      radius + TYRE_REACH);
+    trailTyreAt.value[i].set(contact[0], contact[1], contact[2]);
+    trailTyreUp.value[i].set(contact[3], contact[4], contact[5]);
+  }
+
+  // An impulse from the owner's tools. The physics keeps the bike upright, so a blow across the trail that would put it down is the
+  // session's to call a crash, and the pose draws the fall; the part along the trail and up is the physics' alone.
+  function blow(body, point, impulse, options) {
+    ownImpulse(body, point, impulse, options);
+    const dv = impulse[2] / (BIKE_MASS + sim.controls.riderMass);
+    if (session.knock(dv)) pose.fall(dv);
   }
 
   // The cameras run the rig: under a shot it takes on the shot's view after each frame, so a command to it (a drag, a pinch, a view)

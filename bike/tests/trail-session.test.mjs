@@ -8,6 +8,7 @@ import { createCourse } from '../src/trail/course.js';
 import { createProfileTerrain } from '../src/trail/profile-terrain.js';
 import { createRider } from '../src/trail/rider.js';
 import { createSession, PHASES, EVENTS } from '../src/trail/session.js';
+import { paneTick } from '../src/app/ui/scene-ui.js';
 import { FRAME_DT, lcg, isFiniteState } from './helpers.mjs';
 
 const SLOW = process.env.TRAIL_SLOW === '1' ? false : 'set TRAIL_SLOW=1 to run';
@@ -317,6 +318,46 @@ test('trail session: a crash plays out for 1.2 s and respawns behind; a second o
   r = crashAt(697);
   assert.deepEqual([r.station, r.ahead], [690, false], 'the second crash there');
   assert.ok(r.station < r.from);
+});
+
+test('trail session: a blow across the trail of 1 m/s or more on the ride is a crash; a smaller one, or one before the release, is not', () => {
+  const w = setup({ at: 114 });
+  const { session } = w;
+  assert.equal(session.knock(3), false, 'no crash while the bike settles on the brakes');
+  until(w, () => session.phase === 'riding' && mid(w) > 120, 10, 'riding to 120 m');
+  for (const dv of [0.9, -0.99, NaN, Infinity - Infinity]) assert.equal(session.knock(dv), false, `a blow of ${dv} m/s`);
+  frames(w, 30);
+  assert.equal(session.phase, 'riding');
+  assert.equal(count(w, 'crash'), 0);
+  const at = mid(w);
+  assert.equal(session.knock(-1), true);
+  assert.equal(session.phase, 'tumbling');
+  const crash = lastOf(w, 'crash');
+  assert.equal(crash.reason, 'knock');
+  assert.ok(Math.abs(crash.s - at) < 1e-9, `the crash is placed at ${crash.s} m, the bike at ${at} m`);
+  assert.equal(session.knock(2), false, 'one crash at a time');
+  until(w, () => count(w, 'respawn') === 1, 1.5, 'the respawn');
+  assert.equal(lastOf(w, 'respawn').station, 114, 'at the last station at least 5 m behind');
+  until(w, () => session.phase === 'riding', 3, 'riding again');
+  assert.equal(count(w, 'crash'), 1);
+});
+
+test('trail session: through a crash the Data pane reads the speed as a magnitude on the ride, and the studio keeps its sign', () => {
+  const w = setup({ at: 74 });
+  const { sim, session } = w;
+  until(w, () => session.phase === 'riding' && mid(w) > 100, 30, 'riding to 100 m');
+  toss(sim);
+  let lowest = Infinity;
+  until(w, () => {
+    const tick = sim.telemetry;
+    lowest = Math.min(lowest, tick.speed);
+    const shown = paneTick(tick, true);
+    assert.equal(shown.speed, Math.abs(tick.speed));
+    assert.equal(shown.forkTravel, tick.forkTravel, 'the rest of the tick is the same');
+    assert.equal(paneTick(tick, false), tick, 'in the studio the pane gets the tick itself');
+    return session.phase === 'fading';
+  }, 3, 'the tumble');
+  assert.ok(lowest < -1, `the sim gives a negative speed in the tumble (${lowest.toFixed(2)} m/s)`);
 });
 
 test('trail session: a solver fault, a part on the ground and a state that is not finite each count as a crash', () => {

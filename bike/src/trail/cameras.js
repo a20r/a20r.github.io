@@ -3,6 +3,7 @@
 import { Quaternion, Vector3 } from 'three';
 import { SHOTS, MOTION, directorRow, withoutDrone, evaluate, rush, shake } from './shots.js';
 import { TIERS } from './tiers.js';
+import { RECORD } from './scatter.js';
 
 export const CAMERA_NAMES = ['director', 'chase', 'bar', 'wheel', 'orbit']; // the order cycle() steps through
 const BY_NAME_ONLY = ['side', 'drone']; // reachable through set(), as the address parameter needs
@@ -21,7 +22,9 @@ const LENS_TIME = 0.4; // s for the lens to ease to the free camera's
 const RESUME_AFTER = 10; // s without a camera command after which a paused director takes the camera back
 const CLEARANCE = 0.3; // m a camera keeps above the ground
 const CRASH_HOLD = 4; // s at most the crash view stays when no respawn follows
-const SIGHT = { points: 16, reach: 0.8, rounds: 6, margin: 1.25, least: 0.1 }; // the crash view's line to the bike: points tested on it, the share of the line they span, tries, how much further than needed it slides, and m it slides at the least
+const SIGHT = { points: 16, reach: 0.8, rounds: 10, margin: 1.25, least: 0.1 }; // the crash view's line to the bike: points tested on it, the share of the line they span, tries, how much further than needed it slides, and m it slides at the least
+const NO_RECORDS = new Float32Array(0);
+const STEMS = { bike: 1, stem: 0.15, under: 0.4 }; // the wedge to the bike: m of bike either side of the line at its end, m kept from a stem or trunk, and m a sapling's top may stand under the line and still hide nothing
 const LONGEST = 0.25; // s, the longest frame the filters take in one step
 const RIG_FLOOR = 0.06; // m over the scene's reference line: lower than this the rig's orbit does not stand
 const RIG_LOWEST = -20 * DEG; // and it does not look up at the bike more steeply than this
@@ -237,10 +240,63 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
         if (!way) way = across < 0 ? -1 : 1;
         worst = Math.max(worst, (Math.max(Math.abs(across), Math.hypot(near.x - x, near.z - z), SIGHT.least) * SIGHT.margin) / (1 - t));
       }
+      // a stem or a trunk beside the line but inside the wedge from the camera to the ends of the bike still crosses the bike in the picture
+      const wedge = (x, z, reach, top) => {
+        const t = ((x - ax) * lx + (z - az) * lz) / (length * length);
+        if (t <= 0 || t >= SIGHT.reach) return;
+        if (top < p.y + (shot.subject[1] - p.y) * t - STEMS.under) return;
+        const off = ((x - ax) * -lz + (z - az) * lx) / length;
+        const room = STEMS.bike * t + reach;
+        if (Math.abs(off) >= room) return;
+        if (!way) way = off < 0 ? 1 : -1;
+        // the line at t moves by (1 - t) of the camera's slide, and has to pass the stem by `room` on the far side
+        worst = Math.max(worst, (Math.max(way * off + room, SIGHT.least) * SIGHT.margin) / (1 - t));
+      };
+      const x0 = Math.min(ax, ax + lx * SIGHT.reach) - STEMS.bike;
+      const x1 = Math.max(ax, ax + lx * SIGHT.reach) + STEMS.bike;
+      const stems = saplings();
+      for (let o = firstFrom(stems, x0); o < stems.length && stems[o] <= x1; o += RECORD) wedge(stems[o], stems[o + 2], STEMS.stem, stems[o + 1] + stems[o + 4]);
+      const scatter = scenery.env && scenery.env.scatter;
+      if (scatter && scatter.grid && scatter.colliders) {
+        const { colliders, grid } = scatter;
+        const z0 = Math.min(az, az + lz * SIGHT.reach) - STEMS.bike;
+        const z1 = Math.max(az, az + lz * SIGHT.reach) + STEMS.bike;
+        const i0 = Math.max(0, Math.floor((x0 - grid.widest - grid.x0) / grid.cell));
+        const i1 = Math.min(grid.nx - 1, Math.floor((x1 + grid.widest - grid.x0) / grid.cell));
+        const j0 = Math.max(0, Math.floor((z0 - grid.widest - grid.z0) / grid.cell));
+        const j1 = Math.min(grid.nz - 1, Math.floor((z1 + grid.widest - grid.z0) / grid.cell));
+        for (let j = j0; j <= j1; j++) {
+          for (let i = i0; i <= i1; i++) {
+            const c = j * grid.nx + i;
+            for (let k = grid.start[c]; k < grid.start[c + 1]; k++) {
+              const o = grid.items[k] * 3;
+              wedge(colliders[o], colliders[o + 1], colliders[o + 2] + STEMS.stem, Infinity);
+            }
+          }
+        }
+      }
       if (!worst) return;
       mem[SIDE_X] += (-lz / length) * way * worst;
       mem[SIDE_Z] += (lx / length) * way * worst;
     }
+  }
+
+  // the scatter's saplings, sorted by X; none where the scenery was made without a scatter
+  function saplings() {
+    const scatter = scenery.env && scenery.env.scatter;
+    return scatter && scatter.cover && scatter.cover.sapling ? scatter.cover.sapling : NO_RECORDS;
+  }
+
+  // the offset of the first record at or past x in a list sorted by X
+  function firstFrom(list, x) {
+    let lo = 0;
+    let hi = list.length / RECORD;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid * RECORD] < x) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo * RECORD;
   }
 
   // The line from the camera to the bike along which leaf cards give way; with both ends on one point the cut is off.
