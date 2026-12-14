@@ -10,8 +10,8 @@ const ALPHA = 0.5; // coverage of the atlas at which a leaf ends
 // Leaf colour of a record's tint as reflectance; the fraction of the tint moves it between the two. The low sun is warm and the grade lifts it further,
 // so these are paler and greener than the colours of DESIGN 7.8 they come out as: fitted through the card light and the grade.
 export const LEAF = {
-  gold: [0xa28818, 0xc2a31f], orange: [0x816518, 0x9b7a1f], scarlet: [0x701818, 0x871f1f], green: [0x424918, 0x515a1f], yellow: [0xaf8d18, 0xd2aa1f],
-  copper: [0x564234, 0x685140], conifer: [0x1b2c24, 0x253c30], rust: [0x5e3923, 0x72462c], pale: [0xb6b44d, 0xdad85e], maroon: [0x6e3038, 0x8c4a40],
+  gold: [0xb09418, 0xd0ae22], orange: [0x9c6c14, 0xba8420], scarlet: [0x8e2612, 0xaa3a18], green: [0x4e5216, 0x62641c], yellow: [0xb8961a, 0xdab422],
+  copper: [0x7c5424, 0x966a2c], conifer: [0x1c2e20, 0x27402c], rust: [0x76441f, 0x8c5426], pale: [0xb6b44d, 0xdad85e], maroon: [0x6e3038, 0x8c4a40],
 };
 export const FERN = 0xaa9049; // what a fern has turned to by October; its record's tint only leans it
 
@@ -164,7 +164,7 @@ void main() {
 		// each card is a little lighter or darker and leans toward orange or toward green
 		float shade = 2.0 * aCard.w - 1.0;
 		float lean = 2.0 * fract( 7.31 * aCard.w ) - 1.0;
-		tint *= ( 1.0 + 0.12 * shade ) * vec3( 1.0 + 0.03 * lean, 1.0 - 0.08 * lean, 1.0 - 0.06 * lean );
+		tint *= ( 1.0 + 0.16 * shade ) * vec3( 1.0 + 0.04 * lean, 1.0 - 0.13 * lean, 1.0 - 0.08 * lean );
 	#endif
 	#if defined( PARTICLE ) || defined( SINGLE )
 		// one of the four single leaves of the atlas
@@ -223,8 +223,10 @@ void main() {
 	vec3 n = normalize( vNormal );
 	float wrap = 0.5 + 0.5 * dot( n, uSunDir );
 	float back = vLight.z * vLight.z;
-	// the lit face scatters the sun back; a leaf between the eye and the sun passes it on, deeper in colour
-	vec3 through = albedo * sqrt( albedo ) * uLeaf.y * ( 0.22 + 0.78 * back );
+	// the lit face scatters the sun back; a leaf between the eye and the sun passes it on in its own hue and loses little, so a dark red leaf glows too
+	float peak = max( albedo.r, max( albedo.g, albedo.b ) ) + 0.001;
+	vec3 hue = albedo / peak;
+	vec3 through = hue * sqrt( hue ) * ( 0.44 * sqrt( peak ) * uLeaf.y * ( 0.22 + 0.78 * back ) );
 	vec3 sun = uSunLight * vLight.x * ( albedo * ( wrap * wrap * uLeaf.x * ( 1.0 - 0.5 * back ) ) + through );
 	// a leaf takes the sky on both faces, and shade under a lit canopy is full of light that other leaves passed on
 	vec3 sky = ( uSkyLight * ( 0.6 + 0.4 * n.y ) + uGroundLight * ( 0.6 - 0.4 * n.y ) + uSunLight * vec3( 0.28, 0.23, 0.12 ) ) * vLight.y;

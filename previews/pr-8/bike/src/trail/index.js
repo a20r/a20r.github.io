@@ -190,6 +190,9 @@ export function createTrailScene(ctx) {
       // the scenery times its own steps and knows which layer each belongs to
       const longest = scenery.timings ? scenery.timings.longest : [0, ''];
       if (longest[0] >= timings.step[0] - 0.5) timings.step = [longest[0], longest[1]];
+    } catch (error) {
+      scrap();
+      throw error;
     } finally {
       pacer.close();
       timings.slice = pacer.slice;
@@ -200,6 +203,18 @@ export function createTrailScene(ctx) {
       timings.prepare = performance.now() - started;
     }
     onProgress(1);
+  }
+
+  // A preparation that failed leaves nothing half built behind: the next try on this scene starts from the tables again.
+  function scrap() {
+    for (const thing of [debug, scenery, proxy]) {
+      try {
+        if (thing) thing.dispose();
+      } catch (error) {
+        console.error(error);
+      }
+    }
+    course = terrain = rider = session = pose = scenery = cameras = ladder = stats = debug = proxy = built = null;
   }
 
   // The scenery with what hangs on it, the cameras and the overlay: at the first entry, and again after an exit that gave it up.
@@ -365,6 +380,7 @@ export function createTrailScene(ctx) {
     if (options.auto !== undefined) rider.auto = options.auto;
     if (options.assist !== undefined) rider.assist = options.assist;
     if (!scenery) await redress();
+    else if (scenery.shelved) await paced(scenery.restore());
     if (!cameras.set(options.cam || 'director')) cameras.set('director');
     bike.root.matrixAutoUpdate = false;
     stage.scene.add(scenery.group);
@@ -433,12 +449,10 @@ export function createTrailScene(ctx) {
     timings.enter = performance.now() - started;
   }
 
-  // The scenery again after the low tier gave it up on exit: built in slices like the first time, behind the scene manager's hold on the frames.
-  async function redress() {
+  // Runs a building generator to its end in slices, behind the scene manager's hold on the frames.
+  async function paced(steps) {
     const pacer = createPacer();
     try {
-      dress();
-      const steps = scenery.prepare();
       for (;;) {
         await pacer.turn();
         if (steps.next().done) break;
@@ -446,6 +460,30 @@ export function createTrailScene(ctx) {
     } finally {
       pacer.close();
     }
+  }
+
+  // The scenery again after the low tier gave it up on exit: built like the first time.
+  async function redress() {
+    dress();
+    await paced(scenery.prepare());
+  }
+
+  // The scene is ready and off the screen: the renderer gets its memory back. Everywhere but on the low tier the scenery stays in the page's
+  // memory and is sent again at the next entry; the weakest devices give all of it up and make it again from the tables.
+  function shelve() {
+    if (!scenery) return;
+    if (built.tier === 'low' && !scenery.plain) {
+      debug.dispose();
+      scenery.dispose();
+      scenery = null;
+      cameras = null;
+      debug = null;
+      return;
+    }
+    if (!stage.renderer) return;
+    debug.dispose();
+    proxy.release();
+    scenery.release();
   }
 
   // Undoes what the scene manager does not save: the scene's own objects, hooks and marks.
@@ -479,14 +517,7 @@ export function createTrailScene(ctx) {
     chrome = null;
     proxied = false;
     delete app.trail;
-    // the weakest devices get their memory back: everything is made again from the tables at the next entry
-    if (built.tier === 'low' && !scenery.plain) {
-      debug.dispose();
-      scenery.dispose();
-      scenery = null;
-      cameras = null;
-      debug = null;
-    }
+    shelve();
   }
 
   function spawn(options) {
@@ -513,6 +544,8 @@ export function createTrailScene(ctx) {
     // the last metres are the rider's, to stop at the line: a force left behind lets go where they begin, a drag at the line
     const over = sim.telemetry.speed > HAUL_SPEED && s >= course.finish - (hand.dragging ? 0 : HAUL_END);
     if (hauled < HAUL_TIME && s > reached - HAUL_REACH && !over) return;
+    // told before the forces go, so a listener can still read them
+    if (ctx.emit) ctx.emit('letgo', { reason: over ? 'finish' : hauled >= HAUL_TIME ? 'back' : 'reach', pins: hand.pinCount || 0, drag: !!hand.dragging });
     hand.cancel();
     hand.clearPins();
     intent.held = false;
@@ -605,7 +638,7 @@ export function createTrailScene(ctx) {
     name: 'trail',
     modes: ['upright'],
     get terrain() { return terrain; },
-    prepare, enter, exit, spawn, beforeStep,
+    prepare, enter, exit, shelve, spawn, beforeStep,
     pose: place,
     camera, present,
     groundHeight: (x, z) => scenery.groundHeight(x, z) + FLOOR,

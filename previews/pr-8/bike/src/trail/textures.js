@@ -6,7 +6,7 @@ import {
 import { lcg, hash2 } from './rng.js';
 
 // metres of world one repeat covers; bark is [around the trunk, up it], plank is [along the board, across two boards]
-export const TILE = { litter: 3, dirt: 2, bark: [1, 2], rock: 1, moss: 1, plank: [0.9, 0.36], duff: 1.5, grass: 1.5, cookie: 24 };
+export const TILE = { litter: 3, dirt: 2, bark: [1, 2], rock: 1, moss: 1, plank: [0.9, 0.36], duff: 1.5, grass: 1.5, cobble: 1.3, cookie: 24 };
 
 // Tiles of the 4 by 4 card atlas as [column, row, width, height]. Row 0 is the top of the drawing and v = 0, because the atlas is not flipped.
 // Leaves are near white, so the instance colour tints them.
@@ -444,15 +444,15 @@ function* padAtlas(d, size, pace) {
 
 // ---------------------------------------------------------------- ground
 
-// Albedo of the leaf floor: mostly tan and brown, with yellow, orange, wet dark and a little red. [weight, colours]
+// Albedo of the leaf floor in peak colour: gold, yellow and orange-tan first, old brown leaves and wet dark ones between, a little red. [weight, colours]
 const LITTER = [
-  [0.315, ['#aa7746', '#b48250', '#a06c3e', '#bd8e5c', '#b0865a'].map(hex)],
-  [0.29, ['#6f4a2e', '#7f5a3a', '#5c3e28', '#765034', '#674836'].map(hex)],
-  [0.13, ['#c99f44', '#c2983c', '#d0ae62', '#bf9c4c'].map(hex)],
-  [0.09, ['#bb7634', '#c3843f', '#b26c32'].map(hex)],
+  [0.27, ['#b98a44', '#c2914a', '#ad7c3c', '#c89c56', '#bd8f50'].map(hex)],
+  [0.17, ['#6f4a2e', '#7f5a3a', '#5c3e28', '#765034', '#674836'].map(hex)],
+  [0.22, ['#d4aa3e', '#cba238', '#dcbb5c', '#c9a648', '#e2bc4a'].map(hex)],
+  [0.11, ['#c67c30', '#cd8a3a', '#bb702c'].map(hex)],
   [0.08, ['#38241a', '#2e1d12', '#44301f'].map(hex)],
-  [0.015, ['#a03424', '#ac4526', '#8a2e20'].map(hex)], // few: seen from above, red leaves are what shows the tile repeating
-  [0.08, ['#c4ad7e', '#b9a474', '#cbb78e'].map(hex)],
+  [0.02, ['#a03424', '#ac4526', '#8a2e20'].map(hex)], // few: seen from above, red leaves are what shows the tile repeating
+  [0.13, ['#cdb884', '#c2ae7a', '#d6c494', '#c8b070'].map(hex)],
 ];
 
 function litterColour(rnd) {
@@ -477,14 +477,16 @@ function* drawLitter(g, size, rnd, pace) {
     const kind = rnd() < 0.66 ? 'maple' : rnd() < 0.5 ? 'birch' : 'beech';
     const rot = rnd() * TAU;
     const c = litterColour(rnd);
-    const v = depth * (0.9 + rnd() * 0.2);
+    // no two leaves lie alike to the light: a spread of values, a few of them wet and dark
+    const v = depth * (rnd() < 0.08 ? 0.5 : 0.74 + rnd() * 0.46);
     const tilt = rnd() * TAU;
     wrap(size, size, x, y, s, (qx, qy) => {
+      // the shadow falls away from the low sun: toward -u and -v, which is left and down on the canvas
       g.save();
-      g.translate(qx + s * 0.05, qy + s * 0.08);
+      g.translate(qx - s * 0.1, qy + s * 0.085);
       g.rotate(rot);
       leafPath(g, kind, s);
-      g.fillStyle = 'rgba(14,8,4,0.4)';
+      g.fillStyle = 'rgba(12,7,3,0.5)';
       g.fill();
       g.restore();
       g.save();
@@ -495,8 +497,8 @@ function* drawLitter(g, size, rnd, pace) {
       g.fill();
       // a dry leaf cups: one side catches the light, the other falls away
       const grad = g.createLinearGradient(Math.cos(tilt) * s * 0.6, Math.sin(tilt) * s * 0.6, -Math.cos(tilt) * s * 0.6, -Math.sin(tilt) * s * 0.6);
-      grad.addColorStop(0, 'rgba(255,236,200,0.16)');
-      grad.addColorStop(1, 'rgba(20,10,4,0.26)');
+      grad.addColorStop(0, 'rgba(255,238,196,0.24)');
+      grad.addColorStop(1, 'rgba(20,10,4,0.34)');
       g.fillStyle = grad;
       g.fill();
       g.strokeStyle = 'rgba(40,24,12,0.4)';
@@ -558,6 +560,52 @@ function* drawDirt(g, size, rnd, pace) {
       g.fillRect(i * pitch + (row > 0 ? pitch / 2 : 0), size * 0.5 + row * size * 0.018 - pitch * 0.2, pitch * 0.5, pitch * 0.4);
     }
   }
+  // the uphill shoulder, 0.4 to 0.9 m from the centre line (low on the canvas): rootlets hang out of the cut and stones sit in it
+  g.lineCap = 'round';
+  for (let i = 0; i < 46; i++) {
+    const x = rnd() * size;
+    const y = size * (0.7 + rnd() * 0.24);
+    // one in four is a root as thick as a thumb that runs a way along the cut; the rest are hair
+    const thick = i % 4 === 0;
+    const len = size * (thick ? 0.07 + rnd() * 0.13 : 0.02 + rnd() * 0.07);
+    const fall = thick ? (rnd() - 0.5) * len * 1.1 : (rnd() - 0.3) * len * 0.8;
+    const wide = thick ? 2.6 + rnd() * 2.6 : 0.8 + rnd() * rnd() * 2.4;
+    const bend = (thick ? 20 : 3) * (rnd() - 0.5) * 2;
+    const tone = thick ? 'rgba(112,88,64,0.95)' : rnd() > 0.55 ? `rgba(150,124,96,${0.4 + rnd() * 0.3})` : `rgba(30,20,13,${0.5 + rnd() * 0.3})`;
+    for (const ox of [-size, 0, size]) {
+      // its shadow under it first, then the root
+      for (const [dy, colour, width] of thick ? [[2.2, 'rgba(18,11,7,0.6)', wide * 1.1], [0, tone, wide], [-wide * 0.25, 'rgba(172,150,120,0.4)', wide * 0.35]] : [[0, tone, wide]]) {
+        g.strokeStyle = colour;
+        g.lineWidth = width;
+        g.beginPath();
+        g.moveTo(x + ox, y + dy);
+        g.bezierCurveTo(x + ox + len * 0.3, y + dy + fall * 0.2 - bend, x + ox + len * 0.7, y + dy + fall * 0.9 + bend, x + ox + len, y + dy + fall);
+        g.stroke();
+      }
+    }
+  }
+  for (let i = 0; i < 40; i++) {
+    const x = rnd() * size;
+    const y = size * (0.69 + rnd() * 0.26);
+    const r = 2 + rnd() * rnd() * 9;
+    const t = 56 + rnd() * 40;
+    const turn = rnd() * 3;
+    wrap(size, size, x, y, r + 2, (qx, qy) => {
+      g.fillStyle = 'rgba(20,13,8,0.6)';
+      g.beginPath();
+      g.ellipse(qx - 1, qy + 1.5, r * 1.05, r * 0.8, turn, 0, TAU);
+      g.fill();
+      g.fillStyle = rgb(t + 6, t + 2, t - 6);
+      g.beginPath();
+      g.ellipse(qx, qy, r, r * 0.72, turn, 0, TAU);
+      g.fill();
+      g.fillStyle = 'rgba(206,198,180,0.16)';
+      g.beginPath();
+      g.ellipse(qx + r * 0.25, qy - r * 0.2, r * 0.5, r * 0.3, turn, 0, TAU);
+      g.fill();
+    });
+  }
+  if (pace.due(g)) yield;
   // few pebbles, and no paler than the loam in the sun: bright ones read as white dots
   for (let i = 0; i < 75; i++) {
     const x = rnd() * size;
@@ -580,33 +628,171 @@ function* drawDirt(g, size, rnd, pace) {
   }
 }
 
+// linear mean of the rock tile, which the stone shaders divide by: the pattern may change, the mean may not
+const ROCK_MEAN = [0.254, 0.263, 0.248];
+
+// Scales the pixels of a canvas so their mean in linear light is `mean`: a shader that divides by that mean then sees a pattern around 1.
+function settleMean(g, size, mean) {
+  const img = g.getImageData(0, 0, size, size);
+  const d = img.data;
+  const lin = new Float32Array(256);
+  for (let i = 0; i < 256; i++) lin[i] = (i / 255) ** 2.2;
+  const sum = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += lin[d[i + c]];
+  const gain = sum.map((v, c) => (mean[c] * (d.length / 4)) / v);
+  for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) d[i + c] = Math.min(255, 255 * (lin[d[i + c]] * gain[c]) ** (1 / 2.2));
+  g.putImageData(img, 0, 0);
+}
+
+// Weathered ledge rock: grey schist with its grain along u, darker damp seams, lichen crusts and a little rust.
 function* drawRock(g, size, rnd, pace) {
-  g.fillStyle = '#8f9290';
+  g.fillStyle = '#84878a';
   g.fillRect(0, 0, size, size);
-  yield* blobs(g, pace, rnd, size, size, 70, [8, 40], (r) => {
+  yield* blobs(g, pace, rnd, size, size, 60, [10, 44], (r) => {
     const t = r();
-    return t < 0.45 ? [72, 76, 78, 0.45] : t < 0.8 ? [184, 178, 166, 0.4] : [150, 156, 130, 0.4];
+    return t < 0.45 ? [60, 64, 68, 0.5] : t < 0.8 ? [168, 164, 154, 0.42] : [124, 112, 96, 0.4];
   });
-  yield* strokes(g, pace, rnd, size, size, 40, { len: [20, 90], width: [0.6, 1.6], wobble: 3, lean: 1.2, colour: () => 'rgba(40,42,44,0.45)' });
-  for (let i = 0; i < 2500; i++) {
-    g.fillStyle = rnd() < 0.5 ? 'rgba(40,42,44,0.35)' : 'rgba(214,210,200,0.3)';
-    g.fillRect(rnd() * size, rnd() * size, 1.4, 1.4);
+  // foliation: thin streaks along the beds, dark and pale
+  yield* strokes(g, pace, rnd, size, size, 260, { len: [14, 70], width: [0.5, 1.8], wobble: 1.1, lean: 0.1, across: true, colour: (r) => (r() < 0.6 ? `rgba(44,46,50,${0.16 + r() * 0.2})` : `rgba(206,204,196,${0.12 + r() * 0.16})`) });
+  for (let i = 0; i < 2600; i++) {
+    g.fillStyle = rnd() < 0.55 ? 'rgba(36,38,42,0.38)' : 'rgba(220,216,206,0.32)';
+    g.fillRect(rnd() * size, rnd() * size, 1 + rnd() * 1.6, 1 + rnd() * 0.8);
     if (i % 300 === 299 && pace.due(g)) yield;
+  }
+  // lichen: crusts grown from many small rounds, pale grey-green and a few ochre, thin enough for the rock to show through
+  for (let i = 0; i < 30; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    const r = 4 + rnd() * rnd() * 15;
+    const ochre = rnd() < 0.2;
+    const rounds = 6 + Math.floor(r);
+    wrap(size, size, x, y, r * 1.6, (qx, qy) => {
+      for (let k = 0; k < rounds; k++) {
+        const a = hash2(i, k, 53) * TAU;
+        const q = r * Math.sqrt(hash2(i, k, 54));
+        const rr = r * (0.18 + 0.3 * hash2(i, k, 55));
+        const grad = g.createRadialGradient(qx + Math.cos(a) * q, qy + Math.sin(a) * q, rr * 0.3, qx + Math.cos(a) * q, qy + Math.sin(a) * q, rr);
+        grad.addColorStop(0, ochre ? 'rgba(178,150,88,0.3)' : 'rgba(190,198,176,0.32)');
+        grad.addColorStop(0.8, ochre ? 'rgba(170,140,80,0.22)' : 'rgba(178,188,166,0.26)');
+        grad.addColorStop(1, 'rgba(120,124,112,0)');
+        g.fillStyle = grad;
+        g.fillRect(qx + Math.cos(a) * q - rr, qy + Math.sin(a) * q - rr, rr * 2, rr * 2);
+      }
+    });
+    if (i % 4 === 3 && pace.due(g)) yield;
+  }
+  // joints: a few across the beds and more along them
+  yield* strokes(g, pace, rnd, size, size, 9, { len: [24, 90], width: [0.8, 1.8], wobble: 4, lean: 1.4, colour: () => 'rgba(24,26,28,0.5)' });
+  yield* strokes(g, pace, rnd, size, size, 12, { len: [30, 120], width: [0.7, 1.6], wobble: 2.4, lean: 0.4, across: true, colour: () => 'rgba(26,28,30,0.5)' });
+  if (pace.due(g)) yield;
+  settleMean(g, size, ROCK_MEAN);
+}
+
+// Brook cobbles, wet: rounded stones of many sizes packed in dark gravel, each lit from the side the sun is on (+u and +v, right and up on the canvas).
+function* drawCobble(g, size, rnd, pace) {
+  g.fillStyle = '#1d1812';
+  g.fillRect(0, 0, size, size);
+  // gravel first
+  for (let i = 0; i < 2600; i++) {
+    const t = 52 + rnd() * 70;
+    g.fillStyle = rgb(t + 6, t, t - 10, 0.85);
+    g.beginPath();
+    g.ellipse(rnd() * size, rnd() * size, 0.8 + rnd() * 1.8, 0.7 + rnd() * 1.3, rnd() * 3, 0, TAU);
+    g.fill();
+    if (i % 200 === 199 && pace.due(g)) yield;
+  }
+  const tones = [[118, 120, 118], [96, 98, 100], [140, 134, 122], [112, 100, 84], [84, 86, 82], [150, 146, 138], [104, 84, 66]];
+  const placed = [];
+  // big stones first so the small ones fill between them, then all are painted small to big
+  for (let i = 0; i < 520; i++) {
+    const r = size * (i < 12 ? 0.05 + rnd() * 0.045 : i < 70 ? 0.022 + rnd() * 0.022 : 0.008 + rnd() * 0.012);
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const x = rnd() * size;
+      const y = rnd() * size;
+      let free = true;
+      for (const q of placed) {
+        const dx = Math.abs(x - q[0]);
+        const dy = Math.abs(y - q[1]);
+        if (Math.hypot(Math.min(dx, size - dx), Math.min(dy, size - dy)) < (r + q[2]) * 0.86) {
+          free = false;
+          break;
+        }
+      }
+      if (!free) continue;
+      placed.push([x, y, r, rnd() * 3, 0.62 + rnd() * 0.34, pick(rnd, tones), 0.75 + rnd() * 0.45, rnd()]);
+      break;
+    }
+    if (i % 40 === 39 && pace.due()) yield;
+  }
+  placed.sort((p, q) => p[2] - q[2]);
+  for (let i = 0; i < placed.length; i++) {
+    const [x, y, r, turn, flat, tone, gain, mossy] = placed[i];
+    wrap(size, size, x, y, r * 1.6, (qx, qy) => {
+      g.fillStyle = 'rgba(8,6,4,0.6)';
+      g.beginPath();
+      g.ellipse(qx - r * 0.2, qy + r * 0.2, r * 1.04, r * flat * 1.04, turn, 0, TAU);
+      g.fill();
+      const grad = g.createRadialGradient(qx + r * 0.3, qy - r * 0.3, r * 0.1, qx, qy, r * 1.1);
+      grad.addColorStop(0, rgb(tone[0] * gain * 1.3, tone[1] * gain * 1.3, tone[2] * gain * 1.28));
+      grad.addColorStop(0.6, rgb(tone[0] * gain, tone[1] * gain, tone[2] * gain));
+      grad.addColorStop(1, rgb(tone[0] * gain * 0.42, tone[1] * gain * 0.42, tone[2] * gain * 0.44));
+      g.fillStyle = grad;
+      g.beginPath();
+      g.ellipse(qx, qy, r, r * flat, turn, 0, TAU);
+      g.fill();
+      // moss on the dry top of a big stone
+      if (mossy < 0.3 && r > size * 0.02) {
+        const m = g.createRadialGradient(qx + r * 0.1, qy - r * 0.1, 0, qx + r * 0.1, qy - r * 0.1, r * 0.7);
+        m.addColorStop(0, 'rgba(78,98,48,0.7)');
+        m.addColorStop(1, 'rgba(78,98,48,0)');
+        g.fillStyle = m;
+        g.beginPath();
+        g.ellipse(qx, qy, r, r * flat, turn, 0, TAU);
+        g.fill();
+      }
+    });
+    if (i % 12 === 11 && pace.due(g)) yield;
   }
 }
 
+// Moss in cushions: each a soft dome, pale on its crown and dark where it meets the next, with a few needles and old leaves caught in it.
 function* drawMoss(g, size, rnd, pace) {
-  g.fillStyle = '#56683a';
+  g.fillStyle = '#3c4a28';
   g.fillRect(0, 0, size, size);
-  yield* blobs(g, pace, rnd, size, size, 90, [6, 30], (r) => {
-    const t = r();
-    return t < 0.4 ? [58, 78, 44, 0.5] : t < 0.8 ? [118, 132, 74, 0.45] : [84, 76, 40, 0.4];
-  });
-  for (let i = 0; i < 5000; i++) {
+  for (let i = 0; i < 420; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    const r = 5 + rnd() * rnd() * 20;
+    const t = rnd();
+    const c = t < 0.5 ? [98, 118, 62] : t < 0.8 ? [80, 104, 52] : t < 0.93 ? [122, 130, 70] : [108, 96, 52];
+    wrap(size, size, x, y, r, (qx, qy) => {
+      const grad = g.createRadialGradient(qx + r * 0.2, qy - r * 0.2, 0, qx, qy, r);
+      grad.addColorStop(0, rgb(c[0] * 1.14, c[1] * 1.12, c[2] * 1.06, 0.9));
+      grad.addColorStop(0.7, rgb(c[0] * 0.8, c[1] * 0.82, c[2] * 0.8, 0.75));
+      grad.addColorStop(1, rgb(c[0] * 0.5, c[1] * 0.55, c[2] * 0.5, 0));
+      g.fillStyle = grad;
+      g.fillRect(qx - r, qy - r, r * 2, r * 2);
+    });
+    if (i % 12 === 11 && pace.due(g)) yield;
+  }
+  for (let i = 0; i < 5200; i++) {
     const v = rnd();
-    g.fillStyle = v < 0.5 ? 'rgba(40,56,28,0.4)' : v < 0.9 ? 'rgba(140,154,86,0.4)' : 'rgba(170,150,84,0.4)';
+    g.fillStyle = v < 0.5 ? 'rgba(34,48,24,0.42)' : v < 0.9 ? 'rgba(146,160,88,0.42)' : 'rgba(176,156,88,0.4)';
     g.fillRect(rnd() * size, rnd() * size, 1.2, 1.8);
     if (i % 300 === 299 && pace.due(g)) yield;
+  }
+  g.lineCap = 'round';
+  for (let i = 0; i < 46; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    const a = rnd() * Math.PI;
+    const len = 4 + rnd() * 7;
+    g.strokeStyle = rnd() < 0.6 ? 'rgba(150,104,70,0.7)' : 'rgba(70,48,36,0.7)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+    g.stroke();
   }
 }
 
@@ -653,19 +839,22 @@ function* drawPlank(g, size, rnd, pace) {
   }
 }
 
-// Needle duff under the hemlocks: a tan and rust carpet of short needles with a few cone scales.
+// Needle duff under the hemlocks: a damp red-brown mat of short needles, twigs and cone scales, with paler dry needles on top.
 function* drawDuff(g, size, rnd, pace) {
-  g.fillStyle = '#9a765a';
+  g.fillStyle = '#6e4e3a';
   g.fillRect(0, 0, size, size);
-  yield* blobs(g, pace, rnd, size, size, 40, [14, 60], (r) => (r() < 0.5 ? [112, 80, 60, 0.4] : [190, 152, 116, 0.35]));
+  yield* blobs(g, pace, rnd, size, size, 60, [10, 50], (r) => {
+    const t = r();
+    return t < 0.5 ? [64, 44, 32, 0.5] : t < 0.85 ? [150, 110, 80, 0.4] : [96, 86, 56, 0.35];
+  });
   g.lineCap = 'round';
-  for (let i = 0; i < 5200; i++) {
+  for (let i = 0; i < 6400; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
     const a = rnd() * Math.PI;
     const len = 3 + rnd() * 5;
     const t = rnd();
-    g.strokeStyle = t < 0.45 ? 'rgba(206,166,126,0.6)' : t < 0.8 ? 'rgba(150,104,76,0.6)' : t < 0.93 ? 'rgba(84,58,44,0.6)' : 'rgba(224,196,160,0.6)';
+    g.strokeStyle = t < 0.3 ? 'rgba(196,152,110,0.6)' : t < 0.68 ? 'rgba(140,94,66,0.62)' : t < 0.92 ? 'rgba(58,38,28,0.66)' : 'rgba(222,190,150,0.6)';
     g.lineWidth = 0.9;
     wrap(size, size, x, y, len, (qx, qy) => {
       g.beginPath();
@@ -675,35 +864,73 @@ function* drawDuff(g, size, rnd, pace) {
     });
     if (i % 100 === 99 && pace.due(g)) yield;
   }
-  for (let i = 0; i < 40; i++) {
-    g.fillStyle = 'rgba(70,48,36,0.7)';
+  // twigs and cone scales
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    const a = rnd() * TAU;
+    const len = 10 + rnd() * 30;
+    g.strokeStyle = rnd() < 0.5 ? 'rgba(46,34,26,0.85)' : 'rgba(112,96,84,0.8)';
+    g.lineWidth = 1 + rnd() * 1.2;
+    wrap(size, size, x, y, len, (qx, qy) => {
+      g.beginPath();
+      g.moveTo(qx, qy);
+      g.quadraticCurveTo(qx + Math.cos(a + 0.3) * len * 0.5, qy + Math.sin(a + 0.3) * len * 0.5, qx + Math.cos(a) * len, qy + Math.sin(a) * len);
+      g.stroke();
+    });
+  }
+  for (let i = 0; i < 60; i++) {
+    g.fillStyle = 'rgba(50,34,26,0.75)';
     g.beginPath();
     g.ellipse(rnd() * size, rnd() * size, 2 + rnd() * 2, 1.5 + rnd(), rnd() * 3, 0, TAU);
     g.fill();
   }
 }
 
-// Mown hayfield in October: green going to straw.
+// Mown hayfield in October seen from above: short tufts with no grain to them, clover in darker rounds, straw and bare thatch between.
 function* drawGrass(g, size, rnd, pace) {
-  g.fillStyle = '#4a6a3c';
+  const k = size / 256; // drawn for 256 texels a tile: on a larger tile every blade is as long in m
+  g.fillStyle = '#4c5e30';
   g.fillRect(0, 0, size, size);
-  yield* blobs(g, pace, rnd, size, size, 50, [12, 50], (r) => (r() < 0.5 ? [58, 90, 46, 0.4] : [112, 122, 62, 0.3]));
+  yield* blobs(g, pace, rnd, size, size, 70, [10 * k, 46 * k], (r) => {
+    const t = r();
+    return t < 0.4 ? [50, 78, 38, 0.45] : t < 0.75 ? [112, 122, 58, 0.36] : [142, 128, 74, 0.34];
+  });
   g.lineCap = 'round';
-  for (let i = 0; i < 6000; i++) {
+  for (let i = 0; i < (k > 1 ? 4000 : 2600); i++) {
     const x = rnd() * size;
     const y = rnd() * size;
-    const a = -Math.PI / 2 + (rnd() - 0.5) * 1.6;
-    const len = 4 + rnd() * 7;
+    // a tuft: a few blades out of one point, every way round
     const t = rnd();
-    g.strokeStyle = t < 0.5 ? 'rgba(86,124,62,0.6)' : t < 0.8 ? 'rgba(48,78,40,0.6)' : t < 0.94 ? 'rgba(150,142,80,0.5)' : 'rgba(188,172,110,0.45)';
-    g.lineWidth = 1;
-    wrap(size, size, x, y, len, (qx, qy) => {
+    const c = t < 0.42 ? [92, 128, 60] : t < 0.72 ? [58, 88, 42] : t < 0.9 ? [150, 148, 80] : [190, 172, 108];
+    const blades = Math.round((3 + Math.floor(rnd() * 4)) * (k > 1 ? 1.6 : 1));
+    const reach = (2 + rnd() * 4.5) * k;
+    const lit = 0.8 + rnd() * 0.4;
+    wrap(size, size, x, y, reach + 2, (qx, qy) => {
+      g.fillStyle = 'rgba(22,30,14,0.4)';
       g.beginPath();
-      g.moveTo(qx, qy);
-      g.lineTo(qx + Math.cos(a) * len, qy + Math.sin(a) * len);
-      g.stroke();
+      g.arc(qx - 0.8 * k, qy + 0.8 * k, reach * 0.55, 0, TAU);
+      g.fill();
+      g.lineWidth = 0.9 * Math.sqrt(k);
+      for (let j = 0; j < blades; j++) {
+        const a = hash2(i, j, 61) * TAU;
+        const l = reach * (0.5 + 0.5 * hash2(i, j, 62));
+        // a blade is paler toward its tip
+        const tip = 0.85 + 0.3 * hash2(i, j, 63);
+        g.strokeStyle = rgb(c[0] * lit * tip, c[1] * lit * tip, c[2] * lit * tip, 0.78);
+        g.beginPath();
+        g.moveTo(qx, qy);
+        g.lineTo(qx + Math.cos(a) * l, qy + Math.sin(a) * l);
+        g.stroke();
+      }
     });
-    if (i % 100 === 99 && pace.due(g)) yield;
+    if (i % 60 === 59 && pace.due(g)) yield;
+  }
+  // cut stems and seed heads: pale specks
+  for (let i = 0; i < 1500 * k * k; i++) {
+    g.fillStyle = rnd() < 0.6 ? 'rgba(196,182,120,0.5)' : 'rgba(34,46,22,0.45)';
+    g.fillRect(rnd() * size, rnd() * size, 1 + rnd(), 1 + rnd());
+    if (i % 300 === 299 && pace.due(g)) yield;
   }
 }
 
@@ -1122,7 +1349,8 @@ export function createTextures({ size = 1024, seed = 7, lazy = false } = {}) {
     moss: drawn('moss', 256, 256, (g, rnd, pace) => drawMoss(g, 256, rnd, pace)),
     plank: drawn('plank', 256, 256, (g, rnd, pace) => drawPlank(g, 256, rnd, pace)),
     duff: drawn('duff', 256, 256, (g, rnd, pace) => drawDuff(g, 256, rnd, pace), { anisotropy: 8 }),
-    grass: drawn('grass', 256, 256, (g, rnd, pace) => drawGrass(g, 256, rnd, pace), { anisotropy: 8 }),
+    grass: drawn('grass', size / 2, size / 2, (g, rnd, pace) => drawGrass(g, size / 2, rnd, pace), { anisotropy: 8 }),
+    cobble: drawn('cobble', 256, 256, (g, rnd, pace) => drawCobble(g, 256, rnd, pace), { anisotropy: 8 }),
     sign: drawn('sign', 256, 128, (g, rnd, pace) => drawSign(g, rnd, pace), { repeat: false }),
     cookie, noise, glow,
     ready: false,

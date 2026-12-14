@@ -1,9 +1,9 @@
 // Owner: W5. What the tyres ride over and what frames the tread: roots, rocks, the log, the sill, the braking bumps, the bridge and the ledge blocks, on the wheel line exactly where the physics has them.
 
-import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshLambertMaterial, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshLambertMaterial, Vector2, Vector3 } from 'three';
 import { FEATURES } from './course-data.js';
 import { bumpFrames, planks, groundAt, weightsAt, PLANKS, WEIGHTS } from './ground-data.js';
-import { contactOf, groundMaterialOf, splatAttributes } from './ground.js';
+import { contactOf, groundMaterialOf, splatAttributes, sunOf, LOOSE_LEAVES } from './ground.js';
 import { lcg } from './rng.js';
 import { TILE } from './textures.js';
 
@@ -17,22 +17,26 @@ const SLICE = 2; // ms of building before prepare() gives way
 // m of trail around the bike in which bumps are drawn: behind, and ahead as a share of the tier's far distance within limits; a look back swaps the two
 const SHOWN = { behind: 30, ahead: [0.55, 35, 70], along: 0.8, big: 40 };
 const SPARE = 70; // m of far distance under which the stones beside the wheel line are left out
-const LEAVES = 0.13; // the share of a level stone that fallen leaves cover, at most: rock shows as rock
+const LEAVES = { stone: 0.5, plank: 0.16 }; // how thickly single fallen leaves lie on the level top of a stone and on the deck: rock shows as rock
 const SKIRT = 0.2; // m over the ground at which no soil lies on a block any more
+const FOOT = 1.07; // the foot of a rock as a share of its outline
 const ROOTS = { reach: [0.5, 1.25], swing: 0.3, girth: [1.25, 0.6] }; // m a root runs out to either side, m its end swings along the trail, its thickness toward the tree and away from it
 const LOGS = { reach: 0.95, lie: 0.3 }; // m the log runs out to either side, rad it lies off square
 const SILLS = { reach: 0.8 };
-const ROCKS = { reach: [0.18, 0.31], lie: 0.45, rough: [0.6, 1.18] }; // m a rock runs out to either side of the wheel line, how far it may lie off square, and how uneven it is beyond the exact band
+// m a rock runs out to either side of the wheel line, how far it may lie off square, how uneven it is beyond the exact band, and how much higher than the wheel line its high and its low flank stand
+const ROCKS = { reach: [0.18, 0.31], lie: 0.45, rough: [0.6, 1.18], high: [1.25, 1.9], low: [0.6, 1.1], wide: 1.6 };
 const RIPPLES = { reach: [0.3, 0.52] }; // m from the wheel line where a braking bump starts to fall and where it is gone
 const COBBLES = { each: 1.6, d: [0.2, 1.0], r: [0.05, 0.15], margin: 1.2, sectors: 6 }; // stones beside the wheel line of a rock garden: per m, m from the centre line, m of radius, m before and after the garden
 const STRINGER = { d: 0.27, r: 0.075, over: 0.12, sides: 8, each: 1 }; // the two logs under the deck: m from the centre line, radius, m past each end, sides, m per piece
 const DECK = { end: 0.03, turn: 0.016 }; // m a plank end is off the line, rad a plank lies off square
-// the ledge blocks: a row along the lip of each step, loose ones below a big drop, and slabs along the sides of the rock slab; none nearer the wheel line than `from`
+// the ledge rocks: a row along the lip of each step, loose ones below a big drop, and backs of bedrock along the sides of the rock slab; none nearer the wheel line than `from`
 const BLOCKS = {
-  lip: { from: 0.55, to: 3.0, wide: [0.45, 1.1], long: [0.5, 1.4], proud: 0.3, lift: [0.03, 0.2], turn: 0.22, big: 0.2 },
+  lip: { from: 0.55, to: 3.0, wide: [0.45, 1.1], long: [0.5, 1.4], proud: 0.3, lift: [0.05, 0.24], turn: 0.22, big: 0.2 },
   loose: { count: 7, s: [0.5, 2.6], d: [0.9, 3.2], size: [0.22, 0.55], lift: [0.08, 0.26] },
-  side: { count: 4, d: [1.5, 2.9], wide: [0.6, 1.2], long: [1.1, 2.3], lift: [0.02, 0.07] },
-  sink: 0.35,
+  side: { count: 4, d: [1.6, 3.0], wide: [0.7, 1.3], long: [1.2, 2.4], lift: [0.12, 0.34] },
+  sides: 7, // corners of the outline of a rock
+  sink: 0.14, // m under the ground its foot is drawn to
+  dip: [0.16, 0.07], // the beds of the hill dip: m the top of every rock falls per m along the trail and across it
 };
 // albedo: the palette of the design is the lit picture, about 1.4 times these
 const TINTS = {
@@ -161,7 +165,7 @@ const VERTEX_MAIN = `
 
 // stone breaks along planes: its light comes partly from the facet under the pixel
 const FRAGMENT_NORMAL = `
-	if ( vFeature.z < 0.5 ) normal = normalize( mix( normal, normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), 0.85 ) );
+	if ( vFeature.z < 0.5 ) normal = normalize( mix( normal, normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), 0.7 ) );
 `;
 
 const FRAGMENT_PARS = `
@@ -169,7 +173,8 @@ uniform sampler2D uFeatureRock;
 uniform sampler2D uFeatureBark;
 uniform sampler2D uFeaturePlank;
 uniform sampler2D uFeatureNoise;
-uniform sampler2D uFeatureLitter;
+uniform sampler2D uFeatureAtlas;
+uniform vec2 uFeatureSun;
 varying vec4 vFeature;
 varying vec3 vFeatureAt;
 varying float vFeatureUp;
@@ -178,23 +183,43 @@ varying float vFeatureUp;
 // every texture is divided by its mean, so it is a pattern around 1 and the vertex colour is the colour; a deck goes dark where tyres bring the dirt over it.
 // vFeature.w is how far a point stands out of the ground, 0 to 1: low down, soil lies on a root or a stone, to a line the noise frays.
 const FRAGMENT_COLOUR = `
-	float fMottle = texture2D( uFeatureNoise, vFeatureAt.xz / 0.9 ).r;
-	float fGrain = texture2D( uFeatureNoise, vFeatureAt.xz / 0.21 + 0.4 ).g;
+	vec2 fAt = vFeatureAt.xz;
+	vec2 fdx = dFdx( fAt );
+	vec2 fdy = dFdy( fAt );
+	float fMottle = texture2D( uFeatureNoise, fAt / 0.9 ).r;
+	float fGrain = texture2D( uFeatureNoise, fAt / 0.21 + 0.4 ).g;
+	vec4 fPatch = texture2D( uFeatureNoise, fAt / 2.3 + 0.19 );
+	bool fStone = vFeature.z < 0.5;
+	// how level the facet under the pixel is: what grows and what lies on a stone keeps to its top
+	float fLevel = abs( normalize( cross( dFdx( vFeatureAt ), dFdy( vFeatureAt ) ) ).y );
+	float fTop = smoothstep( 0.62, 0.9, fLevel );
 	vec3 fRock = texture2D( uFeatureRock, vFeature.xy ).rgb / vec3( 0.254, 0.263, 0.248 );
 	vec3 fBark = texture2D( uFeatureBark, vFeature.xy ).rgb / vec3( 0.18, 0.158, 0.126 );
 	vec3 fPlank = texture2D( uFeaturePlank, vFeature.xy ).rgb / vec3( 0.754, 0.714, 0.617 );
 	fPlank *= 1.0 - 0.32 * exp( - pow( ( vFeature.x - 0.5 ) / 0.16, 2.0 ) ) * ( 0.5 + fMottle );
-	vec3 fPattern = vFeature.z < 0.5 ? mix( vec3( 1.0 ), fRock, 0.85 ) * ( 0.62 + 0.76 * fMottle ) : vFeature.z < 1.5 ? mix( vec3( 1.0 ), fBark, 0.7 ) : fPlank;
+	vec3 fPattern = fStone ? mix( vec3( 1.0 ), fRock, 0.9 ) * ( 0.6 + 0.8 * fMottle ) : vFeature.z < 1.5 ? mix( vec3( 1.0 ), fBark, 0.7 ) : fPlank;
+	diffuseColor.rgb *= fPattern;
+	if ( fStone ) {
+		// weather: the faces that hold the damp are dark, a pale crust of lichen grows on the dry tops, moss in the hollows and low down
+		diffuseColor.rgb *= mix( 0.8, 1.0, fTop ) * mix( 0.8, 1.08, fPatch.g );
+		float fLichen = smoothstep( 0.56, 0.7, fPatch.a + 0.4 * ( fGrain - 0.5 ) ) * ( 0.35 + 0.65 * fTop ) * smoothstep( 0.25, 0.6, vFeature.w );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.3, 0.34, 0.25 ) * ( 0.7 + 0.6 * fRock.g ), 0.62 * fLichen );
+		// cushions a hand or two across, more of them where the stone is damp and near the ground
+		float fCushion = texture2D( uFeatureNoise, fAt / 0.55 + 0.63 ).b;
+		float fMoss = smoothstep( 0.56, 0.66, 0.6 * fCushion + 0.4 * fPatch.b + 0.22 * ( 1.0 - vFeature.w ) + 0.1 * ( fGrain - 0.5 ) ) * smoothstep( 0.4, 0.8, fLevel );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.066, 0.092, 0.034 ) * ( 0.55 + 0.9 * fGrain ), 0.85 * fMoss );
+	}
 	// a root lies half in the ground: soil and old leaves up its flanks, bark only along its back
-	float fFoot = vFeature.z < 0.5 ? 0.12 : vFeature.z < 1.5 ? 0.2 : 0.03;
-	float fSoiled = 1.0 - smoothstep( fFoot, fFoot + 0.18, vFeature.w + 0.5 * ( fMottle - 0.5 ) + 0.25 * ( fGrain - 0.5 ) );
-	vec3 fSoil = vec3( 0.1, 0.06, 0.032 ) * ( 0.7 + 0.6 * fGrain );
-	diffuseColor.rgb = mix( diffuseColor.rgb * fPattern, fSoil, fSoiled );
-	// leaves come to rest on the level parts of a stone: the litter of the ground, laid as the ground lays it, so a leaf may lie half on each
-	vec3 fLitter = texture2D( uFeatureLitter, vFeatureAt.xz / ${TILE.litter.toFixed(1)} ).rgb;
-	float fLeaf = clamp( ( sqrt( dot( fLitter, vec3( 0.2126, 0.7152, 0.0722 ) ) ) - 0.14 ) / 0.42, 0.0, 1.0 );
-	float fCover = ${LEAVES.toFixed(2)} * ( 1.0 - step( 0.5, vFeature.z ) ) * smoothstep( 0.55, 0.9, vFeatureUp ) * ( 0.3 + 1.4 * texture2D( uFeatureNoise, vFeatureAt.xz / 7.3 ).b );
-	diffuseColor.rgb = mix( diffuseColor.rgb, fLitter * vec3( 1.08, 1.0, 0.9 ), smoothstep( 1.0 - fCover - 0.08, 1.0 - fCover + 0.08, mix( 0.08, 0.92, fLeaf ) + 0.2 * ( fGrain - 0.5 ) ) );
+	float fFoot = fStone ? 0.16 : vFeature.z < 1.5 ? 0.2 : 0.03;
+	float fSoiled = 1.0 - smoothstep( fFoot, fFoot + 0.22, vFeature.w + 0.5 * ( fMottle - 0.5 ) + 0.25 * ( fGrain - 0.5 ) );
+	// leaf mould more than bare soil: the floor of the woods runs up the foot of whatever stands in it
+	vec3 fSoil = mix( vec3( 0.1, 0.06, 0.032 ), vec3( 0.2, 0.115, 0.04 ), smoothstep( 0.35, 0.7, fPatch.r ) ) * ( 0.7 + 0.6 * fGrain );
+	diffuseColor.rgb = mix( diffuseColor.rgb, fSoil, fSoiled );
+	// leaves come to rest on the level top of a stone and on the deck, one by one
+	float fShare = ( fStone ? ${LEAVES.stone.toFixed(2)} : vFeature.z > 1.5 ? ${LEAVES.plank.toFixed(2)} : 0.0 ) * fTop * ( 0.35 + 1.3 * fPatch.r );
+	float fShade;
+	vec4 fLeaf = trailLooseLeaf( uFeatureNoise, uFeatureAtlas, fAt, fdx, fdy, fShare, uFeatureSun, fShade );
+	diffuseColor.rgb = mix( diffuseColor.rgb * ( 1.0 - 0.5 * fShade ), fLeaf.rgb, fLeaf.a );
 	diffuseColor.rgb *= 1.0 - trailContactAt( vFeatureAt );
 `;
 
@@ -203,12 +228,14 @@ function featureMaterial(env, contact) {
   // a bump ends in the ground: drawn a hair nearer, it does not flicker where the two meet
   const material = new MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   material.name = 'trail-features';
+  const sun = sunOf(env);
   const uniforms = {
     uFeatureRock: { value: textures.rock },
     uFeatureBark: { value: textures.bark.maple },
     uFeaturePlank: { value: textures.plank },
     uFeatureNoise: { value: textures.noise },
-    uFeatureLitter: { value: textures.litter },
+    uFeatureAtlas: { value: textures.atlas },
+    uFeatureSun: { value: new Vector2(sun.x, sun.z).normalize() },
     ...contact.uniforms,
   };
   material.onBeforeCompile = (shader) => {
@@ -217,7 +244,7 @@ function featureMaterial(env, contact) {
       .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERTEX_MAIN}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FRAGMENT_PARS}${contact.glsl}`)
+      .replace('#include <common>', `#include <common>\n${FRAGMENT_PARS}${contact.glsl}${LOOSE_LEAVES}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAGMENT_COLOUR}`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>\n${FRAGMENT_NORMAL}`);
   };
@@ -358,18 +385,21 @@ export function createFeatures(env) {
     const moss = colour(TINTS.moss);
     const mossy = !slab && rnd() < 0.4 ? mix(0.3, 0.8, rnd()) : 0;
     const mossSide = rnd() < 0.5 ? -1 : 1;
+    // what the tyre crosses is the low end of a stone: it stands higher and reaches further to one side
+    const highSide = rnd() < 0.5 ? -1 : 1;
     const u0 = rnd() * 4;
     const v0 = rnd() * 4;
     const stations = middle(lie);
     for (const side of [-1, 1]) {
-      const reach = slab || mix(ROCKS.reach[0], ROCKS.reach[1], rnd());
+      const tall = side === highSide ? mix(ROCKS.high[0], ROCKS.high[1], rnd()) : mix(ROCKS.low[0], ROCKS.low[1], rnd());
+      const reach = slab || mix(ROCKS.reach[0], ROCKS.reach[1], rnd()) * (side === highSide ? mix(1, ROCKS.wide, rnd()) : 1);
       const swing = slab ? 0 : (rnd() - 0.5) * hw * 0.9;
       const at = (d, off, wide, high, sink) => [side * d, lie * side * d + off, wide, high, sink];
-      // the edge of the stone, then its rim just under the ground
+      // the shoulder of the stone, then its rim just under the ground: a flank broken off, with no lip
       const out = slab
         ? [at(reach, 0, 0.9, 0.82, 0), at(reach + 0.03, 0, 0.82, 0.5, h * 0.5 + 0.012)]
-        : [at(reach, swing, mix(0.45, 0.95, rnd()), mix(0.4, 0.85, rnd()), 0), at(reach + 0.03, swing * 1.2, mix(0.35, 0.7, rnd()), 0.25, h * 0.25 + 0.012)];
-      if (side < 0) stations.unshift(out[1], out[0]);
+        : [at(mix(EXACT, reach, 0.55), swing * 0.5, mix(0.8, 1.2, rnd()), tall, 0), at(reach + 0.04, swing * 1.2, mix(0.4, 0.8, rnd()), tall * 0.3, h * tall * 0.3 + 0.015)];
+      if (side < 0) stations.unshift(...out.reverse());
       else stations.push(...out);
     }
     ridge(batch, o, stations, STONE, (out, lift, d) => {
@@ -449,58 +479,76 @@ export function createFeatures(env) {
     sheet.sheet(first, n, across.length - 1);
   }
 
-  // A block of rock standing in the ground: s and d of its middle, m along and across the trail, m it stands over the ground, rad it is turned.
-  // level: its top stands over the highest ground under it, as the cap of a ledge does; else each corner stands over its own ground.
-  function block(batch, s, d, long, wide, lift, yaw, level, rnd) {
+  // A rock standing in the ground: s and d of its middle, m along and across the trail, m it stands over the ground, rad it is turned.
+  // level: its top stands over the highest ground under it, as the cap of a ledge does; else it follows the ground. dome: how far its back rises to the middle.
+  // Broken and weathered, not sawn: an uneven outline, a top that dips as the beds of the hill dip, a worn shoulder, and a foot under the ground.
+  function block(batch, s, d, long, wide, lift, yaw, level, rnd, dome = 0.25) {
+    const n = BLOCKS.sides;
     const base = colour(TINTS.rock[Math.floor(rnd() * TINTS.rock.length)], mix(TINTS.rockGain[0], TINTS.rockGain[1], rnd()));
     const top = base.clone().multiplyScalar(TINTS.rockWorn);
-    if (rnd() < 0.45) top.lerp(colour(TINTS.moss), mix(0.3, 0.75, rnd()));
-    const dark = base.clone().multiplyScalar(0.8);
+    const dark = base.clone().multiplyScalar(0.72);
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     const u0 = rnd() * 3;
-    const corners = [];
+    const turn = rnd() * Math.PI * 2;
+    const h0 = course.heading(s);
+    const inset = mix(0.6, 0.8, rnd());
+    const spots = [];
     let high = -Infinity;
-    let low = Infinity;
-    // back left, front left, front right, back right, with the trail running ahead; no corner quite square
-    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      const along = a * long * mix(0.8, 1.15, rnd());
-      const across = b * wide * mix(0.8, 1.15, rnd());
-      const ds = (along * cy - across * sy) / 2;
-      const dd = (along * sy + across * cy) / 2;
+    for (let i = 0; i < n; i++) {
+      const a = turn + ((i + (rnd() - 0.5) * 0.6) / n) * Math.PI * 2;
+      // between a box and an oval, each corner broken off at its own length
+      const q = mix(0.76, 1.1, rnd()) / Math.cbrt(Math.abs(Math.cos(a)) ** 3 + Math.abs(Math.sin(a)) ** 3);
+      const along = (Math.cos(a) * q * long) / 2;
+      const across = (Math.sin(a) * q * wide) / 2;
+      const ds = along * cy - across * sy;
+      const dd = along * sy + across * cy;
       const g = floorAt(s + ds, d + dd);
       high = Math.max(high, g);
-      low = Math.min(low, g);
-      corners.push([ds, dd, g]);
+      // the foot stands a little outside the outline: under the lower of the two grounds, so none of it shows
+      spots.push([ds, dd, g, a + yaw, Math.min(g, floorAt(s + ds * FOOT, d + dd * FOOT)) - BLOCKS.sink]);
     }
-    const foot = [];
-    const edge = [];
-    const head = [];
-    const out = [];
-    for (const [ds, dd, g] of corners) {
-      course.toWorld(s + ds, d + dd, spot);
-      foot.push([spot[0], low - BLOCKS.sink, spot[2]]);
-      // the top is smaller than the foot and tilted, with a broken edge between them
-      const rise = lift * mix(0.55, 1.3, rnd());
-      const y = (level ? high : g) + rise;
-      const ye = y - rise * mix(0.25, 0.6, rnd());
-      const wear = 1 - 2 * mix(0, 0.05, rnd());
-      course.toWorld(s + ds * wear, d + dd * wear, spot);
-      edge.push([spot[0], ye, spot[2]]);
-      const inset = wear - 2 * mix(0.06, 0.17, rnd());
-      course.toWorld(s + ds * inset, d + dd * inset, spot);
-      head.push([spot[0], y, spot[2]]);
-      out.push([(y - g) / SKIRT, (ye - g) / SKIRT, (low - BLOCKS.sink - g) / SKIRT]);
+    const first = batch.count;
+    const rise = lift * mix(0.8, 1.2, rnd());
+    const heightAt = (ds, dd, g) => (level ? high : g) + rise - BLOCKS.dip[0] * ds - BLOCKS.dip[1] * dd;
+    const mid = floorAt(s, d);
+    course.toWorld(s, d, spot);
+    batch.vertex(spot[0], heightAt(0, 0, mid) + dome * rise, spot[2], top, u0 + spot[0] / 0.9, u0 + spot[2] / 0.9, STONE);
+    let run = 0;
+    const walk = [];
+    for (let i = 0; i <= n; i++) {
+      walk.push(run);
+      run += Math.hypot(spots[(i + 1) % n][0] - spots[i % n][0], spots[(i + 1) % n][1] - spots[i % n][1]);
     }
-    const uvTop = head.map((p) => [u0 + p[0] / 0.9, u0 + p[2] / 0.9]);
-    batch.face([head[0], head[3], head[2], head[1]], top, [uvTop[0], uvTop[3], uvTop[2], uvTop[1]], STONE);
-    for (let i = 0; i < 4; i++) {
-      const j = (i + 1) % 4;
-      // the beds of the rock run level: the texture is stretched along the face
-      const run = Math.hypot(head[j][0] - head[i][0], head[j][2] - head[i][2]);
-      const u1 = u0 + run / 1.6;
-      batch.face([head[i], head[j], edge[j], edge[i]], [top, top, base, base], [[u0, head[i][1] * 2.2], [u1, head[j][1] * 2.2], [u1, edge[j][1] * 2.2], [u0, edge[i][1] * 2.2]], STONE, [out[i][0], out[j][0], out[j][1], out[i][1]]);
-      batch.face([edge[i], edge[j], foot[j], foot[i]], [base, base, dark, dark], [[u0, edge[i][1] * 2.2], [u1, edge[j][1] * 2.2], [u1, foot[j][1] * 2.2], [u0, foot[i][1] * 2.2]], STONE, [out[i][1], out[j][1], out[j][2], out[i][2]]);
+    // rings of [share of the outline, share of the way down from the top, how far the normal leans out, colour]: the rim of the top twice, as the tile
+    // turns from the top to the face there, then the shoulder, then the foot. A ring of the face begins and ends on the same corner, where the tile meets itself.
+    const rings = [[inset, 0, 0.25, top], [inset, 0, 0.7, top], [0.96, mix(0.3, 0.6, rnd()), 0.95, base], [FOOT, 1, 0.9, dark]];
+    for (let k = 0; k < rings.length; k++) {
+      const [share, fall, lean, paint] = rings[k];
+      const onTop = k === 0;
+      const worn = fall > 0 && fall < 1;
+      const ragged = spots.map(() => (worn ? [mix(0.92, 1.06, rnd()), mix(0.7, 1.25, rnd()), mix(0.85, 1.1, rnd())] : [1, 1, 1]));
+      for (let i = 0; i < (onTop ? n : n + 1); i++) {
+        const [ds, dd, g, a, footY] = spots[i % n];
+        const [reach, drop, gain] = ragged[i % n];
+        const crown = heightAt(ds * inset, dd * inset, g);
+        // the shoulder sits at its own height on every corner: an edge broken, not cut
+        const y = Math.max(fall === 0 ? crown : fall === 1 ? footY : mix(crown, Math.max(g, crown - rise), fall * drop), footY);
+        course.toWorld(s + ds * share * reach, d + dd * share * reach, spot);
+        tint.copy(paint).multiplyScalar(gain);
+        const up = Math.sqrt(1 - lean * lean);
+        const nx = (Math.cos(a) * Math.cos(h0) + Math.sin(a) * Math.sin(h0)) * lean;
+        const nz = (Math.sin(a) * Math.cos(h0) - Math.cos(a) * Math.sin(h0)) * lean;
+        // the top takes the tile as the ground does, the faces along their length with the beds level
+        batch.vertex(spot[0], y, spot[2], tint, onTop ? u0 + spot[0] / 0.9 : u0 + walk[i] / 1.3, onTop ? u0 + spot[2] / 0.9 : y * 1.9, STONE, nx, up, nz, clamp((y - g) / SKIRT, 0, 1));
+      }
+    }
+    // the corners turn from +s toward +d, clockwise seen from above, so each triangle names them the other way round
+    for (let i = 0; i < n; i++) batch.index.push(first, first + 1 + ((i + 1) % n), first + 1 + i);
+    for (let k = 1; k < rings.length - 1; k++) {
+      const inner = first + 1 + n + (k - 1) * (n + 1);
+      const outer = inner + n + 1;
+      for (let i = 0; i < n; i++) batch.index.push(inner + i, inner + i + 1, outer + i, inner + i + 1, outer + i + 1, outer + i);
     }
   }
 
@@ -526,12 +574,12 @@ export function createFeatures(env) {
     }
   }
 
-  // The slabs of bedrock that stand out along one side of the rock slab.
+  // The backs of bedrock that stand out of the ground along one side of the rock slab, all lying the way the beds strike.
   function flank(batch, f, side, rnd) {
     const rule = BLOCKS.side;
     for (let i = 0; i < rule.count; i++) {
       const s = mix(f.s0 + 0.3, f.s1 - 0.6, (i + rnd()) / rule.count);
-      block(batch, s, side * mix(rule.d[0], rule.d[1], rnd()), mix(rule.long[0], rule.long[1], rnd()), mix(rule.wide[0], rule.wide[1], rnd()), mix(rule.lift[0], rule.lift[1], rnd()), (rnd() - 0.5) * 0.5, false, rnd);
+      block(batch, s, side * mix(rule.d[0], rule.d[1], rnd()), mix(rule.long[0], rule.long[1], rnd()), mix(rule.wide[0], rule.wide[1], rnd()), mix(rule.lift[0], rule.lift[1], rnd()), 0.3 + (rnd() - 0.5) * 0.3, false, rnd, 0.6);
     }
   }
 

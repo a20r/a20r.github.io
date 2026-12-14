@@ -210,6 +210,11 @@ export function createBikeShadow({ bike }) {
     show(on) {
       group.visible = !!on;
     },
+    // Hands the renderer its buffers back; they are sent again when the proxy next casts.
+    release() {
+      for (const [mesh] of pairs) mesh.geometry.dispose();
+      material.dispose();
+    },
     dispose() {
       for (const [mesh] of pairs) mesh.geometry.dispose();
       material.dispose();

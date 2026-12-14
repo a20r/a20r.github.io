@@ -138,6 +138,26 @@ test('trail space: the identity in the studio, before the trail and after it', (
   untouched();
 });
 
+// How far to its right the pose moves the bike so that it stands on the centre line: the mean, over the two points its tyres stand on,
+// of where the centre line passes beside the straight line through the middle of the bike.
+function aside(course, pose, feet) {
+  const mid = course.position(pose.sRef);
+  let sum = 0;
+  for (const foot of feet) {
+    const at = course.position(foot[0]);
+    sum += (at[0] - mid[0]) * Math.sin(pose.heading) + (at[1] - mid[1]) * Math.cos(pose.heading);
+  }
+  return sum / feet.length;
+}
+
+// The plan transform of the course at the pose, moved across the trail by `side`.
+function planOf(course, pose, side) {
+  const plan = course.simToWorld(pose.sRef, 0);
+  plan[12] += side * Math.sin(pose.heading);
+  plan[14] += side * Math.cos(pose.heading);
+  return plan;
+}
+
 test('trail space: the lean turns the bike about the line its tyres stand on, so both contact points stay put', () => {
   const w = setup({ at: 184 });
   const { sim, course } = w;
@@ -149,7 +169,7 @@ test('trail space: the lean turns the bike about the line its tyres stand on, so
   const { rear, front, n } = standing(sim);
   const upright = createPose({ sim, course: bent(course, 0) }).update(0, false);
   assert.equal(upright.lean, 0);
-  assert.ok(far(upright.matrix, course.simToWorld(upright.sRef, 0)) < 1e-9, 'with no lean the matrix is the plan transform of the course');
+  assert.ok(far(upright.matrix, planOf(course, upright, aside(course, upright, [rear, front]))) < 1e-9, 'with no lean the matrix is the plan transform of the course, moved across the trail onto the centre line');
   space.set(upright.matrix, upright);
   // a point 1 m up from the line, in the plane of the bike
   const top = [rear[0] - n[0], rear[1] - n[1], 0];
@@ -170,18 +190,67 @@ test('trail space: the lean turns the bike about the line its tyres stand on, so
   }
   assert.ok(worst < 1e-9, `the contact points move ${worst} m`);
 
-  // and on the real bends, against the plan transform of the course
+  // and on the real bends, against the plan transform of the course moved onto the centre line
   let leanMax = 0;
+  let off = 0;
+  let over = 0;
+  const found = [0, 0];
   frames(w, 8 * 60, () => {
     const p = w.pose.update(FRAME_DT, false);
     const s = standing(sim);
-    const plan = course.simToWorld(p.sRef, 0);
+    const side = aside(course, p, [s.rear, s.front]);
+    const plan = planOf(course, p, side);
     space.set(p.matrix, p);
-    const moved = [s.rear, s.front].map((q) => space.toWorld(vec(q)).distanceTo(vec(q).applyMatrix4(product.fromArray(plan))));
+    const carried = [s.rear, s.front].map((q) => space.toWorld(vec(q)));
+    const moved = carried.map((at, i) => at.distanceTo(vec([s.rear, s.front][i]).applyMatrix4(product.fromArray(plan))));
     worst = Math.max(worst, ...moved);
+    // across the trail, from the centre line to where each tyre stands
+    for (const at of carried) off = Math.max(off, Math.abs(course.fromWorld(at.x, at.z, found)[1]));
+    over = Math.max(over, Math.abs(side));
     leanMax = Math.max(leanMax, Math.abs(p.lean));
   });
   assert.ok(worst < 1e-9 && leanMax > 15 * DEG, `the contact points move ${worst} m at leans up to ${(leanMax / DEG).toFixed(1)} degrees`);
+  assert.ok(over > 0.015, `in the berms the bike is moved over by up to ${(over * 1000).toFixed(1)} mm`);
+  // where the bend tightens or opens the centre line is not the same distance away under both tyres, and the bike stands between
+  assert.ok(off < 0.003, `and both tyres stand within ${(off * 1000).toFixed(2)} mm of the centre line`);
+});
+
+test('trail pose: in a banked bend the ground drawn under both tyres is the ground the physics rides', (t) => {
+  const w = setup({ at: 184 });
+  const { sim, course } = w;
+  const space = createSpace();
+  let worst = 0;
+  let where = 0;
+  let leanMax = 0;
+  let bankMax = 0;
+  let n = 0;
+  const side = [0, 0, 0];
+  frames(w, 14 * 60, () => {
+    const p = w.pose.update(FRAME_DT, false);
+    if (p.sRef < 195 || p.sRef > 265) return;
+    if (!sim.telemetry.tyre.front.active || !sim.telemetry.tyre.rear.active) return;
+    space.set(p.matrix, p);
+    for (const body of ['rearWheel', 'frontWheel']) {
+      // the physics ground under the axle, carried into the scene with the bike
+      const x = sim.poses[body].p[0];
+      const at = space.toWorld(new THREE.Vector3(x, sim.terrain.height(x, 0), 0));
+      const gap = Math.abs(at.y - course.groundY(at.x, at.z));
+      if (gap > worst) {
+        worst = gap;
+        where = p.sRef;
+      }
+    }
+    // how steep the tread is banked here
+    course.toWorld(p.sRef, 0.05, side);
+    const up = side[1];
+    course.toWorld(p.sRef, -0.05, side);
+    bankMax = Math.max(bankMax, Math.abs(Math.atan((up - side[1]) / 0.1)));
+    leanMax = Math.max(leanMax, Math.abs(p.lean));
+    n++;
+  });
+  t.diagnostic(`${n} frames between 195 and 265 m: lean up to ${(leanMax / DEG).toFixed(1)} degrees on banks up to ${(bankMax / DEG).toFixed(1)} degrees, the tyres at most ${(worst * 1000).toFixed(2)} mm from the drawn ground (at ${where.toFixed(0)} m)`);
+  assert.ok(n > 300 && leanMax > 20 * DEG && bankMax > 12 * DEG, 'the ride crossed the berms leaning');
+  assert.ok(worst < 0.002, `the tyres are ${(worst * 1000).toFixed(2)} mm from the drawn ground at ${where.toFixed(0)} m`);
 });
 
 test('trail space: the heading of the trail adds to the azimuth of the rig', () => {
@@ -770,6 +839,7 @@ function fakeHand(sim) {
   return {
     pins: [], dragging: false, let: 0,
     get holding() { return this.dragging || this.pins.length > 0; },
+    get pinCount() { return this.pins.length; },
     leave(body, force) { this.pins.push(sim.addForce({ body, point: [0, 0, 0], force })); },
     cancel() { this.dragging = false; },
     clearPins() {
@@ -893,6 +963,109 @@ test('trail scenes: a force left on the riding bike never hauls it up the trail:
   assert.equal(hand.holding, false, 'the drag was let go');
   assert.ok(backwards > 1.5, `the drag took the bike backwards for ${backwards} s, longer than a force left behind may`);
   assert.ok(back > furthest - 10.5 && back < furthest - 9.5, `back to ${back.toFixed(1)} m from ${furthest.toFixed(1)} m`);
+  await scenes.go('studio');
+});
+
+test('trail scenes: the fork travel ring is where the studio left it after a visit to the trail', async () => {
+  const { ctx, scenes } = fakeApp();
+  // the real fork under the bike root, with stand-ins for its materials and its canvas art
+  const SPEC = await import('../src/spec.js');
+  const U = await import('../src/model/util.js');
+  const fork = await import('../src/model/fork.js');
+  const plain = new THREE.MeshStandardMaterial();
+  const mats = new Proxy({}, { get: (made, key) => (key === 'custom' ? () => plain : plain) });
+  const bodies = {};
+  for (const body of SPEC.BODIES) ctx.bike.root.add((bodies[body.name] = new THREE.Group()));
+  const model = fork.build({ THREE, SPEC, mats, U: { ...U, artTexture: () => new THREE.Texture() }, bodies, world: new THREE.Group() });
+  let ring = null;
+  ctx.bike.root.traverse((o) => {
+    if (o.userData.label === 'Travel indicator O-ring') ring = o;
+  });
+  assert.ok(ring, 'the fork has its travel ring');
+  // what a frame of the page does to the fork with this much travel
+  const draw = (travel) => model.update({ q: { forkLower: travel } });
+  draw(0.03);
+  const left = ring.position.y;
+  draw(0.01);
+  assert.equal(ring.position.y, left, 'the ring stays where the deepest travel pushed it');
+  assert.ok(ring.userData.latch, 'the fork lets its ring be read and put back');
+  assert.equal(ring.userData.latch.get(), left);
+
+  await scenes.go('trail', { tier: 'desktop' });
+  draw(0.12);
+  assert.ok(Math.abs(ring.position.y - left - 0.09) < 1e-12, 'a landing on the trail pushes the ring up');
+  await scenes.go('studio');
+  assert.equal(ring.position.y, left, 'back in the studio the ring is where the studio left it');
+  draw(0.02);
+  assert.equal(ring.position.y, left, 'less travel than the studio had seen does not move it');
+  draw(0.05);
+  assert.ok(Math.abs(ring.position.y - left - 0.02) < 1e-12, 'and more travel pushes it on from there, not from where the trail had it');
+
+  // twice more, the second time with nothing pushed on the trail
+  await scenes.go('trail');
+  draw(0.14);
+  await scenes.go('studio');
+  await scenes.go('trail');
+  await scenes.go('studio');
+  assert.ok(Math.abs(ring.position.y - left - 0.02) < 1e-12);
+  assert.equal(ring.userData.latch.get(), ring.position.y);
+});
+
+test('trail scenes: the scene says so when it lets a force go, with the reason and what it let go', async () => {
+  const { ctx, events, scenes } = fakeApp();
+  const { sim, app } = ctx;
+  const hand = fakeHand(sim);
+  ctx.interaction = hand;
+  const trail = await scenes.go('trail', { at: 0, tier: 'desktop' });
+  const { session } = app.trail;
+  const state = { poses: sim.poses, time: 0, dt: 0 };
+  const anchor = new THREE.Vector3();
+  const where = () => 0.5 * (sim.poses.rearWheel.p[0] + sim.poses.frontWheel.p[0]);
+  const told = () => events.filter(([name]) => name === 'letgo').map(([, data]) => data);
+  // what the hand still held when the event came
+  let heldThen = null;
+  const emit = ctx.emit;
+  ctx.emit = (name, data) => {
+    if (name === 'letgo') heldThen = [hand.pins.length, hand.dragging];
+    emit(name, data);
+  };
+  const rideTo = (station, at) => {
+    trail.spawn({ at: station });
+    for (let i = 0; i < 1800 && !(where() >= at && session.phase === 'riding'); i++) loop(ctx, trail, state, anchor);
+    assert.ok(where() >= at, `the bike rides to ${at} m`);
+  };
+  const until = (done, frames = 3600) => {
+    for (let i = 0; i < frames && !done(); i++) loop(ctx, trail, state, anchor);
+  };
+
+  // two forces left behind that haul the bike back
+  rideTo(40, 62);
+  hand.leave('saddle', [-300, 20, 0]);
+  hand.leave('frame', [-100, 0, 0]);
+  until(() => !hand.holding);
+  assert.deepEqual(told(), [{ reason: 'back', pins: 2, drag: false }]);
+  assert.deepEqual(heldThen, [2, false], 'the event comes before the forces go');
+
+  // a drag that takes the bike back as far as the reach
+  rideTo(114, 130);
+  hand.dragging = true;
+  hand.leave('saddle', [-450, 0, 0]);
+  until(() => !hand.holding);
+  assert.deepEqual(told()[1], { reason: 'reach', pins: 1, drag: true });
+
+  // a force that pushes the bike on, let go where the last metres begin
+  rideTo(672, 690);
+  hand.leave('saddle', [400, 0, 0]);
+  until(() => !hand.holding);
+  assert.deepEqual(told()[2], { reason: 'finish', pins: 1, drag: false });
+
+  // a hand the owner takes away is not the scene's doing
+  rideTo(40, 62);
+  hand.leave('saddle', [-200, 0, 0]);
+  until(() => false, 20);
+  hand.clearPins();
+  until(() => false, 120);
+  assert.equal(told().length, 3, 'one event for each time the scene let go, and none else');
   await scenes.go('studio');
 });
 
@@ -1075,6 +1248,122 @@ test('trail scenes: a switch asked back while its scene loads changes nothing, a
   assert.deepEqual([loads, enters], [1, 1]);
   await scenes.go('studio');
   assert.equal(lookOf(ctx), before);
+});
+
+test('trail scenes: a preparation that fails is tried again on the same scene, which starts over and leaves nothing behind', async () => {
+  const { ctx, events, scenes } = fakeApp();
+  const before = lookOf(ctx);
+  // the model's bodies cannot be read at the first try: the trail fails after its course, terrain, rider and forest are made
+  let fails = 1;
+  ctx.bike = {
+    root: ctx.bike.root,
+    get bodies() {
+      if (fails-- > 0) throw new Error('no bodies yet');
+      return undefined;
+    },
+  };
+  let made = 0;
+  let trail = null;
+  scenes.register('trail', () => {
+    made++;
+    trail = createTrailScene(ctx);
+    return trail;
+  });
+  const heard = [];
+  for (const event of ['start', 'scene', 'cancel', 'error']) scenes.on(event, (data) => heard.push(`${event} ${data.name}`));
+  await assert.rejects(scenes.go('trail', { tier: 'desktop' }), /no bodies yet/);
+  assert.equal(scenes.current.name, 'studio');
+  assert.equal(scenes.busy, false);
+  assert.equal(lookOf(ctx), before, 'the studio is untouched');
+  assert.equal(trail.terrain, null, 'the scene kept nothing of the try that failed');
+  assert.equal(events.length, 0);
+
+  const second = await scenes.go('trail', { tier: 'desktop' });
+  assert.equal(made, 1, 'the scene was made once');
+  assert.equal(second, trail, 'and the second try prepared the same one');
+  assert.deepEqual(heard, ['start trail', 'error trail', 'start trail', 'scene trail']);
+  const state = { poses: ctx.sim.poses, time: 0, dt: 0 };
+  const anchor = new THREE.Vector3();
+  for (let i = 0; i < 240; i++) loop(ctx, trail, state, anchor);
+  assert.ok(ctx.space.sRef > 5, `the bike rides: ${ctx.space.sRef.toFixed(1)} m after four seconds`);
+  await scenes.go('studio');
+  assert.equal(lookOf(ctx), before);
+
+  // a scene of another kind that fails twice: still one scene, prepared three times
+  let loads = 0;
+  let tries = 0;
+  scenes.register('flaky', () => {
+    loads++;
+    return {
+      name: 'flaky', modes: null, terrain: ctx.studioTerrain,
+      async prepare() {
+        if (++tries < 3) throw new Error('not yet');
+      },
+      async enter() {}, exit() {},
+      spawn: null, beforeStep() {}, pose: (s) => s, camera: () => false, present() {}, groundHeight: () => 0, groundRef: () => 0, quality: null, sink: null,
+    };
+  });
+  await assert.rejects(scenes.go('flaky'), /not yet/);
+  await assert.rejects(scenes.go('flaky'), /not yet/);
+  assert.equal((await scenes.go('flaky')).name, 'flaky');
+  assert.deepEqual([loads, tries], [1, 3]);
+  await scenes.go('studio');
+  assert.equal(lookOf(ctx), before);
+});
+
+test('trail scenes: a load that is called off leaves the scene ready and tells it to hand back what only a scene on screen needs', async () => {
+  const { ctx, scenes } = fakeApp();
+  const calls = [];
+  scenes.register('slow', () => ({
+    name: 'slow', modes: null, terrain: ctx.studioTerrain,
+    async prepare() {
+      calls.push('prepare');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    },
+    async enter() { calls.push('enter'); },
+    exit() { calls.push('exit'); },
+    shelve() { calls.push('shelve'); },
+    spawn: null, beforeStep() {}, pose: (s) => s, camera: () => false, present() {}, groundHeight: () => 0, groundRef: () => 0, quality: null, sink: null,
+  }));
+  const there = scenes.go('slow');
+  const back = scenes.go('studio');
+  assert.equal((await there).name, 'studio');
+  assert.equal((await back).name, 'studio');
+  assert.deepEqual(calls, ['prepare', 'shelve'], 'prepared, never entered, and told so');
+  // the next visit enters the same scene without preparing it again; entering and leaving are the scene's own business
+  await scenes.go('slow');
+  await scenes.go('studio');
+  assert.deepEqual(calls, ['prepare', 'shelve', 'enter', 'exit']);
+});
+
+test('trail scenery: release gives every buffer back once and keeps the scenery whole, and restore ends it', async () => {
+  const { createScenery } = await import('../src/trail/scenery.js');
+  const { buildScatter } = await import('../src/trail/scatter.js');
+  const course = createCourse();
+  // the plain look under a stand-in for the renderer: the stand-in ground and features, no textures
+  const scenery = createScenery({ renderer: {}, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), course, scatter: buildScatter(course, { seed: course.seed }), tier: 'desktop', plain: true });
+  for (const step of scenery.prepare()) void step;
+  const freed = new Map();
+  const sizes = new Map();
+  scenery.group.traverse((o) => {
+    if (!o.geometry || freed.has(o.geometry)) return;
+    freed.set(o.geometry, 0);
+    sizes.set(o.geometry, o.geometry.attributes.position.count);
+    o.geometry.addEventListener('dispose', () => freed.set(o.geometry, freed.get(o.geometry) + 1));
+  });
+  assert.ok(freed.size > 3, `${freed.size} geometries in the plain scenery`);
+  assert.equal(scenery.shelved, false);
+  scenery.release();
+  assert.equal(scenery.shelved, true);
+  assert.ok([...freed.values()].every((n) => n === 1), 'every geometry was given back once');
+  scenery.release();
+  assert.ok([...freed.values()].every((n) => n === 1), 'and not again while it is away');
+  for (const [geometry, count] of sizes) assert.equal(geometry.attributes.position.count, count, 'what the page holds is whole');
+  assert.equal(scenery.group.children.length > 0, true);
+  const progress = [...scenery.restore()];
+  assert.equal(scenery.shelved, false);
+  assert.ok(progress.every((v) => v >= 0 && v <= 1));
+  scenery.dispose();
 });
 
 test('trail scenes: an address that names no scene is the studio, and the name leaves the address', async () => {

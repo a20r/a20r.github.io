@@ -94,6 +94,11 @@ function saveStudio(ctx) {
   kept.lights = [stage.hemi, stage.sun, stage.fill].filter(Boolean).map(saveLight);
   if (rig) kept.view = rig.save();
   kept.root = { matrix: bike.root.matrix.clone(), auto: bike.root.matrixAutoUpdate, visible: bike.root.visible };
+  // what a part of the model remembers of the riding so far, such as how far the fork's travel ring was pushed
+  kept.latches = [];
+  bike.root.traverse((o) => {
+    if (o.userData.latch) kept.latches.push([o.userData.latch, o.userData.latch.get()]);
+  });
   kept.ground = terrainView ? terrainView.mesh.visible : true;
   return kept;
 }
@@ -138,6 +143,7 @@ function restoreStudio(ctx, kept) {
   bike.root.matrixAutoUpdate = kept.root.auto;
   bike.root.matrixWorldNeedsUpdate = true;
   bike.root.visible = kept.root.visible;
+  for (const [latch, value] of kept.latches) latch.set(value);
   if (terrainView) terrainView.mesh.visible = kept.ground;
   if (quality) {
     quality.rest();
@@ -180,6 +186,7 @@ function createStudioScene(ctx) {
 export function createScenes(ctx) {
   const studio = createStudioScene(ctx);
   const ready = new Map([['studio', studio]]);
+  const loaded = new Map(); // scenes that are made but not prepared yet
   const loaders = new Map();
   const listeners = new Map();
   const win = typeof window === 'undefined' ? null : window;
@@ -258,12 +265,20 @@ export function createScenes(ctx) {
       let next = ready.get(name);
       if (!next) {
         // everything that can fail on a first entry happens before the current scene is touched
-        next = await loaders.get(name)(ctx);
+        next = loaded.get(name);
+        if (!next) {
+          next = await loaders.get(name)(ctx);
+          // made once: a preparation that fails is tried again on the same scene
+          loaded.set(name, next);
+        }
         await next.prepare((value) => emit('progress', { name, value }), options);
+        loaded.delete(name);
         ready.set(name, next);
       }
       // asked back to where the switch started while the scene loaded: it stays ready, and nothing else changes
       if (queued && queued.name === from.name) {
+        // ready and not on screen: the scene may hand back what only a scene on screen needs
+        if (next.shelve) next.shelve();
         address(from.name);
         emit('cancel', { name, from: from.name });
         return from;

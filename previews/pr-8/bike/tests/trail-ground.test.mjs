@@ -6,9 +6,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { createCourse } from '../src/trail/course.js';
-import { BROOK, HILL, FEATURES } from '../src/trail/course-data.js';
+import { BROOK, HILL, FEATURES, BENCH, BERM } from '../src/trail/course-data.js';
 import {
-  CHUNK, CHUNKS, WEIGHTS, INNER, OUTER, COLS, ROWS, PLANKS, KEPT,
+  CHUNK, CHUNKS, WEIGHTS, INNER, OUTER, COLS, ROWS, PLANKS, KEPT, CUT, RIM_MOSS,
   buildGroundChunk, sectionAt, groundRows, chunksKept, bumpFrames, planks, groundAt, weightsAt,
 } from '../src/trail/ground-data.js';
 
@@ -537,6 +537,56 @@ test('trail ground: weightsAt is what a ground vertex carries, and a patch keeps
   assert.ok(most <= 0.65 + 1e-6, `grass ${most} in a patch`);
 });
 
+test('trail ground: the cut uphill of the tread is bare soil where it is steep, and moss keeps to patches on the rim of the brook', () => {
+  const w = new Float32Array(NW);
+  const brookX = course.position(BROOK.s)[0];
+  const half = (s) => course.tables.halfWidth[Math.round((s - sMin) / course.ds)];
+  let steep = 0;
+  let gentle = 0;
+  for (let s = 10; s < BENCH.end[0]; s += 1) {
+    const hw = half(s);
+    // clear of the brook, of the steps and of the berm walls, which have rules of their own
+    if (Math.abs(course.toWorld(s, -hw - 0.5)[0] - brookX) < BROOK.width / 2 + 1.5 || Math.abs(course.curvature(s)) > 1 / BERM.radius) continue;
+    if (course.steps.some((st) => Math.abs(st.s - s) < 1.5)) continue;
+    const slope = (course.surface(s, -hw - CUT.run) - course.surface(s, -hw)) / CUT.run;
+    const up = weightsAt(course, s, -hw - 0.5, w)[W.loam];
+    const down = weightsAt(course, s, hw + 0.5)[W.loam];
+    if (slope >= CUT.slope[1]) {
+      assert.ok(up > 0.9, `soil ${up} on a cut of ${slope} at ${s} m`);
+      assert.ok(up > down + 0.3, `the downhill side at ${s} m keeps its leaves: ${down}`);
+      steep++;
+    } else if (slope <= CUT.slope[0]) {
+      assert.ok(up <= 0.7 + 1e-6, `soil ${up} on a gentle shoulder at ${s} m`);
+      gentle++;
+    }
+    assert.equal(weightsAt(course, s, -hw - 1.6)[W.loam] > 0.5, false, `the soil of the cut ends within 1.6 m at ${s} m`);
+  }
+  assert.ok(steep >= 20 && gentle >= 5, `${steep} m of steep cut and ${gentle} m of gentle shoulder looked at`);
+  for (const s of [BENCH.end[1] + 2, 700]) assert.equal(weightsAt(course, s, -half(s) - 0.5)[W.loam], 0, 'no cut in the field');
+  // the rim of the brook, away from the trail
+  const near = [0, 0];
+  const midZ = course.position(BROOK.s)[1];
+  let mossy = 0;
+  let bare = 0;
+  let sum = 0;
+  let count = 0;
+  for (let z = midZ - 24; z <= midZ + 24; z += 0.5) {
+    for (const side of [-1, 1]) {
+      const x = brookX + side * (BROOK.width / 2 + 0.3);
+      course.fromWorld(x, z, near);
+      if (Math.abs(near[1]) < 2.5) continue;
+      const moss = weightsAt(course, near[0], near[1], w)[W.moss];
+      sum += moss;
+      count++;
+      if (moss > 0.3) mossy++;
+      if (moss < 0.05) bare++;
+    }
+  }
+  // a band of it all along the rim would lie at RIM_MOSS or over; in patches a fifth of the rim has none and a fifth has plenty
+  assert.ok(sum / count < RIM_MOSS * 0.84, `moss ${sum / count} on the rim on average`);
+  assert.ok(mossy >= count / 5 && bare >= count / 5, `${mossy} mossy and ${bare} bare places of ${count} on the rim: patches, not a band`);
+});
+
 // ------------------------------------------------------------- determinism
 
 test('trail ground: the same course gives the same arrays, and the seed moves no ground', () => {
@@ -655,6 +705,35 @@ test('trail layers: the ground is the chunks of the data under one material, edg
   for (let j = 1; j < INNER.length; j++) steepest = Math.max(steepest, wall(MID + outside * j));
   assert.ok(steepest > 0.6, `the berm wall at ${at} m is a bank: ${steepest}`);
   for (let j = 0; j < INNER.length; j++) assert.ok(wall(MID - outside * j) < 0.05, 'the inside of the bend is not');
+});
+
+test('trail layers: single leaves lie on rock and on the deck from one piece of shader text, and the brook has its cobbles', async () => {
+  const { THREE, env, features, groundMaterialOf } = built;
+  const { LOOSE_LEAVES, sunOf } = await import('../src/trail/ground.js');
+  const { TILE, ATLAS } = await import('../src/trail/textures.js');
+  assert.ok(env.textures.cobble.isTexture && TILE.cobble > 0 && ATLAS.singles.length === 4);
+  assert.equal(sunOf(env), env.atmosphere.uniforms.uSunDir.value);
+  assert.ok(Math.abs(sunOf({}).length() - 1) < 0.01, 'without an atmosphere the sun of the design');
+  const compiled = (material) => {
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.lambert.vertexShader, fragmentShader: THREE.ShaderLib.lambert.fragmentShader };
+    material.onBeforeCompile(shader);
+    return shader;
+  };
+  const ground = compiled(groundMaterialOf(env));
+  const feature = compiled(features.group.children.find((m) => m.name === 'trail-ledges').material);
+  for (const shader of [ground, feature]) {
+    assert.equal(shader.fragmentShader.split(LOOSE_LEAVES).length, 2, 'the loose leaves are declared once');
+    assert.ok(shader.fragmentShader.split('trailLooseLeaf(').length >= 3, 'and used');
+  }
+  // the low sun rakes the floor: its direct light is scaled after the lights are summed
+  assert.ok(ground.fragmentShader.indexOf('reflectedLight.directDiffuse *= gCatch') > ground.fragmentShader.indexOf('#include <lights_fragment_end>'));
+  assert.equal(ground.uniforms.uCobble.value, env.textures.cobble);
+  assert.equal(ground.uniforms.uGroundAtlas.value, env.textures.atlas);
+  assert.equal(ground.uniforms.uGroundSun.value, sunOf(env));
+  assert.equal(ground.uniforms.uGroundBrook.value, course.position(BROOK.s)[0]);
+  // no leaves cut out of the litter tile on a stone any more
+  assert.ok(!('uFeatureLitter' in feature.uniforms) && feature.uniforms.uFeatureAtlas.value === env.textures.atlas);
+  assert.ok(Math.abs(feature.uniforms.uFeatureSun.value.length() - 1) < 1e-6);
 });
 
 test('trail layers: 800 rays cast down on the wheel line meet the drawn ground and features within 5 mm of the profile', (t) => {
@@ -861,6 +940,24 @@ test('trail layers: the features are few meshes, closed over the ground, and lea
     course.fromWorld(ledges[v], ledges[v + 2], q);
     assert.ok(Math.abs(q[1]) > 0.35, `a block ${q[1]} m from the wheel line at ${q[0]} m`);
   }
+  // a ledge rock is a top, a shoulder and a foot round an uneven outline: its foot is under the ground all the way round, and its top is no level rectangle
+  const corners = 7;
+  const each = 1 + corners + 3 * (corners + 1);
+  assert.equal(ledges.length % (each * 3), 0, 'every rock has the same build');
+  let rocks = 0;
+  for (let o = 0; o < ledges.length; o += each * 3, rocks++) {
+    const rim = [];
+    for (let i = 0; i < corners; i++) rim.push(ledges[o + (1 + i) * 3 + 1]);
+    assert.ok(Math.max(...rim) - Math.min(...rim) > 0.01, 'the top of a rock dips');
+    for (let i = 0; i <= corners; i++) {
+      const v = o + (1 + corners + 2 * (corners + 1) + i) * 3;
+      course.fromWorld(ledges[v], ledges[v + 2], q);
+      if (course.steps.some((st) => Math.abs(st.s - q[0]) < 0.05)) continue;
+      const floor = Math.abs(q[1]) <= 4 ? groundAt(course, q[0], q[1]) : course.groundY(ledges[v], ledges[v + 2]);
+      assert.ok(ledges[v + 1] < floor - 0.1, `the foot of a rock at ${q[0]} m, ${q[1]} m is ${floor - ledges[v + 1]} m under the ground`);
+    }
+  }
+  assert.ok(rocks >= 12, `${rocks} rocks along the ledges and the slab`);
   // a second build gives the same meshes
   const { createFeatures } = await import('../src/trail/features.js');
   const again = createFeatures(env);

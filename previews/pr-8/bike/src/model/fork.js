@@ -619,6 +619,14 @@ export function build({ THREE, SPEC, mats, U, bodies }) {
   const ringRest = WIPER_TOP - FORK.axleToCrownExtended + 0.0016;
   let ringY = -Infinity;
   let shadowsSet = false;
+  // read and put back by whoever takes the bike somewhere else for a while: the ring is then where it was left
+  oring.userData.latch = {
+    get: () => ringY,
+    set(y) {
+      ringY = y;
+      if (y - y === 0) oring.position.y = y;
+    },
+  };
   return {
     update(state) {
       if (!shadowsSet) {

@@ -91,14 +91,23 @@ export function createPose({ sim, course }) {
     const lx = ax - (l00 * ax + l01 * ay);
     const ly = ay - (l01 * ax + l11 * ay);
     const lz = l02 * ax + l12 * ay;
-    // matrix = T(X0, 0, Z0) * Ry(psi) * T(-sRef, 0, 0) * lean, column-major; Ry(psi) maps sim +X to (cos psi, 0, -sin psi)
+    // matrix = T(X0, 0, Z0) * Ry(psi) * T(-sRef, 0, side) * lean, column-major; Ry(psi) maps sim +X to (cos psi, 0, -sin psi)
     const ch = Math.cos(psi);
     const sh = Math.sin(psi);
+    // in a bend the centre line leaves the straight line the bike stands on, and the physics has both tyres on the centre line:
+    // the bike moves over by the mean of the two, or it would stand up to 19 mm out and 6 mm into a banked bend
+    const ur = Math.min(Math.max((ax - S0) / DS, 0), LAST);
+    const ir = Math.floor(ur);
+    const uf = Math.min(Math.max((front[0] + RC_FRONT * nx - S0) / DS, 0), LAST);
+    const jf = Math.floor(uf);
+    const side = 0.5 * (
+      (xT[ir] + (xT[ir + 1] - xT[ir]) * (ur - ir) + xT[jf] + (xT[jf + 1] - xT[jf]) * (uf - jf) - 2 * mem[X0]) * sh
+      + (zT[ir] + (zT[ir + 1] - zT[ir]) * (ur - ir) + zT[jf] + (zT[jf + 1] - zT[jf]) * (uf - jf) - 2 * mem[Z0]) * ch);
     const m = pose.matrix;
     m[0] = ch * l00 - sh * l02; m[1] = l01; m[2] = -sh * l00 - ch * l02; m[3] = 0;
     m[4] = ch * l01 - sh * l12; m[5] = l11; m[6] = -sh * l01 - ch * l12; m[7] = 0;
     m[8] = ch * l02 + sh * c; m[9] = l12; m[10] = -sh * l02 + ch * c; m[11] = 0;
-    m[12] = ch * (lx - s) + sh * lz + mem[X0]; m[13] = ly; m[14] = -sh * (lx - s) + ch * lz + mem[Z0]; m[15] = 1;
+    m[12] = ch * (lx - s) + sh * (lz + side) + mem[X0]; m[13] = ly; m[14] = -sh * (lx - s) + ch * (lz + side) + mem[Z0]; m[15] = 1;
   }
 
   // hold: true while the owner holds a part, has a pin placed or has paused; the bar turn eases out so the picture matches the sim
