@@ -1,10 +1,10 @@
 // Owner: W10. The scenery: the look of the trail and its drawing layers behind one interface, with the plain look of the first checkpoint standing in for what is missing.
 
 import {
-  ACESFilmicToneMapping, BackSide, BufferAttribute, BufferGeometry, Color, Fog, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, SphereGeometry, Vector3,
+  ACESFilmicToneMapping, BackSide, BufferAttribute, BufferGeometry, Color, Fog, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, SphereGeometry, Vector3, Vector4,
 } from 'three';
 import { FEATURES } from './course-data.js';
-import { buildGroundChunk, bumpFrames, planks, CHUNKS, WEIGHTS, PLANKS } from './ground-data.js';
+import { buildGroundChunk, bumpFrames, planks, groundRows, CHUNKS, WEIGHTS, PLANKS } from './ground-data.js';
 import { pushOut } from './scatter.js';
 import { TIERS } from './tiers.js';
 
@@ -58,6 +58,20 @@ const CAMERA_CLEAR = 0.25; // m a camera keeps from a trunk or a boulder
 const LATE_MS = 3; // ms a frame of the ride gives to a stand-in that is needed after the build
 // shares of the progress line: the textures end here, their upload here, the atmosphere here, the layers here; the stand-ins take the rest
 const SHARES = { textures: 0.3, upload: 0.35, atmosphere: 0.45, layers: 0.95 };
+
+// A tyre material's vertices that lie below the ground under its wheel go onto it, as the casing flattens under load; the hub and the rest keep their place.
+// Per wheel, rear then front: the hub with how far the tyre reaches from it (0 leaves the tyre round), a point of the ground and its normal, all in world space.
+const PROJECT = '#include <project_vertex>';
+const TYRE_PARS = 'uniform vec4 trailTyreHub[ 2 ];\nuniform vec3 trailTyreAt[ 2 ];\nuniform vec3 trailTyreUp[ 2 ];\n';
+const TYRE_PRESS = `
+for ( int i = 0; i < 2; i ++ ) {
+	if ( trailTyreHub[ i ].w > 0.0 ) {
+		vec3 up = normalize( mat3( viewMatrix ) * trailTyreUp[ i ] );
+		float below = dot( up, mvPosition.xyz - ( viewMatrix * vec4( trailTyreAt[ i ], 1.0 ) ).xyz );
+		if ( below < 0.0 && distance( mvPosition.xyz, ( viewMatrix * vec4( trailTyreHub[ i ].xyz, 1.0 ) ).xyz ) < trailTyreHub[ i ].w ) mvPosition.xyz -= up * below;
+	}
+}
+gl_Position = projectionMatrix * mvPosition;`;
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 const clock = () => (typeof performance === 'undefined' ? Date.now() : performance.now());
@@ -304,6 +318,17 @@ export function createScenery({ renderer, scene, camera, course, scatter, tier, 
   let reached = 0; // progress of the build so far
   let built = false;
   let shelved = false; // the renderer has its memory back and the scenery waits to be sent again
+  // the ground each drawn tyre is pressed against, written by the scene every frame: see TYRE_PARS
+  const tyres = {
+    trailTyreHub: { value: [new Vector4(), new Vector4()] },
+    trailTyreAt: { value: [new Vector3(), new Vector3()] },
+    trailTyreUp: { value: [new Vector3(0, 1, 0), new Vector3(0, 1, 0)] },
+  };
+  const pressTyre = (shader) => {
+    if (!shader.vertexShader.includes(PROJECT)) return;
+    Object.assign(shader.uniforms, tyres);
+    shader.vertexShader = shader.vertexShader.replace('void main() {', `${TYRE_PARS}void main() {`).replace(PROJECT, `${PROJECT}\n${TYRE_PRESS}`);
+  };
 
   // the look: the textures and the atmosphere over them; without them, or when asked, the plain look
   let textures = null;
@@ -428,6 +453,13 @@ export function createScenery({ renderer, scene, camera, course, scatter, tier, 
         }
       }
       const names = LAYER_NAMES.filter(wants);
+      // the rows of the drawn ground are laid out once for the whole course: a step of their own, or the ground's first chunk runs past a slice
+      if (names.includes('ground')) {
+        const t0 = clock();
+        groundRows(course);
+        note('ground', clock() - t0);
+        yield reached;
+      }
       const share = (SHARES.layers - SHARES.atmosphere) / Math.max(names.length, 1);
       for (let i = 0; i < names.length; i++) {
         const name = names[i];
@@ -442,6 +474,8 @@ export function createScenery({ renderer, scene, camera, course, scatter, tier, 
           const t0 = clock();
           entry = add(name, module[FACTORIES[name]](env));
           note(name, clock() - t0);
+          // the making of a layer and its first step are a step each
+          yield reached;
           yield* run(name, SHARES.atmosphere + share * i, SHARES.atmosphere + share * (i + 1), entry.layer.prepare());
           if (settings) entry.layer.apply(settings);
         } catch (error) {
@@ -537,8 +571,11 @@ export function createScenery({ renderer, scene, camera, course, scatter, tier, 
       return v;
     },
     // A material of the bike takes the canopy shade, the haze and the least sun the bike keeps; the plain look hooks nothing.
-    attach(material) {
+    // options.tyre: the material is a tyre's, and is pressed flat on the ground under its wheel (tyres)
+    tyres,
+    attach(material, options = {}) {
       if (!real) return;
+      const tyre = !!options.tyre;
       atmosphere.attach(material, { minSun: atmosphereJs.BIKE_MIN_SUN });
       const hook = material.onBeforeCompile;
       const info = hook && hook.trail;
@@ -548,12 +585,13 @@ export function createScenery({ renderer, scene, camera, course, scatter, tier, 
       const key = material.customProgramCacheKey;
       const guard = function (shader, r) {
         (group.parent ? hook : info.compile).call(this, shader, r);
+        if (tyre && group.parent) pressTyre(shader);
       };
       guard.trail = info;
       guard.guarded = true;
       material.onBeforeCompile = guard;
       material.customProgramCacheKey = function () {
-        if (group.parent) return key.call(this);
+        if (group.parent) return tyre ? `${key.call(this)}|trail-tyre` : key.call(this);
         return info.hadKey ? info.key.call(this) : info.compile.toString();
       };
     },

@@ -1,38 +1,43 @@
 // Owner: W6. The trees: five archetypes built in code at two levels of detail, instanced from the scatter records and refilled around the bike.
 
-import { BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, MeshLambertMaterial, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, MeshLambertMaterial, ShaderChunk, Vector3 } from 'three';
 import { ARCHETYPES, DRAWN, FLAGS, RECORD, SIZES, SPECIES, TINTS, TRIANGLES, drawnFrom } from './scatter.js';
 import { ATLAS, TILE, tileUV } from './textures.js';
 import { TIERS } from './tiers.js';
 import { lcg } from './rng.js';
-import { LEAF, WIND_GLSL } from './foliage.js';
+import { LEAF, SWAP, SWAP_GLSL, SWAP_VERTEX, WIND_GLSL } from './foliage.js';
 
 const STEP = 5; // m the bike rides between refills; a tree changes its level of detail only then
+const HOLD = 2; // m past the lod line a tree keeps the level it has, so one standing on the line does not change back and forth
 const EDGE = [15, 5]; // m inside the far distance over which a tree rises out of the ground
 const SUNK = 0.4; // m the foot of a trunk starts under the ground, so a slope shows no gap
 
 // what a species does to the grey of its bark texture
+// sugar maple warm grey and plated, red maple paler and smoother, beech silver grey, yellow birch bronze, hemlock dark red-brown
 const BARK = {
-  sugarMaple: 0xe4eaf4, redMaple: 0xd0d4dc, ash: 0xe6e6da, beech: 0xeef2fa, yellowBirch: 0xd9b074, paperBirch: 0xffffff, aspen: 0xe9ecd2, hemlock: 0xa89c9a, spruce: 0xa4a4a4, pine: 0xc4b0a4,
+  sugarMaple: 0xbcc0c6, redMaple: 0xccd2da, ash: 0xc0beb8, beech: 0xd6e0ea, yellowBirch: 0xd9b074, paperBirch: 0xffffff, aspen: 0xe0e4cc, hemlock: 0xa08c88, spruce: 0x9c9c9c, pine: 0xbcaca0,
 };
+// per archetype: [dark base and marks of a birch, plate contrast, moss on the uphill foot]
+const BARK_LOOK = { maple: [0, 1, 1], pole: [0, 0.75, 0.8], beech: [0, 0.25, 0.7], birch: [1, 0.35, 0.5], conifer: [0, 1.1, 0.9] };
 
-// The shape of each broadleaf archetype, in m for a tree of the height in SIZES. bole: where the first limbs leave; rise: degrees above level at which
-// a limb starts and how far it turns up along its length; ball: centre height and radii of the crown; flat: how much the leaf cards lie level.
+// The shape of each broadleaf archetype, in m for a tree of the height in SIZES. bole: where the trunk forks and where the last limbs leave; stems: how many
+// leaders it forks into and how far they lean out (degrees); rise: degrees above level at which a limb starts and how far it turns up along its length;
+// ball: centre height and radii of the crown; flat: how much the leaf cards lie level.
 const SHAPES = {
-  maple: { bark: 'maple', tiles: 'maple', chest: 0.275, sides: 8, bole: [8.6, 12.4], top: 19.5, limbs: 5, limbSides: 4, limbSteps: 4, reach: [6.2, 7.6], rise: [32, 44], twigs: 2, ball: [16.6, 6.4, 7.6], card: 2.0, flat: 0.3, sway: 0.2, stubs: 4, low: [0.5, 0.74, 1.3], lowCards: 0.1, sprouts: 0.08 },
-  pole: { bark: 'maple', tiles: 'oval', chest: 0.11, sides: 7, bole: [10.2, 13.6], top: 16.6, limbs: 4, limbSides: 3, limbSteps: 3, reach: [2.8, 3.8], rise: [58, 14], twigs: 3, ball: [14.3, 3.0, 4.3], card: 1.4, flat: 0.25, sway: 0.3, stubs: 5, low: [0.42, 0.68, 1], lowCards: 0.12, sprouts: 0.12 },
-  beech: { bark: 'beech', tiles: 'oval', chest: 0.135, sides: 8, bole: [4.4, 11], top: 14.2, limbs: 6, limbSides: 4, limbSteps: 3, reach: [4.2, 5.4], rise: [14, 16], twigs: 3, ball: [9.8, 5.0, 6.2], card: 1.7, flat: 0.5, sway: 0.2, stubs: 1, sprouts: 0.06 },
-  birch: { bark: 'birch', tiles: 'oval', chest: 0.105, sides: 7, bole: [8.6, 12.8], top: 15.6, limbs: 4, limbSides: 4, limbSteps: 3, reach: [3.2, 4.2], rise: [62, -34], twigs: 3, ball: [13.2, 3.1, 4.6], card: 1.55, flat: 0.2, sway: 0.6, bow: 0.9, stubs: 2, sprouts: 0.12 },
+  maple: { bark: 'maple', tiles: 'maple', chest: 0.275, sides: 8, bole: [8.6, 12.4], top: 19.5, stems: 3, stemSides: 5, spread: [20, 32], limbs: 5, limbSides: 3, reach: [6.2, 7.6], rise: [30, 40], twigs: 5, ball: [16.6, 6.4, 7.6], card: 2.0, flat: 0.3, sway: 0.2, stubs: 0, low: [0.5, 0.74, 1.3], lowCards: 0.1, sprouts: 0.03 },
+  pole: { bark: 'maple', tiles: 'oval', chest: 0.11, sides: 7, bole: [10.2, 13.6], top: 16.6, stems: 2, stemSides: 4, spread: [12, 22], limbs: 4, limbSides: 3, reach: [3.5, 4.7], rise: [52, 18], twigs: 3, ball: [14.3, 3.9, 4.3], card: 1.65, flat: 0.25, sway: 0.3, stubs: 0, low: [0.42, 0.68, 1], lowCards: 0.12, sprouts: 0.04 },
+  beech: { bark: 'beech', tiles: 'oval', chest: 0.135, sides: 8, bole: [4.4, 11], top: 14.2, stems: 2, stemSides: 4, spread: [26, 40], limbs: 6, limbSides: 3, reach: [4.2, 5.4], rise: [12, 18], twigs: 4, ball: [9.8, 5.0, 6.2], card: 1.7, flat: 0.5, sway: 0.2, stubs: 1, sprouts: 0.02 },
+  birch: { bark: 'birch', tiles: 'oval', chest: 0.105, sides: 7, bole: [8.6, 12.8], top: 15.6, stems: 1, stemSides: 4, spread: [3, 8], limbs: 4, limbSides: 3, reach: [3.9, 5.0], rise: [58, -34], twigs: 6, ball: [13.4, 4.3, 4.8], card: 1.8, flat: 0.25, sway: 0.6, bow: 0.9, stubs: 0, sprouts: 0.04 },
 };
-// stubs: dead limbs the stand pruned off the bole; low: [from, to] share of the bole height and reach factor of one live limb low on the trunk, which takes lowCards of the leaves;
-// sprouts: share of the leaves in sprays round the bole between SPROUTS m, which fill the band a rider looks through
-const SPROUTS = [3.9, 6.4];
+// stubs: knots where the stand pruned a limb off the bole; low: [from, to] share of the bole height and reach factor of one live limb low on the trunk,
+// which takes lowCards of the leaves; sprouts: share of the leaves in small sprouts hugging the bole between SPROUTS m
+const SPROUTS = [3.2, 6.2];
 const PALE = { paperBirch: 1.5, aspen: 1.15 }; // bark that is brighter than a texture times white can be
 const CONIFER = { bark: 'conifer', chest: 0.165, tiers: [[4.2, 3.1, 6], [6, 3.3, 7], [8, 2.9, 7], [10.2, 2.4, 6], [12.5, 1.8, 5], [14.7, 1.2, 4]], top: 18, stubs: 8 };
 
 // The stand beyond the band of the records, m uphill of the trail: without it the forest is a strip and ends in sky. tints: [index into TINTS, share]
 // A tree with open ground beside it grows its crown lower and wider: share of the samples ring [m] around it that find the canopy under `cover`
-const EDGE_TREE = { ring: [8, 14, 21], cover: 0.12, wider: 0.3, lower: 0.36, keep: 4.5 }; // keep: m from the centre line inside which it keeps its height, so no leaf drops into the headroom
+const EDGE_TREE = { ring: [8, 14, 21], cover: 0.12, wider: 0.34, lower: 0.42, keep: 4.5 }; // keep: m from the centre line inside which it keeps its height, so no leaf drops into the headroom
 const BEYOND = { from: 42, to: 84, field: 68, perMetre: 1.1, scale: [0.8, 1.25], tints: [[0, 0.38], [1, 0.25], [4, 0.17], [3, 0.1], [5, 0.07], [2, 0.03]] };
 const BEYOND_DRAWN = [180, 320]; // m of X behind and ahead of the bike in which the stand is drawn: past that the fog has all but a few faint trunks, in every bound view
 
@@ -134,8 +139,8 @@ function geometryOf(wood, cards, rng) {
 
 const emptyWood = () => ({ position: [], out: [], normal: [], uv: [], color: [], index: [] });
 
-// A maple, a pole, a beech or a birch: a clean bole, limbs that leave it where the shape says, and leaf cards on the outer half of every limb.
-// level 0 is the tree beside the trail, level 1 the same tree far away: its trunk alone under a few large cards.
+// A maple, a pole, a beech or a birch: a bole with a flared foot that forks into leaders, limbs that leave the leaders and turn up, side branches
+// off the limbs, and leaf cards on the outer half of every limb. level 0 is the tree beside the trail, level 1 the same tree far away.
 export function broadleaf(kind, level, seed = 7) {
   const shape = SHAPES[kind];
   const rng = lcg(seed * 977 + ARCHETYPES.indexOf(kind) * 131 + 5);
@@ -156,22 +161,40 @@ export function broadleaf(kind, level, seed = 7) {
   };
   const fork = shape.bole[0];
   const girth = (y) => R * mix(1, 0.62, (y - 1.3) / (fork - 1.3));
+  const turn = rng() * 2 * Math.PI;
+
+  // leaders from the fork: each leans out and turns back toward the light above, so the crown is a vase and not a pole with sticks
+  const stems = [];
+  for (let s = 0; s < shape.stems; s++) {
+    const a = turn + (s * 2 * Math.PI) / shape.stems + (rng() - 0.5) * 0.7;
+    const top = shape.top * (s ? mix(0.84, 0.95, rng()) : 1);
+    const lean = Math.tan(mix(shape.spread[0], shape.spread[1], rng()) * RAD) * (top - fork) * 0.5;
+    const at = (t) => {
+      const p = axis(mix(fork, top, t));
+      const d = lean * (1 - (1 - t) * (1 - t));
+      return [p[0] + d * Math.cos(a), p[1], p[2] + d * Math.sin(a)];
+    };
+    stems.push({ a, top, at, r: girth(fork) * (shape.stems > 2 ? 0.64 : shape.stems > 1 ? 0.76 : 0.9) });
+  }
 
   if (level === 1) {
-    // far away a trunk is three faces to the fork, where two limbs leave it: a fork reads as a tree, a pole as a post
-    tube(wood, [-SUNK, fork, shape.top].map(axis), [R * 1.15, R * 0.6, R * 0.08], 3, { around });
+    // far away the bole is three faces to the fork and each of two leaders one more: a fork reads as a tree, a pole as a post
+    if (stems.length > 1) tube(wood, [-SUNK, fork * 0.5, fork].map(axis), [R * 1.2, girth(fork * 0.5), girth(fork)], 3, { around });
+    else tube(wood, [-SUNK, fork, shape.top].map(axis), [R * 1.2, girth(fork), R * 0.08], 3, { around });
+    if (stems.length > 1) for (const st of stems.slice(0, 2)) tube(wood, [st.at(0), st.at(1)], [st.r, R * 0.06], 3, { around, tone: 0.8 });
   } else {
-    // the flare of the roots ends a hand above the ground: a trunk is a column, not a tent
-    const ys = [-SUNK, 0.1, 0.55, mix(1.3, fork, 0.5), fork, shape.bole[1]];
-    tube(wood, ys.map(axis), [R * 1.4, R * 1.16, R * 1.04, girth(mix(1.3, fork, 0.5)), girth(fork), R * 0.5], shape.sides, { around, flare: 0.4 });
-    const ls = [shape.bole[1], mix(shape.bole[1], shape.top, 0.4), mix(shape.bole[1], shape.top, 0.75), shape.top];
-    tube(wood, ls.map(axis), [R * 0.5, R * 0.36, R * 0.2, R * 0.05], shape.limbSides, { around });
+    // the flare of the roots ends a hand above the ground; the bole swells and narrows a little, as no trunk is a turned column
+    const mid = [mix(1.3, fork, 0.3), mix(1.3, fork, 0.68)];
+    const ys = [-SUNK, 0.12, 0.6, mid[0], mid[1], fork];
+    tube(wood, ys.map(axis), [R * 1.45, R * 1.17, R * 1.04, girth(mid[0]) * 1.02, girth(mid[1]) * 0.98, girth(fork)], shape.sides, { around, flare: 0.45 });
+    for (const st of stems) tube(wood, [0, 0.35, 0.7, 1].map(st.at), [st.r, st.r * 0.7, st.r * 0.42, R * 0.04], shape.stemSides, { around, tone: 0.86 });
+    // knots where the stand pruned a limb off: a short swelling, not a spike
     for (let s = 0; s < shape.stubs; s++) {
       const a = rng() * 2 * Math.PI;
-      const y = mix(3, fork - 0.6, (s + rng()) / shape.stubs);
-      const l = mix(0.3, 0.85, rng()) * Math.min(1.2, Math.sqrt(R / 0.15));
+      const y = mix(3, fork - 0.8, rng());
+      const l = mix(0.08, 0.2, rng()) + girth(y);
       const from = axis(y);
-      tube(wood, [from, [from[0] + Math.cos(a) * l, y + mix(-0.3, 0.2, rng()) * l, from[2] + Math.sin(a) * l]], [girth(y) * 0.2, R * 0.02], 3, { around, tone: 0.6 });
+      tube(wood, [from, [from[0] + Math.cos(a) * l, y + 0.05, from[2] + Math.sin(a) * l]], [girth(y) * 0.3, girth(y) * 0.12], 3, { around, tone: 0.62 });
     }
   }
   // one live limb low on the trunk: leaves at 4 to 8 m, where a rider looks, and not only a ceiling of them
@@ -182,18 +205,19 @@ export function broadleaf(kind, level, seed = 7) {
     const l = mix(1.5, 2.4, rng()) * shape.low[2];
     const base = axis(y0);
     low = { path: [base, [base[0] + Math.cos(a) * l * 0.55, y0 + 0.08 * l, base[2] + Math.sin(a) * l * 0.55], [base[0] + Math.cos(a + 0.35) * l, y0 + 0.42 * l, base[2] + Math.sin(a + 0.35) * l]], dir: [Math.cos(a), 0, Math.sin(a)] };
-    if (level === 0) tube(wood, low.path, [girth(y0) * 0.17, girth(y0) * 0.09, R * 0.02], 3, { around, tone: 0.76 });
+    if (level === 0) tube(wood, low.path, [girth(y0) * 0.2, girth(y0) * 0.1, R * 0.025], 3, { around, tone: 0.7 });
   }
 
-  // limbs: start on the trunk, head out and turn up (or droop, for a birch)
+  // limbs: leave the leader that faces their way, head out and turn up (or droop, for a birch)
   const limbs = [];
-  const turn = rng() * 2 * Math.PI;
   for (let l = 0; l < shape.limbs; l++) {
     const y0 = mix(shape.bole[0], shape.bole[1], shape.limbs > 1 ? l / (shape.limbs - 1) : 0);
     const azimuth = turn + l * 2.399 + (rng() - 0.5) * 0.5;
     const dir = [Math.cos(azimuth), 0, Math.sin(azimuth)];
+    let stem = stems[0];
+    for (const st of stems) if (Math.cos(st.a - azimuth) > Math.cos(stem.a - azimuth)) stem = st;
     const length = mix(shape.reach[0], shape.reach[1], rng()) * mix(1, 0.72, (y0 - shape.bole[0]) / Math.max(1, shape.bole[1] - shape.bole[0]));
-    const path = [axis(y0)];
+    const path = [stem.at(Math.min(1, (y0 - fork) / (stem.top - fork)))];
     const steps = 8;
     let slope = (shape.rise[0] + (rng() - 0.5) * 16) * RAD;
     const bend = ((rng() - 0.5) * 0.5) / steps;
@@ -208,46 +232,48 @@ export function broadleaf(kind, level, seed = 7) {
     }
     limbs.push({ path, dir, length });
     if (level === 0) {
-      const r0 = R * mix(0.36, 0.26, l / shape.limbs);
-      const picks = [];
-      for (let i = 0; i <= shape.limbSteps; i++) picks.push(Math.round((i * steps) / shape.limbSteps));
-      tube(wood, picks.map((i) => path[i]), picks.map((i) => r0 * mix(1, 0.1, (i / steps) ** 0.7)), shape.limbSides, { around, tone: 0.8 });
+      const r0 = Math.min(stem.r * 0.7, R * mix(0.4, 0.28, l / shape.limbs));
+      const picks = [0, 3, 5, 8];
+      tube(wood, picks.map((i) => path[i]), picks.map((i) => r0 * mix(1, 0.12, (i / steps) ** 0.8)), shape.limbSides, { around, tone: 0.66 });
     }
   }
-  if (level === 1) for (const l of [0, 2]) tube(wood, [limbs[l % limbs.length].path[0], limbs[l % limbs.length].path[5]], [R * 0.32, R * 0.08], 3, { around, tone: 0.85 });
-  // twigs: side branches off the limbs, two segments each
+  if (level === 1 && stems.length === 1) for (const l of [0, 2]) tube(wood, [limbs[l % limbs.length].path[0], limbs[l % limbs.length].path[5]], [R * 0.32, R * 0.08], 3, { around, tone: 0.8 });
+  // side branches off the limbs, two segments each, that turn up toward the light
   if (level === 0) {
     for (let t = 0; t < shape.twigs; t++) {
       const limb = limbs[t % limbs.length];
-      const at = limb.path[3 + (t % 2)];
+      const at = limb.path[3 + 2 * (Math.floor(t / limbs.length) % 2)];
       const side = unit(cross(limb.dir, [0, 1, 0]));
       const sign = t % 2 ? 1 : -1;
-      const reach = 0.3 * limb.length;
-      const mid = [at[0] + sign * side[0] * reach * 0.5 + limb.dir[0] * reach * 0.3, at[1] + reach * 0.25, at[2] + sign * side[2] * reach * 0.5 + limb.dir[2] * reach * 0.3];
-      const end = [at[0] + sign * side[0] * reach + limb.dir[0] * reach * 0.5, at[1] + reach * 0.6, at[2] + sign * side[2] * reach + limb.dir[2] * reach * 0.5];
-      tube(wood, [at, mid, end], [R * 0.16, R * 0.1, R * 0.03], 3, { around, tone: 0.74 });
+      const reach = mix(0.3, 0.42, rng()) * limb.length;
+      const mid = [at[0] + sign * side[0] * reach * 0.5 + limb.dir[0] * reach * 0.3, at[1] + reach * 0.18, at[2] + sign * side[2] * reach * 0.5 + limb.dir[2] * reach * 0.3];
+      const end = [at[0] + sign * side[0] * reach * 0.85 + limb.dir[0] * reach * 0.55, at[1] + reach * 0.62, at[2] + sign * side[2] * reach * 0.85 + limb.dir[2] * reach * 0.55];
+      tube(wood, [at, mid, end], [R * 0.14, R * 0.08, R * 0.02], 3, { around, tone: 0.6 });
+      limb.twigs = (limb.twigs || []).concat([[at, mid, end]]);
     }
   }
 
-  // leaf cards: most hang on the outer half of a limb, the rest close the top around the leader
+  // leaf cards: most hang on the outer half of a limb and its side branches, the rest close the top over the leaders
   const count = TRIANGLES.cards[k][level];
   // a far crown has fewer cards and the same leaf area
   const size = shape.card * Math.sqrt(TRIANGLES.cards[k][0] / count);
-  const onTop = Math.round(count * 0.22);
+  const onTop = Math.round(count * 0.34);
   const onLow = low ? Math.round(count * shape.lowCards) : 0;
   const onSprout = onLow + Math.round(count * (shape.sprouts || 0));
   for (let c = 0; c < count; c++) {
     let centre;
     let out;
     let small = 1;
+    let flat = level === 0 ? shape.flat : 0;
     if (c >= onLow && c < onSprout) {
+      // sprouts on the bole itself, where a trunk in sun puts out a few leaves
       const a = rng() * 2 * Math.PI;
       const y = mix(SPROUTS[0], SPROUTS[1], rng());
-      const r = mix(0.5, 2.1, rng());
+      const r = girth(y) + mix(0.12, 0.45, rng());
       const p = axis(y);
       centre = [p[0] + r * Math.cos(a), y, p[2] + r * Math.sin(a)];
       out = [Math.cos(a), 0, Math.sin(a)];
-      small = 0.55;
+      small = 0.5;
     } else if (c < onLow) {
       // a spray along the outer part of the low limb, smaller than the leaves of the crown
       const t = mix(0.35, 1, rng());
@@ -259,25 +285,38 @@ export function broadleaf(kind, level, seed = 7) {
       small = 0.7;
     } else if (c < count - onTop) {
       const limb = limbs[c % limbs.length];
-      // leaves come in clumps along a limb with sky between them, not as an even coat
-      const t = [0.56, 0.8, 1.02][Math.floor(rng() * 3)] + (rng() - 0.5) * 0.18;
-      const f = Math.min(7.999, t * 8);
-      const i = Math.floor(f);
-      const p = add(limb.path[i], add(limb.path[i + 1], limb.path[i], -1), f - i);
+      const twig = limb.twigs && rng() < 0.4 ? limb.twigs[Math.floor(rng() * limb.twigs.length)] : null;
+      let p;
+      if (twig) {
+        // the outer part of a side branch
+        const t = mix(0.4, 1, rng());
+        p = add(twig[1], add(twig[2], twig[1], -1), t);
+      } else {
+        // leaves come in clumps along a limb with sky between them, not as an even coat
+        const t = [0.56, 0.8, 1.02][Math.floor(rng() * 3)] + (rng() - 0.5) * 0.18;
+        const f = Math.min(7.999, t * 8);
+        const i = Math.floor(f);
+        p = add(limb.path[i], add(limb.path[i + 1], limb.path[i], -1), f - i);
+      }
       const spread = size * mix(0.2, 0.6, rng());
       const a = rng() * 2 * Math.PI;
       const side = unit(cross(limb.dir, [0, 1, 0]));
       centre = [p[0] + side[0] * Math.cos(a) * spread, p[1] + Math.sin(a) * spread * 0.7, p[2] + side[2] * Math.cos(a) * spread];
       out = limb.dir;
     } else {
-      const a = turn + Math.floor(rng() * 5) * 1.2566 + (rng() - 0.5) * 0.8;
-      const lift = mix(0.15, 1, rng());
+      // the top: over the leaders, and lying open to the sky, so a crown seen from above is a crown
+      const st = stems[c % stems.length];
+      const a = st.a + (rng() - 0.5) * 2.6;
+      const lift = mix(0.2, 1, rng());
       const r = Math.sqrt(1 - lift * lift) * mix(0.3, 0.95, rng());
-      centre = [ball[0][0] + r * ball[1][0] * Math.cos(a) + axis(ball[0][1])[0], ball[0][1] + lift * ball[1][1] * 0.92, ball[0][2] + r * ball[1][2] * Math.sin(a)];
+      const tip = st.at(1);
+      centre = [tip[0] * 0.6 + r * ball[1][0] * Math.cos(a), ball[0][1] + lift * ball[1][1] * 0.92, tip[2] * 0.6 + r * ball[1][2] * Math.sin(a)];
       out = [Math.cos(a), 0, Math.sin(a)];
+      flat = level === 0 ? 0.68 : 0.6;
+      small = 1.35;
     }
     // a card lies near level like a spray of leaves, or stands, so the crown has leaves from every side
-    const lying = level === 0 && rng() < shape.flat;
+    const lying = rng() < flat;
     const face = unit(lying
       ? [out[0] * 0.45 + (rng() - 0.5) * 0.6, 1, out[2] * 0.45 + (rng() - 0.5) * 0.6]
       : [out[0] + (rng() - 0.5) * 1.6, (rng() - 0.3) * 0.9, out[2] + (rng() - 0.5) * 1.6]);
@@ -423,10 +462,25 @@ function firstFrom(trees, x) {
 
 // the vertex stages of the bark material: the girth of the tree, its sway and its rise at the edge of what is drawn
 function timberShader(shader, uniforms) {
-  Object.assign(shader.uniforms, uniforms);
+  Object.assign(shader.uniforms, { uBark: PLAIN_BARK }, uniforms);
+  // a trunk far off is drawn a little wider and keeps more of its own colour in the haze: a pixel-thin bright line is not a tree
+  const fog = ShaderChunk.fog_vertex.includes('vTrailFog') ? '\n\t#ifdef FOG_EXP2\n\t\tvTrailFog *= 1.0 - 0.16 * vTrailAway;\n\t#endif' : '';
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', `#include <common>\nattribute vec3 aOut;\nattribute float aGirth;\nuniform float uTime;\nuniform vec3 uBikePos;\nuniform vec3 uWindow;\nvarying float vTrailRoot;\n${WIND_GLSL}`)
-    .replace('#include <begin_vertex>', 'vec3 transformed = position + aOut * aGirth;\n\tvTrailRoot = position.y;')
+    .replace('#include <common>', `#include <common>\nattribute vec3 aOut;\nattribute float aGirth;\nuniform float uTime;\nuniform vec3 uBikePos;\nuniform vec3 uWindow;\nattribute vec2 aSwap;\nvarying vec2 vTrailSwap;\nvarying float vTrailRoot;\nvarying float vTrailAway;\nvarying float vTrailMoss;\nvarying float vTrailThin;\nvarying vec3 vTrailWorld;\n${WIND_GLSL}`)
+    .replace('#include <begin_vertex>', `vec3 transformed = position + aOut * aGirth;
+	vTrailRoot = position.y;
+	// limbs and twigs: thin wood is dark against the sky and in the shade of the crown, not grey
+	vTrailThin = 1.0 - smoothstep( ${THIN[0].toFixed(3)}, ${THIN[1].toFixed(3)}, length( aOut ) * aGirth );
+	vTrailSwap = ${SWAP_VERTEX};
+	vTrailAway = 0.0;
+	vTrailMoss = 0.0;
+	#ifdef USE_INSTANCING
+		vTrailAway = smoothstep( 18.0, 70.0, distance( ( modelMatrix * instanceMatrix[ 3 ] ).xyz, cameraPosition ) );
+		transformed += aOut * aGirth * 0.55 * vTrailAway;
+		// moss on the uphill side of the foot, where litter and water lie against it
+		vTrailMoss = smoothstep( - 0.3, 0.8, - normalize( mat3( instanceMatrix ) * normal ).z );
+	#endif`)
+    .replace('#include <fog_vertex>', `#include <fog_vertex>${fog}`)
     .replace('#include <project_vertex>', `vec4 mvPosition = vec4( transformed, 1.0 );
 	#ifdef USE_INSTANCING
 		mvPosition = instanceMatrix * mvPosition;
@@ -440,20 +494,54 @@ function timberShader(shader, uniforms) {
 		mvPosition.xyz += trailBend( trailFoot, mvPosition.y - trailFoot.y );
 		mvPosition.xyz += trailSway( trailFoot, mvPosition.y - trailFoot.y, uTime );
 	#endif
+	vTrailWorld = mvPosition.xyz;
 	mvPosition = viewMatrix * mvPosition;
 	gl_Position = projectionMatrix * mvPosition;`);
   // furrowed bark shades itself in the sun, and a trunk under a lit canopy stands in light from all round
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nvarying float vTrailRoot;')
+    .replace('#include <common>', `#include <common>\nvarying vec2 vTrailSwap;\nvarying float vTrailRoot;\nvarying float vTrailAway;\nvarying float vTrailMoss;\nvarying float vTrailThin;\nvarying vec3 vTrailWorld;\nuniform vec3 uBark;\nuniform vec3 uCutA;\nuniform vec3 uCutB;\n${SWAP_GLSL}`)
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+	if ( trailSwapped( vTrailSwap ) ) discard;
+	// the drone's line to the bike: a limb that lies across it gives way, as the leaves do, but not within reach of the bike
+	vec3 trailCut = uCutB - uCutA;
+	float trailCutLength = dot( trailCut, trailCut );
+	if ( trailCutLength > 0.01 && distance( vTrailWorld, uCutB ) > ${LIMB_CUT[1].toFixed(2)} && ( distance( vTrailWorld, uCutA ) < ${LIMB_CUT[2].toFixed(2)} || distance( vTrailWorld, uCutA + trailCut * clamp( dot( vTrailWorld - uCutA, trailCut ) / trailCutLength, 0.0, 1.0 ) ) < ${LIMB_CUT[0].toFixed(2)} ) ) discard;`)
     // bark in broad patches as well as furrows, and leaves and soil against the foot instead of a line where the trunk meets the ground
     .replace('#include <color_fragment>', `#include <color_fragment>
 	#ifdef USE_MAP
 		float trailPatch = texture2D( map, vMapUv * vec2( 0.37, 0.21 ) + 0.4 ).g / max( texture2D( map, vMapUv, 9.0 ).g, 0.05 );
-		diffuseColor.rgb *= mix( 1.0, trailPatch, 0.5 );
+		diffuseColor.rgb *= mix( 1.0, trailPatch, 0.5 * uBark.y );
+		// a birch is black and rough for a hand or two above the roots
+		diffuseColor.rgb *= mix( 1.0, mix( 0.22, 1.0, smoothstep( 0.25, 1.3, vTrailRoot + 0.5 * ( trailPatch - 1.0 ) ) ), uBark.x );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.085, 0.1, 0.045 ) * ( 0.7 + 0.5 * trailPatch ), clamp( vTrailMoss * uBark.z * ( 0.5 + trailPatch ) * ( 1.0 - smoothstep( 0.15, 0.9, vTrailRoot + 0.5 * ( trailPatch - 1.0 ) ) ), 0.0, 0.65 ) );
 		diffuseColor.rgb = mix( vec3( 0.085, 0.052, 0.028 ), diffuseColor.rgb, smoothstep( 0.0, 0.16, vTrailRoot + 0.2 * ( trailPatch - 1.0 ) ) );
 		diffuseColor.rgb *= mix( 0.5, 1.0, smoothstep( 0.0, 0.55, vTrailRoot ) );
-	#endif`)
-    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.directDiffuse *= 0.5;\n\treflectedLight.indirectDiffuse *= 1.7;');
+	#endif
+	diffuseColor.rgb *= ( 1.0 - 0.3 * vTrailAway ) * mix( 1.0, ${THIN[2].toFixed(2)}, vTrailThin );`)
+    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.directDiffuse *= 0.62;\n\treflectedLight.indirectDiffuse *= 1.5;');
+}
+const PLAIN_BARK = { value: new Vector3(0, 1, 1) };
+const THIN = [0.02, 0.075, 0.5]; // m of radius under which wood darkens, over which it keeps its bark colour, and the share of it a twig keeps
+const LIMB_CUT = [1.1, 2.2, 2.5]; // m: wood this near the drone's line to the bike is not drawn, except this near the bike; and wood this near the drone itself
+
+// No two crowns of a tint turn alike: a sugar maple runs from orange to red-orange, some crowns are still half green and some are past their best
+const TURN = { flame: [0.28, 0.25, 0.6], green: [0.2, 0.25, 0.55], rust: [0.1, 0.3, 0.55], light: [0.84, 1.16] }; // [share, least, most] of the mix
+function turned(leaf, tint, species, priority, tints) {
+  const a = (priority * 7919.31) % 1;
+  const b = (priority * 3307.77) % 1;
+  const toward = (k, t) => {
+    const c = tints[k][1];
+    leaf[0] = mix(leaf[0], c.r, t);
+    leaf[1] = mix(leaf[1], c.g, t);
+    leaf[2] = mix(leaf[2], c.b, t);
+  };
+  const name = TINTS[tint];
+  if (name === 'conifer') return;
+  if (species === 'sugarMaple' && name === 'orange' && a < TURN.flame[0]) toward(TINTS.indexOf('scarlet'), mix(TURN.flame[1], TURN.flame[2], b));
+  else if (name !== 'green' && a > 1 - TURN.green[0]) toward(TINTS.indexOf('green'), mix(TURN.green[1], TURN.green[2], b));
+  else if (name !== 'green' && a < TURN.rust[0]) toward(TINTS.indexOf('rust'), mix(TURN.rust[1], TURN.rust[2], b));
+  const light = mix(TURN.light[0], TURN.light[1], (a * 13.7) % 1);
+  for (let c = 0; c < 3; c++) leaf[c] *= light;
 }
 
 // env: { renderer, course, scatter, tier, textures, atmosphere, foliage }
@@ -468,10 +556,10 @@ export function createTrees(env) {
   const window = { value: new Vector3(base.far - EDGE[0], base.far - EDGE[1], DRAWN.behind) };
   let past = 0; // m the bike is beyond the last tree
   const shared = atmosphere ? atmosphere.uniforms : { uTime: { value: 0 }, uBikePos: { value: new Vector3() } };
-  const timberUniforms = { uTime: shared.uTime, uBikePos: shared.uBikePos, uWindow: window };
+  const cut = { uCutA: shared.uCutA || { value: new Vector3() }, uCutB: shared.uCutB || { value: new Vector3() } };
+  const timberUniforms = { uTime: shared.uTime, uBikePos: shared.uBikePos, uWindow: window, ...cut };
   // one text for every hook: materials that differ only in their uniforms then share a program
   const hookOf = (uniforms) => (shader) => timberShader(shader, uniforms);
-  const compile = hookOf(timberUniforms);
 
   // per record: where it stands, the colour of its leaves and of its bark, and its girth against the archetype's
   const matrices = new Float32Array(total * 16);
@@ -528,7 +616,9 @@ export function createTrees(env) {
       const tint = trees[o + 6];
       const pair = tints[Math.min(tints.length - 1, Math.floor(tint))];
       const shade = tint - Math.floor(tint);
-      leafTint.set([mix(pair[0].r, pair[1].r, shade), mix(pair[0].g, pair[1].g, shade), mix(pair[0].b, pair[1].b, shade)], i * 3);
+      const leaf = [mix(pair[0].r, pair[1].r, shade), mix(pair[0].g, pair[1].g, shade), mix(pair[0].b, pair[1].b, shade)];
+      turned(leaf, Math.floor(tint), SPECIES[treeSpecies[i]], trees[o + 7], tints);
+      leafTint.set(leaf, i * 3);
       const bark = barks[treeSpecies[i]] || barks[0];
       // one trunk is a little darker than the next
       const tone = (0.7 + 0.22 * trees[o + 7]) * (PALE[SPECIES[treeSpecies[i]]] || 1);
@@ -560,15 +650,17 @@ export function createTrees(env) {
       const timber = new MeshLambertMaterial({ map: textures.bark[shape.bark], vertexColors: true });
       timbers.push(timber);
       timber.name = `trail-bark-${kind}`;
-      timber.onBeforeCompile = compile;
+      timber.onBeforeCompile = hookOf({ ...timberUniforms, uBark: { value: new Vector3(...BARK_LOOK[kind]) } });
       if (atmosphere) atmosphere.attach(timber);
       disposables.push(timber);
       for (let level = 0; level < 2; level++) {
         const built = k === 4 ? conifer(level, scatter.seed) : broadleaf(kind, level, scatter.seed);
         yield 0.4 + 0.6 * ((k * 2 + level + 0.5) / (ARCHETYPES.length * 2));
-        const capacity = Math.max(8, most[k * 2 + level] + 8);
+        // room for the trees held a little past the line and for the copies drawn while a tree changes level
+        const capacity = Math.max(8, Math.ceil(most[k * 2 + level] * 1.2) + 16);
         built.wood.setAttribute('aGirth', new InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1).setUsage(DynamicDrawUsage));
-        const leaf = foliage.material({ crown: true, wind: true, clear: level === 0, edge: level === 0, grow: true, through: k === 4 ? 0.3 : 0.9, front: k === 4 ? 0.75 : 0.6, shade: k === 4 ? 1.1 : 1.2, flutter: k === 4 ? 0.03 : 0.05, soft: level === 1 && k !== 4 ? 0.7 : 0 });
+        for (const part of [built.wood, built.cards]) part.setAttribute('aSwap', new InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(DynamicDrawUsage));
+        const leaf = foliage.material({ crown: true, wind: true, clear: level === 0, edge: level === 0, grow: true, through: k === 4 ? 0.3 : 0.9, front: k === 4 ? 0.75 : 0.6, shade: k === 4 ? 1.1 : 1.7, flutter: k === 4 ? 0.03 : 0.05, soft: level === 1 && k !== 4 ? 0.7 : 0 });
         leaf.uniforms.uWindow = window;
         const slot = { ...built, capacity, level, kind: k, leaf };
         for (const [part, geometry, material] of [['wood', built.wood, timber], ['cards', built.cards, leaf]]) {
@@ -618,12 +710,13 @@ export function createTrees(env) {
     if (!n) return;
     const built = beyondTree(scatter.seed);
     built.wood.setAttribute('aGirth', new InstancedBufferAttribute(new Float32Array(n).fill(1), 1));
+    for (const part of [built.wood, built.cards]) part.setAttribute('aSwap', new InstancedBufferAttribute(new Float32Array(n * 2), 2));
     // the same options and the same hook as a far tree, so the stand adds no program; its window never closes: over the field the air is clear
     // and the hillside is seen from further than the trees of the records are drawn
     const leaf = foliage.material({ crown: true, wind: true, grow: true, through: 0.9, front: 0.6, shade: 1, flutter: 0.03, soft: 1 });
     const timber = timbers[1].clone();
     timber.name = 'trail-bark-beyond';
-    const open = { uTime: shared.uTime, uBikePos: shared.uBikePos, uWindow: { value: new Vector3(1e6, 2e6, 1e6) } };
+    const open = { uTime: shared.uTime, uBikePos: shared.uBikePos, uWindow: { value: new Vector3(1e6, 2e6, 1e6) }, uBark: { value: new Vector3(...BARK_LOOK.pole) }, ...cut };
     timber.onBeforeCompile = hookOf(open);
     if (atmosphere) atmosphere.attach(timber);
     disposables.push(timber);
@@ -680,29 +773,66 @@ export function createTrees(env) {
   }
 
   // Fills the instance buffers with the trees around the bike: X from DRAWN.behind m behind it to the far distance ahead, the near level within lod.
-  function refill(x, z) {
+  // A tree that crosses the lod line is drawn at both levels for SWAP s, dithered from one to the other, and keeps its level until it is HOLD m past the line.
+  const shown = new Int8Array(total).fill(-1); // the level the last refill drew a tree at, -1 if it did not
+  const going = new Int8Array(total).fill(-1); // the level a tree is leaving, -1 if it is not changing
+  const since = new Float32Array(total); // scene time its change began
+  let span = [0, 0]; // records the last refill went through
+  let settles = Infinity; // scene time the last change ends
+
+  function place(i, level, dir, t0) {
+    const slot = slots[treeKind[i] * 2 + level];
+    if (slot.trees >= slot.capacity) return;
+    const n = slot.trees++;
+    const m = slot.woodMesh.instanceMatrix.array;
+    const c = slot.woodMesh.instanceColor.array;
+    for (let j = 0; j < 16; j++) m[n * 16 + j] = matrices[i * 16 + j];
+    for (let j = 0; j < 3; j++) c[n * 3 + j] = barkTint[i * 3 + j];
+    slot.wood.attributes.aGirth.array[n] = girths[i];
+    slot.wood.attributes.aSwap.array[n * 2] = t0;
+    slot.wood.attributes.aSwap.array[n * 2 + 1] = dir;
+    if (treeFlags[i] & FLAGS.snag) return;
+    const l = slot.leafy++;
+    const lm = slot.cardsMesh.instanceMatrix.array;
+    const lc = slot.cardsMesh.instanceColor.array;
+    for (let j = 0; j < 16; j++) lm[l * 16 + j] = matrices[i * 16 + j];
+    for (let j = 0; j < 3; j++) lc[l * 3 + j] = leafTint[i * 3 + j];
+    slot.cards.attributes.aSwap.array[l * 2] = t0;
+    slot.cards.attributes.aSwap.array[l * 2 + 1] = dir;
+  }
+
+  // settle: finish every change at once, as when the scene stands still
+  function refill(x, z, settle = false) {
     if (!slots.length) return;
     for (const slot of slots) slot.trees = slot.leafy = 0;
     drawn = 0;
-    for (let i = firstFrom(trees, drawnFrom(scatter, x)), e = firstFrom(trees, x + state.far); i < e; i++) {
+    const now = shared.uTime.value;
+    const start = firstFrom(trees, drawnFrom(scatter, x));
+    const end = firstFrom(trees, x + state.far);
+    // a tree the window has left starts again from nothing
+    for (let i = span[0]; i < span[1]; i++) if (i < start || i >= end) shown[i] = going[i] = -1;
+    span = [start, end];
+    settles = Infinity;
+    for (let i = start; i < end; i++) {
       const o = i * RECORD;
       if (!(trees[o + 7] < state.density)) continue;
-      const level = Math.hypot(trees[o] - x, trees[o + 2] - z) < state.lod ? 0 : 1;
-      const slot = slots[treeKind[i] * 2 + level];
-      if (slot.trees >= slot.capacity) continue;
-      const n = slot.trees++;
+      const d = Math.hypot(trees[o] - x, trees[o + 2] - z);
+      const was = shown[i];
+      const level = d < state.lod + (was === 0 ? HOLD : was === 1 ? -HOLD : 0) ? 0 : 1;
+      if (was >= 0 && was !== level) {
+        going[i] = was;
+        since[i] = now;
+      }
+      shown[i] = level;
+      if (going[i] >= 0 && (settle || now - since[i] >= SWAP)) going[i] = -1;
       drawn++;
-      const m = slot.woodMesh.instanceMatrix.array;
-      const c = slot.woodMesh.instanceColor.array;
-      for (let j = 0; j < 16; j++) m[n * 16 + j] = matrices[i * 16 + j];
-      for (let j = 0; j < 3; j++) c[n * 3 + j] = barkTint[i * 3 + j];
-      slot.wood.attributes.aGirth.array[n] = girths[i];
-      if (treeFlags[i] & FLAGS.snag) continue;
-      const l = slot.leafy++;
-      const lm = slot.cardsMesh.instanceMatrix.array;
-      const lc = slot.cardsMesh.instanceColor.array;
-      for (let j = 0; j < 16; j++) lm[l * 16 + j] = matrices[i * 16 + j];
-      for (let j = 0; j < 3; j++) lc[l * 3 + j] = leafTint[i * 3 + j];
+      if (going[i] < 0) {
+        place(i, level, 0, 0);
+        continue;
+      }
+      place(i, level, 1, since[i]);
+      place(i, going[i], -1, since[i]);
+      settles = Math.min(settles, since[i] + SWAP);
     }
     for (const slot of slots) {
       slot.woodMesh.count = slot.trees;
@@ -714,6 +844,8 @@ export function createTrees(env) {
       sent(slot.cardsMesh.instanceMatrix, slot.leafy * 16);
       sent(slot.cardsMesh.instanceColor, slot.leafy * 3);
       sent(slot.wood.attributes.aGirth, slot.trees);
+      sent(slot.wood.attributes.aSwap, slot.trees * 2);
+      sent(slot.cards.attributes.aSwap, slot.leafy * 2);
     }
     refillBeyond(x);
   }
@@ -757,16 +889,22 @@ export function createTrees(env) {
       // out in the field the window stretches back to the wood: what stood at the edge stays standing
       past = at[0] - DRAWN.behind - drawnFrom(scatter, at[0]);
       setWindow();
+      if (!atmosphere) shared.uTime.value += dtScene;
       const cell = Math.floor(at[0] / STEP);
-      if (cell === lastCell && !dirty) return;
+      // a change of level that has run its time is put away; once the scene stands still every one is
+      const still = dtScene === 0 && settles < Infinity;
+      if (cell === lastCell && !dirty && !still && shared.uTime.value < settles) return;
       lastCell = cell;
       dirty = false;
-      refill(at[0], at[2]);
+      refill(at[0], at[2], dtScene === 0);
     },
     // state: the settings of the ladder in tiers.js; far, lod, density, cards and cardSize are the ones the trees follow
     apply(next = {}) {
       const preset = TIERS[next.tier] || base;
       for (const key of ['far', 'lod', 'density', 'cards', 'cardSize']) state[key] = Number.isFinite(next[key]) ? next[key] : preset[key];
+      // a new ladder rung draws every tree at its level at once
+      shown.fill(-1);
+      going.fill(-1);
       setWindow();
       setCards();
       dirty = true;

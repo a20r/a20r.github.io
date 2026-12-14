@@ -17,32 +17,36 @@ const SLICE = 2; // ms of building before prepare() gives way
 // m of trail around the bike in which bumps are drawn: behind, and ahead as a share of the tier's far distance within limits; a look back swaps the two
 const SHOWN = { behind: 30, ahead: [0.55, 35, 70], along: 0.8, big: 40 };
 const SPARE = 70; // m of far distance under which the stones beside the wheel line are left out
-const LEAVES = { stone: 0.18, plank: 0.16 }; // how thickly single fallen leaves lie on the level top of a stone and on the deck: rock shows as rock
-const SKIRT = 0.2; // m over the ground at which no soil lies on a block any more
-const FOOT = 1.07; // the foot of a rock as a share of its outline
-const ROOTS = { reach: [0.5, 1.25], swing: 0.3, girth: [1.25, 0.6] }; // m a root runs out to either side, m its end swings along the trail, its thickness toward the tree and away from it
+const LEAVES = { stone: 0.07, plank: 0.16 };
+const FACET = 0.45; // share of a stone's light from the facet under the pixel // how thickly single fallen leaves lie on the level top of a stone and on the deck: rock shows as rock
+const SKIRT = 0.2; // m over the ground at which no soil lies on a rock any more
+const ROOTS = { reach: [0.55, 1.3], swing: 0.3, girth: [1.8, 0.6], step: 0.1, wave: [0.35, 0.6], branch: [0.3, 0.6], wander: [0.025, 0.8], least: 0.03 }; // m a root runs out to either side, m its end swings along the trail, its thickness toward the tree and away from it, m between its rings, m of a rise and fall out of the soil, m a fork runs, m and m of its wander along the trail, and m of radius it has at least
 const LOGS = { reach: 0.95, lie: 0.3 }; // m the log runs out to either side, rad it lies off square
 const SILLS = { reach: 0.8 };
-// m a rock runs out to either side of the wheel line, how far it may lie off square, how uneven it is beyond the exact band, and how much higher than the wheel line its high and its low flank stand
-const ROCKS = { reach: [0.18, 0.31], lie: 0.45, rough: [0.6, 1.18], high: [1.25, 1.9], low: [0.6, 1.1], wide: 1.6 };
+// m a rock runs out to either side of the wheel line, how far it may lie off square, how much higher than the wheel line its high and its low side stand, and how much further the high side reaches
+const ROCKS = { reach: [0.2, 0.36], lie: 0.45, high: [1.3, 2.1], low: [0.8, 1.2], wide: 1.8 };
 const RIPPLES = { reach: [0.3, 0.52] }; // m from the wheel line where a braking bump starts to fall and where it is gone
-const COBBLES = { each: 1.6, d: [0.2, 1.0], r: [0.05, 0.15], margin: 1.2, sectors: 6 }; // stones beside the wheel line of a rock garden: per m, m from the centre line, m of radius, m before and after the garden
+// stones set in the ground beside the wheel line of a rock garden: per m, m from the centre line, m across, m before and after the garden; and the one or two
+// stones a rock of the tread has beside it: m from the centre line, m across
+const COBBLES = { each: 1.7, d: [0.24, 1.1], size: [0.07, 0.3], margin: 1.2, mates: [0.35, 0.85], mate: [0.16, 0.42] };
 const STRINGER = { d: 0.27, r: 0.1, over: 0.12, sides: 8, each: 1 }; // the two logs under the deck: m from the centre line, radius, m past each end, sides, m per piece
 const DECK = { end: 0.03, turn: 0.016 }; // m a plank end is off the line, rad a plank lies off square
-// the ledge rocks: a row along the lip of each step, loose ones below a big drop, and backs of bedrock along the sides of the rock slab; none nearer the wheel line than `from`
+// the ledge rocks: low backs of bedrock along the lip of each step, loose ones below a big drop, and whalebacks rising out of the rock slab; none nearer the wheel line than `from`
 const BLOCKS = {
-  lip: { from: 0.55, to: 3.0, wide: [0.45, 1.1], long: [0.5, 1.4], proud: 0.3, lift: [0.05, 0.24], turn: 0.22, big: 0.2 },
-  loose: { count: 7, s: [0.5, 2.6], d: [0.9, 3.2], size: [0.22, 0.55], lift: [0.08, 0.26] },
-  side: { count: 4, d: [1.6, 3.0], wide: [0.7, 1.3], long: [1.2, 2.4], lift: [0.12, 0.34] },
-  sides: 7, // corners of the outline of a rock
-  sink: 0.14, // m under the ground its foot is drawn to
-  dip: [0.16, 0.07], // the beds of the hill dip: m the top of every rock falls per m along the trail and across it
+  lip: { from: 0.55, to: 3.2, wide: [0.8, 1.45], long: [1.0, 1.9], proud: 0.25, lift: [0.07, 0.2], turn: 0.22, big: 0.2 },
+  loose: { count: 7, s: [0.6, 2.8], d: [1.0, 3.2], size: [0.2, 0.5], lift: [0.08, 0.22] },
+  side: { d: [1.25, 2.4], wide: [1.0, 1.7], long: [2.2, 3.6], lift: [0.06, 0.14], count: [2, 1] }, // whalebacks: how many uphill and downhill of the slab
+  sink: 0.14, // m under the ground the foot of a rock goes at most
 };
+// a rock is a dome of rings round an uneven outline: m of outline to a side by tier, the sides it has at least and at most, rings from ground to crown by tier
+// for a rock of `big` m and over, the share of them a small stone keeps, and how uneven a ring is
+const DOME = { seg: { desktop: 0.09, phone: 0.12, low: 0.19 }, sides: [8, 34], rings: { desktop: 8, phone: 7, low: 4 }, big: 0.9, small: 0.45, rough: 0.035 };
+const TUBE = { desktop: 6, phone: 5, low: 4 }; // points on the upper arc of a root by tier
 // albedo: the palette of the design is the lit picture, about 1.4 times these
 const TINTS = {
-  bark: 0x3f3329, worn: 0x6c5946, rootGain: [0.85, 1.12], stain: 0x4b3a2c,
+  bark: 0x4a3c30, worn: 0x8a7660, rootGain: [0.85, 1.12], stain: 0x4b3a2c,
   logBark: 0x62574c, logWorn: 0x8a7c6c, endGrain: 0xa3906f,
-  rock: [0x7f7d77, 0x8c857a, 0x716e66], rockGain: [0.6, 1.0], rockWorn: 1.15, moss: 0x4f5e33,
+  rock: [0x7b7e78, 0x86847a, 0x70746e, 0x7e7a70], rockGain: [0.5, 0.82], rockWorn: 1.12, moss: 0x4f5e33,
   plank: [0xa89c88, 0x7c7970], plankSide: 0.6,
 };
 
@@ -134,6 +138,29 @@ function createBatch() {
       for (let i = 0; i < ring.length; i++) batch.vertex(ring[i][0], ring[i][1], ring[i][2], c, 0.5 + 0.1 * Math.cos(i * 2.4), 0.5 + 0.1 * Math.sin(i * 2.4), kind, nx, ny, nz);
       for (let i = 0; i < ring.length; i++) index.push(first, first + 1 + i, first + 1 + ((i + 1) % ring.length));
     },
+    // Smooth normals for the vertices from `from` on, out of the triangles from `fromIndex` on, each weighted by its area.
+    smooth(from, fromIndex) {
+      for (let v = from * 3; v < position.length; v++) normal[v] = 0;
+      for (let t = fromIndex; t < index.length; t += 3) {
+        const i0 = index[t] * 3;
+        const i1 = index[t + 1] * 3;
+        const i2 = index[t + 2] * 3;
+        a.set(position[i1] - position[i0], position[i1 + 1] - position[i0 + 1], position[i1 + 2] - position[i0 + 2]);
+        b.set(position[i2] - position[i0], position[i2 + 1] - position[i0 + 1], position[i2 + 2] - position[i0 + 2]);
+        n.crossVectors(a, b);
+        for (const o of [i0, i1, i2]) {
+          normal[o] += n.x;
+          normal[o + 1] += n.y;
+          normal[o + 2] += n.z;
+        }
+      }
+      for (let v = from * 3; v < position.length; v += 3) {
+        const l = Math.hypot(normal[v], normal[v + 1], normal[v + 2]) || 1;
+        normal[v] /= l;
+        normal[v + 1] /= l;
+        normal[v + 2] /= l;
+      }
+    },
     geometry() {
       const geometry = new BufferGeometry();
       geometry.setAttribute('position', new BufferAttribute(Float32Array.from(position), 3));
@@ -154,18 +181,27 @@ const VERTEX_PARS = `
 attribute vec4 aFeature;
 varying vec4 vFeature;
 varying vec3 vFeatureAt;
-varying float vFeatureUp;
+varying vec3 vFeatureN;
 `;
 
 const VERTEX_MAIN = `
 	vFeature = aFeature;
 	vFeatureAt = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
-	vFeatureUp = normal.y;
+	vFeatureN = normalize( mat3( modelMatrix ) * objectNormal );
 `;
 
-// stone breaks along planes: its light comes partly from the facet under the pixel
+// stone is rounded, not cut: its light bends over the grain, the beds and the joints worked out with its colour
 const FRAGMENT_NORMAL = `
-	if ( vFeature.z < 0.5 ) normal = normalize( mix( normal, normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), 0.7 ) );
+	vec3 fSx = dFdx( - vViewPosition );
+	vec3 fSy = dFdy( - vViewPosition );
+	vec3 fR1 = cross( fSy, normal );
+	vec3 fR2 = cross( normal, fSx );
+	float fDet = dot( fSx, fR1 );
+	vec3 fGrad = sign( fDet ) * ( dFdx( fBump ) * fR1 + dFdy( fBump ) * fR2 );
+	if ( fStone ) normal = normalize( abs( fDet ) * normal - fGrad );
+	// schist breaks in planes: part of the light comes from the facet under the pixel, so a stone is not a smooth pillow
+	vec3 fFacet = normalize( cross( fSx, fSy ) );
+	if ( fStone ) normal = normalize( mix( normal, fFacet * sign( dot( fFacet, normal ) ), ${FACET.toFixed(2)} ) );
 `;
 
 const FRAGMENT_PARS = `
@@ -177,7 +213,11 @@ uniform sampler2D uFeatureAtlas;
 uniform vec2 uFeatureSun;
 varying vec4 vFeature;
 varying vec3 vFeatureAt;
-varying float vFeatureUp;
+varying vec3 vFeatureN;
+// a texture laid on a stone from the three sides, so a face is never smeared down: w the share of each side, scale per m
+vec4 featureTri( sampler2D t, vec3 p, vec3 w, float scale ) {
+	return texture2D( t, p.zy * scale ) * w.x + texture2D( t, p.xz * scale ) * w.y + texture2D( t, p.xy * scale ) * w.z;
+}
 `;
 
 // every texture is divided by its mean, so it is a pattern around 1 and the vertex colour is the colour; a deck goes dark where tyres bring the dirt over it.
@@ -190,36 +230,54 @@ const FRAGMENT_COLOUR = `
 	float fGrain = texture2D( uFeatureNoise, fAt / 0.21 + 0.4 ).g;
 	vec4 fPatch = texture2D( uFeatureNoise, fAt / 2.3 + 0.19 );
 	bool fStone = vFeature.z < 0.5;
-	// how level the facet under the pixel is: what grows and what lies on a stone keeps to its top
-	float fLevel = abs( normalize( cross( dFdx( vFeatureAt ), dFdy( vFeatureAt ) ) ).y );
-	float fTop = smoothstep( 0.62, 0.9, fLevel );
-	vec3 fRock = texture2D( uFeatureRock, vFeature.xy ).rgb / vec3( 0.254, 0.263, 0.248 );
+	vec3 fN = normalize( vFeatureN );
+	float fTop = smoothstep( 0.62, 0.9, fN.y );
+	// stone: the rock tile from three sides with its grain level on a face, and noise at the size of the crusts and of the stains
+	vec3 fW = pow( abs( fN ), vec3( 4.0 ) );
+	fW /= fW.x + fW.y + fW.z;
+	vec3 fP = vFeatureAt * vec3( 1.0, 1.5, 1.0 );
+	vec3 fRock = featureTri( uFeatureRock, fP, fW, 1.0 ).rgb / vec3( 0.254, 0.263, 0.248 );
+	vec3 fFine = featureTri( uFeatureRock, fP + 0.31, fW, 2.9 ).rgb / vec3( 0.254, 0.263, 0.248 );
+	vec4 fCrust = featureTri( uFeatureNoise, vFeatureAt, fW, 1.0 / 2.2 );
+	vec4 fStain = featureTri( uFeatureNoise, vFeatureAt * vec3( 1.0, 0.22, 1.0 ) + 0.47, fW, 1.0 / 3.1 );
 	vec3 fBark = texture2D( uFeatureBark, vFeature.xy ).rgb / vec3( 0.18, 0.158, 0.126 );
 	vec3 fPlank = texture2D( uFeaturePlank, vFeature.xy ).rgb / vec3( 0.754, 0.714, 0.617 );
 	fPlank *= 1.0 - 0.32 * exp( - pow( ( vFeature.x - 0.5 ) / 0.16, 2.0 ) ) * ( 0.5 + fMottle );
-	vec3 fPattern = fStone ? mix( vec3( 1.0 ), fRock, 0.9 ) * ( 0.6 + 0.8 * fMottle ) : vFeature.z < 1.5 ? mix( vec3( 1.0 ), fBark, 0.7 ) : fPlank;
-	diffuseColor.rgb *= fPattern;
+	// the beds of the schist: a step every few cm round the faces, each bed a little proud of the one under it
+	float fBed = smoothstep( 0.7, 0.95, fract( vFeatureAt.y / 0.07 + 0.25 * sin( 2.3 * vFeatureAt.x + 1.7 * vFeatureAt.z ) ) );
+	float fBump = 0.0;
 	if ( fStone ) {
-		// weather: the faces that hold the damp are dark, a pale crust of lichen grows on the dry tops, moss in the hollows and low down
-		diffuseColor.rgb *= mix( 0.8, 1.0, fTop ) * mix( 0.8, 1.08, fPatch.g );
-		float fLichen = smoothstep( 0.6, 0.78, fPatch.a + 0.4 * ( fGrain - 0.5 ) ) * ( 0.35 + 0.65 * fTop ) * smoothstep( 0.25, 0.6, vFeature.w );
-		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.36, 0.37, 0.32 ) * ( 0.7 + 0.6 * fRock.g ), 0.45 * fLichen );
-		// schist splits in layers: fine dark seams run level round the faces that are not tops
-		float fSeam = smoothstep( 0.78, 0.96, fract( vFeatureAt.y / 0.085 + 0.35 * fMottle + 0.15 * fGrain ) );
-		diffuseColor.rgb *= 1.0 - 0.38 * fSeam * ( 1.0 - fTop );
-		// cushions a hand or two across, more of them where the stone is damp and near the ground
-		float fCushion = texture2D( uFeatureNoise, fAt / 0.55 + 0.63 ).b;
-		float fMoss = smoothstep( 0.6, 0.76, 0.6 * fCushion + 0.4 * fPatch.b + 0.22 * ( 1.0 - vFeature.w ) + 0.1 * ( fGrain - 0.5 ) ) * smoothstep( 0.4, 0.8, fLevel );
-		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.05, 0.066, 0.03 ) * ( 0.55 + 0.9 * fGrain ), 0.75 * fMoss );
+		vec3 fGrey = mix( fRock, fFine, 0.35 );
+		// swells and the steps of the beds for the light to bend over, from sines: the slope of a texture close up is a step at every texel
+		vec3 fq = vFeatureAt;
+		float fSwell = sin( dot( fq, vec3( 9.1, 5.3, 7.7 ) ) + 1.8 * sin( dot( fq, vec3( - 4.1, 6.7, 2.9 ) ) ) ) * sin( dot( fq, vec3( 5.9, - 8.3, 10.1 ) ) + 1.5 * sin( dot( fq, vec3( 2.3, 3.9, - 6.1 ) ) ) );
+		fBump = ( 0.004 * fSwell + 0.004 * fBed * ( 1.0 - fW.y ) ) * ( 1.0 - smoothstep( 4.0, 14.0, length( vViewPosition ) ) );
+		diffuseColor.rgb *= mix( vec3( 1.0 ), fGrey, 0.8 ) * ( 0.8 + 0.4 * fCrust.b );
+		// damp on the faces and low down, dry and paler on the crowns
+		diffuseColor.rgb *= mix( 0.78, 1.05, fTop ) * mix( 0.8, 1.0, smoothstep( 0.0, 0.7, vFeature.w ) );
+		// water runs down the faces and leaves dark streaks; the bed under each step stays in its shade
+		diffuseColor.rgb *= 1.0 - 0.38 * smoothstep( 0.55, 0.8, fStain.b ) * ( 1.0 - fTop );
+		diffuseColor.rgb *= 1.0 - 0.22 * fBed * ( 1.0 - fW.y );
+		// algae greens the damp faces in broad soft stains; pale lichen in small rosettes on the dry ones, and a few black crusts
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.86, 1.02, 0.74 ), 0.5 * smoothstep( 0.4, 0.75, fCrust.a ) * ( 1.0 - 0.5 * fTop ) );
+		float fLichen = smoothstep( 0.64, 0.74, 0.6 * fGrain + 0.4 * fCrust.r ) * smoothstep( 0.2, 0.55, vFeature.w );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.27, 0.29, 0.24 ) * ( 0.85 + 0.3 * fGrey.g ), 0.55 * fLichen );
+		diffuseColor.rgb *= 1.0 - 0.45 * smoothstep( 0.74, 0.8, fCrust.g ) * smoothstep( 0.3, 0.7, vFeature.w );
+		// moss in cushions on the low stones and at the foot of the big ones, on what faces up
+		float fMoss = smoothstep( 0.6, 0.76, 0.55 * fPatch.b + 0.3 * fCrust.r + 0.3 * ( 1.0 - vFeature.w ) + 0.1 * ( fGrain - 0.5 ) ) * smoothstep( - 0.2, 0.5, fN.y );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.05, 0.066, 0.03 ) * ( 0.55 + 0.9 * fGrain ), 0.78 * fMoss );
+	} else {
+		diffuseColor.rgb *= vFeature.z < 1.5 ? mix( vec3( 1.0 ), fBark, 0.7 ) : fPlank;
 	}
-	// a root lies half in the ground: soil and old leaves up its flanks, bark only along its back
-	float fFoot = fStone ? 0.16 : vFeature.z < 1.5 ? 0.2 : 0.03;
-	float fSoiled = 1.0 - smoothstep( fFoot, fFoot + 0.22, vFeature.w + 0.5 * ( fMottle - 0.5 ) + 0.25 * ( fGrain - 0.5 ) );
+	// a root or a stone lies half in the ground: soil and old leaves up its flanks
+	float fFoot = fStone ? 0.05 : vFeature.z < 1.5 ? 0.24 : 0.03;
+	float fSoiled = 1.0 - smoothstep( fFoot, fFoot + ( fStone ? 0.12 : 0.22 ), vFeature.w + ( fStone ? 0.25 : 0.5 ) * ( fMottle - 0.5 ) + 0.25 * ( fGrain - 0.5 ) );
 	// leaf mould more than bare soil: the floor of the woods runs up the foot of whatever stands in it
-	vec3 fSoil = mix( vec3( 0.1, 0.06, 0.032 ), vec3( 0.2, 0.115, 0.04 ), smoothstep( 0.35, 0.7, fPatch.r ) ) * ( 0.7 + 0.6 * fGrain );
+	vec3 fSoil = mix( vec3( 0.07, 0.05, 0.034 ), vec3( 0.14, 0.09, 0.045 ), smoothstep( 0.35, 0.7, fPatch.r ) ) * ( 0.7 + 0.6 * fGrain );
 	diffuseColor.rgb = mix( diffuseColor.rgb, fSoil, fSoiled );
-	// leaves come to rest on the level top of a stone and on the deck, one by one
-	float fShare = ( fStone ? ${LEAVES.stone.toFixed(2)} : vFeature.z > 1.5 ? ${LEAVES.plank.toFixed(2)} : 0.0 ) * fTop * ( 0.35 + 1.3 * fPatch.r );
+	// leaves come to rest where a stone is low and level and on the deck, one by one: never printed over a face
+	float fLow = 1.0 - smoothstep( 0.12, 0.5, vFeature.w + 0.3 * ( fPatch.r - 0.5 ) );
+	float fShare = ( fStone ? ${LEAVES.stone.toFixed(2)} * ( fLow + 0.4 * fBed ) * 2.5 : vFeature.z > 1.5 ? ${LEAVES.plank.toFixed(2)} : 0.0 ) * fTop * ( 0.35 + 1.3 * fPatch.r );
 	float fShade;
 	vec4 fLeaf = trailLooseLeaf( uFeatureNoise, uFeatureAtlas, fAt, fdx, fdy, fShare, uFeatureSun, fShade );
 	diffuseColor.rgb = mix( diffuseColor.rgb * ( 1.0 - 0.5 * fShade ), fLeaf.rgb, fLeaf.a );
@@ -265,6 +323,7 @@ export function createFeatures(env) {
   group.name = 'trail-features';
   const contact = contactOf(env);
   const material = featureMaterial(env, contact);
+  const detail = DOME.rings[env.tier] ? env.tier : 'desktop';
   const frames = bumpFrames(course);
   const spot = [0, 0, 0];
   const forward = new Vector3();
@@ -298,8 +357,8 @@ export function createFeatures(env) {
   }
 
   // A bump as a sheet over the ground. stations: [d, shift, wide, high, sink] in order of d, the section there moved along the trail, scaled and sunk in the ground.
-  // paint(out, lift, d) gives a colour, uv(s, d, t) texture coordinates, uneven(d) a factor on the height of one vertex.
-  function ridge(batch, o, stations, kind, paint, uv, uneven = null) {
+  // paint(out, lift, d) gives a colour, uv(s, d, t) texture coordinates.
+  function ridge(batch, o, stations, kind, paint, uv) {
     const c = frames[o];
     const hw = frames[o + 1];
     const h = frames[o + 2];
@@ -310,7 +369,7 @@ export function createFeatures(env) {
       const lift = 0.5 * (1 + Math.cos(Math.PI * t));
       for (const st of stations) {
         const s = c + st[1] + t * hw * st[2];
-        const y = footAt(o, s, st[0]) + h * st[3] * lift * (uneven ? uneven(st[0]) : 1) - st[4];
+        const y = footAt(o, s, st[0]) + h * st[3] * lift - st[4];
         course.toWorld(s, st[0], spot);
         paint(tint, lift, st[0]);
         const at = uv(s, st[0], t);
@@ -323,33 +382,106 @@ export function createFeatures(env) {
   // the three stations every bump has, which only a shear moves: between them the sheet is the surface the physics rides. lie: the slope of s over d
   const middle = (lie) => [[-EXACT, -lie * EXACT, 1, 1, 0], [0, 0, 1, 1, 0], [EXACT, lie * EXACT, 1, 1, 0]];
 
-  // A root across the tread: polished pale where tyres cross it, bark and soil beside, thick toward its tree, and into the ground at both ends.
+  // A root half out of the soil along points [x, y, z, radius, polish, ground] in world space: the upper arc of a ring at each, its normals out from the line.
+  function tube(batch, path, bark, worn, u0) {
+    const m = TUBE[detail];
+    const first = batch.count;
+    let run = 0;
+    for (let i = 0; i < path.length; i++) {
+      const p = path[i];
+      const a = path[Math.max(i - 1, 0)];
+      const b = path[Math.min(i + 1, path.length - 1)];
+      const l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+      const tx = (b[0] - a[0]) / l;
+      const tz = (b[2] - a[2]) / l;
+      if (i > 0) run += Math.hypot(p[0] - a[0], p[1] - a[1], p[2] - a[2]);
+      for (let j = 0; j < m; j++) {
+        // from a little under one side over the top to the other side
+        const f = -Math.PI / 6 + (j / (m - 1)) * ((Math.PI * 4) / 3);
+        const nx = Math.cos(f) * tz;
+        const ny = Math.sin(f);
+        const nz = -Math.cos(f) * tx;
+        const y = p[1] + ny * p[3];
+        tint.copy(bark).lerp(worn, p[4] * smoothstep(0.35, 0.95, ny));
+        batch.vertex(p[0] + nx * p[3], y, p[2] + nz * p[3], tint, u0 + (f * p[3]) / TILE.bark[0], u0 + run / TILE.bark[1], WOOD, nx, ny, nz, clamp((y - p[5]) / 0.04, 0, 1));
+      }
+    }
+    for (let i = 0; i < path.length - 1; i++) {
+      for (let j = 0; j < m - 1; j++) {
+        const v = first + i * m + j;
+        batch.index.push(v, v + 1, v + m, v + 1, v + m + 1, v + m);
+      }
+    }
+  }
+
+  // A root across the tread: the bump of the physics across the exact band, and beyond it the root itself, round, thicker toward its tree,
+  // in and out of the soil as it runs and forked once, polished pale where the tyres cross it.
   function root(batch, o, rnd) {
+    const c = frames[o];
+    const hw = frames[o + 1];
     const h = frames[o + 2];
     const lie = Math.tan(clamp(frames[o + 3], -MAX_SKEW, MAX_SKEW));
     const thick = rnd() < 0.5 ? -1 : 1;
-    const tread = treadHalf(frames[o]);
+    const tread = treadHalf(c);
     const gain = mix(TINTS.rootGain[0], TINTS.rootGain[1], rnd());
     const bark = colour(TINTS.bark, gain);
     const worn = colour(TINTS.worn, gain);
     const u0 = rnd();
-    const stations = middle(lie);
-    for (const side of [-1, 1]) {
-      const reach = mix(ROOTS.reach[0], ROOTS.reach[1], rnd());
-      const girth = side === thick ? ROOTS.girth[0] : ROOTS.girth[1];
-      const swing = (rnd() - 0.5) * 2 * ROOTS.swing;
-      const mid = EXACT + 0.45 * (reach - EXACT);
-      const out = [
-        [side * mid, lie * side * mid + swing * 0.35, mix(1, girth, 0.6), mix(1, girth, 0.6), 0],
-        [side * reach, lie * side * reach + swing, girth * 0.8, girth * 0.5, h * girth * 0.5 + 0.012],
-      ];
-      if (side < 0) stations.unshift(out[1], out[0]);
-      else stations.push(out[0], out[1]);
-    }
+    // the sheet ends in the soil just past the exact band, inside the round root
+    const end = EXACT + 0.05;
+    const stations = [[-end, -lie * end, 0.9, 0.7, h * 0.7 + 0.004], ...middle(lie), [end, lie * end, 0.9, 0.7, h * 0.7 + 0.004]];
     ridge(batch, o, stations, WOOD, (out, lift, d) => {
       const polish = 1 - smoothstep(tread * 0.6, tread + 0.25, Math.abs(d));
       out.copy(bark).lerp(worn, polish * smoothstep(0.45, 0.95, lift));
     }, (s, d, t) => [u0 + t * 0.12, u0 + d / TILE.bark[1]]);
+    // the circle through the top of the bump and its two feet
+    const r0 = Math.max((hw * hw + h * h) / (2 * h), h * 0.6, ROOTS.least);
+    const ground = (s, d, t) => mix(footAt(o, s, d), floorAt(s, d), smoothstep(0.2, 0.6, t));
+    for (const side of [-1, 1]) {
+      const reach = mix(ROOTS.reach[0], ROOTS.reach[1], rnd());
+      const girth = side === thick ? ROOTS.girth[0] : ROOTS.girth[1];
+      const swing = (rnd() - 0.5) * 2 * ROOTS.swing;
+      const wave = mix(ROOTS.wave[0], ROOTS.wave[1], rnd());
+      const phase = rnd() * Math.PI * 2;
+      const steps = Math.max(4, Math.ceil((reach - EXACT) / ROOTS.step));
+      const fork = side === thick || rnd() < 0.4 ? Math.round(steps * mix(0.35, 0.6, rnd())) : -1;
+      const path = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const dd = EXACT + t * (reach - EXACT);
+        const s = c + lie * side * dd + swing * t ** 1.6 + ROOTS.wander[0] * Math.sin((2 * Math.PI * dd) / ROOTS.wander[1] + phase) * smoothstep(0, 0.3, t);
+        const r = r0 * mix(1, girth, t);
+        // out of the soil to the top of the bump at the band, then in and out as it runs, and under at its end
+        let top = mix(h, r * (0.62 + 0.38 * Math.cos((2 * Math.PI * (dd - EXACT)) / wave + phase)), smoothstep(0, 0.35, t));
+        top = mix(top, -0.4 * r, smoothstep(0.72, 1, t));
+        const g = ground(s, side * dd, t);
+        course.toWorld(s, side * dd, spot);
+        path.push([spot[0], g + top - r, spot[2], r, 1 - smoothstep(tread * 0.6, tread + 0.25, dd), g]);
+        if (i !== fork) continue;
+        // a fork leaves the root at a slant and goes under sooner
+        const dir = [lie * side + (swing * 1.6 * Math.max(t, 0.05) ** 0.6) / (reach - EXACT), side];
+        const turn = (rnd() < 0.5 ? -1 : 1) * mix(0.5, 0.9, rnd());
+        const ls = Math.hypot(dir[0], dir[1]);
+        const bs = (dir[0] * Math.cos(turn) - dir[1] * Math.sin(turn)) / ls;
+        const bd = (dir[0] * Math.sin(turn) + dir[1] * Math.cos(turn)) / ls;
+        const long = mix(ROOTS.branch[0], ROOTS.branch[1], rnd());
+        const centre = g + top - r;
+        const twig = [];
+        const n = Math.max(3, Math.ceil(long / ROOTS.step));
+        for (let k = 0; k <= n; k++) {
+          const q = k / n;
+          const sb = s + bs * long * q;
+          const db = side * dd + bd * long * q;
+          const rb = r * mix(0.6, 0.3, q);
+          const gb = floorAt(sb, db);
+          const y = mix(centre, gb - 0.5 * rb, smoothstep(0.3, 1, q));
+          course.toWorld(sb, db, spot);
+          twig.push([spot[0], y, spot[2], rb, path[path.length - 1][4], gb]);
+        }
+        tube(batch, twig, bark, worn, u0 + 0.5);
+      }
+      tube(batch, path, bark, worn, u0);
+    }
   }
 
   // The log water bar: a peeled log dug into the tread at a slant, one end in the bank and the other sawn off.
@@ -378,82 +510,41 @@ export function createFeatures(env) {
     batch.cap(ring, Math.sin(h0), 0, Math.cos(h0), colour(TINTS.endGrain), WOOD);
   }
 
-  // A stone in the tread. On the wheel line it is the bump of the physics; to either side it runs out as a stone does: off line, lower, and into the ground.
-  // slab: m it reaches to either side as one flat stone across the trail, or 0 for a rock.
+  // A stone in the tread. On the wheel line it is the bump of the physics; to either side it is a rock rounded and half buried, higher on one side than
+  // where the tyres cross it, with one or two others beside it. slab: m it reaches to either side as one flat stone across the trail, or 0 for a rock.
   function stone(batch, o, rnd, slab) {
+    const c = frames[o];
     const hw = frames[o + 1];
     const h = frames[o + 2];
     const lie = slab ? 0 : ROCKS.lie * Math.sin(frames[o + 3]);
     const base = colour(TINTS.rock[Math.floor(rnd() * TINTS.rock.length)], mix(TINTS.rockGain[0], TINTS.rockGain[1], rnd()));
-    const moss = colour(TINTS.moss);
-    const mossy = !slab && rnd() < 0.4 ? mix(0.3, 0.8, rnd()) : 0;
-    const mossSide = rnd() < 0.5 ? -1 : 1;
-    // what the tyre crosses is the low end of a stone: it stands higher and reaches further to one side
     const highSide = rnd() < 0.5 ? -1 : 1;
     const u0 = rnd() * 4;
     const v0 = rnd() * 4;
-    const stations = middle(lie);
+    if (slab) {
+      const at = (side, d, wide, high, sink) => [side * d, 0, wide, high, sink];
+      const stations = [at(-1, slab + 0.03, 0.82, 0.5, h * 0.5 + 0.012), at(-1, slab, 0.9, 0.82, 0), ...middle(0), at(1, slab, 0.9, 0.82, 0), at(1, slab + 0.03, 0.82, 0.5, h * 0.5 + 0.012)];
+      ridge(batch, o, stations, STONE, (out, lift) => out.copy(base).multiplyScalar(mix(1, TINTS.rockWorn, smoothstep(0.5, 1, lift))), (s, d) => [u0 + s / 0.55, v0 + d / 0.55]);
+      return;
+    }
+    // the sheet ends in the soil just past the exact band, inside the rock to either side
+    const end = EXACT + 0.06;
+    const stations = [[-end, -lie * end, 0.85, 0.6, h * 0.6 + 0.004], ...middle(lie), [end, lie * end, 0.85, 0.6, h * 0.6 + 0.004]];
+    ridge(batch, o, stations, STONE, (out, lift) => out.copy(base).multiplyScalar(mix(1, TINTS.rockWorn, smoothstep(0.5, 1, lift))), (s, d) => [u0 + s / 0.55, v0 + d / 0.55]);
     for (const side of [-1, 1]) {
-      const tall = side === highSide ? mix(ROCKS.high[0], ROCKS.high[1], rnd()) : mix(ROCKS.low[0], ROCKS.low[1], rnd());
-      const reach = slab || mix(ROCKS.reach[0], ROCKS.reach[1], rnd()) * (side === highSide ? mix(1, ROCKS.wide, rnd()) : 1);
-      const swing = slab ? 0 : (rnd() - 0.5) * hw * 0.9;
-      const at = (d, off, wide, high, sink) => [side * d, lie * side * d + off, wide, high, sink];
-      // the shoulder of the stone, then its rim just under the ground: a flank broken off, with no lip
-      const out = slab
-        ? [at(reach, 0, 0.9, 0.82, 0), at(reach + 0.03, 0, 0.82, 0.5, h * 0.5 + 0.012)]
-        : [at(mix(EXACT, reach, 0.55), swing * 0.5, mix(0.8, 1.2, rnd()), tall, 0), at(reach + 0.04, swing * 1.2, mix(0.4, 0.8, rnd()), tall * 0.3, h * tall * 0.3 + 0.015)];
-      if (side < 0) stations.unshift(...out.reverse());
-      else stations.push(...out);
+      const high = side === highSide;
+      const tall = high ? mix(ROCKS.high[0], ROCKS.high[1], rnd()) : mix(ROCKS.low[0], ROCKS.low[1], rnd());
+      const reach = mix(ROCKS.reach[0], ROCKS.reach[1], rnd()) * (high ? mix(1, ROCKS.wide, rnd()) : 1);
+      const wide = 2 * (reach - EXACT) + 0.12;
+      const d = side * (EXACT + wide / 2);
+      dome(batch, c + lie * d + (rnd() - 0.5) * hw * 0.6, d, 2 * hw * mix(1.2, 1.8, rnd()), wide, h * tall, lie * side * 0.5 + (rnd() - 0.5) * 0.4, rnd, { square: mix(2.2, 3, rnd()), crown: 0.15, inner: EXACT + 0.004, bury: 0.5, cuts: 2 });
     }
-    ridge(batch, o, stations, STONE, (out, lift, d) => {
-      // worn pale on top, moss on the side the tyres leave alone; beyond the wheel line no two facets quite alike
-      out.copy(base).multiplyScalar(mix(1, TINTS.rockWorn, smoothstep(0.5, 1, lift)) * (Math.abs(d) > EXACT ? mix(0.82, 1.1, rnd()) : 1));
-      if (mossy > 0 && d * mossSide > EXACT) out.lerp(moss, mossy * smoothstep(0.15, 0.5, lift));
-    }, (s, d) => [u0 + s / 0.55, v0 + d / 0.55], slab ? null : (d) => (Math.abs(d) > EXACT ? mix(ROCKS.rough[0], ROCKS.rough[1], rnd()) : 1));
-  }
-
-  // A loose stone set in the ground beside the wheel line: a low dome of a few facets.
-  function cobble(batch, s, d, r, h, rnd) {
-    const { sectors } = COBBLES;
-    const base = colour(TINTS.rock[Math.floor(rnd() * TINTS.rock.length)], mix(TINTS.rockGain[0], TINTS.rockGain[1], rnd()));
-    const turn = rnd() * Math.PI * 2;
-    const long = mix(0.6, 1.7, rnd());
-    const u0 = rnd() * 4;
-    const h0 = course.heading(s);
-    // a stone in the tread is stained by the soil it sits in
-    base.lerp(colour(TINTS.stain), 0.15 + 0.4 * rnd());
-    const first = batch.count;
-    const top = floorAt(s, d) + h;
-    course.toWorld(s, d, spot);
-    tint.copy(base).multiplyScalar(TINTS.rockWorn);
-    batch.vertex(spot[0], top, spot[2], tint, u0, u0, STONE);
-    // rings of [radius, height, how far the normal leans out]: the shoulder, the edge at the ground, the rim under it; each half a sector on from the last
-    const rings = [[0.55, 0.78, 0.5], [0.95, 0.12, 0.95], [1.08, -0.35, 0.95]];
-    for (let k = 0; k < rings.length; k++) {
-      const [radius, height, out] = rings[k];
-      for (let i = 0; i < sectors; i++) {
-        const a = turn + ((i + (k % 2) * 0.5) / sectors) * Math.PI * 2;
-        const q = radius * r * mix(0.65, 1.3, rnd());
-        const ds = Math.cos(a) * q * long;
-        const dd = Math.sin(a) * q;
-        const y = floorAt(s + ds, d + dd) + h * height * mix(0.8, 1.2, rnd());
-        course.toWorld(s + ds, d + dd, spot);
-        tint.copy(base).multiplyScalar(mix(0.82, 1.1, rnd()));
-        const up = Math.sqrt(1 - out * out);
-        batch.vertex(spot[0], y, spot[2], tint, u0 + ds / 0.5, u0 + dd / 0.5, STONE,
-          (Math.cos(a) * Math.cos(h0) + Math.sin(a) * Math.sin(h0)) * out, up, (Math.sin(a) * Math.cos(h0) - Math.cos(a) * Math.sin(h0)) * out, Math.max(0, height));
-      }
-    }
-    // the sectors turn from +s toward +d, clockwise seen from above, so each triangle names them the other way round
-    for (let i = 0; i < sectors; i++) batch.index.push(first, first + 1 + ((i + 1) % sectors), first + 1 + i);
-    for (let k = 0; k < rings.length - 1; k++) {
-      const inner = first + 1 + k * sectors;
-      const outer = inner + sectors;
-      for (let i = 0; i < sectors; i++) {
-        const j = (i + 1) % sectors;
-        if (k % 2 === 0) batch.index.push(inner + i, inner + j, outer + i, inner + j, outer + j, outer + i);
-        else batch.index.push(inner + i, outer + j, outer + i, inner + i, inner + j, outer + j);
-      }
+    const mates = rnd() < 0.75 ? (rnd() < 0.4 ? 2 : 1) : 0;
+    for (let m = 0; m < mates; m++) {
+      const side = m === 0 ? highSide : -highSide;
+      const size = mix(COBBLES.mate[0], COBBLES.mate[1], rnd());
+      const d = side * mix(COBBLES.mates[0], COBBLES.mates[1], rnd());
+      dome(batch, c + lie * d + (rnd() - 0.5) * 2 * hw, d, size * mix(0.9, 1.6, rnd()), size, Math.min(size * 0.4, h * mix(1, 2, rnd())), rnd() * Math.PI, rnd, { square: mix(1.8, 2.6, rnd()), inner: EXACT + 0.05, bury: 0.8, cuts: 2 });
     }
   }
 
@@ -482,107 +573,124 @@ export function createFeatures(env) {
     sheet.sheet(first, n, across.length - 1);
   }
 
-  // A rock standing in the ground: s and d of its middle, m along and across the trail, m it stands over the ground, rad it is turned.
-  // level: its top stands over the highest ground under it, as the cap of a ledge does; else it follows the ground. dome: how far its back rises to the middle.
-  // Broken and weathered, not sawn: an uneven outline, a top that dips as the beds of the hill dip, a worn shoulder, and a foot under the ground.
-  function block(batch, s, d, long, wide, lift, yaw, level, rnd, dome = 0.25) {
-    const n = BLOCKS.sides;
-    const base = colour(TINTS.rock[Math.floor(rnd() * TINTS.rock.length)], mix(TINTS.rockGain[0], TINTS.rockGain[1], rnd()));
-    const top = base.clone().multiplyScalar(TINTS.rockWorn);
-    const dark = base.clone().multiplyScalar(0.72);
+  // A rock rounded by the weather and sunk in the soil, as rings round an uneven outline from under the ground up to its crown. s, d: its middle;
+  // long, wide: m along and across before it is turned by yaw; lift: m its crown stands over the ground. level: the crown stands over the highest ground
+  // under it, as bedrock at a lip does; square: how steep its flanks against how round (2 an oval); beds: m every second ring steps in, the layers
+  // of the schist; crown: how much its middle rises over its shoulders; inner: m from the centre line no part of it comes nearer; bury: m it goes under the ground
+  // as a share of lift, or left to its size.
+  // cuts: how many shoulders are broken off it in flat faces.
+  function dome(batch, s, d, long, wide, lift, yaw, rnd, { level = false, square = 2.6, beds = 0, crown = 0.2, inner = 0, bury = 0, cuts = 0 } = {}) {
+    const n = clamp(Math.round((Math.PI * (long + wide)) / 2 / DOME.seg[detail]), DOME.sides[0], DOME.sides[1]);
+    const rings = Math.max(3, Math.round(DOME.rings[detail] * mix(DOME.small, 1, smoothstep(0.15, DOME.big, Math.max(long, wide)))));
+    const side = d < 0 ? -1 : 1;
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
-    const u0 = rnd() * 3;
     const turn = rnd() * Math.PI * 2;
-    const h0 = course.heading(s);
-    const inset = mix(0.6, 0.8, rnd());
-    const spots = [];
-    let high = -Infinity;
+    const lobes = [rnd(), rnd(), rnd()].map((x) => x * Math.PI * 2);
+    // one or two joints the frost opened: notches in the outline
+    const joints = [rnd() * Math.PI * 2, rnd() < 0.6 ? rnd() * Math.PI * 2 : NaN];
+    const tilt = (rnd() - 0.5) * 0.7;
+    const outline = [];
     for (let i = 0; i < n; i++) {
-      const a = turn + ((i + (rnd() - 0.5) * 0.6) / n) * Math.PI * 2;
-      // between a box and an oval, each corner broken off at its own length
-      const q = mix(0.76, 1.1, rnd()) / Math.cbrt(Math.abs(Math.cos(a)) ** 3 + Math.abs(Math.sin(a)) ** 3);
+      const a = turn + ((i + (rnd() - 0.5) * 0.4) / n) * Math.PI * 2;
+      let q = 1 / (Math.abs(Math.cos(a)) ** 2.6 + Math.abs(Math.sin(a)) ** 2.6) ** (1 / 2.6);
+      q *= 1 + 0.09 * Math.sin(2 * a + lobes[0]) + 0.06 * Math.sin(3 * a + lobes[1]) + 0.03 * Math.sin(5 * a + lobes[2]);
+      for (const j of joints) if (j === j) q *= 1 - 0.13 * Math.exp(-((Math.atan2(Math.sin(a - j), Math.cos(a - j)) / 0.14) ** 2));
       const along = (Math.cos(a) * q * long) / 2;
       const across = (Math.sin(a) * q * wide) / 2;
-      const ds = along * cy - across * sy;
-      const dd = along * sy + across * cy;
-      const g = floorAt(s + ds, d + dd);
-      high = Math.max(high, g);
-      // the foot stands a little outside the outline: under the lower of the two grounds, so none of it shows
-      spots.push([ds, dd, g, a + yaw, Math.min(g, floorAt(s + ds * FOOT, d + dd * FOOT)) - BLOCKS.sink]);
+      outline.push([along * cy - across * sy, along * sy + across * cy, Math.cos(a) * q]);
+    }
+    if (inner > 0) {
+      let near = Infinity;
+      for (const p of outline) near = Math.min(near, side * (d + p[1] * (1 + DOME.rough)));
+      if (near < inner) d += side * (inner - near);
+    }
+    let high = floorAt(s, d);
+    for (const p of outline) high = Math.max(high, floorAt(s + p[0], d + p[1]));
+    const rise = lift * mix(0.85, 1.15, rnd());
+    const deep = bury ? Math.min(BLOCKS.sink, rise * bury) : Math.min(BLOCKS.sink, 0.15 + rise * 0.5) * mix(0.6, 1, rnd()) * Math.min(1, rise / 0.06 + 0.3);
+    const base = colour(TINTS.rock[Math.floor(rnd() * TINTS.rock.length)], mix(TINTS.rockGain[0], TINTS.rockGain[1], rnd()));
+    const e = 2 / square;
+    const wobble = rnd() * Math.PI * 2;
+    // a cut: the way it faces, m out from the middle where it starts, and how steeply it falls from there
+    const half = Math.min(long, wide) / 2;
+    const planes = [];
+    for (let j = 0; j < cuts; j++) {
+      const a = rnd() * Math.PI * 2;
+      planes.push([Math.cos(a), Math.sin(a), half * mix(0.15, 0.45, rnd()), (rise / half) * mix(0.8, 1.6, rnd())]);
     }
     const first = batch.count;
-    const rise = lift * mix(0.8, 1.2, rnd());
-    const heightAt = (ds, dd, g) => (level ? high : g) + rise - BLOCKS.dip[0] * ds - BLOCKS.dip[1] * dd;
-    const mid = floorAt(s, d);
-    course.toWorld(s, d, spot);
-    batch.vertex(spot[0], heightAt(0, 0, mid) + dome * rise, spot[2], top, u0 + spot[0] / 0.9, u0 + spot[2] / 0.9, STONE);
-    let run = 0;
-    const walk = [];
-    for (let i = 0; i <= n; i++) {
-      walk.push(run);
-      run += Math.hypot(spots[(i + 1) % n][0] - spots[i % n][0], spots[(i + 1) % n][1] - spots[i % n][1]);
-    }
-    // rings of [share of the outline, share of the way down from the top, how far the normal leans out, colour]: the rim of the top twice, as the tile
-    // turns from the top to the face there, then the shoulder, then the foot. A ring of the face begins and ends on the same corner, where the tile meets itself.
-    const rings = [[inset, 0, 0.25, top], [inset, 0, 0.7, top], [0.96, mix(0.3, 0.6, rnd()), 0.95, base], [FOOT, 1, 0.9, dark]];
-    for (let k = 0; k < rings.length; k++) {
-      const [share, fall, lean, paint] = rings[k];
-      const onTop = k === 0;
-      const worn = fall > 0 && fall < 1;
-      const ragged = spots.map(() => (worn ? [mix(0.92, 1.06, rnd()), mix(0.7, 1.25, rnd()), mix(0.85, 1.1, rnd())] : [1, 1, 1]));
-      for (let i = 0; i < (onTop ? n : n + 1); i++) {
-        const [ds, dd, g, a, footY] = spots[i % n];
-        const [reach, drop, gain] = ragged[i % n];
-        const crown = heightAt(ds * inset, dd * inset, g);
-        // the shoulder sits at its own height on every corner: an edge broken, not cut
-        const y = Math.max(fall === 0 ? crown : fall === 1 ? footY : mix(crown, Math.max(g, crown - rise), fall * drop), footY);
-        course.toWorld(s + ds * share * reach, d + dd * share * reach, spot);
-        tint.copy(paint).multiplyScalar(gain);
-        const up = Math.sqrt(1 - lean * lean);
-        const nx = (Math.cos(a) * Math.cos(h0) + Math.sin(a) * Math.sin(h0)) * lean;
-        const nz = (Math.sin(a) * Math.cos(h0) - Math.cos(a) * Math.sin(h0)) * lean;
-        // the top takes the tile as the ground does, the faces along their length with the beds level
-        batch.vertex(spot[0], y, spot[2], tint, onTop ? u0 + spot[0] / 0.9 : u0 + walk[i] / 1.3, onTop ? u0 + spot[2] / 0.9 : y * 1.9, STONE, nx, up, nz, clamp((y - g) / SKIRT, 0, 1));
+    const firstIndex = batch.index.length;
+    for (let k = 0; k <= rings; k++) {
+      const th = (Math.PI / 2) * (k / rings);
+      const hor = k === rings ? 0 : Math.cos(th) ** e;
+      const ver = k === rings ? 1 : Math.sin(th) ** e;
+      for (let i = 0; i < (k === rings ? 1 : n); i++) {
+        const p = k === rings ? [0, 0, 0] : outline[i];
+        const rough = 1 + DOME.rough * (0.6 * Math.sin((8 * Math.PI * i) / n + wobble + k) + 0.8 * (rnd() - 0.5));
+        let ds = p[0] * hor * rough;
+        let dd = p[1] * hor * rough;
+        if (beds > 0 && k % 2 === 1 && k < rings) {
+          const f = Math.max(0.2, 1 - beds / Math.max(Math.hypot(ds, dd), 1e-3));
+          ds *= f;
+          dd *= f;
+        }
+        const g = floorAt(s + ds, d + dd);
+        const top = (level ? high : g) + rise * (1 + crown * (1 - hor * hor)) * (1 - tilt * p[2] * hor);
+        const low = g - deep;
+        let y = low + (top - low) * ver + (k > 0 && k < rings ? DOME.rough * rise * (rnd() - 0.5) * ver : 0);
+        for (const [cx, cz, from, fall] of planes) y = Math.max(low, Math.min(y, top - rise * 0.1 - fall * Math.max(0, cx * ds + cz * dd - from)));
+        course.toWorld(s + ds, d + dd, spot);
+        tint.copy(base).multiplyScalar(mix(0.94, 1.06, rnd()));
+        batch.vertex(spot[0], y, spot[2], tint, 0, 0, STONE, 0, 1, 0, clamp((y - g) / SKIRT, 0, 1));
       }
     }
-    // the corners turn from +s toward +d, clockwise seen from above, so each triangle names them the other way round
-    for (let i = 0; i < n; i++) batch.index.push(first, first + 1 + ((i + 1) % n), first + 1 + i);
-    for (let k = 1; k < rings.length - 1; k++) {
-      const inner = first + 1 + n + (k - 1) * (n + 1);
-      const outer = inner + n + 1;
-      for (let i = 0; i < n; i++) batch.index.push(inner + i, inner + i + 1, outer + i, inner + i + 1, outer + i + 1, outer + i);
+    // the outline turns from +s toward +d, clockwise seen from above, so each triangle names its corners the other way round
+    for (let k = 0; k < rings - 1; k++) {
+      const outer = first + k * n;
+      const upper = outer + n;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        batch.index.push(upper + i, upper + j, outer + i, upper + j, outer + j, outer + i);
+      }
     }
+    const last = first + (rings - 1) * n;
+    for (let i = 0; i < n; i++) batch.index.push(last + n, last + ((i + 1) % n), last + i);
+    batch.smooth(first, firstIndex);
   }
 
-  // The blocks along the lip of a step on one side of the wheel line, lower toward the end of the row, and the loose ones under a big drop.
+  // The backs of bedrock along the lip of a step on one side of the wheel line, lower toward the end of the row, one a side at a small step, and the loose ones under a big drop.
   function lip(batch, step, side, rnd) {
     const rule = BLOCKS.lip;
     const big = step.h >= rule.big;
-    const reach = big ? rule.to : rule.to * 0.55;
-    for (let d = rule.from; d < reach;) {
+    const start = big ? rule.from : rule.from + rnd() * 0.8;
+    const reach = big ? rule.to : start + 0.01;
+    for (let d = start; d < reach;) {
       const wide = mix(rule.wide[0], rule.wide[1], rnd());
       const long = mix(rule.long[0], rule.long[1], rnd()) * (big ? 1 : 0.7);
-      // the front of a block stands proud of the face or back from it, its top a little over the lip
-      const front = step.s + (rnd() - 0.4) * rule.proud;
-      const lift = mix(rule.lift[0], rule.lift[1], rnd()) * (big ? 1 : 0.4) * mix(1, 0.3, smoothstep(0.4, 1, d / reach));
-      block(batch, front - long / 2, side * (d + wide / 2), long, wide, lift, (rnd() - 0.5) * 2 * rule.turn, true, rnd);
+      // the front of a rock stands proud of the face or back from it, its top a little over the lip
+      const front = step.s + (rnd() - 0.4) * rule.proud + (big ? 0 : (rnd() - 0.5) * 1.6);
+      const lift = mix(rule.lift[0], rule.lift[1], rnd()) * (big ? mix(1, 0.3, smoothstep(0.4, 1, d / reach)) : 0.5);
+      dome(batch, front - long / 2, side * (d + wide / 2), long, wide, lift, (rnd() - 0.5) * 2 * rule.turn, rnd, { level: true, square: 3.6, beds: 0.04, crown: 0.08, inner: 0.42 });
       d += wide * mix(0.7, 1.05, rnd());
     }
     if (!big) return;
     const loose = BLOCKS.loose;
     for (let i = 0; i < loose.count / 2; i++) {
       const size = mix(loose.size[0], loose.size[1], rnd());
-      block(batch, step.s + mix(loose.s[0], loose.s[1], rnd()), side * mix(loose.d[0], loose.d[1], rnd()), size * mix(0.8, 1.4, rnd()), size, mix(loose.lift[0], loose.lift[1], rnd()), rnd() * Math.PI, false, rnd);
+      dome(batch, step.s + mix(loose.s[0], loose.s[1], rnd()), side * mix(loose.d[0], loose.d[1], rnd()), size * mix(0.8, 1.4, rnd()), size, mix(loose.lift[0], loose.lift[1], rnd()), rnd() * Math.PI, rnd, { square: mix(2.2, 3, rnd()), inner: 0.6, cuts: 2 });
     }
   }
 
-  // The backs of bedrock that stand out of the ground along one side of the rock slab, all lying the way the beds strike.
+  // The backs of bedrock rising out of the rock slab, more on its uphill side, all lying the way the beds strike.
   function flank(batch, f, side, rnd) {
     const rule = BLOCKS.side;
-    for (let i = 0; i < rule.count; i++) {
-      const s = mix(f.s0 + 0.3, f.s1 - 0.6, (i + rnd()) / rule.count);
-      block(batch, s, side * mix(rule.d[0], rule.d[1], rnd()), mix(rule.long[0], rule.long[1], rnd()), mix(rule.wide[0], rule.wide[1], rnd()), mix(rule.lift[0], rule.lift[1], rnd()), 0.3 + (rnd() - 0.5) * 0.3, false, rnd, 0.6);
+    const mid = (f.s0 + f.s1) / 2;
+    const uphill = groundAt(course, mid, 2) > groundAt(course, mid, -2) ? 1 : -1;
+    const count = rule.count[side === uphill ? 0 : 1];
+    for (let i = 0; i < count; i++) {
+      const s = mix(f.s0 - 0.5, f.s1 + 0.5, (i + rnd()) / count);
+      dome(batch, s, side * mix(rule.d[0], rule.d[1], rnd()), mix(rule.long[0], rule.long[1], rnd()), mix(rule.wide[0], rule.wide[1], rnd()), mix(rule.lift[0], rule.lift[1], rnd()), 0.3 + (rnd() - 0.5) * 0.3, rnd, { square: 1.6, beds: 0.025, crown: 0.3, inner: 1.0, bury: 1.0 });
     }
   }
 
@@ -681,9 +789,9 @@ export function createFeatures(env) {
         for (let i = 0; i < n; i++) {
           jobs.push(() => {
             const s = mix(g.s0 - COBBLES.margin, g.s1 + COBBLES.margin, rnd());
-            const r = mix(COBBLES.r[0], COBBLES.r[1], rnd() * rnd());
-            const d = (rnd() < 0.5 ? -1 : 1) * mix(Math.max(COBBLES.d[0], EXACT + 0.02 + r * 1.3), COBBLES.d[1], rnd() * rnd());
-            cobble(batch, s, d, r, r * mix(0.3, 0.6, rnd()), rnd);
+            const size = mix(COBBLES.size[0], COBBLES.size[1], rnd() * rnd());
+            const d = (rnd() < 0.5 ? -1 : 1) * mix(Math.max(COBBLES.d[0], EXACT + 0.03 + size * 0.7), COBBLES.d[1], rnd() * rnd());
+            dome(batch, s, d, size * mix(0.9, 1.6, rnd()), size, size * mix(0.2, 0.4, rnd()), rnd() * Math.PI, rnd, { square: mix(1.8, 2.6, rnd()), inner: EXACT + 0.03, bury: 0.9, cuts: 1 });
           });
         }
       }

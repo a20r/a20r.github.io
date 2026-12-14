@@ -139,12 +139,15 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
     const dockH = Math.round(dock.height);
     if (root.style.getPropertyValue('--dock-h') !== `${dockH}px`) root.style.setProperty('--dock-h', `${dockH}px`);
     const top = topbar.el.getBoundingClientRect().bottom;
-    const bottom = mode === 'sheet' ? dockH + Math.min(sheet.extent, 0.6 * h0) : h0 - dock.top;
+    // on its side with the tools out, the trail's ride chips stand on the dock and cover the view down from their top
+    const chips = mode === 'side' && root.hasAttribute('data-tools') ? root.querySelector('.ride-strip') : null;
+    const floor = chips && chips.offsetParent ? Math.min(dock.top, chips.getBoundingClientRect().top) : dock.top;
+    const bottom = mode === 'sheet' ? dockH + Math.min(sheet.extent, 0.6 * h0) : h0 - floor;
     toolbar.setPartsShown(visible('parts'));
     if (!app.camera) return;
     app.setInsets({ top, right: r, bottom, left: l });
-    // frame the subject again for the new free area, unless the user has zoomed since the last time
-    if (refit && auto && (auto.distance === null || Math.abs(app.camera.distance - auto.distance) < 0.02 * auto.distance)) frame(auto.part);
+    // frame the subject again for the new free area, unless the user has zoomed since the last time; on the trail a framing would take the camera from its shot
+    if (refit && auto && !app.trail && (auto.distance === null || Math.abs(app.camera.distance - auto.distance) < 0.02 * auto.distance)) frame(auto.part);
   }
 
   function measureSoon(refit) {
@@ -215,6 +218,8 @@ export function createLayout({ root, app, topbar, panes, toolbar }) {
 
   for (const key in mq) mq[key].addEventListener('change', apply);
   new ResizeObserver(() => (mode === 'desktop' ? measureSoon(true) : sheet.refresh())).observe(root);
+  // the trail's Tools chip moves its ride chips onto the dock, with no resize
+  new MutationObserver(() => mode === 'side' && measureSoon(false)).observe(root, { attributes: true, attributeFilter: ['data-tools'] });
   // the bottom sheet stands on the dock, whose height can change with the safe-area inset and no resize of the page
   new ResizeObserver(() => {
     if (mode === 'sheet') sheet.refresh();

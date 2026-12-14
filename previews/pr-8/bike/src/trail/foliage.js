@@ -3,7 +3,7 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, ShaderMaterial, UniformsLib, UniformsUtils, Vector2, Vector3, Vector4 } from 'three';
 import { ATLAS, tileUV } from './textures.js';
 
-export const NEAR_CLEAR = [1.2, 2.4]; // m from the camera: cards are gone inside the first and whole beyond the second
+export const NEAR_CLEAR = [1.4, 2.8]; // m from the camera to the nearest point a card can reach: cards are gone inside the first and whole beyond the second
 export const CUT_CLEAR = [1.6, 2.8]; // m from the line between the camera and the bike in the drone shot: a sight line, not a clearing
 const ALPHA = 0.5; // coverage of the atlas at which a leaf ends
 
@@ -14,6 +14,18 @@ export const LEAF = {
   copper: [0x7c5424, 0x966a2c], conifer: [0x1c2e20, 0x27402c], rust: [0x76441f, 0x8c5426], pale: [0xb6b44d, 0xdad85e], maroon: [0x6e3038, 0x8c4a40],
 };
 export const FERN = 0xaa9049; // what a fern has turned to by October; its record's tint only leans it
+
+// s a tree takes to change level: the copy that comes in and the one that goes are dithered across each other instead of one replacing the other; short, so the dither is not seen as a texture on the crown
+export const SWAP = 0.3;
+// a fragment of a tree changing level: aSwap holds the scene time the change began and +1 for the copy coming in, -1 for the one going, 0 for neither
+export const SWAP_GLSL = `
+bool trailSwapped( vec2 swap ) {
+	float dither = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+	return swap.y != 0.0 && ( swap.y > 0.0 ) == ( dither >= swap.x );
+}
+`;
+const SWAP_AT = (time) => `vec2( clamp( ( ${time} - aSwap.x ) * ${(1 / SWAP).toFixed(4)}, 0.0, 1.0 ), aSwap.y )`;
+export const SWAP_VERTEX = SWAP_AT('uTime');
 
 // Whole-plant sway for anything rooted at `foot`: grows with the square of the height, so trunks stand still at the ground.
 // Shared with the wood of the trees, so a card stays on its branch.
@@ -49,6 +61,10 @@ uniform vec2 uFade;
 uniform vec3 uWindow; // m from the bike at which a plant starts to sink and is gone, and m behind the bike that are drawn
 uniform vec4 uRect;
 uniform vec2 uSwitch; // clear and edge on (1) or off (0), for the materials compiled with them
+#ifdef CROWN
+	attribute vec2 aSwap;
+	varying vec2 vSwap;
+#endif
 #ifdef PARTICLE_BOX
 	attribute vec4 iSeed;
 	uniform vec3 uBox;
@@ -101,8 +117,10 @@ void main() {
 			vec3 n = normalize( mat3( toWorld ) * normal );
 		#endif
 		vec2 open = trailOpenAt( centre );
-		size *= smoothstep( 0.0, 0.25, open.y );
-		world = centre + ( world - centre ) * smoothstep( 0.0, 0.25, open.y );
+		// a falling leaf does not land on the lens
+		float clear = smoothstep( 0.0, 0.25, open.y ) * smoothstep( 0.35, 0.9, distance( centre, cameraPosition ) );
+		size *= clear;
+		world = centre + ( world - centre ) * clear;
 		float sun = trailSunAt( centre );
 		float sky = 1.0;
 	#else
@@ -120,7 +138,8 @@ void main() {
 		float away = distance( centre, cameraPosition );
 		#ifdef CLEAR
 		if ( uSwitch.x > 0.5 ) {
-			size *= smoothstep( ${NEAR_CLEAR[0].toFixed(2)}, ${NEAR_CLEAR[1].toFixed(2)}, away );
+			// by the nearest the card can come to the lens, so a large card whose centre is clear still does not sweep across it
+			size *= smoothstep( ${NEAR_CLEAR[0].toFixed(2)}, ${NEAR_CLEAR[1].toFixed(2)}, away - distance( world, centre ) );
 			vec3 cut = uCutB - uCutA;
 			float cutLength = dot( cut, cut );
 			if ( cutLength > 0.01 ) {
@@ -176,6 +195,9 @@ void main() {
 	#endif
 	vTint = tint;
 	vNormal = n;
+	#ifdef CROWN
+		vSwap = ${SWAP_VERTEX};
+	#endif
 	vLight = vec3( sun, sky, max( dot( normalize( world - cameraPosition ), uSunDir ), 0.0 ) );
 	#ifdef EDGE
 		vWorld = world;
@@ -202,9 +224,16 @@ varying vec3 vLight;
 	uniform vec2 uSwitch;
 	varying vec3 vWorld;
 #endif
+#ifdef CROWN
+	varying vec2 vSwap;
+	${SWAP_GLSL}
+#endif
 #include <common>
 #include <fog_pars_fragment>
 void main() {
+	#ifdef CROWN
+		if ( trailSwapped( vSwap ) ) discard;
+	#endif
 	vec4 leaf = texture2D( uAtlas, vUv, uSoft );
 	// far cards read the small mips, where the mean coverage drops under the cut: lift it so a far crown keeps its leaves
 	vec2 texel = vUv * uLeaf.w;

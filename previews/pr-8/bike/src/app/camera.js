@@ -53,6 +53,7 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
   let told = 0; // the heading update() was last given
   let inputs = 0; // commands taken so far, so a scene can tell that the user or the app asked for a view
   let blend = -1; // s since a view taken over began to turn onto the follow point; negative while none does
+  let landing = false; // a restored view: the shift of the projection settles exactly on its goal
 
   const tanHalf = () => Math.tan((camera.fov * DEG) / 2);
   // tangent of the half angles of the part of the view the insets leave free
@@ -269,6 +270,12 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
       const s = dt > 0 ? 1 - Math.exp(-dt / 0.15) : 1;
       shift.x += (gx - shift.x) * s;
       shift.y += (gy - shift.y) * s;
+      // back from another scene the last step lands on the goal: stopping short by the deadband leaves the picture a fraction of a pixel off the one it had
+      if (landing && Math.abs(gx - shift.x) <= 0.1 && Math.abs(gy - shift.y) <= 0.1) {
+        shift.x = gx;
+        shift.y = gy;
+        landing = false;
+      }
       applyShift();
     }
 
@@ -328,7 +335,7 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
 
   // The view as it stands, for a scene that takes the camera away and gives it back.
   function save() {
-    return { az: cur.az, el: cur.el, dist: cur.dist, pan: cur.pan.clone(), goalAz: goal.az, goalEl: goal.el, goalDist: goal.dist, goalPan: goal.pan.clone(), tau };
+    return { az: cur.az, el: cur.el, dist: cur.dist, pan: cur.pan.clone(), goalAz: goal.az, goalEl: goal.el, goalDist: goal.dist, goalPan: goal.pan.clone(), tau, shift: { ...shift } };
   }
 
   // Back to a saved view; the follow point starts afresh at the next update.
@@ -343,6 +350,12 @@ export function createCameraRig(camera, { groundHeight = () => 0, groundRef = ()
     goal.pan.copy(v.goalPan);
     tau = v.tau;
     blend = -1;
+    if (v.shift) {
+      shift.x = v.shift.x;
+      shift.y = v.shift.y;
+      applyShift();
+    }
+    landing = true;
     anchorVel.set(0, 0, 0);
     started = false;
     retargeted = false;

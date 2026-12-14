@@ -83,6 +83,8 @@ void main() {
 	} else if ( kind > 2.5 ) {
 		alpha *= smoothstep( 0.0, 0.1, part ) * ( 1.0 - part ) * ( 1.0 - part );
 	}
+	// nothing thrown up by the wheels lands on the lens
+	size *= smoothstep( 0.3, 0.8, distance( centre, cameraPosition ) );
 	vec3 right = vec3( viewMatrix[ 0 ][ 0 ], viewMatrix[ 1 ][ 0 ], viewMatrix[ 2 ][ 0 ] );
 	vec3 up = vec3( viewMatrix[ 0 ][ 1 ], viewMatrix[ 1 ][ 1 ], viewMatrix[ 2 ][ 1 ] );
 	vec3 world = centre + ( right * corner.x + up * corner.y ) * size;

@@ -17,13 +17,17 @@ const FOG_TINT = 0xffe9b8; // haze on the sun's side
 const RIDGE_FOOT = 0xa67e5e; // the foot of the nearest ridge of the sky, where its stands of colour run together
 const VALLEY = 0x706357; // what distance ends in where the trees open over the valley: far forest in clear air, not mist
 const VISTA = { ledge: 1, field: 1 }; // zones that look out over the valley
+// valley mist: how much of what lies behind it it hides at most over the valley and seen from the woods, its wisps as least and added share, how far under and over its level it thins out, as shares of
+// the depth of its hollow, and how much of the blue of distance it takes
+const MIST = { most: 0.6, woods: 0.8, vista: 0.42, wisps: [0.45, 0.55], under: 1.8, over: 0.7, blue: 0.3 };
 const FALLOFF = 0.055; // per m of height: the fog thins to a third 20 m up
 const EYE = 1.6; // m above the ground at which a zone's fog density is meant
-const HAZE = { gain: 1.45, most: 0.04 }; // a misty morning: the woods hold this much more fog than the zone table states, up to this density per m; over the valley the air stays as clear as stated
+const HAZE = { gain: 1.9, most: 0.05, lie: 10 }; // a misty morning: the woods hold this much more fog than the zone table states, up to this density per m, in a layer lie m deep over the eye; over the valley the air stays as clear as stated
 const FOLLOW = 1.5; // s, low-pass of fog, exposure and shafts when the zone changes
 const SUN = 11; // sunlit litter comes out about five times as bright as shaded litter with the two below
 const HEMI = 0.7;
 const ENVIRONMENT = 0.6;
+const ENVIRONMENT_CUBE = 128; // texels a side of the filtered environment cube
 const SOFT = 0.15; // half width of the cookie edge, in cookie value: the sun is half a degree wide and the canopy is far above
 const REACH = 8; // m toward the sun at which the canopy over a point is read
 const POOL = [3.5, 0.85]; // m radius and openness of the sun pool on the bridge
@@ -186,7 +190,10 @@ vec3 hillside( vec3 behind, float az, float el, float drop, vec4 is, float row, 
 	float level = mean + is.w * ( 0.3 + 2.4 * skyline( az + 2.0, row + 0.53, low ) + 0.5 * skyline( az, row + 0.41, 5.0 * low ) + 0.22 * skyline( az, row + 0.77, 19.0 * low ) );
 	// behind the far hills it lies in banks with clear air between them, so no line of it runs the width of the valley
 	float banks = is.x > 500.0 ? 0.25 + 0.75 * smoothstep( - 0.14, 0.1, skyline( az + 0.7, row + 0.31, 3.0 * low ) ) : 1.0;
-	behind = mix( behind, mist, 0.88 * banks * ( 1.0 - smoothstep( level - 0.45 * is.w, level + 0.45 * is.w, el ) ) );
+	// thin, in wisps, thickest down in the fold and thinning upward a long way, so the hill behind shows through it and no edge is drawn
+	banks *= ${MIST.wisps[0].toFixed(2)} + ${MIST.wisps[1].toFixed(2)} * smoothstep( - 0.2, 0.2, skyline( az + 1.3, row + 0.63, 11.0 * low ) );
+	float lies = 1.0 - smoothstep( level - ${MIST.under.toFixed(2)} * is.w, level + ${MIST.over.toFixed(2)} * is.w, el );
+	behind = mix( behind, mix( mist, blue, ${MIST.blue.toFixed(2)} ), ${MIST.most.toFixed(2)} * banks * lies * lies );
 	if ( el > top + 2.5 * size ) return behind;
 	// rows of crowns below the crest, each row half a crown along from the last; the rows wander, so no contour lines show
 	float depth = ( top - el ) / ( 0.6 * size );
@@ -273,9 +280,11 @@ void main() {
 		ridge = mix( ridge, haze, mix( 0.02, 0.5, thick ) + 0.1 * glow + 0.3 * ( 1.0 - smoothstep( 0.0, nearTop, el ) ) );
 		col = mix( col, ridge, smoothstep( nearTop + aa, nearTop - aa, el ) );
 		// valley mist swallows the feet of the ridges: all of them where the air is thick, banks with lumpy tops and gaps between them where it is clear
-		float bankTop = mix( 0.003 + 0.024 * ( skyline( az, 0.45, 7.0 ) + 0.5 ) + 0.008 * skyline( az, 0.3, 23.0 ), 0.024, thick );
+		float bankTop = mix( 0.003 + 0.024 * ( skyline( az, 0.45, 7.0 ) + 0.5 ), 0.02 + 0.012 * ( skyline( az, 0.45, 7.0 ) + 0.5 ), thick ) + 0.008 * skyline( az, 0.3, 23.0 ) + 0.012 * skyline( az, 0.62, 61.0 );
 		float bank = mix( 0.06 + 0.74 * smoothstep( - 0.1, 0.12, skyline( az + 1.0, 0.91, 5.0 ) ), 1.0, thick );
-		col = mix( col, mix( haze, ${glsl(0xf0f2e8)}, 0.5 * uSkyVista ), bank * ( 1.0 - smoothstep( 0.0, max( bankTop, 0.002 ), el ) ) );
+		float under = 1.0 - smoothstep( - 0.3 * bankTop, max( 1.6 * bankTop, 0.003 ), el );
+		// over the open valley it is thin enough for the feet of the ridges to show through, and no whiter than the haze it rises into
+		col = mix( col, mix( haze, ${glsl(0xf0f2e8)}, 0.25 * uSkyVista ), bank * mix( ${MIST.woods.toFixed(2)}, ${MIST.vista.toFixed(2)}, uSkyVista ) * under * under );
 		float disc = smoothstep( 0.99996, 0.99999, dot( d, uSunDir ) );
 		vec3 sun = min( vec3( 1.0, 0.9, 0.7 ) * ( 2.0 * disc + 0.5 * pow( toSun, 400.0 ) + 0.3 * pow( toSun, 50.0 ) + 0.15 * pow( toSun, 8.0 ) ), 1.0 );
 		col = 1.0 - ( 1.0 - col ) * ( 1.0 - sun );
@@ -341,8 +350,9 @@ void main() {
 	gl_FragColor = vec4( col, 1.0 );
 }`;
 
-// the fog density drawn for a zone's own: thicker in the woods, as stated where the trees open
-const hazeOf = (density, vista) => Math.min(density * (HAZE.gain + (1 - HAZE.gain) * Math.min(1, Math.max(0, vista))), Math.max(density, HAZE.most));
+// the fog density drawn for a zone's own: thicker in the woods, as stated where the trees open; above: m the camera stands over the eye, out of the low mist
+const hazeOf = (density, vista, above = 0) =>
+  Math.min(density * (1 + (HAZE.gain - 1) * (1 - Math.min(1, Math.max(0, vista))) * Math.exp(-Math.max(0, above) / HAZE.lie)), Math.max(density, HAZE.most));
 
 // ---------------------------------------------------------------- light shafts
 
@@ -393,7 +403,10 @@ void main() {
 // ---------------------------------------------------------------- environment map
 
 // the steps of three's own fromEquirectangular (r187), called one a slice
-const PMREM_STEPS = ['_setSize', '_allocateTarget', '_textureToCubemap', '_applyPMREM'];
+const PMREM_STEPS = ['_setSize', '_allocateTarget', '_textureToCubemap', '_applyPMREM', '_renderCube'];
+const LINK_WAIT = 3000; // ms prepare() waits at most for the driver to link a shader of the filter
+const LINK_PAUSE = 40; // ms prepare() leaves a driver that cannot say when it is done to link a shader before the first draw with it
+const STILL_YIELDS = 1000; // empty slices in a row with the clock standing still after which a wait gives up: the clock is not a real one
 
 // Smooth value noise that repeats every `period` cells in x.
 function ring(x, y, period, seed) {
@@ -631,7 +644,7 @@ export function createAtmosphere(env) {
   if (preset.shafts) group.add(shafts);
 
   let environment = null; // render target of the PMREM
-  let making = null; // the filter, its picture and its target while the map is made over two slices
+  let making = null; // the filter, its picture and its target while the map is made over several slices
   // kept in the page for the next visit, which only sends the open map again and runs the filter again
   let opened = false;
   let picturePixels = null;
@@ -714,7 +727,35 @@ export function createAtmosphere(env) {
     opened = true;
   }
 
-  // three's filter is two renderer calls, the picture onto a cube and the cube filtered: a slice each. Its public call is the fallback.
+  // Slices of nothing for `ms` by the clock or until ready(); a clock that stands still, as on a page that pumps its own frames, ends them after STILL_YIELDS.
+  function* idle(ms, ready = () => false) {
+    const t0 = clock();
+    let last = t0;
+    let still = 0;
+    while (!ready() && clock() - t0 < ms && still < STILL_YIELDS) {
+      yield;
+      const now = clock();
+      still = now === last ? still + 1 : 0;
+      last = now;
+    }
+  }
+
+  // Compiles a shader of the filter and waits for the driver to link it in slices of nothing, so the first draw with it does not wait on the link.
+  function* linked(pmrem, material) {
+    pmrem._boxMesh.material = material;
+    if (!renderer.extensions.has('KHR_parallel_shader_compile')) {
+      // no way to ask: the commands go to the driver now and it links while other slices run
+      renderer.compile(pmrem._boxMesh, pmrem._cubeCamera.children[0]);
+      renderer.getContext().flush();
+      yield* idle(LINK_PAUSE);
+      return;
+    }
+    let done = false;
+    renderer.compileAsync(pmrem._boxMesh, pmrem._cubeCamera.children[0]).then(() => (done = true), () => (done = true));
+    yield* idle(LINK_WAIT, () => done);
+  }
+
+  // three's filter is a renderer call for the picture onto a cube and one for each mip level of the cube filtered: a slice each. Its public call is the fallback.
   function* makeEnvironment(pmrem, data, w, h) {
     const picture = new DataTexture(data, w, h, RGBAFormat, HalfFloatType);
     picture.mapping = EquirectangularReflectionMapping;
@@ -725,10 +766,39 @@ export function createAtmosphere(env) {
     let target;
     if (PMREM_STEPS.every((step) => typeof pmrem[step] === 'function')) {
       pmrem._setSize(w / 4);
+      // three makes the cube at least 256 texels a side; the paint, the clear coat and the spokes reflect a picture this blurred no worse from half that
+      pmrem._cubeSize = Math.min(pmrem._cubeSize, ENVIRONMENT_CUBE);
       target = making.target = pmrem._allocateTarget();
+      // the cube's storage and the picture's upload a slice, the draw of the picture onto the cube the next
+      renderer.initRenderTarget(target);
+      renderer.initTexture(picture);
+      yield 0.82;
       pmrem._textureToCubemap(picture);
-      yield 0.9;
-      pmrem._applyPMREM(target);
+      yield 0.85;
+      // the filter is a cube drawn for each mip level with uniforms of its own: noted first, then drawn a slice each, its shaders compiled a slice before
+      const cubes = [];
+      const draw = pmrem._renderCube;
+      pmrem._renderCube = (into, lod, material) => cubes.push([into, lod, material, Object.fromEntries(Object.entries(material.uniforms).map(([k, u]) => [k, u.value]))]);
+      try {
+        pmrem._applyPMREM(target);
+      } finally {
+        pmrem._renderCube = draw;
+      }
+      const compiled = new Set();
+      for (let i = 0; i < cubes.length; i++) {
+        const [into, lod, material, values] = cubes[i];
+        if (!compiled.has(material)) {
+          // then a first draw into the smallest level, which its own draw later covers
+          compiled.add(material);
+          yield* linked(pmrem, material);
+          for (const k in values) material.uniforms[k].value = values[k];
+          draw.call(pmrem, into, into.texture.mipmaps.length - 1, material);
+          yield 0.85 + (0.1 * i) / cubes.length;
+        }
+        for (const k in values) material.uniforms[k].value = values[k];
+        draw.call(pmrem, into, lod, material);
+        yield 0.85 + (0.1 * (i + 1)) / cubes.length;
+      }
     } else target = pmrem.fromEquirectangular(picture);
     making = null;
     environment = target;
@@ -814,7 +884,7 @@ export function createAtmosphere(env) {
       light.target.position.copy(v);
       light.position.copy(v).addScaledVector(sunDir, look.shadow.distance);
     },
-    // Slices of about SLICE ms but for the last three: compiling the filter's shader, the picture onto a cube and the cube filtered are one renderer call each, as long as the driver needs.
+    // Slices of about SLICE ms but for the last few: compiling a shader of the filter, the picture onto a cube and each mip level filtered are one renderer call each, as long as the driver needs.
     * prepare() {
       if (!opened) yield* fillOpen();
       yield 0.4;
@@ -825,6 +895,8 @@ export function createAtmosphere(env) {
         const pmrem = new PMREMGenerator(renderer);
         making = { pmrem, picture: null, target: null };
         pmrem.compileEquirectangularShader();
+        yield 0.7;
+        yield* linked(pmrem, pmrem._equirectMaterial);
         yield 0.8;
         yield* makeEnvironment(pmrem, data, 192, 96);
       }
@@ -844,7 +916,7 @@ export function createAtmosphere(env) {
       now.shaft += (shaftAt(s) - now.shaft) * k;
       now.vista += (vistaOf(zone) - now.vista) * k;
       const above = camera.position.y - course.groundY(camera.position.x, camera.position.z) - EYE;
-      fog.density = hazeOf(now.fog, now.vista) * Math.exp(-FALLOFF * Math.min(40, Math.max(-2, above)));
+      fog.density = hazeOf(now.fog, now.vista, above) * Math.exp(-FALLOFF * Math.min(40, Math.max(-2, above)));
       look.exposure = now.exposure;
       // one far colour for the ground, the trees and the land the sky draws behind them; it turns before the hills show
       const lead = Math.min(1, now.vista / 0.5);
