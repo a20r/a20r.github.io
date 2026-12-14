@@ -50,8 +50,12 @@ export function createPose({ sim, course }) {
     mem[X0] = xT[i] + (xT[i + 1] - xT[i]) * f;
     mem[Z0] = zT[i] + (zT[i + 1] - zT[i]) * f;
     mem[SLOPE] = -Math.atan(gradeT[i] + (gradeT[i + 1] - gradeT[i]) * f);
+    // the lean lags its goal by LEAN_TIME, so it aims at the bend that far ahead and does not lean out where a bend turns over
+    const ua = Math.min(Math.max((s + v * LEAN_TIME - S0) / DS, 0), LAST);
+    const ia = Math.floor(ua);
+    const ahead = kappaT[ia] + (kappaT[ia + 1] - kappaT[ia]) * (ua - ia);
     // kappa is positive in a left bend, and a positive lean tips the bike to the right
-    mem[LEAN_GOAL] = Math.min(Math.max(-Math.atan((v * v * kappa) / G), -LEAN_MAX), LEAN_MAX);
+    mem[LEAN_GOAL] = Math.min(Math.max(-Math.atan((v * v * ahead) / G), -LEAN_MAX), LEAN_MAX);
     mem[STEER_GOAL] = Math.atan((front[0] - rear[0]) * kappa);
     return true;
   }
@@ -94,8 +98,7 @@ export function createPose({ sim, course }) {
     // matrix = T(X0, 0, Z0) * Ry(psi) * T(-sRef, 0, side) * lean, column-major; Ry(psi) maps sim +X to (cos psi, 0, -sin psi)
     const ch = Math.cos(psi);
     const sh = Math.sin(psi);
-    // in a bend the centre line leaves the straight line the bike stands on, and the physics has both tyres on the centre line:
-    // the bike moves over by the mean of the two, or it would stand up to 19 mm out and 6 mm into a banked bend
+    // the physics has both tyres on the centre line, which a bend takes off the bike's straight line: the bike moves over by the mean of the two
     const ur = Math.min(Math.max((ax - S0) / DS, 0), LAST);
     const ir = Math.floor(ur);
     const uf = Math.min(Math.max((front[0] + RC_FRONT * nx - S0) / DS, 0), LAST);

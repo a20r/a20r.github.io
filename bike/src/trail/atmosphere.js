@@ -392,6 +392,9 @@ void main() {
 
 // ---------------------------------------------------------------- environment map
 
+// the steps of three's own fromEquirectangular (r187), called one a slice
+const PMREM_STEPS = ['_setSize', '_allocateTarget', '_textureToCubemap', '_applyPMREM'];
+
 // Smooth value noise that repeats every `period` cells in x.
 function ring(x, y, period, seed) {
   const ix = Math.floor(x);
@@ -624,9 +627,22 @@ export function createAtmosphere(env) {
   shafts.renderOrder = 10;
   let shaftsOn = !!preset.shafts;
   shafts.visible = false;
-  group.add(shafts);
+  // the ladder only takes shafts away: a tier that starts without them never draws them, and its compile leaves them out
+  if (preset.shafts) group.add(shafts);
 
   let environment = null; // render target of the PMREM
+  let making = null; // the filter, its picture and its target while the map is made over two slices
+  // kept in the page for the next visit, which only sends the open map again and runs the filter again
+  let opened = false;
+  let picturePixels = null;
+  // a map left half made, by a preparation that stopped or failed
+  const letGo = () => {
+    if (!making) return;
+    making.pmrem.dispose();
+    if (making.picture) making.picture.dispose();
+    if (making.target) making.target.dispose();
+    making = null;
+  };
   const vistaOf = (z) => (VISTA[z.a] || 0) * (1 - z.t) + (VISTA[z.b] || 0) * z.t;
   const now = { fog: zone.fogDensity, exposure: zone.exposure, shaft: 0, vista: vistaOf(zone), s: NaN };
   const skipped = new Set(); // materials already warned about
@@ -695,15 +711,27 @@ export function createAtmosphere(env) {
     }
     sun.uniforms.uTrailGround.value.set(low, span);
     openMap.needsUpdate = true;
+    opened = true;
   }
 
-  function makeEnvironment(pmrem, data, w, h) {
+  // three's filter is two renderer calls, the picture onto a cube and the cube filtered: a slice each. Its public call is the fallback.
+  function* makeEnvironment(pmrem, data, w, h) {
     const picture = new DataTexture(data, w, h, RGBAFormat, HalfFloatType);
     picture.mapping = EquirectangularReflectionMapping;
     picture.colorSpace = LinearSRGBColorSpace;
     picture.minFilter = picture.magFilter = LinearFilter;
     picture.needsUpdate = true;
-    environment = pmrem.fromEquirectangular(picture);
+    making = { pmrem, picture, target: null };
+    let target;
+    if (PMREM_STEPS.every((step) => typeof pmrem[step] === 'function')) {
+      pmrem._setSize(w / 4);
+      target = making.target = pmrem._allocateTarget();
+      pmrem._textureToCubemap(picture);
+      yield 0.9;
+      pmrem._applyPMREM(target);
+    } else target = pmrem.fromEquirectangular(picture);
+    making = null;
+    environment = target;
     look.environment = environment.texture;
     pmrem.dispose();
     picture.dispose();
@@ -760,8 +788,10 @@ export function createAtmosphere(env) {
       hook.trail = { hadCompile: own(material, 'onBeforeCompile'), hadKey, compile, key, floor, owner: id };
       material.onBeforeCompile = hook;
       // the stock key is the hook's text, which is now the same for every material: keep what told two materials apart
+      // made once: a transparent material drawn from both sides is looked up twice a frame
+      const stock = hadKey ? '' : `${compile.toString()}|trail-sun`;
       material.customProgramCacheKey = function () {
-        return `${hadKey ? key.call(this) : compile.toString()}|trail-sun`;
+        return stock || `${key.call(this)}|trail-sun`;
       };
       material.needsUpdate = true;
     },
@@ -784,17 +814,19 @@ export function createAtmosphere(env) {
       light.target.position.copy(v);
       light.position.copy(v).addScaledVector(sunDir, look.shadow.distance);
     },
-    // Slices of about SLICE ms but for the last two: compiling the filter's shader and filtering the picture are one renderer call each, as long as the driver needs.
+    // Slices of about SLICE ms but for the last three: compiling the filter's shader, the picture onto a cube and the cube filtered are one renderer call each, as long as the driver needs.
     * prepare() {
-      yield* fillOpen();
+      if (!opened) yield* fillOpen();
       yield 0.4;
       if (renderer && !environment) {
-        const data = yield* environmentPixels(192, 96, sunDir);
+        const data = picturePixels || (picturePixels = yield* environmentPixels(192, 96, sunDir));
         yield 0.6;
+        letGo();
         const pmrem = new PMREMGenerator(renderer);
+        making = { pmrem, picture: null, target: null };
         pmrem.compileEquirectangularShader();
         yield 0.8;
-        makeEnvironment(pmrem, data, 192, 96);
+        yield* makeEnvironment(pmrem, data, 192, 96);
       }
       yield 1;
     },
@@ -841,6 +873,7 @@ export function createAtmosphere(env) {
       sheets.dispose();
       shafts.material.dispose();
       openMap.dispose();
+      letGo();
       if (environment) environment.dispose();
       environment = null;
       look.environment = null;

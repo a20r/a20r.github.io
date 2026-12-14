@@ -79,10 +79,16 @@ export function fernGeometry(seed = 7) {
 
 // Marks the first n numbers of an instance buffer for the next upload.
 function sent(attribute, n) {
-  attribute.clearUpdateRanges();
-  attribute.addUpdateRange(0, n);
+  // one range an attribute, kept: a refill makes nothing new
+  let range = RANGES.get(attribute);
+  if (!range) RANGES.set(attribute, (range = { start: 0, count: 0 }));
+  range.start = 0;
+  range.count = n;
+  attribute.updateRanges.length = 0;
+  attribute.updateRanges.push(range);
   attribute.needsUpdate = true;
 }
+const RANGES = new WeakMap();
 
 // A sapling of height 1: a thin stem with three twigs, and sprays of leaves that lie nearly level at the twig ends, as striped maple and young beech hold them.
 export function saplingGeometry(seed = 7) {
@@ -113,7 +119,7 @@ export function saplingGeometry(seed = 7) {
     const a = t * 2.2 + rng();
     // the lowest twig starts a quarter of the way up and reaches furthest: leaves from the knee to the tip, not a ball on a stick
     const y = mix(0.24, 0.7, (t + rng() * 0.5) / 3);
-    const reach = mix(0.46, 0.27, t / 2) * mix(0.85, 1.15, rng());
+    const reach = mix(0.52, 0.32, t / 2) * mix(0.85, 1.15, rng());
     const end = [Math.cos(a) * reach, y + reach * 0.3, Math.sin(a) * reach];
     twig([[0.02, y, 0.02], end], [0.006, 0.002]);
     ends.push(end);
@@ -131,13 +137,13 @@ export function saplingGeometry(seed = 7) {
   ends.forEach((end, e) => {
     for (let c = 0; c < (e === 0 ? 2 : 1); c++) {
       const tilt = unit([(rng() - 0.5) * 0.7, 1, (rng() - 0.5) * 0.7]);
-      cardAt([end[0] + (rng() - 0.5) * 0.08, end[1] - 0.02 - 0.07 * c, end[2] + (rng() - 0.5) * 0.08], mix(0.2, 0.27, rng()) * (e === 0 ? 1 : 1.2), tilt, tiles[(e + c) % 2], rng() * 6.28);
+      cardAt([end[0] + (rng() - 0.5) * 0.08, end[1] - 0.02 - 0.07 * c, end[2] + (rng() - 0.5) * 0.08], mix(0.25, 0.33, rng()) * (e === 0 ? 1 : 1.2), tilt, tiles[(e + c) % 2], rng() * 6.28);
     }
   });
   for (let c = 0; c < 4; c++) {
     const a = c * 1.7 + rng();
     const end = ends[c % ends.length];
-    cardAt([end[0] * 0.55, end[1] - 0.12, end[2] * 0.55], mix(0.2, 0.28, rng()), unit([Math.cos(a), 0.25, Math.sin(a)]), tiles[c % 3], (rng() - 0.5) * 0.6);
+    cardAt([end[0] * 0.55, end[1] - 0.12, end[2] * 0.55], mix(0.25, 0.34, rng()), unit([Math.cos(a), 0.25, Math.sin(a)]), tiles[c % 3], (rng() - 0.5) * 0.6);
   }
   const wood = new BufferGeometry();
   wood.setAttribute('position', new BufferAttribute(new Float32Array(stem.position), 3));
@@ -356,12 +362,11 @@ export function createCover(env) {
         colours.set(colour, i * 3);
         if (i % 500 === 499) yield 0.5 * (KINDS.indexOf(kind) + i / n) / KINDS.length;
       }
-      // the most a refill can hold on this tier
+      // the most a refill can hold on this tier: the fullest window of its width, wherever the bike is, at the widest range the ladder gives back
       let most = 0;
-      const reach = rangeOf(kind);
-      for (let i = 0, lo = 0, hi = 0; i < n; i++) {
-        while (list[lo * RECORD] < list[i * RECORD] - reach) lo++;
-        while (hi < n && list[hi * RECORD] <= list[i * RECORD] + reach) hi++;
+      const width = 2 * Math.max(rangeOf(kind), DRAWN.range[kind] * (DRAWN.scaled.includes(kind) ? base.cover : 1));
+      for (let lo = 0, hi = 0; lo < n; lo++) {
+        while (hi < n && list[hi * RECORD] < list[lo * RECORD] + width) hi++;
         most = Math.max(most, hi - lo);
       }
       data[kind] = { list, n, matrices, colours, extra, capacity: Math.max(4, most) };

@@ -896,6 +896,11 @@ button.chip { padding: 0 12px; cursor: pointer; }
   transform: scaleX(var(--f, 0));
 }
 
+/* small labels over the glass of the ride take the body colour: the muted one falls under 4.5:1 where a bright forest shows through */
+#ui[data-scene="trail"] :is(.ride-pick-label, .ride-now .dim, .ride-travel, .ride-slow) { color: var(--body); }
+/* an upright phone: the force slider shows only with a tool that uses it, so the dock is one row while the camera has the touch */
+#ui[data-scene="trail"][data-layout="sheet"] .dock .force:has(input:disabled) { display: none; }
+
 /* ---- ride strip: two thumb buttons and a row of chips; above the dock, thumb buttons at the edges */
 #ui[data-scene="trail"] .ride {
   position: absolute;
@@ -1016,10 +1021,10 @@ button.chip { padding: 0 12px; cursor: pointer; }
   .ride-sheet .fine { display: none; }
 }
 #ui[data-layout="sheet"] .ride-sheet { right: calc(var(--gap) + var(--safe-r)); bottom: calc(var(--dock-h) + var(--sheet-ext) + 16px + var(--ride-h, 0px)); }
+/* desktop: above the strip at the right, clear of the bike in the middle of the picture */
 #ui[data-layout="desktop"] .ride-sheet {
-  left: calc((var(--inset-l) + 100% - var(--inset-r)) / 2);
+  right: calc(var(--inset-r) + var(--gap) + var(--safe-r));
   bottom: calc(var(--gap) + var(--safe-b) + var(--dock-h) + 16px + var(--ride-h, 0px));
-  transform: translateX(-50%);
 }
 #ui[data-layout="side"] .ride-sheet { top: calc(var(--top-h) + var(--gap) * 3 + var(--safe-t) + 56px); right: calc(var(--gap) + var(--inset-r)); }
 #ui[data-layout="side"] .ride-sheet .fine { display: none; }
@@ -1124,6 +1129,10 @@ button.chip { padding: 0 12px; cursor: pointer; }
   transition: opacity 0.6s ease, visibility 0s linear 0.6s;
 }
 #ui[data-scene="trail"].is-idle .ride-readout { top: calc(var(--gap) + var(--safe-t)); left: calc(var(--gap) + var(--safe-l)); }
+/* desktop: the Parts pane folded for the ride keeps its heading at the top left, and the readout and end card stand under it */
+#ui[data-scene="trail"][data-touch] { --pane-head: 46px; }
+#ui[data-scene="trail"][data-layout="desktop"]:not(.is-idle):has(.panel-left > .pane.is-collapsed) .ride-readout,
+#ui[data-scene="trail"][data-layout="desktop"]:has(.panel-left > .pane.is-collapsed) .ride-card:not([hidden]) { top: calc(var(--top-h) + var(--gap) * 3 + var(--safe-t) + var(--pane-head, 42px)); }
 
 @media (prefers-reduced-motion: reduce) {
   .veil, .veil.is-lifting, .veil-bar > span, .ride-toast, .ride-toast.is-on, #ui[data-scene="trail"] .ride-readout { transition: none; }

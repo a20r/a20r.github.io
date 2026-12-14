@@ -53,6 +53,7 @@ const STALLS = 3;
 const GAIN = 0.08; // a step that shortens the frame by less than this share is undone, and the next rung is tried in its place
 const FLOOR = 1 / 30; // s, slower than this on the last rung and the readout says so
 const NEAR = 0.05; // a step that would lower the pixel ratio by no more than this is not worth taking
+const CASTERS = ['none', 'reduced', 'all']; // cheapest first
 
 // The rungs of the plan in order; a rung the plan takes in two steps has two rows.
 // done: the settings already hold what the step would bring, so it is skipped. set: the step. device: the pixel ratio of the screen.
@@ -147,6 +148,30 @@ export function createLadder({ tier = 'desktop', apply = () => {}, locked = fals
     }
   }
 
+  // One tier down at once for a device whose entry was too slow (DESIGN 10.5): the next preset, kept cheaper where the settings already were; false when locked or lowest.
+  function drop() {
+    const now = kept[kept.length - 1];
+    const at = TIER_NAMES.indexOf(now.tier);
+    if (stopped || at < 0 || at >= TIER_NAMES.length - 1) return false;
+    const lower = TIER_NAMES[at + 1];
+    const state = { tier: lower, ...TIERS[lower] };
+    for (const key of Object.keys(state)) {
+      const was = now[key];
+      if (typeof was === 'number' && key !== 'cardSize' && was < state[key]) state[key] = was;
+      else if (was === false) state[key] = false;
+    }
+    if (now.cards < TIERS[lower].cards) state.cardSize = now.cardSize;
+    if (CASTERS.indexOf(now.casters) < CASTERS.indexOf(state.casters)) state.casters = now.casters;
+    state.pixelRatio = Math.min(state.pixelRatio, device);
+    kept.push(state);
+    numbers.push(0);
+    next = 0;
+    trial = 0;
+    slow = 0;
+    settle();
+    return true;
+  }
+
   // After the tab was hidden or the scene entered, the next frames say nothing about speed.
   function rest() {
     frames = 0;
@@ -161,6 +186,8 @@ export function createLadder({ tier = 'desktop', apply = () => {}, locked = fals
     // the number the plan gives the last step in force, 1 to 9; 0 on the tier preset
     get planRung() { return numbers[numbers.length - 1]; },
     get state() { return kept[kept.length - 1]; },
+    // the tier whose preset the settings in force started from: the device's, or a lower one after drop()
+    get tier() { return kept[kept.length - 1].tier; },
     // no rung is left to try below this one
     get bottom() { return pending() === RUNGS.length; },
     // forced from the address: such a ladder never steps
@@ -169,5 +196,6 @@ export function createLadder({ tier = 'desktop', apply = () => {}, locked = fals
     get tooSlow() { return tooSlow; },
     sample,
     rest,
+    drop,
   };
 }

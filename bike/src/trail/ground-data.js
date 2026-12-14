@@ -14,7 +14,7 @@ export const COLS = 2 * (INNER.length + OUTER.length) - 1;
 // fine rows also over every roller and dip, and for `brook` m of trail to either side of the brook, so the channel keeps its banks
 export const ROWS = { coarse: 0.5, fine: 0.25, finest: 0.05, tolerance: 0.0015, brook: 3.5 };
 // the bridge deck: planks per bridge, m between planks, m of plank thickness, and m the ground lies under the plank tops
-export const PLANKS = { count: 30, gap: 0.02, thick: 0.04, sink: 0.16 };
+export const PLANKS = { count: 30, gap: 0.02, thick: 0.08, sink: 0.16 };
 // chunks kept drawn: from this far behind the bike to this far past the tier's far distance, m of trail; along: the share of a level look down the trail that counts as all of it
 export const KEPT = { behind: 40, ahead: 10, along: 0.8 };
 

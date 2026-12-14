@@ -97,7 +97,9 @@ function saveStudio(ctx) {
   // what a part of the model remembers of the riding so far, such as how far the fork's travel ring was pushed
   kept.latches = [];
   bike.root.traverse((o) => {
-    if (o.userData.latch) kept.latches.push([o.userData.latch, o.userData.latch.get()]);
+    const latch = o.userData.latch;
+    // a copy made through JSON keeps the name without the functions
+    if (latch && typeof latch.get === 'function' && typeof latch.set === 'function') kept.latches.push([latch, latch.get()]);
   });
   kept.ground = terrainView ? terrainView.mesh.visible : true;
   return kept;

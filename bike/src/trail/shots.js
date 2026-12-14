@@ -25,15 +25,15 @@ export const SHOTS = {
   chaseHigh: { kind: 'rail', back: 4.2, up: 2.0, out: 0.25, lag: 0.3, ahead: 2.5, look: 0.9, fov: 50, rush: 4, portrait: { back: 4.9, up: 2.3, fov: 63 } },
   chaseOver: { kind: 'rail', back: 6, up: 3.2, out: 0, lag: 0.35, ahead: 1.5, look: 0.7, fov: 55, rush: 0, portrait: { back: 6.6, up: 3.5, fov: 68 } },
   // fallback: the shot used in its place where the drone is off
-  // under the crowns, not over them: the boles stand round the picture and the leaves close its top
-  drone: { kind: 'rail', back: 9.5, up: 9, out: 0, lag: 0, ahead: 0, look: SUBJECT, fov: 42, rush: 0, fallback: 'chaseOver', portrait: { back: 9.5, up: 9, fov: 56 } },
+  // over the crowns, looking down about 70 degrees: the canopy frames the trail and the cut-away line of foliage.js opens the leaves between camera and bike
+  drone: { kind: 'rail', back: 7, up: 20, out: 0, lag: 0, ahead: 0, look: SUBJECT, fov: 36, rush: 0, fallback: 'chaseOver', portrait: { back: 7, up: 20, fov: 50 } },
   // where the orbit rig starts from when it is chosen by name, and its lens
   orbit: { kind: 'rail', back: 4.2, up: 1.9, out: 0, lag: 0, ahead: 0, look: 0.85, fov: 40, rush: 0, portrait: { back: 4.2, up: 1.9, fov: 52 } },
   // bar: `ahead` of the middle of the bike, `up` above the tread, pitched by `pitch` degrees, taking `follow` of the slope and the lean; `smooth`: the low-pass the caller gives both
   bar: { kind: 'bar', ahead: -0.4, up: 1.6, pitch: -14, follow: 0.3, smooth: 0.2, fov: 80, rush: 4, portrait: { fov: 90 } },
   // wheel: `ahead` of the front axle and `out` to one side, `up` above the ground there and never under `level` above the tread; looks at the axle, `look` above the tread
   // inside the cleared corridor, so no trunk can stand in it
-  wheel: { kind: 'wheel', ahead: 1.1, out: 0.65, side: 1, up: 0.45, level: 0.2, look: 0.37, fov: 45, rush: 0, portrait: { fov: 60, frame: 0.27 } },
+  wheel: { kind: 'wheel', ahead: 1.1, out: 0.65, side: 1, up: 0.45, level: 0.2, look: 0.37, fov: 45, rush: 0, portrait: { fov: 60, frame: 0.36 } },
   // side: `out` to one side (1 is downhill), `up` above the hillside there, level with the bike
   // 0.6 m inside the 7 m lanes, more than a trunk radius
   side: { kind: 'side', side: 1, out: 6.4, up: 1.2, ahead: 0, fov: 35, rush: 0, portrait: { fov: 47 } },
@@ -43,7 +43,8 @@ export const SHOTS = {
 };
 // fixed, the locked-off cameras: the authored position `spot` and lens of course-data; pans with the bike, `lag` seconds behind it
 CAMERAS.forEach((c, spot) => {
-  SHOTS[c.id] = { kind: 'fixed', spot, lag: 0.15, fov: c.fov, rush: 0, portrait: { fov: c.fov + 15 } };
+  // portrait: the bike at the top of the lower 40 percent, so a camera near the ground is tipped up into the sky 3 degrees less
+  SHOTS[c.id] = { kind: 'fixed', spot, lag: 0.15, fov: c.fov, rush: 0, portrait: { fov: c.fov + 15, frame: 0.35 } };
 });
 // portrait.frame: how far up the picture the subject sits in portrait, the same for every shot that does not say
 for (const id in SHOTS) if (!(SHOTS[id].portrait.frame > 0)) SHOTS[id].portrait.frame = PORTRAIT_FRAME;
@@ -54,7 +55,7 @@ export const MOTION = { from: 5, to: 9, amplitude: 0.004, hz: 9 };
 // where the director cuts to each moving shot, m along the course; no row is shorter than 2.5 s at cruise 9
 const MOVES = [
   [-Infinity, 'opening'], [SHOTS.opening.until, 'chase'], [40, 'side'], [75, 'chaseLow'], [137, 'bar'], [190, 'drone'], [266, 'chase'], [315, 'wheel'], [338, 'chase'],
-  [394, 'bar'], [446, 'chase'], [494, 'chaseHigh'], [548, 'chase'], [600, 'sideUphill'], [638, 'chase'],
+  [394, 'bar'], [454, 'chase'], [494, 'chaseHigh'], [555, 'chase'], [600, 'sideUphill'], [638, 'chase'],
 ];
 // rows of { from, to, shot } in rising order: the shot is on from `from` up to `to`
 export const DIRECTOR = [...MOVES.map(([from, shot]) => ({ from, shot })), ...CAMERAS.map((c) => ({ from: c.from, shot: c.id }))]

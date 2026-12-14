@@ -144,11 +144,11 @@ export const ZONES = {
 // locked-off cameras: s and d on the course (d positive to the right), h above the ground there, lens in degrees; from: where the director cuts to it
 // starting values that the plan does not give: every fov, h of wall, the side of wall and field, and s, d and h of berm3
 export const CAMERAS = [
-  { id: 'wall', from: 112, s: 122, d: 2.5, h: 1.0, fov: 40 },
-  { id: 'berm3', from: 246, s: 256, d: -1.0, h: 0.4, fov: 40 },
-  { id: 'brook', from: 420, s: 435, d: 5, h: 0.6, fov: 40 },
-  { id: 'ledge', from: 520, s: 540, d: -4, h: 0.5, fov: 40 },
-  { id: 'field', from: 664, s: 708, d: -3.4, h: 0.9, fov: 36 }, // uphill of the tread: the bike comes out of the woods, passes, and stops with the valley behind it
+  { id: 'wall', from: 112, s: 127, d: 3.2, h: 0.9, fov: 46 }, // 5 m below the wall line, so it runs across the picture instead of end on
+  { id: 'berm3', from: 246, s: 256, d: -2.5, h: 0.6, fov: 50 }, // far enough for the berm wall and the lean
+  { id: 'brook', from: 428, s: 435, d: 5, h: 0.6, fov: 40 },
+  { id: 'ledge', from: 532, s: 540, d: -4, h: 0.5, fov: 40 }, // from 520 a trunk stood between it and the bike
+  { id: 'field', from: 696, s: 708, d: -3.4, h: 0.9, fov: 36 }, // uphill of the tread: the bike comes out of the woods, passes, and stops with the valley behind it
 ];
 
 // where the canopy density is forced down; the spans of field and birch are read from the place table, not stated as masks in the plan

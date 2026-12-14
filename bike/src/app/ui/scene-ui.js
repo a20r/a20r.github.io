@@ -68,6 +68,7 @@ export function createSceneUI(app, root) {
   const offs = []; // removers of the listeners on the trail's session
   const undo = []; // removers of every other listener
   const marked = new Map(); // studio control -> whether it was inert before the trail
+  const folded = []; // studio panes the trail folded on a desktop
   let active = false; // the trail is the scene and its chrome is up
   let bare = false; // the page was asked for without chrome, for captures
   let target = null; // the scene a switch is heading for
@@ -224,6 +225,10 @@ export function createSceneUI(app, root) {
       }
       // the studio never stopped under the veil; the load ends behind it
       dropped = true;
+    } else if (veil.dataset.kind === 'load' && here() === 'trail') {
+      // the press waited behind a quick entry: the trail stands now, so the owner is taken back
+      go('studio');
+      return;
     }
     target = null;
     bar.sync();
@@ -631,9 +636,29 @@ export function createSceneUI(app, root) {
     slowBtn.release();
   }
 
+  // Desktop: the studio's open panes fold to their headings for the ride, so the forest has the window; a click on one opens it as in the studio.
+  function fold() {
+    if (root.dataset.layout !== 'desktop') return;
+    for (const pane of root.querySelectorAll('.panel > .pane:not(.is-collapsed)')) {
+      const toggle = pane.querySelector('.pane-toggle');
+      if (!toggle) continue;
+      toggle.click();
+      folded.push(pane);
+    }
+  }
+
+  // The panes the trail folded open again, unless they were opened on the way.
+  function unfold() {
+    for (const pane of folded.splice(0)) {
+      const toggle = pane.querySelector('.pane-toggle');
+      if (toggle && pane.classList.contains('is-collapsed')) toggle.click();
+    }
+  }
+
   function arrive(trail) {
     active = true;
     root.dataset.scene = 'trail';
+    fold();
     const { session } = trail;
     from = session.station;
     top = 0;
@@ -656,6 +681,7 @@ export function createSceneUI(app, root) {
     for (const off of offs.splice(0)) off();
     for (const [row, was] of marked) unmark(row, was);
     rode = null;
+    unfold();
     hush();
     // the studio's root had no class attribute before the trail gave it one
     if (!root.classList.length) root.removeAttribute('class');

@@ -21,7 +21,7 @@ const LENS_TIME = 0.4; // s for the lens to ease to the free camera's
 const RESUME_AFTER = 10; // s without a camera command after which a paused director takes the camera back
 const CLEARANCE = 0.3; // m a camera keeps above the ground
 const CRASH_HOLD = 4; // s at most the crash view stays when no respawn follows
-const SIGHT = { points: 5, reach: 0.8, rounds: 4, margin: 1.25 }; // the crash view's line to the bike: points tested on it, the share of the line they span, tries, and how much further than needed it slides
+const SIGHT = { points: 16, reach: 0.8, rounds: 6, margin: 1.25, least: 0.1 }; // the crash view's line to the bike: points tested on it, the share of the line they span, tries, how much further than needed it slides, and m it slides at the least
 const LONGEST = 0.25; // s, the longest frame the filters take in one step
 const RIG_FLOOR = 0.06; // m over the scene's reference line: lower than this the rig's orbit does not stand
 const RIG_LOWEST = -20 * DEG; // and it does not look up at the bike more steeply than this
@@ -209,10 +209,17 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
   function sight(p) {
     mem[SIDE_X] = 0;
     mem[SIDE_Z] = 0;
+    // the side it first slides to, kept: a trunk square on the line would otherwise send it back and forth
+    let way = 0;
     for (let round = 0; round < SIGHT.rounds; round++) {
-      let blocked = false;
-      const ax = p.x + mem[SIDE_X];
-      const az = p.z + mem[SIDE_Z];
+      let worst = 0;
+      // from where the push-out will leave the camera, or the line it clears is not the line it sees along
+      near.set(p.x + mem[SIDE_X], p.y, p.z + mem[SIDE_Z]);
+      scenery.pushOut(near);
+      const ax = near.x;
+      const az = near.z;
+      mem[SIDE_X] = ax - p.x;
+      mem[SIDE_Z] = az - p.z;
       const lx = shot.subject[0] - ax;
       const lz = shot.subject[2] - az;
       const length = Math.hypot(lx, lz) || 1;
@@ -224,15 +231,15 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
         near.set(x, p.y + (shot.subject[1] - p.y) * t, z);
         scenery.pushOut(near);
         if (near.x === x && near.z === z) continue;
-        // only the way across the line helps, and the camera end has to move further than the point on it
+        // only the way across the line helps, and the camera end has to move further than the point on it; never by less than SIGHT.least,
+        // or a point at the edge of the push-out is never quite cleared
         const across = ((near.x - x) * -lz + (near.z - z) * lx) / length;
-        const slide = ((across < 0 ? -1 : 1) * Math.max(Math.abs(across), Math.hypot(near.x - x, near.z - z)) * SIGHT.margin) / (1 - t);
-        mem[SIDE_X] += (-lz / length) * slide;
-        mem[SIDE_Z] += (lx / length) * slide;
-        blocked = true;
-        break;
+        if (!way) way = across < 0 ? -1 : 1;
+        worst = Math.max(worst, (Math.max(Math.abs(across), Math.hypot(near.x - x, near.z - z), SIGHT.least) * SIGHT.margin) / (1 - t));
       }
-      if (!blocked) return;
+      if (!worst) return;
+      mem[SIDE_X] += (-lz / length) * way * worst;
+      mem[SIDE_Z] += (lx / length) * way * worst;
     }
   }
 

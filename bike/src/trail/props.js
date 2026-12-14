@@ -23,13 +23,13 @@ const STONES = {
 };
 // the heap of small stones and leaves a wall's fieldstones lie on: m between sections, then each point of a section as [m from the middle, m high]
 const CORE = { step: 1, reach: 0.8, section: [[-0.62, 0], [-0.3, 0.26], [0, 0.34], [0.3, 0.26], [0.62, 0]], clear: 0.35 };
-const BOARD = { wide: 0.75, high: 0.5, thick: 0.03, up: 2.1, ahead: 7.5 }; // the name board: m, m over the foot of its tree, and how far up the trail it faces
+const BOARD = { wide: 0.75, high: 0.5, thick: 0.03, up: 1.3, ahead: 3.4 }; // the name board: m, m over the foot of its tree, and how far up the trail it faces, where the opening shot stands
 const BLAZE = { wide: 0.07, high: 0.18, up: 1.65, ahead: 9 };
 // the brook: m of it drawn up and down the hill from the trail, m between falls, m a fall runs, water over the bed at the head of a pool, how much a pool surface slopes
-const WATER = { up: 26, down: 30, pool: [1.5, 2.9], fall: 0.42, skin: 0.07, slope: 0.03, half: 2.2, clear: 1.5, run: 0.55 };
+const WATER = { up: 26, down: 30, pool: [1.5, 2.9], fall: 0.42, skin: 0.07, slope: 0.03, half: 1.6, clear: 1.5, run: 0.55 };
 // the valley as the sky draws it: [m away, m of crest over the floor, m of ups and downs, row of the noise, turns round the horizon]
 const HILLS = { near: [330, 19, 30, 0.67, 2], far: [650, 23, 40, 0.47, 2] };
-const VALLEY = { drawn: 0.46, haze: 0.46, size: 1.08 }; // share of the true distance the valley is drawn at, inside the camera's far plane; share of the far colour laid over it; how much larger than life a building is, to read at 650 m
+const VALLEY = { drawn: 0.46, haze: 0.55, size: 0.94 }; // share of the true distance the valley is drawn at, inside the camera's far plane; share of the far colour laid over it; how much larger than life a building is, to read at 650 m
 const HOUSE = { long: 6.4, wide: 4.6, eaves: 2.5, ridge: 4.0, floor: 0.15, skirt: 1.4, shed: 2.3 };
 // reflectance: the palette of the design is the lit picture, about 1.4 times these
 const TINTS = {
@@ -38,7 +38,7 @@ const TINTS = {
   sap: 0x2f7cc4, main: 0x0c0d0e, core: 0x4a4640,
 };
 // display colours of the valley, hazy by hand: they are drawn as they are
-const FAR = { hay: 0x77794a, hayLit: 0x9c9558, barn: 0x7c4034, barnLit: 0xa9543f, roof: 0xbfc1bd, white: 0xd9d7d0, whiteShade: 0xaab0ba, slate: 0x5a5c66, hedge: 0x5a4a2c };
+const FAR = { hay: 0x77794a, hayLit: 0x9c9558, barn: 0x7c4034, barnLit: 0xa9543f, roof: 0x8c8983, white: 0xd9d7d0, whiteShade: 0xaab0ba, slate: 0x5a5c66, hedge: 0x5a4a2c };
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 const mix = (a, b, t) => a + (b - a) * t;
@@ -265,7 +265,7 @@ void main() {
 	if ( vMix.x < 0.5 ) {
 		// stone breaks along planes: its light comes partly from the facet under the pixel
 		vec3 facet = normalize( cross( dFdx( vWorld ), dFdy( vWorld ) ) );
-		n = normalize( mix( n, facet, 0.35 ) );
+		n = normalize( mix( n, facet, 0.55 ) );
 		float mottle = texture2D( uNoise, vWorld.xz / 0.9 ).r;
 		float grain = texture2D( uNoise, vUv * 2.3 ).g;
 		vec3 rock = texture2D( uRock, vUv ).rgb / vec3( 0.254, 0.263, 0.248 );
@@ -273,8 +273,8 @@ void main() {
 		// moss keeps to the top and the shaded side, in cushions
 		vec3 moss = texture2D( uMoss, vUv * 1.6 ).rgb;
 		float lay = smoothstep( 0.55, 0.75, vMix.y * ( 0.45 + 0.55 * smoothstep( - 0.2, 0.7, n.y ) ) + 0.45 * ( grain - 0.5 ) + 0.2 * ( mottle - 0.5 ) );
-		// lichen in pale grey-green patches on stone that has lain long
-		albedo = mix( albedo, vec3( 0.43, 0.45, 0.37 ) * ( 0.7 + 0.6 * grain ), 0.55 * smoothstep( 0.6, 0.7, texture2D( uNoise, vUv * 0.83 + 0.21 ).a ) );
+		// lichen in grey-green patches on stone that has lain long and dry
+		albedo = mix( albedo, vec3( 0.3, 0.32, 0.26 ) * ( 0.7 + 0.6 * grain ), 0.5 * ( 1.0 - max( vMix.z, 0.0 ) ) * smoothstep( 0.6, 0.7, texture2D( uNoise, vUv * 0.83 + 0.21 ).a ) );
 		albedo = mix( albedo, moss * vec3( 0.85, 1.0, 0.7 ), lay );
 		// leaves come to rest on the level parts
 		vec3 litter = texture2D( uLitter, vWorld.xz / ${TILE.litter.toFixed(1)} ).rgb;
@@ -395,38 +395,42 @@ varying vec4 vFlow;
 ${sunPars}
 void main() {
 	float fall = vFlow.y;
-	float speed = mix( 0.3, 2.2, fall );
-	// long soft ripples run with the water and small ones cross them: a tilt of a few degrees, or the skin breaks into bands
+	float speed = mix( 0.12, 2.2, fall );
+	// a pool is nearly still, two scales of slow swirl that do not line up; only the run below a fall is rough
 	vec2 at = vec2( vWorld.x, vFlow.x );
-	vec4 r1 = texture2D( uNoise, at * vec2( 0.55, 0.21 ) - vec2( 0.0, uTime * speed * 0.2 ) );
-	vec4 r2 = texture2D( uNoise, at * vec2( 1.7, 1.1 ) + vec2( 0.37, - uTime * speed * 0.45 ) );
-	vec3 n = normalize( vec3( ( r1.r - 0.5 ) * 0.2 + ( r2.g - 0.5 ) * 0.12, 1.0, ( r1.b - 0.5 ) * 0.2 + ( r2.a - 0.5 ) * 0.12 + 0.8 * fall ) );
+	float rough = mix( 0.3, 1.0, smoothstep( 0.0, 0.3, fall ) );
+	// the noise has 16 cells to a unit: ripples of half a metre and a fifth of one
+	vec4 r1 = texture2D( uNoise, at * vec2( 0.13, 0.11 ) + vec2( 0.03 * sin( 0.13 * uTime ), - uTime * speed * 0.06 ) );
+	vec4 r2 = texture2D( uNoise, at * vec2( 0.29, 0.34 ) + vec2( 0.37, - uTime * speed * 0.14 ) );
+	vec3 n = normalize( vec3( ( ( r1.r - 0.5 ) * 0.2 + ( r2.g - 0.5 ) * 0.12 ) * rough, 1.0, ( ( r1.b - 0.5 ) * 0.2 + ( r2.a - 0.5 ) * 0.12 ) * rough + 0.8 * fall ) );
 	vec3 view = normalize( cameraPosition - vWorld );
 	float facing = max( dot( n, view ), 0.0 );
-	float mirror = 0.04 + 0.62 * pow( 1.0 - facing, 4.0 );
+	float mirror = 0.04 + 0.5 * pow( 1.0 - facing, 4.0 );
 	float sun = trailSunAt( vWorld );
 	vec2 open = trailOpenAt( vWorld );
 	vec3 ambient = mix( uGroundLight, uSkyLight, 0.85 );
-	// what shows through: pale amber over the shallows, dark tea where it is deep
+	// what shows through: dim amber over the shallows, dark tea where it is deep
 	float depth = vFlow.w * ( 1.0 - 0.75 * smoothstep( 0.35, 1.0, abs( vFlow.z ) ) );
-	vec3 body = mix( ${glsl(linear(0x7a5c36, 0.55))}, ${glsl(linear(0x2a1c0e, 0.6))}, smoothstep( 0.04, 0.34, depth ) );
-	// the bed shows through: cobbles and the dark between them, dimmer the deeper the water
-	vec4 bed = texture2D( uNoise, vWorld.xz * 0.83 );
-	body *= mix( 1.0, 0.3 + 0.95 * bed.r * bed.g * 2.0, 0.75 - 0.4 * smoothstep( 0.04, 0.34, depth ) ) * ( 0.86 + 0.28 * r2.b );
+	vec3 body = mix( ${glsl(linear(0x4c3b26, 0.5))}, ${glsl(linear(0x1a120a, 0.6))}, smoothstep( 0.04, 0.3, depth ) );
+	// the bed shows through: rounded cobbles with dark gaps, clear at the edge and lost in the deep middle
+	vec4 bed = texture2D( uNoise, vWorld.xz * 0.55 + ( n.xz - vec2( 0.0, 0.8 * fall ) ) * 0.02 );
+	float cobble = smoothstep( 0.38, 0.58, bed.r ) * ( 0.65 + 0.7 * bed.g );
+	float clear = 1.0 - smoothstep( 0.06, 0.4, depth );
+	body *= mix( 1.0, 0.45 + 0.75 * cobble, 0.3 + 0.6 * clear ) * ( 0.92 + 0.16 * r2.b );
 	vec3 col = body * ( ambient + uSunLight * ( 0.55 * sun ) );
-	// the skin: the crowns over the brook in broad soft patches, and the pale sky only through their gaps
-	float gap = open.x * smoothstep( 0.46, 0.74, texture2D( uNoise, vWorld.xz * 0.07 + n.xz * 0.12 ).g );
-	vec3 crown = mix( ${glsl(linear(0x1d2618))}, ${glsl(linear(0x57431f))}, r1.a * r2.b );
-	vec3 above = mix( crown, ${glsl(linear(0xb4bcc4))}, gap ) * ( ambient * mix( 1.5, 2.0, gap ) + uSunLight * ( 0.1 * sun ) );
+	// the skin: the crowns over the brook and the pale sky through their gaps, in broad still shapes whose edges a ripple only bends
+	float gap = open.x * smoothstep( 0.64, 0.9, texture2D( uNoise, vWorld.xz * 0.025 + n.xz * 0.01 ).g );
+	vec3 crown = mix( ${glsl(linear(0x141a10))}, ${glsl(linear(0x40361a))}, texture2D( uNoise, vWorld.xz * 0.035 + n.xz * 0.01 ).a );
+	vec3 above = mix( crown, ${glsl(linear(0x8e979e))}, gap ) * ( ambient * mix( 1.4, 1.7, gap ) + uSunLight * ( 0.1 * sun ) );
 	col = mix( col, above, mirror * ( 1.0 - 0.7 * fall ) );
 	col += uSunLight * ( sun * 0.3 * pow( max( dot( reflect( - view, n ), uSunDir ), 0.0 ), 160.0 ) );
 	// white water: streaks down the face of a fall and a broken tail below it, most in mid stream, and no two falls alike
-	vec4 r3 = texture2D( uNoise, at * vec2( 2.6, 0.22 ) - vec2( 0.0, uTime * speed * 0.3 ) );
-	float streak = smoothstep( 0.35, 0.75, r3.g + 0.4 * ( r2.r - 0.5 ) );
+	vec4 r3 = texture2D( uNoise, at * vec2( 0.6, 0.05 ) - vec2( 0.0, uTime * speed * 0.06 ) );
+	float streak = smoothstep( 0.6, 0.85, r3.g + 0.3 * ( r2.r - 0.5 ) );
 	float reach = fall * ( 1.0 - 0.45 * smoothstep( 0.35, 1.0, abs( vFlow.z ) ) ) * mix( 0.66, 1.0, texture2D( uNoise, vec2( 0.31, vFlow.x * 0.045 ) ).b );
-	float foam = smoothstep( 0.3, 0.75, reach * ( 0.45 + 0.75 * streak ) );
+	float foam = smoothstep( 0.45, 0.9, reach * ( 0.3 + 0.9 * streak ) );
 	foam = max( foam, 0.45 * smoothstep( 0.86, 1.0, abs( vFlow.z ) ) * smoothstep( 0.5, 0.8, r2.b ) * smoothstep( 0.05, 0.3, fall ) );
-	vec3 white = vec3( 0.7, 0.74, 0.74 ) * ( ambient * 1.3 + uSunLight * ( 0.5 * sun ) );
+	vec3 white = vec3( 0.6, 0.64, 0.64 ) * ( ambient * 1.2 + uSunLight * ( 0.45 * sun ) );
 	col = mix( col, white, foam );
 	gl_FragColor = vec4( col, 1.0 );
 	#include <tonemapping_fragment>
@@ -937,7 +941,7 @@ export function createProps(env) {
     }
     // A farmer's wall is laid, not heaped: flat stones along its line, in three courses that break joint. The records give two rounds of stones;
     // each is drawn flat, and every face stone carries a second one.
-    const FLAT = { long: 0.62, high: 0.24, deep: 0.46, warm: 0.84, gain: 0.82, moss: 0.5 };
+    const FLAT = { long: 0.68, high: 0.22, deep: 0.46, warm: 1.08, gain: 0.4, moss: 0.6 };
     for (const wall of walls) {
       let lo = wall[0];
       let hi = wall[0];
@@ -1086,7 +1090,7 @@ export function createProps(env) {
       const i = P.board[4];
       const o = i * RECORD;
       course.fromWorld(trees[o], trees[o + 2], near);
-      course.toWorld(near[0] - BOARD.ahead, near[1] * 0.25, at);
+      course.toWorld(near[0] + BOARD.ahead, near[1] * 0.25, at);
       board(i, at[0], at[2]);
     }
     if (P.blazes) for (let b = 0; b < P.blazes.length; b += PROP) blaze(P.blazes[b + 4]);
@@ -1232,17 +1236,17 @@ export function createProps(env) {
     const rnd = lcg(scatter.seed * 91 + 29);
     const batch = binAt(plan.x);
     batch.mark(plan.x, WATER.half);
-    const round = { sides: shape.sides + 1, rings: shape.rings };
+    const round = { sides: shape.sides + 3, rings: shape.rings };
     const lay = (x, z, big, sunk, moss, wet) => {
       if (plan.keep && Math.hypot(x - plan.keep[0], z - plan.keep[2]) < WATER.clear) return;
       // on a bank a stone lies on its low side, or it would hang in the air
       let low = ground(x, z);
       for (const [ox, oz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) low = Math.min(low, ground(x + ox * 0.3 * big, z + oz * 0.3 * big));
-      const y = low + big * (0.5 - sunk);
+      const y = low + big * (0.5 - sunk - 0.12);
       course.fromWorld(x, z, near);
       // beside the deck a stone stays under the level of the tread
       if (Math.abs(near[1]) < MASKS.corridor + 0.6 && y + 0.6 * big > course.profile(near[0]) - 0.3) return;
-      stone(batch, [x, y, z], rnd() * 6.283, big, (rnd() - 0.5) * 0.4, moss, rnd, round, { wet, gain: 0.9, warm: 0.8, closed: true, foot: [x, y - big * 0.5, z] });
+      stone(batch, [x, y, z], rnd() * 6.283, big, (rnd() - 0.5) * 0.4, moss, rnd, round, { wet, gain: 0.36, warm: 0.94, closed: true, foot: [x, y - big * 0.5, z] });
     };
     let t0 = now();
     for (let r = 0; r < rows.length; r++) {
@@ -1251,12 +1255,12 @@ export function createProps(env) {
         const big = clamp((row.depth + 0.12) / 0.75, 0.3, 0.56);
         const gap = (rnd() - 0.5) * 0.5;
         for (const side of [-1, 1]) {
-          lay(plan.x + gap + side * (0.28 + 0.5 * big + 0.1 * rnd()), row.z - 0.05 + 0.2 * rnd(), big * (0.85 + 0.3 * rnd()), 0.22, 0.5 * rnd(), 0.7);
-          if (rnd() < 0.6) lay(plan.x + side * (row[side < 0 ? 'left' : 'right'] + 0.05), row.z + 0.3 * (rnd() - 0.5), 0.26 + 0.24 * rnd(), 0.3, 0.4 + 0.5 * rnd(), 0.35);
+          lay(plan.x + gap + side * (0.28 + 0.5 * big + 0.1 * rnd()), row.z - 0.05 + 0.2 * rnd(), big * (0.85 + 0.3 * rnd()), 0.22, 0.5 * rnd(), 0.9);
+          if (rnd() < 0.6) lay(plan.x + side * (row[side < 0 ? 'left' : 'right'] + 0.05), row.z + 0.3 * (rnd() - 0.5), 0.26 + 0.24 * rnd(), 0.3, 0.4 + 0.5 * rnd(), 0.65);
         }
       } else if (row.fall < 0.1 && rnd() < 0.7) {
         const side = rnd() < 0.5 ? -1 : 1;
-        lay(plan.x + side * (row[side < 0 ? 'left' : 'right'] + 0.1 + 0.5 * rnd()), row.z + (rnd() - 0.5), 0.25 + 0.27 * rnd(), 0.32, 0.5 + 0.4 * rnd(), 0.15);
+        lay(plan.x + side * (row[side < 0 ? 'left' : 'right'] + 0.1 + 0.5 * rnd()), row.z + (rnd() - 0.5), 0.25 + 0.27 * rnd(), 0.32, 0.5 + 0.4 * rnd(), 0.6);
       }
       if (now() - t0 > SLICE) {
         yield 0.5 + 0.5 * (r / rows.length);

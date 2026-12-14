@@ -17,7 +17,7 @@ const SLICE = 2; // ms of building before prepare() gives way
 // m of trail around the bike in which bumps are drawn: behind, and ahead as a share of the tier's far distance within limits; a look back swaps the two
 const SHOWN = { behind: 30, ahead: [0.55, 35, 70], along: 0.8, big: 40 };
 const SPARE = 70; // m of far distance under which the stones beside the wheel line are left out
-const LEAVES = { stone: 0.5, plank: 0.16 }; // how thickly single fallen leaves lie on the level top of a stone and on the deck: rock shows as rock
+const LEAVES = { stone: 0.18, plank: 0.16 }; // how thickly single fallen leaves lie on the level top of a stone and on the deck: rock shows as rock
 const SKIRT = 0.2; // m over the ground at which no soil lies on a block any more
 const FOOT = 1.07; // the foot of a rock as a share of its outline
 const ROOTS = { reach: [0.5, 1.25], swing: 0.3, girth: [1.25, 0.6] }; // m a root runs out to either side, m its end swings along the trail, its thickness toward the tree and away from it
@@ -27,7 +27,7 @@ const SILLS = { reach: 0.8 };
 const ROCKS = { reach: [0.18, 0.31], lie: 0.45, rough: [0.6, 1.18], high: [1.25, 1.9], low: [0.6, 1.1], wide: 1.6 };
 const RIPPLES = { reach: [0.3, 0.52] }; // m from the wheel line where a braking bump starts to fall and where it is gone
 const COBBLES = { each: 1.6, d: [0.2, 1.0], r: [0.05, 0.15], margin: 1.2, sectors: 6 }; // stones beside the wheel line of a rock garden: per m, m from the centre line, m of radius, m before and after the garden
-const STRINGER = { d: 0.27, r: 0.075, over: 0.12, sides: 8, each: 1 }; // the two logs under the deck: m from the centre line, radius, m past each end, sides, m per piece
+const STRINGER = { d: 0.27, r: 0.1, over: 0.12, sides: 8, each: 1 }; // the two logs under the deck: m from the centre line, radius, m past each end, sides, m per piece
 const DECK = { end: 0.03, turn: 0.016 }; // m a plank end is off the line, rad a plank lies off square
 // the ledge rocks: a row along the lip of each step, loose ones below a big drop, and backs of bedrock along the sides of the rock slab; none nearer the wheel line than `from`
 const BLOCKS = {
@@ -202,12 +202,15 @@ const FRAGMENT_COLOUR = `
 	if ( fStone ) {
 		// weather: the faces that hold the damp are dark, a pale crust of lichen grows on the dry tops, moss in the hollows and low down
 		diffuseColor.rgb *= mix( 0.8, 1.0, fTop ) * mix( 0.8, 1.08, fPatch.g );
-		float fLichen = smoothstep( 0.56, 0.7, fPatch.a + 0.4 * ( fGrain - 0.5 ) ) * ( 0.35 + 0.65 * fTop ) * smoothstep( 0.25, 0.6, vFeature.w );
-		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.3, 0.34, 0.25 ) * ( 0.7 + 0.6 * fRock.g ), 0.62 * fLichen );
+		float fLichen = smoothstep( 0.6, 0.78, fPatch.a + 0.4 * ( fGrain - 0.5 ) ) * ( 0.35 + 0.65 * fTop ) * smoothstep( 0.25, 0.6, vFeature.w );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.36, 0.37, 0.32 ) * ( 0.7 + 0.6 * fRock.g ), 0.45 * fLichen );
+		// schist splits in layers: fine dark seams run level round the faces that are not tops
+		float fSeam = smoothstep( 0.78, 0.96, fract( vFeatureAt.y / 0.085 + 0.35 * fMottle + 0.15 * fGrain ) );
+		diffuseColor.rgb *= 1.0 - 0.38 * fSeam * ( 1.0 - fTop );
 		// cushions a hand or two across, more of them where the stone is damp and near the ground
 		float fCushion = texture2D( uFeatureNoise, fAt / 0.55 + 0.63 ).b;
-		float fMoss = smoothstep( 0.56, 0.66, 0.6 * fCushion + 0.4 * fPatch.b + 0.22 * ( 1.0 - vFeature.w ) + 0.1 * ( fGrain - 0.5 ) ) * smoothstep( 0.4, 0.8, fLevel );
-		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.066, 0.092, 0.034 ) * ( 0.55 + 0.9 * fGrain ), 0.85 * fMoss );
+		float fMoss = smoothstep( 0.6, 0.76, 0.6 * fCushion + 0.4 * fPatch.b + 0.22 * ( 1.0 - vFeature.w ) + 0.1 * ( fGrain - 0.5 ) ) * smoothstep( 0.4, 0.8, fLevel );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.05, 0.066, 0.03 ) * ( 0.55 + 0.9 * fGrain ), 0.75 * fMoss );
 	}
 	// a root lies half in the ground: soil and old leaves up its flanks, bark only along its back
 	float fFoot = fStone ? 0.16 : vFeature.z < 1.5 ? 0.2 : 0.03;

@@ -48,6 +48,7 @@ uniform vec4 uCard; // size factor, flutter in m, self shade per crown radius, w
 uniform vec2 uFade;
 uniform vec3 uWindow; // m from the bike at which a plant starts to sink and is gone, and m behind the bike that are drawn
 uniform vec4 uRect;
+uniform vec2 uSwitch; // clear and edge on (1) or off (0), for the materials compiled with them
 #ifdef PARTICLE_BOX
 	attribute vec4 iSeed;
 	uniform vec3 uBox;
@@ -118,6 +119,7 @@ void main() {
 		#endif
 		float away = distance( centre, cameraPosition );
 		#ifdef CLEAR
+		if ( uSwitch.x > 0.5 ) {
 			size *= smoothstep( ${NEAR_CLEAR[0].toFixed(2)}, ${NEAR_CLEAR[1].toFixed(2)}, away );
 			vec3 cut = uCutB - uCutA;
 			float cutLength = dot( cut, cut );
@@ -125,6 +127,7 @@ void main() {
 				vec3 onLine = uCutA + cut * clamp( dot( centre - uCutA, cut ) / cutLength, 0.0, 1.0 );
 				size *= smoothstep( ${CUT_CLEAR[0].toFixed(2)}, ${CUT_CLEAR[1].toFixed(2)}, distance( centre, onLine ) );
 			}
+		}
 		#endif
 		#ifdef FADE
 			size *= 1.0 - smoothstep( uFade.x, uFade.y, distance( centre.xz, uBikePos.xz ) );
@@ -196,6 +199,7 @@ varying vec3 vTint;
 varying vec3 vNormal;
 varying vec3 vLight;
 #ifdef EDGE
+	uniform vec2 uSwitch;
 	varying vec3 vWorld;
 #endif
 #include <common>
@@ -207,9 +211,11 @@ void main() {
 	float mip = max( 0.0, 0.5 * log2( max( dot( dFdx( texel ), dFdx( texel ) ), dot( dFdy( texel ), dFdy( texel ) ) ) ) );
 	float cover = leaf.a * ( 1.0 + 0.3 * ( mip + uSoft ) );
 	#ifdef EDGE
+	if ( uSwitch.y > 0.5 ) {
 		// a flat card seen along its plane is a line: let it go
 		vec3 face = normalize( cross( dFdx( vWorld ), dFdy( vWorld ) ) );
 		cover *= smoothstep( 0.04, 0.3, abs( dot( face, normalize( vWorld - cameraPosition ) ) ) );
+	}
 	#endif
 	#ifdef A2C
 		float alpha = clamp( ( cover - uLeaf.z ) / max( fwidth( cover ), 0.0001 ) + 0.5, 0.0, 1.0 );
@@ -275,8 +281,11 @@ export function createFoliage(env) {
       const defines = {};
       if (smooth) defines.A2C = '';
       if (atmosphere) defines.TRAIL_FOG_SUN = '';
+      // near and far crowns, and ferns and saplings, share one program a family: clear and edge are compiled in and switched by uSwitch
+      const family = !!(options.crown || options.wake);
+      // always in this order: the program is told apart by the order of its defines as well
       for (const [option, define] of [['crown', 'CROWN'], ['wind', 'WIND'], ['wake', 'WAKE'], ['clear', 'CLEAR'], ['fade', 'FADE'], ['edge', 'EDGE'], ['grow', 'GROW'], ['single', 'SINGLE'], ['particle', 'PARTICLE']]) {
-        if (options[option]) defines[define] = '';
+        if (options[option] || (family && (define === 'CLEAR' || define === 'EDGE'))) defines[define] = '';
       }
       if (options.particle && options.box) defines.PARTICLE_BOX = '';
       const fade = options.fade || [1e6, 2e6];
@@ -303,6 +312,7 @@ export function createFoliage(env) {
           uFade: { value: new Vector2(fade[0], fade[1]) },
           uWindow: { value: new Vector3(1e6, 2e6, 1e6) },
           uRect: { value: new Vector4(singles[0], singles[1], singles[2] - singles[0], singles[3] - singles[1]) },
+          uSwitch: { value: new Vector2(options.clear ? 1 : 0, options.edge ? 1 : 0) },
           uBox: { value: new Vector3(box[0], box[1], box[2]) },
           uFall: { value: new Vector4(1.1, 0.5, 0.14, 2) },
         },

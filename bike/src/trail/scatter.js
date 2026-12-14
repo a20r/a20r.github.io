@@ -35,7 +35,7 @@ export const SIZES = [
 
 // the count of a record without its mesh, and so the most its mesh may hold; a snag draws its wood only
 export const TRIANGLES = {
-  wood: [[336, 24], [280, 24], [304, 24], [264, 24], [100, 24]], // per archetype at the [near, far] level
+  wood: [[336, 24], [240, 24], [292, 24], [240, 24], [108, 24]], // per archetype at the [near, far] level
   cards: [[96, 40], [78, 32], [84, 36], [56, 24], [120, 36]], // leaf cards of two triangles; a tier's card share is a draw range, so a crown draws ceil(cards * share) of them
   cover: { fern: 56, sapling: 48, leafPile: 2, boulder: 120, log: 80 },
 };
@@ -86,7 +86,8 @@ const UPRIGHT = 6; // m from the centre line within which nothing leans
 const SNAGS = 0.043; // one standing dead tree in 23 or so
 // trunk gates, pairs of large stems the trail passes between
 export const GATES = {
-  first: 3, // m of trail to the first
+  first: 3, // m of trail to the first, as the spacing counts
+  start: 0.2, // m of trail where the first pair stands: it flanks the bike at the start, and the opening shot looks back at it
   gap: [12, 20], // m between gates
   edge: [1.2, 2], // m from the tread edge to the trunk
   stagger: 1.5, // m the two stems may be apart along the trail
@@ -104,6 +105,8 @@ export const SUGARHOUSE = { s: 70, d: -30, clear: 6, radius: 3.5 }; // 30 m uphi
 const FERNS = { edge: 1.1, drift: 1.2, patch: 0.08, zones: { sugarbush: 0.25, hardwood: 1, birch: 1, hemlock: 0.08, ledge: 0.35, field: 0 }, low: [0.18, 0.4], tall: [0.25, 0.6] };
 const THICKETS = { every: [20, 40], stems: [10, 40], out: [4, 16], zones: ['hardwood'] };
 const SAPLINGS = { perArea: 4, reach: 16, height: [0.3, 3], striped: [30, 50], seedlings: 0.25, shrubs: 0.35, hobblebush: 24, edge: 1.2 };
+// young trees in the eye-level band away from the tread, stems per metre of trail in clumps: without them a side view is a colonnade; edge: more of them where the wood meets the field
+const UNDERSTORY = { zones: { sugarbush: 0.9, hardwood: 1, birch: 0.9, ledge: 0.5, hemlock: 0.1, field: 0 }, out: [3, 24], clump: [2, 4], height: [1.2, 3], edge: [24, 2.5], tints: [[5, 0.3], [4, 0.22], [3, 0.16], [7, 0.14], [1, 0.12], [2, 0.06]] };
 const LEAVES = { perMetre: 5, beyond: 0.5, size: [0.09, 0.16] };
 const BOULDERS = { beside: 0.3, places: ['rocks', 'ledge'], elsewhere: 0.04, radius: [0.25, 1.15], edge: 1 };
 export const LOGS = { every: 50, length: [6, 13], radius: [0.12, 0.24], out: [4, 18], tries: 40, pitch: 0.5 }; // pitch: m between the collider circles along a fallen trunk
@@ -314,7 +317,7 @@ export function* scatterSteps(course, { seed = course.seed } = {}) {
       if (cameraSide(s, side)) continue;
       const kind = birches ? 3 : 0;
       const [radius, scale] = sized(kind, 0.6 + 0.4 * H(q, 1, 11), H(q, 1, 12));
-      const at = s + GATES.stagger * (H(q, 1, 13) - 0.5);
+      const at = (g ? s : GATES.start) + GATES.stagger * (H(q, 1, 13) - 0.5);
       course.toWorld(at, side * (lerp(tables.halfWidth, at) + GATES.edge[0] + (GATES.edge[1] - GATES.edge[0]) * H(q, 1, 19)), P3);
       const lean = 0.03 * H(q, 1, 16);
       const yaw = TAU * H(q, 1, 17);
@@ -458,7 +461,8 @@ export function* scatterSteps(course, { seed = course.seed } = {}) {
     if (i % 512 === 511) yield 0.55;
     if (treeKind[i] !== 0 || treeSpecies[i] !== 0 || treeX(i) < sapX[0] || treeX(i) > sapX[1]) continue;
     course.fromWorld(treeX(i), treeZ(i), near);
-    if ((treeFlags[i] & FLAGS.gate) && board < 0 && near[1] > 0) board = i;
+    // the board hangs on the uphill tree of the first gate, which the opening shot has in its picture
+    if ((treeFlags[i] & FLAGS.gate) && board < 0 && near[1] < 0) board = i;
     if (near[0] < firstPlace.s0 || near[0] > firstPlace.s1 || Math.abs(near[1]) > SAP.reach || (treeFlags[i] & FLAGS.snag)) continue;
     treeFlags[i] |= FLAGS.sapPost;
     trees[i * RECORD + 7] *= 0.5;
@@ -716,6 +720,33 @@ export function* scatterSteps(course, { seed = course.seed } = {}) {
     const z = lerp(TZ, BROOK.s) + (rp() < 0.5 ? -1 : 1) * (2 + 14 * rp());
     const height = 0.6 + rp();
     sapling(x, z, height, 9, false);
+  }
+
+  const ru = stream(71);
+  for (let s0 = sMin + 4, m = 1; s0 < fieldEdge - 1; s0++, m++) {
+    if (m % PIECE === 0) yield 0.8;
+    const edge = s0 > fieldEdge - UNDERSTORY.edge[0] ? UNDERSTORY.edge[1] : 1;
+    let left = whole(zoneShare(UNDERSTORY.zones, s0) * edge, ru);
+    while (left > 0) {
+      const side = ru() < 0.5 ? -1 : 1;
+      beside(s0 + ru(), side * (UNDERSTORY.out[0] + (UNDERSTORY.out[1] - UNDERSTORY.out[0]) * ru()));
+      const cx = P3[0];
+      const cz = P3[2];
+      const tint = pick(UNDERSTORY.tints, ru());
+      const stems = Math.min(left, UNDERSTORY.clump[0] + Math.floor((UNDERSTORY.clump[1] - UNDERSTORY.clump[0] + 1) * ru()));
+      for (let k = 0; k < stems; k++, left--) {
+        const reach = 1.4 * Math.sqrt(ru());
+        const angle = TAU * ru();
+        const x = cx + reach * Math.cos(angle);
+        const z = cz + reach * Math.sin(angle);
+        const height = UNDERSTORY.height[0] + (UNDERSTORY.height[1] - UNDERSTORY.height[0]) * ru() ** 0.7;
+        // its sprays reach about half its height sideways: none hangs over the tread
+        course.fromWorld(x, z, near);
+        if (Math.abs(near[1]) < halfWidth(near[0]) + 0.6 * height) continue;
+        // copper is young beech, which keeps to the hardwoods; under the sugar maples it is a maple seedling still green
+        sapling(x, z, height, tint === 5 && (near[0] < 100 || !zoneIs(['hardwood', 'ledge', 'birch', 'hemlock'], near[0])) ? 3 : tint, true);
+      }
+    }
   }
 
   // single leaves lying on the tread and its shoulders
