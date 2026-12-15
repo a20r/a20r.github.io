@@ -34,7 +34,7 @@ const PUSH_TRUNK = 38 * DEG;
 const STAND_X = 0.17; // m: a foot on the ground, the rider stands astride in front of the saddle's nose
 const STAND_Y = 0.55; // until the ground under the planted foot is known
 const STAND_LEG = 0.92; // of thigh plus shin from the hip to the planted ankle: the standing leg nearly straight, short of the give
-const STAND_Z = -0.05;
+const STAND_Z = -0.03; // m toward the planted foot, in the tipped bike's plane
 const STAND_TRUNK = 70 * DEG;
 
 // weight with the terrain
@@ -89,7 +89,7 @@ const RISE = 0.33; // of the absorb spent going down
 const STOP_SPEED = 0.3; // m/s
 const STOP_TIME = 0.4; // s under STOP_SPEED before a foot goes down
 const GO_SPEED = 0.35; // m/s at which the foot goes back on its pedal
-const TILT = 6 * DEG; // the bike leans onto the planted foot, in the picture only
+const TILT = 8 * DEG; // the bike leans onto the planted foot, in the picture only
 const STEP_UP = 0.1; // m a foot lifts on its way between ground and pedal
 const FOOT_OUT = 0.33; // m from the centre plane to the planted cleat
 const FOOT_AHEAD = 0.25; // m ahead of the bottom bracket: the ball of the foot under the hip of the stance
@@ -845,7 +845,7 @@ export function createMotion({ skeleton, course }) {
       const k = targets.knees[i];
       k[0] = 1;
       k[1] = 0.1;
-      k[2] = sg * (KNEE_BASE * (1 - 0.5 * seat) + KNEE_OUT * inside + (state.footSide === sg ? 0.3 * foot : 0));
+      k[2] = sg * (KNEE_BASE * (1 - 0.5 * seat) + KNEE_OUT * inside + (state.footSide === sg ? 0.3 : 0.4) * foot);
       const e = targets.elbows[i];
       e[0] = -0.3;
       e[1] = -0.1;
