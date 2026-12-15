@@ -9,7 +9,7 @@ import { register } from 'node:module';
 import { createCourse } from '../src/trail/course.js';
 import { CAMERAS, MASKS, G, WHEELBASE } from '../src/trail/course-data.js';
 import { buildScatter, eachCollider, pushOut, RECORD } from '../src/trail/scatter.js';
-import { SHOTS, DIRECTOR, MOTION, directorShot, directorRow, withoutDrone, evaluate, rush, shake } from '../src/trail/shots.js';
+import { SHOTS, DIRECTOR, MOTION, directorShot, directorRow, withoutDrone, evaluate, eyeView, rush, shake } from '../src/trail/shots.js';
 
 // cameras.js and the rig import three.js by its bare name, which the page's import map points at the vendored build
 const vendor = new URL('../vendor/', import.meta.url).href;
@@ -33,7 +33,8 @@ const ACCEL = 1.2; // m/s^2, more than the bike gains from rest
 // points of the settled bike: m ahead of the axle midpoint, above the ground, to the right
 const GRIP = [0.2, 1.01, 0.35];
 const TYRE_TOP = [0.59, 0.75, 0];
-const MIDDLE = [0, 0.6, 0];
+// the middle of the bike and its rider, which the shots frame
+const MIDDLE = [0, 0.9, 0];
 
 const course = createCourse();
 const scatter = buildScatter(course);
@@ -264,11 +265,11 @@ test('trail shots: evaluate fills position, target, up, subject, lens and span f
   assert.ok(broken.position.every(Number.isFinite) && broken.target.every(Number.isFinite) && Number.isFinite(broken.fov));
 });
 
-test('trail shots: the chase rides the centre line 3.6 m and 0.3 s behind, 1.45 m up, toward the outside of a bend', () => {
+test('trail shots: the chase rides the centre line 2.7 m and 0.2 s behind, 1.95 m up, toward the outside of a bend', () => {
   const near = [0, 0];
   const C = SHOTS.chase;
-  // close enough that the bike is the subject: a quarter nearer than the 4.6 m of the first cut
-  assert.deepEqual([C.back, C.lag, C.up, C.fov], [3.6, 0.3, 1.45, 60]);
+  // close enough that bike and rider are the subject, high enough that the trail ahead reads over the rider's shoulders
+  assert.deepEqual([C.back, C.lag, C.up, C.ahead, C.look, C.fov], [2.7, 0.2, 1.95, 3.5, 1.1, 60]);
   for (const v of [0, 5, 7, 9]) {
     for (let s = 10; s <= 700; s += 3.7) {
       const out = evaluate('chase', poseAt(s, v), course, WIDE, 0);
@@ -280,18 +281,18 @@ test('trail shots: the chase rides the centre line 3.6 m and 0.3 s behind, 1.45 
       const kappa = course.curvature(at);
       if (Math.abs(kappa) > 1 / 14) assert.ok(Math.abs(near[1] - 0.25 * Math.sign(kappa)) < 1e-3, `fully outside in a tight bend at ${s}: ${near[1].toFixed(3)}`);
       if (Math.abs(kappa) < 1e-4) assert.ok(Math.abs(near[1]) < 0.01, 'on the centre line on a straight');
-      assert.ok(Math.abs(out.position[1] - (railY(at) + C.up)) < 1e-9, '1.45 m above the rail');
-      const [X, Z] = course.position(s + 2.5);
-      assert.ok(Math.hypot(out.target[0] - X, out.target[2] - Z) < 1e-9 && Math.abs(out.target[1] - (railY(s + 2.5) + 0.9)) < 1e-9, 'looks 2.5 m ahead of the bike, 0.9 m up');
+      assert.ok(Math.abs(out.position[1] - (railY(at) + C.up)) < 1e-9, '1.95 m above the rail');
+      const [X, Z] = course.position(s + C.ahead);
+      assert.ok(Math.hypot(out.target[0] - X, out.target[2] - Z) < 1e-9 && Math.abs(out.target[1] - (railY(s + C.ahead) + C.look)) < 1e-9, 'looks 3.5 m ahead of the bike, 1.1 m up');
       assert.equal(out.fov, C.fov);
     }
   }
   const tall = evaluate('chase', poseAt(100, 0), course, TALL, 0);
   const wide = evaluate('chase', poseAt(100, 0), course, WIDE, 0);
-  assert.deepEqual([C.portrait.back, C.portrait.up, C.portrait.fov], [4.3, 1.75, 75]);
+  assert.deepEqual([C.portrait.back, C.portrait.up, C.portrait.fov], [3.3, 2.2, 75]);
   assert.equal(tall.fov, 75);
-  assert.ok(Math.abs(course.fromWorld(tall.position[0], tall.position[2])[0] - (100 - 4.3)) < 0.02, 'portrait stands 4.3 m back');
-  assert.ok(Math.abs(tall.position[1] - wide.position[1] - (railY(100 - 4.3) + 1.75 - railY(100 - 3.6) - 1.45)) < 1e-9, 'and 1.75 m up');
+  assert.ok(Math.abs(course.fromWorld(tall.position[0], tall.position[2])[0] - (100 - 3.3)) < 0.02, 'portrait stands 3.3 m back');
+  assert.ok(Math.abs(tall.position[1] - wide.position[1] - (railY(100 - 3.3) + 2.2 - railY(100 - 2.7) - 1.95)) < 1e-9, 'and 2.2 m up');
   // the rail does not drop with the ledge: across the 0.3 m step it moves by less than a tenth of that per metre
   for (let s = 530; s < 560; s += 0.05) assert.ok(Math.abs(railY(s + 0.05) - railY(s)) < 0.02);
   // the other rail cameras
@@ -303,70 +304,53 @@ test('trail shots: the chase rides the centre line 3.6 m and 0.3 s behind, 1.45 
   }
 });
 
-test('trail shots: the opening stands ahead and to the right of the bike inside the cleared corridor, pans with it and ends exactly on the chase', () => {
-  const { ahead, right, up, hold, until } = SHOTS.opening;
-  assert.deepEqual([ahead, up, SHOTS.opening.fov, SHOTS.opening.portrait.fov], [3.2, 0.5, 38, 50], 'the first picture of the plan');
+test('trail shots: the opening leads the bike, ahead and to the right of it inside the cleared corridor, and looks back at bike and rider as it rises', () => {
+  const { ahead, right, up, rise, until } = SHOTS.opening;
+  assert.deepEqual([ahead, up, rise, SHOTS.opening.fov, SHOTS.opening.portrait.fov], [3.2, 0.55, 1.0, 40, 52], 'the first picture of the plan');
   // push-out starts 0.25 m from a trunk, and no trunk surface is nearer the centre line than the corridor mask
   assert.ok(right > 0.5 && right <= MASKS.corridor - 0.25 + 1e-9, `${right} m to the right`);
   const rest = poseAt(0, 0);
   const start = evaluate('opening', rest, course, WIDE, 0);
   const local = course.fromWorld(start.position[0], start.position[2]);
   assert.ok(Math.abs(local[0] - ahead) < 1e-6 && Math.abs(local[1] - right) < 1e-6, `ahead and to the right: ${fmt(local)}`);
-  assert.ok(Math.abs(start.position[1] - (railY(ahead) + up)) < 1e-9, '0.5 m above the trail');
-  assert.equal(start.fov, 38);
-  assert.equal(evaluate('opening', rest, course, TALL, 0).fov, 50);
+  assert.ok(Math.abs(start.position[1] - (railY(ahead) + up)) < 1e-9, '0.55 m above the trail');
+  assert.equal(start.fov, 40);
+  assert.equal(evaluate('opening', rest, course, TALL, 0).fov, 52);
   const seen = project(start, WIDE, bikePoint(rest, MIDDLE));
-  assert.ok(Math.abs(seen.x) < 0.05 && Math.abs(seen.y) < 0.05 && seen.depth > 3, 'it looks back at the bike');
-  // the sun stands ahead and to the right, so the camera has it behind
-  const sun = [0.72, 0.342, 0.604];
-  const view = [start.target[0] - start.position[0], start.target[1] - start.position[1], start.target[2] - start.position[2]];
-  assert.ok(view[0] * sun[0] + view[1] * sun[1] + view[2] * sun[2] < -0.8 * Math.hypot(...view), 'the opening is front lit');
+  assert.ok(Math.abs(seen.x) < 0.05 && Math.abs(seen.y) < 0.05 && seen.depth > 3, 'it looks back at the bike and its rider');
+  // the sun stands ahead and to the right, so the camera has it behind; on the ground, since the camera looks up at the rider
+  const sun = [0.72, 0.604];
+  const view = [start.target[0] - start.position[0], start.target[2] - start.position[2]];
+  assert.ok(view[0] * sun[0] + view[1] * sun[1] < -0.85 * Math.hypot(...view) * Math.hypot(...sun), 'the opening is front lit');
 
   // the speed the bike has from rest: 0.9 m/s^2 at first, measured 4.4 m/s at 8.4 m
   const speedAt = (s) => Math.sqrt(2 * 1.1 * Math.max(s, 0));
+  // the top of the helmet and the ground under the tyres, either end of the bike: the whole rider and bike stay in the picture
+  const ends = [[0, 1.85, 0], [0.6, 0, 0], [-0.6, 0, 0]];
   for (const aspect of [WIDE, TALL]) {
     let last = null;
     for (let s = 0; s <= until + 1e-9; s += 0.05) {
       const pose = poseAt(s, speedAt(s));
       const out = evaluate('opening', pose, course, aspect, 0);
       const d = course.fromWorld(out.position[0], out.position[2]);
-      assert.ok(Math.abs(d[1]) <= right + 1e-6 && d[1] > -1e-6, `inside the corridor, never left of the centre line: ${d[1].toFixed(3)} at ${s.toFixed(2)}`);
-      const middle = bikePoint(pose, MIDDLE);
-      const gap = Math.hypot(out.position[0] - middle[0], out.position[1] - middle[1], out.position[2] - middle[2]);
-      assert.ok(gap > 0.6, `${gap.toFixed(2)} m from the middle of the bike at ${s.toFixed(2)}`);
-      if (s <= hold) {
-        assert.deepEqual(out.position, start.position, 'it stands still until the bike has gone by');
-        assert.equal(out.fov, aspect > 1 ? 38 : 50);
-        if (aspect > 1) {
-          const at = project(out, aspect, out.subject);
-          assert.ok(Math.abs(at.x) < 1e-6 && Math.abs(at.y) < 1e-6, 'the bike is dead centre');
-        }
-      } else {
-        const at = project(out, aspect, middle);
-        assert.ok(at.depth > 0.5 && Math.abs(at.x) < 0.3 && at.y > -0.85 && at.y < 0.3, `the bike stays in the picture: ${at.x.toFixed(2)}, ${at.y.toFixed(2)} at ${s.toFixed(2)}`);
+      assert.ok(Math.abs(d[0] - s - ahead) < 0.02, `it keeps ${ahead} m ahead of the bike: ${(d[0] - s).toFixed(3)} at ${s.toFixed(2)}`);
+      assert.ok(Math.abs(d[1] - right) < 1e-3, `inside the corridor, at its edge: ${d[1].toFixed(3)} at ${s.toFixed(2)}`);
+      const height = out.position[1] - railY(d[0]);
+      assert.ok(height >= up - 1e-9 && height <= rise + 1e-9, `${height.toFixed(3)} m up at ${s.toFixed(2)}`);
+      assert.equal(out.fov, aspect > 1 ? 40 : 52);
+      const middle = project(out, aspect, bikePoint(pose, MIDDLE));
+      if (aspect > 1) assert.ok(Math.abs(middle.x) < 1e-6 && Math.abs(middle.y) < 1e-6, 'bike and rider dead centre');
+      else assert.ok(Math.abs(middle.x) < 1e-6 && Math.abs((middle.y + 1) / 2 - SHOTS.opening.portrait.frame) < 1e-6, 'in portrait low in the picture, where the frame says');
+      for (const end of ends) {
+        const at = project(out, aspect, bikePoint(pose, end));
+        assert.ok(at.depth > 2 && Math.abs(at.x) < 1 && Math.abs(at.y) < 1, `${fmt(end)} in the picture at ${at.x.toFixed(2)}, ${at.y.toFixed(2)} at ${s.toFixed(2)}`);
       }
       if (last) {
-        assert.ok(d[0] >= last.station - 1e-6, `it never rolls back: ${d[0].toFixed(3)} after ${last.station.toFixed(3)}`);
-        assert.ok(out.position[1] - railY(d[0]) >= last.height - 1e-6, 'it never sinks');
-        assert.ok(out.fov >= last.fov - 1e-9 && out.fov <= (aspect > 1 ? 60 : 75) + 1e-9, 'the lens only opens');
+        assert.ok(height >= last.height - 1e-9, 'it never sinks');
         // the bike covers 0.05 m between samples: the camera never moves more than twice that
         assert.ok(Math.hypot(out.position[0] - last.position[0], out.position[1] - last.position[1], out.position[2] - last.position[2]) < 0.1, `no jump at ${s.toFixed(2)}`);
       }
-      last = { position: [...out.position], fov: out.fov, station: d[0], height: out.position[1] - railY(d[0]) };
-    }
-  }
-  // where the director cuts to the chase the cut shows nothing, at any speed and in both orientations
-  for (const v of [0, 2.8, 4.6, 6, 9]) {
-    for (const aspect of [WIDE, TALL]) {
-      for (const s of [until, until + 0.5, 300]) {
-        const a = evaluate('opening', poseAt(s, v), course, aspect, 3.4);
-        const b = evaluate('chase', poseAt(s, v), course, aspect, 0);
-        for (let k = 0; k < 3; k++) {
-          assert.ok(Math.abs(a.position[k] - b.position[k]) < 1e-9, `position ${k} at ${v} m/s`);
-          assert.ok(Math.abs(a.target[k] - b.target[k]) < 1e-9, `target ${k} at ${v} m/s`);
-        }
-        assert.ok(Math.abs(a.fov - b.fov) < 1e-9);
-      }
+      last = { position: [...out.position], height };
     }
   }
   assert.equal(directorRow(until - 0.01).shot, 'opening');
@@ -374,7 +358,7 @@ test('trail shots: the opening stands ahead and to the right of the bike inside 
   assert.equal(directorRow(until).shot, SHOTS.opening.then);
 });
 
-test('trail shots: the bar camera shows the bar and the front tyre and rolls with 30 percent of the lean', () => {
+test('trail shots: with no rider shown, the bar camera shows the bar and the front tyre and rolls with 30 percent of the lean', () => {
   for (const [s, lean] of [[100, 0], [150, 0], [256, 26 * DEG], [230, -26 * DEG], [505, 0]]) {
     const pose = poseAt(s, 7, lean);
     const out = evaluate('bar', pose, course, WIDE, 0);
@@ -404,7 +388,37 @@ test('trail shots: the bar camera shows the bar and the front tyre and rolls wit
   assert.ok(far.y > 0.1 && far.y < 0.6, `horizon at ${far.y.toFixed(2)}`);
 });
 
-test('trail shots: the wheel camera stays inside the cleared corridor, low beside the tread, and frames the front axle', () => {
+test('trail shots: the rider view stands at the eye point and looks where the head looks, 8 degrees lower, with the head up', () => {
+  assert.equal(SHOTS.bar.eye.pitch, -8);
+  const out = { position: [0, 0, 0], target: [0, 0, 0], fov: 0 };
+  for (const [yaw, nod, roll] of [[0, 0, 0], [40, -15, 0], [-120, -30, 12], [200, 10, -20]]) {
+    const cy = Math.cos(yaw * DEG), sy = Math.sin(yaw * DEG), cp = Math.cos(nod * DEG), sp = Math.sin(nod * DEG);
+    const forward = [cp * cy, sp, -cp * sy];
+    // up square to forward, rolled about it
+    const level = [-sp * cy, cp, sp * sy];
+    const side = [forward[1] * level[2] - forward[2] * level[1], forward[2] * level[0] - forward[0] * level[2], forward[0] * level[1] - forward[1] * level[0]];
+    const up = level.map((x, k) => x * Math.cos(roll * DEG) + side[k] * Math.sin(roll * DEG));
+    const eye = [12.5, 3.4, -7.25];
+    // the axes as the low-pass leaves them: neither of unit length nor quite square
+    eyeView(eye, forward.map((x) => 0.9 * x), up.map((x, k) => 1.1 * x + 0.05 * forward[k]), WIDE, out);
+    assert.deepEqual(out.position, eye);
+    const look = [out.target[0] - eye[0], out.target[1] - eye[1], out.target[2] - eye[2]];
+    const length = Math.hypot(...look);
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    assert.ok(Math.abs(dot(look, forward) / length - Math.cos(8 * DEG)) < 1e-9, '8 degrees off where the head looks');
+    assert.ok(Math.abs(dot(look, up) / length + Math.sin(8 * DEG)) < 1e-9, 'and under it');
+    assert.ok(Math.abs(Math.hypot(...out.up) - 1) < 1e-9 && Math.abs(dot(out.up, look)) < 1e-9 * length, 'up square to the view');
+    assert.ok(dot(out.up, up) > Math.cos(8 * DEG) - 1e-9, 'the head rolls the picture');
+    assert.deepEqual(out.subject, out.target);
+    assert.equal(out.fov, 76);
+    assert.equal(out.shot, 'bar');
+    assert.equal(eyeView(eye, forward, up, TALL, out).fov, 88);
+  }
+});
+
+test('trail shots: the wheel camera stays inside the cleared corridor, low beside the front wheel, and frames the front of the bike with the rider over it', () => {
+  const W = SHOTS.wheel;
+  assert.deepEqual([W.ahead, W.back, W.look, W.fov, W.portrait.fov], [1.5, 0.35, 0.85, 62, 74]);
   const near = [0, 0];
   for (const v of [0, 7.5]) {
     for (let s = 0; s <= 712; s += 0.5) {
@@ -413,25 +427,32 @@ test('trail shots: the wheel camera stays inside the cleared corridor, low besid
       course.fromWorld(out.position[0], out.position[2], near);
       // push-out starts 0.25 m from a trunk, and no trunk surface is nearer the centre line than the corridor mask
       assert.ok(Math.abs(near[1]) <= MASKS.corridor - 0.25 + 1e-6 && near[1] > 0.5, `${near[1].toFixed(3)} m to the downhill side at ${s}`);
-      assert.ok(Math.abs(near[0] - (s + WHEELBASE / 2 + 1.1)) < 0.02, 'ahead of the front axle');
-      // the front axle: 0.37 m above the tread under it, leaning with the bike
-      const [X, Z] = course.position(s + WHEELBASE / 2);
-      const tip = 0.37 * Math.sin(pose.lean);
-      const axle = [X + tip * Math.sin(pose.heading), course.macro(s + WHEELBASE / 2) + 0.37 * Math.cos(pose.lean), Z + tip * Math.cos(pose.heading)];
-      const seen = project(out, WIDE, axle);
-      // the camera aims at the tread with each step spread out, so across the ledge the axle moves in the picture
-      const slack = course.steps.some((st) => Math.abs(s + WHEELBASE / 2 - st.s) < 3.5) ? 0.35 : 0.03;
-      assert.ok(Math.abs(seen.x) < 0.03 && Math.abs(seen.y) < slack, `axle at ${seen.x.toFixed(2)}, ${seen.y.toFixed(2)} at ${s}`);
-      assert.ok(seen.depth > 1.1 && seen.depth < 1.6, `1.3 m from the axle: ${seen.depth.toFixed(2)}`);
+      assert.ok(Math.abs(near[0] - (s + WHEELBASE / 2 + W.ahead)) < 0.02, 'ahead of the front axle');
+      // it looks at a point behind the front axle and over it, leaning with the bike: between the front wheel and the rider's chest
+      const at = s + WHEELBASE / 2 - W.back;
+      const [X, Z] = course.position(at);
+      const tip = W.look * Math.sin(pose.lean);
+      const aim = [X + tip * Math.sin(pose.heading), course.macro(at) + W.look * Math.cos(pose.lean), Z + tip * Math.cos(pose.heading)];
+      const seen = project(out, WIDE, aim);
+      // the camera aims at the tread with each step spread out, so across the ledge the point moves in the picture
+      const slack = course.steps.some((st) => Math.abs(at - st.s) < 3.5) ? 0.35 : 0.03;
+      assert.ok(Math.abs(seen.x) < 0.03 && Math.abs(seen.y) < slack, `aim at ${seen.x.toFixed(2)}, ${seen.y.toFixed(2)} at ${s}`);
+      assert.ok(seen.depth > 1.7 && seen.depth < 2.4, `2 m from it: ${seen.depth.toFixed(2)}`);
       const above = out.position[1] - course.groundY(out.position[0], out.position[2]);
       assert.ok(above >= 0.4 && out.position[1] - course.macro(near[0]) < 1.0, `low: ${above.toFixed(2)} m over its ground at ${s}`);
+      // the front tyre top to bottom, both grips, and the top of the helmet over the bar
+      if (slack > 0.03) continue;
+      for (const point of [[WHEELBASE / 2, 0, 0], [WHEELBASE / 2, 0.75, 0], GRIP, [GRIP[0], GRIP[1], -GRIP[2]], [0, 1.85, 0]]) {
+        const p = project(out, WIDE, bikePoint(pose, point));
+        assert.ok(p.depth > 0.5 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1, `${fmt(point)} in the picture at ${p.x.toFixed(2)}, ${p.y.toFixed(2)} at ${s}`);
+      }
     }
   }
   // beside the bridge it holds its height over the tread and does not sink into the brook
   const out = evaluate('wheel', poseAt(433, 7), course, WIDE, 0);
   const s = course.fromWorld(out.position[0], out.position[2])[0];
   assert.ok(out.position[1] - course.macro(s) > 0.05, 'level with the deck');
-  assert.equal(out.fov, 45);
+  assert.equal(out.fov, 62);
 });
 
 test('trail shots: the side cameras ride their lanes, inside them by the camera clearance', () => {
@@ -744,7 +765,8 @@ const forest = gridOf(scatter.colliders);
 
 // The page's camera, the orbit rig and the cameras as the trail scene wires them, over a scenery that pushes out of the real scatter.
 // sim, session: the real ones of a ride; without them stand-ins whose tyres are on the ground and whose clock runs with the frames.
-function stageOf({ aspect = WIDE, tier = 'desktop', reduced = false, sim = null, session = null, parts = null } = {}) {
+// rider: a stand-in for the scene's view of the rider (riderOf), or none.
+function stageOf({ aspect = WIDE, tier = 'desktop', reduced = false, sim = null, session = null, parts = null, rider = null } = {}) {
   const camera = new THREE.PerspectiveCamera(40, aspect, 0.05, 400);
   let at = 0;
   const rig = createCameraRig(camera, { groundHeight: (x, z) => course.groundY(x, z) + 0.25, groundRef: () => course.gradeLine(at) });
@@ -768,7 +790,7 @@ function stageOf({ aspect = WIDE, tier = 'desktop', reduced = false, sim = null,
   // the cameras ask for the system setting once, when they are made
   const asked = globalThis.matchMedia;
   if (reduced) globalThis.matchMedia = () => ({ matches: true });
-  const cameras = createCameras({ camera, rig, course, scenery, sim: sim || { telemetry: { tyre } }, parts });
+  const cameras = createCameras({ camera, rig, course, scenery, sim: sim || { telemetry: { tyre } }, parts, rider });
   globalThis.matchMedia = asked;
   const timed = !session;
   if (timed) session = { phase: 'riding', clock: 0, station: 0 };
@@ -805,6 +827,64 @@ function stageOf({ aspect = WIDE, tier = 'desktop', reduced = false, sim = null,
     above: () => camera.position.y - course.groundY(camera.position.x, camera.position.z),
     gap: () => forest.gap(camera.position.x, camera.position.z, 1),
   };
+}
+
+// A rider on the bike as the scene describes it to the cameras: its body as spheres, its eye and the head's axes, in the world.
+// The body in the bike's own terms, [ahead, up, right, radius] in m from the axle midpoint on the ground, in the order of the scene's.
+const BODY = [
+  [-0.12, 1.0, 0, 0.15], [0, 1.17, 0, 0.15], [0.14, 1.32, 0, 0.16], [0.3, 1.58, 0, 0.13],
+  [0.2, 1.3, -0.2, 0.06], [0.2, 1.3, 0.2, 0.06], [0.22, 1.12, -0.3, 0.05], [0.22, 1.12, 0.3, 0.05],
+  [0.2, 1.01, -0.35, 0.05], [0.2, 1.01, 0.35, 0.05], [-0.05, 0.8, -0.12, 0.08], [-0.05, 0.8, 0.12, 0.08],
+  [0, 0.5, -0.14, 0.06], [0, 0.5, 0.14, 0.06], [0, 0.3, -0.15, 0.06], [0, 0.3, 0.15, 0.06],
+];
+const HEAD = 3;
+const EYE = [0.4, 1.6, 0];
+const BODY_CLEAR = 0.15; // m every camera but the rider's own keeps from the rider's body
+
+// at(pose, nod, shift): the rider on the bike at the pose, the head nodded `nod` degrees down, the whole body moved by `shift` [ahead, up, right] m.
+// head: the head as the cameras last set it (true shown), calls: how often they set it.
+function riderOf() {
+  const rider = {
+    shown: true, spheres: new Float64Array(BODY.length * 4), centre: new Float64Array(3), radius: 0,
+    eye: new Float64Array(3), forward: new Float64Array(3), up: new Float64Array(3), head: true, calls: 0,
+    showHead(on) {
+      rider.head = on;
+      rider.calls++;
+    },
+    at(pose, nod = 15, shift = [0, 0, 0]) {
+      const lo = [Infinity, Infinity, Infinity];
+      const hi = [-Infinity, -Infinity, -Infinity];
+      BODY.forEach(([a, u, r, radius], k) => {
+        const p = bikePoint(pose, [a + shift[0], u + shift[1], r + shift[2]]);
+        for (let i = 0; i < 3; i++) {
+          rider.spheres[k * 4 + i] = p[i];
+          lo[i] = Math.min(lo[i], p[i] - radius);
+          hi[i] = Math.max(hi[i], p[i] + radius);
+        }
+        rider.spheres[k * 4 + 3] = radius;
+      });
+      for (let i = 0; i < 3; i++) rider.centre[i] = (lo[i] + hi[i]) / 2;
+      rider.radius = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2;
+      rider.eye.set(bikePoint(pose, [EYE[0] + shift[0], EYE[1] + shift[1], EYE[2] + shift[2]]));
+      const c = Math.cos(nod * DEG);
+      const sn = Math.sin(nod * DEG);
+      const h = [Math.cos(pose.heading), 0, -Math.sin(pose.heading)];
+      rider.forward.set([h[0] * c, -sn, h[2] * c]);
+      rider.up.set([h[0] * sn, c, h[2] * sn]);
+      return rider;
+    },
+  };
+  return rider;
+}
+
+// m from a point to the surface of the rider's body: negative inside it. skip: a sphere not counted.
+function bodyGap(rider, p, skip = -1) {
+  let least = Infinity;
+  for (let k = 0; k < rider.spheres.length; k += 4) {
+    if (k / 4 === skip) continue;
+    least = Math.min(least, Math.hypot(p.x - rider.spheres[k], p.y - rider.spheres[k + 1], p.z - rider.spheres[k + 2]) - rider.spheres[k + 3]);
+  }
+  return least;
 }
 
 // A ride from a to b, one pose per frame: from rest at a (or already at speed), then at the cruise speed or the course's limit, whichever is lower.
@@ -1186,6 +1266,160 @@ test('trail cameras: no sapling stem or trunk crosses the middle of the bike in 
   assert.deepEqual(crossed, [], `${crossed.length} of ${views} crash views have a sapling or a trunk across the bike`);
 });
 
+test('trail cameras: with a rider on the bike the bar camera is its eyes, its head hidden in that view only, the picture steadier than the head', () => {
+  for (const aspect of [WIDE, TALL]) {
+    const rider = riderOf();
+    const stage = stageOf({ aspect, reduced: true, rider });
+    const look = new THREE.Vector3();
+    stage.cameras.set('bar');
+    let t = 0;
+    let lowest = Infinity;
+    let highest = -Infinity;
+    let frames = 0;
+    for (const pose of rideOf(7, 100, 125, true)) {
+      t += FRAME;
+      // the head nods 6 degrees either way 8 times a second over its 15 degrees down
+      const nod = 15 + 6 * Math.sin(2 * Math.PI * 8 * t);
+      rider.at(pose, nod);
+      stage.step(pose);
+      frames++;
+      assert.equal(stage.cameras.shot, 'bar');
+      assert.equal(rider.head, false, 'the head is hidden in its own view');
+      const p = stage.camera.position;
+      assert.ok(Math.hypot(p.x - rider.eye[0], p.y - rider.eye[1], p.z - rider.eye[2]) < 1e-9, 'at the eye point');
+      assert.equal(stage.camera.fov, aspect > 1 ? 76 : 88);
+      stage.camera.getWorldDirection(look);
+      const h = [Math.cos(pose.heading), -Math.sin(pose.heading)];
+      const pitch = Math.atan2(look.y, look.x * h[0] + look.z * h[1]) / DEG;
+      assert.ok(Math.abs(look.x * h[1] - look.z * h[0]) < 0.02, 'it looks along the trail');
+      if (frames > 30) {
+        lowest = Math.min(lowest, pitch);
+        highest = Math.max(highest, pitch);
+      }
+    }
+    // the head swings 12 degrees; the low-pass leaves well under half of that, around its 15 degrees and 8 more
+    assert.ok(highest - lowest < 4, `the picture swings ${(highest - lowest).toFixed(1)} degrees`);
+    assert.ok(Math.abs((highest + lowest) / 2 + 23) < 1.5, `and looks ${(-(highest + lowest) / 2).toFixed(1)} degrees down`);
+    assert.equal(rider.calls, 1, 'the head is set once, not every frame');
+    // any other camera shows the head again and stands out of the body
+    const pose = poseAt(126, 7);
+    stage.cameras.set('chase');
+    rider.at(pose);
+    stage.step(pose);
+    assert.equal(rider.head, true);
+    assert.ok(bodyGap(rider, stage.camera.position) >= BODY_CLEAR - 1e-6);
+    // the rider hidden: the bar camera is the bar camera of the bike alone, and the head is left shown
+    stage.cameras.set('bar');
+    rider.at(pose);
+    stage.step(pose);
+    assert.equal(rider.head, false);
+    rider.shown = false;
+    stage.step(pose, FRAME);
+    assert.equal(rider.head, true);
+    const plain = evaluate('bar', pose, course, aspect, 0);
+    const p = stage.camera.position;
+    assert.ok(Math.hypot(p.x - plain.position[0], p.y - plain.position[1], p.z - plain.position[2]) < 0.05, 'over the bike, as with no rider');
+  }
+  // the director cuts to the rider's eyes and away again, and a crash takes the head back into the picture
+  const rider = riderOf();
+  const stage = stageOf({ rider });
+  let eyes = 0;
+  let others = 0;
+  let pose = null;
+  for (pose of rideOf(7, 120, 200, true)) {
+    rider.at(pose);
+    stage.step(pose);
+    const bar = stage.cameras.shot === 'bar';
+    assert.equal(rider.head, !bar, `the head at ${pose.sRef.toFixed(1)} m in the ${stage.cameras.shot}`);
+    if (bar) eyes++;
+    else others++;
+  }
+  assert.ok(eyes > 60 && others > 60, `${eyes} frames from the eyes, ${others} from elsewhere`);
+  for (pose of rideOf(7, 200, 205, true)) {
+    rider.at(pose);
+    stage.step(pose);
+  }
+  stage.cameras.set('bar');
+  rider.at(pose);
+  stage.step(pose);
+  assert.equal(rider.head, false);
+  stage.session.phase = 'tumbling';
+  rider.at(pose);
+  stage.step(pose);
+  assert.equal(stage.cameras.shot, 'crash');
+  assert.equal(rider.head, true, 'the crash view shows the head');
+});
+
+test('trail cameras: no camera stands in the rider: each keeps 0.15 m from the body, also where its shot would put it inside', () => {
+  for (const name of ['director', 'chase', 'wheel', 'side', 'drone', 'orbit']) {
+    const rider = riderOf();
+    const stage = stageOf({ rider });
+    stage.cameras.set(name);
+    let least = Infinity;
+    for (const pose of rideOf(9)) {
+      rider.at(pose);
+      stage.step(pose);
+      const shot = stage.cameras.shot;
+      if (shot === 'bar') continue;
+      least = Math.min(least, bodyGap(rider, stage.camera.position));
+      assert.ok(least >= BODY_CLEAR - 1e-6, `${name} in the ${shot} at ${pose.sRef.toFixed(1)} m: ${least.toFixed(3)} m from the body`);
+    }
+  }
+  // the rider's head right where the chase would stand: the camera goes round it, and stays over the ground; the shake left out, as it comes after
+  for (const s of [60, 230, 505]) {
+    const rider = riderOf();
+    const stage = stageOf({ rider, reduced: true });
+    stage.cameras.set('chase');
+    const pose = poseAt(s, 7);
+    rider.at(pose);
+    const plan = evaluate('chase', pose, course, WIDE, 0).position;
+    const k = HEAD * 4;
+    rider.spheres.set([plan[0] + 0.05, plan[1] - 0.1, plan[2], 0.3], k);
+    rider.radius = Math.hypot(plan[0] - rider.centre[0], plan[1] - rider.centre[1], plan[2] - rider.centre[2]) + 0.3;
+    stage.step(pose, FRAME, false, bikePoint(pose, MIDDLE));
+    const p = stage.camera.position;
+    assert.ok(bodyGap(rider, p) >= BODY_CLEAR - 1e-6, `${bodyGap(rider, p).toFixed(3)} m from the body at ${s} m`);
+    assert.ok(stage.above() >= CLEARANCE - 1e-6);
+  }
+});
+
+test('trail cameras: the crash view stands still and keeps the bike and the rider thrown off it in the picture', () => {
+  for (const aspect of [WIDE, TALL]) {
+    for (const s0 of [60, 280, 446, 600]) {
+      const rider = riderOf();
+      const stage = stageOf({ aspect, rider });
+      let pose = null;
+      for (pose of rideOf(7, s0 - 2, s0, true)) {
+        rider.at(pose);
+        stage.step(pose);
+      }
+      stage.session.phase = 'tumbling';
+      let place = null;
+      let lens = 0;
+      let moves = 0;
+      for (let i = 0; i < 72; i++) {
+        // thrown 3 m on and 1.5 m to the side over the first second, and down onto the ground
+        const u = Math.min(i / 60, 1);
+        rider.at(pose, 15, [3 * u, -0.8 * u, 1.5 * u]);
+        stage.step(pose);
+        assert.equal(stage.cameras.shot, 'crash');
+        const p = stage.camera.position;
+        if (place && p.distanceTo(place) > 1e-9) moves++;
+        place = p.clone();
+        assert.ok(stage.camera.fov >= lens - 1e-9 && stage.camera.fov <= (aspect > 1 ? 80 : 95) + 1e-9, `the lens only opens: ${stage.camera.fov.toFixed(1)}`);
+        lens = stage.camera.fov;
+        for (const [what, point] of [['bike', bikePoint(pose, MIDDLE)], ['rider', [...rider.centre]]]) {
+          const q = stage.see(point);
+          assert.ok(q.depth > 1 && Math.abs(q.x) < 0.9 && Math.abs(q.y) < 0.9, `the ${what} in the crash view at ${s0} m: ${q.x.toFixed(2)}, ${q.y.toFixed(2)}`);
+        }
+        assert.ok(stage.above() >= CLEARANCE - 1e-6 && stage.gap() >= PUSH_CLEAR - 1e-4 && bodyGap(rider, stage.camera.position) >= BODY_CLEAR - 1e-6);
+      }
+      // it stands, unless a trunk comes between and it moves round it once or twice
+      assert.ok(moves <= 2, `${moves} moves at ${s0} m`);
+    }
+  }
+});
+
 test('trail cameras: with reduced motion nothing shakes and no lens opens; on a paused page the picture stands', () => {
   const calm = stageOf({ reduced: true });
   const lively = stageOf();
@@ -1280,16 +1514,21 @@ test('trail cameras: a side camera held by name passes the trunks in its way wit
 function heapPerCall() {
   const code = `
     import { createCourse } from ${JSON.stringify(new URL('../src/trail/course.js', import.meta.url).href)};
-    import { SHOTS, evaluate } from ${JSON.stringify(new URL('../src/trail/shots.js', import.meta.url).href)};
+    import { SHOTS, evaluate, eyeView } from ${JSON.stringify(new URL('../src/trail/shots.js', import.meta.url).href)};
     // two courses and many poses, so nothing is compiled for one object alone
     const courses = [createCourse(), createCourse({ seed: 3 })];
     const poses = [];
     for (let i = 0; i < 512; i++) poses.push({ sRef: 2 + i * 1.3871, speed: 5 + (i % 9) * 0.511, heading: 0.01 * i, slope: -0.05 - (i % 5) * 0.0113, lean: ((i % 13) - 6) * 0.071, steer: 0, place: null, matrix: null });
     const out = evaluate('chase', poses[0], courses[0], 1.5, 0);
-    const ids = [...Object.keys(SHOTS), 'director'];
+    const ids = [...Object.keys(SHOTS), 'director', 'eye'];
+    // the rider's eye and head axes as the scene keeps them
+    const eye = new Float64Array([3, 1.6, -2]);
+    const forward = new Float64Array([0.95, -0.26, 0.1]);
+    const up = new Float64Array([0.26, 0.96, 0]);
     function run(id, aspect, n, course) {
       let sum = 0;
-      for (let i = 0; i < n; i++) sum += evaluate(id, poses[i & 511], course, aspect, 0.5, out).fov;
+      if (id === 'eye') for (let i = 0; i < n; i++) sum += eyeView(eye, forward, up, aspect, out).fov;
+      else for (let i = 0; i < n; i++) sum += evaluate(id, poses[i & 511], course, aspect, 0.5, out).fov;
       return sum;
     }
     // warm-up: every shot on both courses, which also fills the wheel camera's table of the ground beside the tread
@@ -1316,9 +1555,9 @@ function heapPerCall() {
   return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' }));
 }
 
-test('trail shots: evaluate allocates nothing after warm-up', () => {
+test('trail shots: evaluate and the rider view allocate nothing after warm-up', () => {
   const bytes = heapPerCall();
-  assert.equal(Object.keys(bytes).length, Object.keys(SHOTS).length + 1);
+  assert.equal(Object.keys(bytes).length, Object.keys(SHOTS).length + 2);
   // one boxed number per call would be 16 bytes; reading the heap size itself costs a few hundred bytes per run
   for (const id in bytes) assert.ok(bytes[id] < 2, `${id}: ${bytes[id] === null ? 'no clean run' : bytes[id].toFixed(2)} bytes per call`);
 });
@@ -1437,5 +1676,94 @@ test('trail cameras, slow: on a real ride at cruise 5, 7 and 9 the cameras keep 
         assert.ok(run.share[id][1] >= 0.99 * run.share[id][0], `cruise ${cruise}, ${run.name}, ${id}: the bike is in the middle 80 percent of the picture in ${((100 * run.share[id][1]) / run.share[id][0]).toFixed(1)} percent of ${run.share[id][0]} frames`);
       }
     }
+  }
+});
+
+test('trail cameras, slow: on a real ride with the rider, every shot but its own eyes keeps the whole rider in the picture and stands out of its body; its eyes have the head hidden', { skip: SLOW }, async () => {
+  const { createBikeSim } = await import('../src/physics/bike-sim.js');
+  const { createTerrain } = await import('../src/physics/terrain.js');
+  const { createSceneTerrain } = await import('../src/app/scene-terrain.js');
+  const { createSpace } = await import('../src/app/space.js');
+  const { createScenes } = await import('../src/app/scenes.js');
+  const { createTrailScene } = await import('../src/trail/index.js');
+  for (const [name, aspect] of [['director', WIDE], ['director', TALL], ['wheel', TALL], ['side', WIDE]]) {
+    // the app around the trail scene as far as it reaches into it, without a renderer
+    const studioTerrain = createTerrain();
+    const ground = createSceneTerrain(studioTerrain);
+    const sim = createBikeSim({ mode: 'upright', terrain: ground });
+    const settings = { tool: 'drag', timeScale: 1, showRider: true, paused: false };
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(32, aspect, 0.02, 200);
+    const sun = new THREE.DirectionalLight(0xffffff, 1);
+    const studioGround = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial());
+    const root = new THREE.Group();
+    scene.add(sun, sun.target, studioGround, root);
+    let scenes = null;
+    const rig = createCameraRig(camera, {
+      groundHeight: (x, z) => (scenes ? scenes.current.groundHeight(x, z) : studioTerrain.height(x, z)),
+      groundRef: () => (scenes ? scenes.current.groundRef() : 0),
+    });
+    rig.resize(aspect > 1 ? 1280 : 390, aspect > 1 ? 720 : 844);
+    const app = { stats: { stepMs: 0 }, set(key, value) { settings[key] = value; return true; }, reset() { scenes.current.spawn({}); } };
+    const ctx = {
+      app, sim, ground, studioTerrain, space: createSpace(), settings,
+      stage: { scene, camera, renderer: null, sun, hemi: new THREE.HemisphereLight(), fill: new THREE.DirectionalLight() },
+      rig, bike: { root }, parts: null, overlays: null, interaction: { holding: false, cancel() {}, clearPins() {}, forget() {} }, keyboard: null, quality: null,
+      emit() {}, applyTheme() {}, fit() {}, terrainView: { mesh: studioGround },
+    };
+    scenes = createScenes(ctx);
+    scenes.register('trail', () => createTrailScene(ctx));
+    const trail = await scenes.go('trail', { at: 0, cruise: 7, tier: 'desktop', cam: name });
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    const view = app.trail.riderView;
+    let head = true;
+    const show = view.showHead;
+    view.showHead = (on) => {
+      head = on;
+      return show(on);
+    };
+    const state = { poses: sim.poses, act: { brakeFront: 0, brakeRear: 0, dropperLever: 0 }, time: sim.time, dt: 0 };
+    const anchor = new THREE.Vector3();
+    const v = new THREE.Vector3();
+    const tan = () => Math.tan((camera.fov * DEG) / 2);
+    const frames = {};
+    let worst = Infinity;
+    for (let i = 0; i < 60 * 240 && app.trail.session.phase !== 'finished'; i++) {
+      trail.beforeStep(FRAME);
+      sim.step(FRAME);
+      state.dt = sim.time - state.time;
+      state.time = sim.time;
+      trail.pose(state, FRAME);
+      ctx.space.toWorld(anchor.fromArray(sim.pointWorld('frame', [0.16, 0.2, 0])));
+      if (!trail.camera(FRAME, anchor)) rig.update(FRAME, anchor);
+      trail.present(FRAME, state.dt);
+      camera.updateMatrixWorld();
+      const shot = app.trail.cameras.shot;
+      const where = `${name} ${aspect > 1 ? 'wide' : 'tall'}, ${shot} at ${ctx.space.sRef.toFixed(1)} m`;
+      frames[shot] = (frames[shot] || 0) + 1;
+      const p = camera.position;
+      if (shot === 'bar') {
+        assert.ok(Math.hypot(p.x - view.eye[0], p.y - view.eye[1], p.z - view.eye[2]) < 0.01, `${where}: at the eyes`);
+        assert.equal(head, false, `${where}: the head hidden`);
+        continue;
+      }
+      assert.equal(head, true, `${where}: the head shown`);
+      const sp = view.spheres;
+      for (let k = 0; k < sp.length; k += 4) {
+        // the shake comes after the keep-out: 4 mm at most
+        const gap = Math.hypot(p.x - sp[k], p.y - sp[k + 1], p.z - sp[k + 2]) - sp[k + 3];
+        worst = Math.min(worst, gap);
+        assert.ok(gap >= BODY_CLEAR - 0.005, `${where}: ${gap.toFixed(3)} m from the body`);
+        v.set(sp[k], sp[k + 1], sp[k + 2]).applyMatrix4(camera.matrixWorldInverse);
+        const depth = -v.z;
+        v.applyMatrix4(camera.projectionMatrix);
+        const ry = sp[k + 3] / (depth * tan());
+        assert.ok(depth > 0.3 && Math.abs(v.x) + ry / camera.aspect <= 1 && Math.abs(v.y) + ry <= 1, `${where}: sphere ${k / 4} of the body at ${v.x.toFixed(2)}, ${v.y.toFixed(2)} is not all in the picture`);
+      }
+    }
+    assert.equal(app.trail.session.phase, 'finished', name);
+    if (name === 'director') assert.ok(frames.bar > 300, 'the director rides from the eyes too');
+    assert.ok(worst >= BODY_CLEAR - 0.005, `${worst.toFixed(3)} m`);
   }
 });

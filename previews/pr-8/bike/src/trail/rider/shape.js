@@ -939,7 +939,7 @@ export const TARGETS = {
   phone: { jersey: 3100, collar: 140, pants: 2800, skin: 820, glove: 880, shoe: 336, helmet: 1100 },
   low: { jersey: 1500, collar: 72, pants: 1380, skin: 400, glove: 420, shoe: 152, helmet: 520 },
   // what casts into the sun's map: the outline only, no collar, glasses or vents
-  shadow: { jersey: 760, pants: 700, skin: 220, glove: 200, shoe: 100, helmet: 280 },
+  shadow: { jersey: 420, pants: 380, skin: 120, glove: 100, shoe: 60, helmet: 150 },
 };
 // points round each sole: three triangles each
 const SOLE = { desktop: 40, phone: 28, low: 16 };

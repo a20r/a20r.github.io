@@ -26,9 +26,11 @@ const SLACK_LO = -SLACK, LAG_LO = -LAG;
 
 // the ready position, in a level frame at the bottom bracket
 const READY_X = -0.07; // m: hips just behind the bottom bracket
-const READY_Y = 0.77; // m
+const READY_Y = 0.81; // m: the knees about 65 degrees bent at level cranks, a ready stance rather than a squat over the saddle
 const READY_TRUNK = 28 * DEG; // the back this far above level: chest low
 const PELVIS_SHARE = 0.75; // of the trunk's bend that the pelvis takes, hinging at the hips
+const SHOULDER_BACK = 0.13; // m the shoulders keep behind the grips on level ground, so the head is not out over the bar
+const LIFT_LEAN = 0.3; // rad of lean by which that is gone: in a bend the chest stays low and the inside thigh off the nose
 const SEAT_TRUNK = 50 * DEG;
 const SEAT_PELVIS = -24 * DEG; // relative to the frame: the pelvis rolls forward on the saddle
 const SEAT_LIFT = 0.04; // m the hips rise on their way onto or off the saddle
@@ -57,8 +59,9 @@ const SEPARATION = 0.3; // the body leans this share less than the bike in a ben
 const SEP_PEDAL = 0.6; // less of it while pedalling, which keeps the hips over the cranks and the inside thigh off the saddle
 const LEAN_HEIGHT = 0.35; // m of the hips' side shift per radian the body leans less than the bike: more brings the inside thigh onto the nose as its pedal goes down
 const KNEE_BASE = 0.12; // the knees' poles a little out: more turns the shin, and the heel in against the ankle's twist limit
-const KNEE_PEDAL = [0.2, 0.2]; // the pedal knee's pole out with the other foot down, and more as its pedal comes forward: out twists the heel in, onto the chainstay with the pedal back
+const KNEE_PEDAL = [0.2, 0.1]; // the pedal knee's pole out with the other foot down, a little more as its pedal comes forward: out twists the heel in, onto the chainstay with the pedal back and over the crank arm with it forward
 const KNEE_OUT = 0.25; // more on the inside knee per radian of lean
+const ELBOW_POLE = [-1, -0.3, 0.45]; // elbows back and a little out and down: the upper arms hang from the shoulders instead of winging out level with them
 const ELBOW_OUT = 0.5;
 const ROCK = 2.5 * DEG; // roll of the hips with each pedal stroke on the saddle
 const BOB = 0.008; // m the hips rise and fall with each stroke out of the saddle
@@ -276,7 +279,8 @@ const TILTED = 39, AX = 40, AY = 41, UX = 42, UY = 43, STANDY = 44, CAUGHT = 45,
 const GW = 50, GOK = 53, GSIDE = 54; // the planted spot in the world, whether it is held, and for which side
 const GX0 = 55, GZ0 = 56; // the corner of the ground sampled under a fall, root space
 const ABS = 57; // the absorb's depth on its spring, and its speed
-const MEM = 59;
+const CHEST = 59; // the chest's lift at the waist that keeps the shoulders behind the grips, and its speed
+const MEM = 61;
 // phases by number
 const SETTLING = 1, RIDING = 2, PUSHING = 3, TUMBLING = 4, FADING = 5, FINISHED = 6;
 
@@ -838,8 +842,42 @@ export function createMotion({ skeleton, course }) {
     v[PS + 2] = v[SIT_ + 2] - v[V1 + 2];
     if (seat > 0) seatBlend();
 
+    // the shoulders behind the grips: the chest comes up at the waist and the pelvis keeps its angle, so the thighs keep their room
+    let raise = 0;
+    const away = (1 - foot) * (1 - seat) * (1 - Math.min(Math.abs(lean) / LIFT_LEAN, 1));
+    if (away > 0) {
+      // the grips in the frame, turned level by the slope rather than the bike's pitch, so the chest does not pump over rollers
+      const steer = input.poses.steer, fq = frame.q, slope = input.pose.slope;
+      v[LOCAL] = GRIP[0];
+      v[LOCAL + 1] = GRIP[1];
+      v[LOCAL + 2] = 0;
+      qrot(steer.q, 0, v, LOCAL, v, V1);
+      for (let k = 0; k < 3; k++) v[V2 + k] = steer.p[k] + v[V1 + k] - frame.p[k];
+      v[Q2] = -fq[0];
+      v[Q2 + 1] = -fq[1];
+      v[Q2 + 2] = -fq[2];
+      v[Q2 + 3] = fq[3];
+      qrot(v, Q2, v, V2, v, V3);
+      const room = v[V3] * Math.cos(slope) - v[V3 + 1] * Math.sin(slope) - SHOULDER_BACK - m[OX] - progX;
+      // the shoulder ahead of the hips for a chest bend b over a pelvis that keeps PELVIS_SHARE of the trunk's: Newton steps on b
+      const b1 = PELVIS_SHARE * bend;
+      const low = lumbar[0] * Math.cos(b1) - lumbar[1] * Math.sin(b1);
+      for (let k = 0; k < 3; k++) {
+        const b = bend + raise, b2 = 0.5 * (b1 + b);
+        const c2 = Math.cos(b2), s2 = Math.sin(b2), c3 = Math.cos(b), s3 = Math.sin(b);
+        const x = low + spine[0] * c2 - spine[1] * s2 + shoulder[0] * c3 - shoulder[1] * s3;
+        const dx = -0.5 * (spine[0] * s2 + spine[1] * c2) - (shoulder[0] * s3 + shoulder[1] * c3);
+        if (x <= room || !(dx < -1e-6)) break;
+        raise += (room - x) / dx;
+      }
+      raise *= away;
+    }
+    // on the trunk's own spring, so a foot going down or the seat taken does not snap the chest up or down
+    v[T] = raise;
+    spring(m, CHEST, v, T, D, TRUNK_W);
+
     // the chest: the trunk's angle above level, leaning less than the bike
-    v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = bend;
+    v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = bend + m[CHEST];
     qaxis(v, AXIS, v, Q1, 0);
     v[AXIS] = 1; v[AXIS + 1] = 0; v[AXIS + 2] = 0; v[AXIS + 3] = -sep * 1.15 * lean - m[TILTED];
     qaxis(v, AXIS, v, Q2, 0);
@@ -952,7 +990,7 @@ export function createMotion({ skeleton, course }) {
       }
     }
 
-    // poles: knees forward and a little out, the inside one further out in a bend; elbows out and back
+    // poles: knees forward and a little out, the inside one further out in a bend; elbows back and out
     for (let i = 0; i < 2; i++) {
       const sg = i === 0 ? -1 : 1;
       const inside = Math.max(0, sg * lean);
@@ -963,9 +1001,9 @@ export function createMotion({ skeleton, course }) {
       const pedalOut = KNEE_PEDAL[0] + KNEE_PEDAL[1] * (fwd > 0 ? fwd : 0);
       k[2] = sg * (KNEE_BASE * (1 - 0.5 * seat) + KNEE_OUT * inside + (state.footSide === sg ? 0.3 : pedalOut) * foot);
       const e = targets.elbows[i];
-      e[0] = -0.1;
-      e[1] = -0.75;
-      e[2] = sg * (0.65 + ELBOW_OUT * inside);
+      e[0] = ELBOW_POLE[0];
+      e[1] = ELBOW_POLE[1];
+      e[2] = sg * (ELBOW_POLE[2] + ELBOW_OUT * inside);
     }
 
     // pelvis and chest out
@@ -1208,6 +1246,8 @@ export function createMotion({ skeleton, course }) {
     m[ABSA] = 0;
     m[ABS] = 0;
     m[ABS + 1] = 0;
+    m[CHEST] = 0;
+    m[CHEST + 1] = 0;
     m[HANG] = 0;
     m[GOK] = 0;
     m[LASTY] = input.poses.frame.p[1];

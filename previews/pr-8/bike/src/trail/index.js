@@ -274,7 +274,9 @@ export function createTrailScene(ctx) {
   async function dressRider(inSlices, report) {
     try {
       const skeleton = createSkeleton();
-      const made = await inSlices('rider', figureSteps({ skeleton, tier: built.tier, shadow: false }), (done) => report((1 - OUTLINE_SHARE) * done));
+      // the desktop frame at its worst (the chase after the rock garden) has room for the phone's figure, not for the desktop's
+      const look = built.tier === 'desktop' ? 'phone' : built.tier;
+      const made = await inSlices('rider', figureSteps({ skeleton, tier: look, shadow: false }), (done) => report((1 - OUTLINE_SHARE) * done));
       // the low tier has no shadow map and its ladder only steps down
       const outline = built.tier === 'low' ? null : await inSlices('rider', buildShapeSteps({ skeleton, tier: 'shadow' }), (done) => report(1 - OUTLINE_SHARE + OUTLINE_SHARE * done));
       solver = createSolver(skeleton);
