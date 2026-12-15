@@ -56,14 +56,15 @@ for (const id in SHOTS) if (!(SHOTS[id].portrait.frame > 0)) SHOTS[id].portrait.
 export const MOTION = { from: 5, to: 9, amplitude: 0.004, hz: 9 };
 
 // where the director cuts to each moving shot, m along the course; no row is shorter than 2.5 s at cruise 9
+// a third name: the shot while the rider is shown, where the eye view would show neither its hands nor the bar
 const MOVES = [
-  [-Infinity, 'opening'], [SHOTS.opening.until, 'chase'], [40, 'side'], [75, 'chaseLow'], [137, 'bar'], [190, 'drone'], [266, 'chase'], [315, 'wheel'], [338, 'chase'],
-  [394, 'bar'], [460, 'chase'], [494, 'chaseHigh'], [555, 'chase'], [600, 'sideUphill'], [638, 'chase'],
+  [-Infinity, 'opening'], [SHOTS.opening.until, 'chase'], [40, 'side'], [75, 'chaseLow'], [137, 'bar', 'chaseLow'], [190, 'drone'], [266, 'chase'], [315, 'wheel'], [338, 'chase'],
+  [394, 'bar', 'chaseHigh'], [460, 'chase'], [494, 'chaseHigh'], [555, 'chase'], [600, 'sideUphill'], [638, 'chase'],
 ];
-// rows of { from, to, shot } in rising order: the shot is on from `from` up to `to`
-export const DIRECTOR = [...MOVES.map(([from, shot]) => ({ from, shot })), ...CAMERAS.map((c) => ({ from: c.from, shot: c.id }))]
+// rows of { from, to, shot, ridden } in rising order: the shot is on from `from` up to `to`, `ridden` in its place with the rider shown
+export const DIRECTOR = [...MOVES.map(([from, shot, ridden]) => ({ from, shot, ridden: ridden || shot })), ...CAMERAS.map((c) => ({ from: c.from, shot: c.id, ridden: c.id }))]
   .sort((a, b) => a.from - b.from)
-  .map((row, i, rows) => ({ from: row.from, to: i + 1 < rows.length ? rows[i + 1].from : Infinity, shot: row.shot }));
+  .map((row, i, rows) => ({ from: row.from, to: i + 1 < rows.length ? rows[i + 1].from : Infinity, shot: row.shot, ridden: row.ridden }));
 
 // Every number that passes between the functions below lives in this array: a number handed to a function or returned by one is boxed on the heap.
 const mem = new Float64Array(16);

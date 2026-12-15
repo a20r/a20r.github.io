@@ -21,23 +21,28 @@ const BIND = {
   footL: [[[0, 0, 1], 15]],
 };
 
-// Kit colours (sRGB): deep teal jersey against the orange and brown of the forest, charcoal pants, black gloves, grey shoes and helmet,
-// the purple of the fork and grips as the one accent at the collar and the glove straps, rose lenses with a light tint in dark frames.
+// Kit colours (sRGB): deep teal jersey against the orange and brown of the forest, charcoal pants, black gloves (not so black that
+// the fingers' shading is lost) with darker knuckles, dark shoes on a light sole, a matte dark slate helmet with a darker rim band,
+// the purple of the fork and grips as the one accent at the collar and the glove straps, sport glasses with a light copper lens that
+// darkens toward the top.
 export const KIT = {
   jersey: 0x1c6670,
   accent: 0x6b3fb5,
   pants: 0x2f3236,
-  glove: 0x18191b,
-  gloveKnuckle: 0x2a2c30,
-  shoe: 0x45484d,
-  strap: 0x24262a,
+  glove: 0x303236,
+  gloveKnuckle: 0x161719,
+  shoe: 0x26282c,
+  strap: 0x4a4d53,
   sole: 0x151516,
+  midsole: 0x9b968c,
   skin: 0xb88c72,
   hair: 0x2a211b,
-  helmet: 0x3d4146,
+  helmet: 0x55606e,
+  helmetRim: 0x26292e,
   vent: 0x141517,
-  lens: 0x6a4640,
-  frame: 0x2b2d31,
+  lens: 0xa86a40,
+  lensTop: 0x2c1c16,
+  frame: 0x1e1f22,
 };
 
 const GRIP_R = 0.0164; // the grip's rubber, radius
@@ -140,13 +145,17 @@ function surfaces(d) {
   const hx = d.index[0];
   // ---- jersey: torso and sleeves, cut at the hem, the collar and the cuffs
   const jersey = [
-    ell('pelvis', [-0.01, 0.045, 0], [0.12, 0.085, 0.152], 0.03),
-    // the loose bottom of the jersey, over the pants' hips all round the hem
-    ell('pelvis', [-0.02, 0.02, 0], [0.13, 0.095, 0.166], 0.03),
-    ell('spine1', [0.02, 0.07, 0], [0.12, 0.11, 0.162], 0.07),
-    ell('spine2', [0.03, 0.06, 0], [0.115, 0.1, 0.154], 0.05),
-    ell('spine2', [0.0, 0.15, 0], [0.1, 0.13, 0.172], 0.05),
-    ell('spine2', [-0.03, 0.14, 0], [0.082, 0.13, 0.158], 0.05),
+    // the loose bottom of the jersey, over the pants' hips all round the hem: a rounded block, so the hem runs straight across
+    box('pelvis', [-0.014, 0.035, 0], [0.12, 0.075, 0.162], 0.07, 0.04),
+    ell('spine1', [0.0, 0.07, 0], [0.108, 0.115, 0.17], 0.08),
+    // the rib cage as one rounded block: a flat front with no crease under the chest
+    box('spine2', [0.0, 0.09, 0], [0.1, 0.14, 0.15], 0.075, 0.08),
+    // the upper chest up to the collar bones, so the neckline is round and not a V
+    ell('spine2', [0.03, 0.2, 0], [0.08, 0.075, 0.13], 0.05),
+    ell('spine2', [-0.03, 0.15, 0], [0.075, 0.12, 0.155], 0.05),
+    // the lats under the arms, so the back narrows from the shoulders to the waist
+    ...both([ell('spine2', [-0.035, 0.14, 0.11], [0.07, 0.11, 0.065], 0.05)]),
+
     // the trapezius: from the neck's base down to the shoulders, so the neck comes out of a slope and not a flat top
     ...both([cone('spine2', [-0.025, 0.282, 0.03], [-0.035, 0.235, 0.15], 0.046, 0.046, 0.04)]),
     cone('spine2', [0.0, 0.222, -0.11], [0.0, 0.222, 0.11], 0.06, 0.06, 0.04),
@@ -165,11 +174,11 @@ function surfaces(d) {
   ];
   // ---- pants: hips, seat, legs with knee pads under the cloth, cut at the waist under the jersey and at the cuff over the shoe
   const pants = [
-    ell('pelvis', [-0.015, 0.02, 0], [0.116, 0.095, 0.162], 0.03),
+    ell('pelvis', [-0.012, 0.02, 0], [0.11, 0.095, 0.15], 0.03),
     ell('pelvis', [0.045, -0.02, 0], [0.07, 0.065, 0.1], 0.03),
-    ell('spine1', [0.015, 0.0, 0], [0.1, 0.07, 0.14], 0.03),
+    ell('spine1', [0.005, 0.0, 0], [0.098, 0.07, 0.138], 0.03),
     ...both([
-      ell('pelvis', [-0.06, -0.035, 0.066], [0.07, 0.082, 0.074], 0.03),
+      ell('pelvis', [-0.03, -0.05, 0.06], [0.05, 0.085, 0.075], 0.06),
       cone('thighR', [0, -0.02, 0], [0, -0.39, 0], 0.086, 0.061, 0.035),
       ell('thighR', [0.03, -0.16, 0], [0.072, 0.155, 0.07], 0.025),
       ell('thighR', [-0.022, -0.19, 0], [0.068, 0.14, 0.066], 0.025),
@@ -184,15 +193,21 @@ function surfaces(d) {
   ];
   // ---- skin: neck and head, a plain face
   const skin = [
-    cone('neck', [0, -0.05, 0], [0.02, 0.1, 0], 0.064, 0.056, 0.02),
+    cone('neck', [0, -0.05, 0], [0.02, 0.1, 0], 0.072, 0.066, 0.02),
     ell('head', [0.005, 0.088, 0], [0.098, 0.102, 0.077], 0.02),
-    ell('head', [0.058, 0.035, 0], [0.058, 0.07, 0.064], 0.025),
-    ell('head', [0.056, -0.006, 0], [0.05, 0.04, 0.056], 0.02),
-    ell('head', [0.087, -0.016, 0], [0.026, 0.024, 0.029], 0.015),
-    cone('head', [0.096, 0.07, 0], [0.108, 0.048, 0], 0.008, 0.011, 0.01),
+    ell('head', [0.056, 0.035, 0], [0.056, 0.07, 0.064], 0.025),
+    ell('head', [0.05, -0.004, 0], [0.048, 0.04, 0.058], 0.02),
+    // the chin, square in front
+    box('head', [0.088, -0.02, 0], [0.018, 0.016, 0.022], 0.012, 0.012),
+    // the nose: bridge, tip and the wings beside it
+    cone('head', [0.098, 0.074, 0], [0.116, 0.042, 0], 0.009, 0.0125, 0.008),
     ...both([
-      ell('head', [0.072, 0.048, 0.038], [0.034, 0.03, 0.03], 0.015),
-      ell('head', [-0.006, 0.066, 0.074], [0.022, 0.031, 0.011], 0.008),
+      ell('head', [0.07, 0.048, 0.038], [0.034, 0.028, 0.03], 0.015),
+      // the jaw line from under the ear to the chin
+      cone('head', [0.008, 0.012, 0.05], [0.082, -0.022, 0.02], 0.014, 0.012, 0.015),
+      ell('head', [0.104, 0.04, 0.012], [0.01, 0.008, 0.009], 0.006),
+      // the ear, out from the side of the head below the helmet's rim
+      ell('head', [-0.008, 0.05, 0.077], [0.02, 0.03, 0.012], 0.006),
     ]),
     // the crown is inside the helmet: not made
     cut(box('head', [0, 0.185, 0], [0.13, 0.1, 0.11], 0.005, 0, 14.6), 0.004),
@@ -250,10 +265,12 @@ function surfaces(d) {
     ell('head', [-0.005, 0.105, 0], [0.142, 0.112, 0.104], 0.02),
     // the back comes lower, over the occiput
     ell('head', [-0.06, 0.06, 0], [0.088, 0.1, 0.1], 0.03),
-    // the rim: two fingers above the brows in front, over the tops of the ears, low at the back
-    keep(plane('head', [0.36, -1, 0], -0.066), 0.006),
-    // the visor, thick enough for the grid
-    box('head', [0.14, 0.13, 0], [0.028, 0.006, 0.07], 0.006, 0.02, -18),
+    // the rim: a finger above the brows in front, low over the nape
+    keep(plane('head', [0.47, -1, 0], -0.044), 0.006),
+    // cut up round the ears, as a trail helmet is
+    ...both([cut(ell('head', [-0.01, 0.046, 0.1], [0.05, 0.04, 0.06]), 0.01)]),
+    // the visor, thick enough for the grid, long and wide enough to read from the side and from behind
+    box('head', [0.158, 0.124, 0], [0.05, 0.007, 0.09], 0.007, 0.01, -12),
   ];
   // ---- the collar: the jersey's top round the neck, 3 mm proud of it and in the accent, its own surface so its edge stays sharp on
   // the jersey's coarse grid
@@ -659,6 +676,23 @@ function paint(surf, recs, bind, skeleton, p, n, occl) {
       const ear = ((h[0] + 0.006) / 0.026) ** 2 + ((h[1] - 0.066) / 0.036) ** 2;
       if (Math.abs(h[2]) > 0.06) hair *= smooth(0.8, 1.2, ear);
       c = mixc(c, srgb(KIT.hair), hair);
+      // a day's stubble on the jaw and chin, and the line of the mouth, so the lower face is not a blank mask
+      const jaw = smooth(0.035, 0.015, h[1]) * smooth(0.0, 0.03, h[0]) * smooth(-0.05, -0.03, h[1]);
+      const mouth = smooth(0.008, 0.0, Math.abs(h[1] - 0.012)) * smooth(0.085, 0.1, h[0]) * smooth(0.03, 0.018, Math.abs(h[2]));
+      c = mixc(c, srgb(KIT.hair), Math.max(0.4 * jaw, 0.5 * mouth));
+      // the face in the shade of the visor and the glasses, and the throat under the jaw, so the face is not lit flat
+      const brow = smooth(0.02, 0.07, h[1]) * smooth(0.02, 0.06, h[0]);
+      const throat = smooth(-0.025, -0.06, h[1]) * smooth(-0.01, 0.03, h[0]);
+      const sh = 1 - 0.42 * brow - 0.3 * throat;
+      c = [c[0] * sh, c[1] * sh, c[2] * sh];
+      break;
+    }
+    case 'helmet': {
+      // the rim band of the shell: a darker edge all round, deeper at the back where the cradle is
+      const h = local('head');
+      const above = h[1] - (0.47 * h[0] + 0.044);
+      const band = 0.016 + 0.022 * smooth(-0.02, -0.09, h[0]);
+      c = mixc(c, srgb(KIT.helmetRim), smooth(band, band - 0.006, above) * smooth(0.13, 0.1, h[0]));
       break;
     }
     default:
@@ -704,17 +738,18 @@ function glasses(skeleton, bind) {
     col.push(...c);
     return pos.length / 3 - 1;
   };
-  // the shield: a band on an elliptic cylinder about a vertical axis behind the eyes, clear of the nose and the cheeks
+  // the lens: a band on an elliptic cylinder about a vertical axis behind the eyes, clear of the nose and the cheeks
   const cx = -0.01;
-  const A = 0.141; // forward
-  const Bz = 0.096; // across
+  const A = 0.149; // forward
+  const Bz = 0.101; // across
   const cols = 16;
-  const rows = 4;
+  const rows = 3;
   const t0 = -64;
   const t1 = 64;
-  const yTop = 0.095;
-  // higher over the nose, lower at the temples
-  const yLow = (t) => 0.063 - 0.017 * Math.min(1, Math.abs(t) / 40);
+  const yTop = 0.091;
+  // sport glasses: about 3 cm of lens, the bottom rising over the nose
+  const yLow = (t) => 0.056 + 0.014 * smooth(14, 3, Math.abs(t));
+  const tint = srgb(KIT.lensTop);
   const at = (t, inset) => {
     const r = (t * Math.PI) / 180;
     return [cx + (A + inset) * Math.cos(r), (Bz + inset) * Math.sin(r)];
@@ -729,31 +764,32 @@ function glasses(skeleton, bind) {
     const row = [];
     for (let j = 0; j <= rows; j++) {
       const y = yLow(t) + ((yTop - yLow(t)) * j) / rows;
-      // the shield leans in at the bottom
+      // the lens leans in at the bottom
       const [x, z] = at(t, -0.002 * (1 - j / rows));
-      const isFrame = j === rows || Math.abs(t) > 58;
-      row.push(put([x, y, z], normalAt(t, 0.8), isFrame ? frame : lens));
+      // light at the bottom, darker toward the top; the frame only at the outer ends
+      const c = Math.abs(t) > 56 ? frame : mixc(lens, tint, (j / rows) ** 1.5);
+      row.push(put([x, y, z], normalAt(t, 0.8), c));
     }
     grid.push(row);
   }
   // wound to face outward
   for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) tris.push(grid[i][j], grid[i + 1][j + 1], grid[i + 1][j], grid[i][j], grid[i][j + 1], grid[i + 1][j + 1]);
-  // the frame's top bar stands a little proud of the lens
+  // a thin top bar of the frame, a little proud of the lens
   const top = [];
   for (let i = 0; i <= cols; i++) {
     const t = t0 + ((t1 - t0) * i) / cols;
-    const [x0, z0] = at(t, 0.004);
-    const [x1, z1] = at(t, 0.002);
-    top.push([put([x0, yTop - 0.003, z0], normalAt(t, 30), frame), put([x1, yTop + 0.004, z1], normalAt(t, 80), frame)]);
+    const [x0, z0] = at(t, 0.003);
+    const [x1, z1] = at(t, 0.001);
+    top.push([put([x0, yTop - 0.002, z0], normalAt(t, 30), frame), put([x1, yTop + 0.003, z1], normalAt(t, 80), frame)]);
   }
   for (let i = 0; i < cols; i++) tris.push(grid[i][rows], grid[i + 1][rows], top[i + 1][0], grid[i][rows], top[i + 1][0], top[i][0], top[i][0], top[i + 1][0], top[i + 1][1], top[i][0], top[i + 1][1], top[i][1]);
-  // the arms back over the ears, under the helmet's sides
+  // the arms back along the side of the head to above the ears
   for (const sgn of [-1, 1]) {
     const [fx, fz] = at(sgn * 64, 0);
-    const from = [fx, yTop - 0.012, fz];
-    const to = [-0.03, 0.08, sgn * 0.09];
+    const from = [fx, 0.08, fz];
+    const to = [-0.03, 0.074, sgn * 0.088];
     const nl = [0, 0, sgn];
-    const v = [put([from[0], from[1] + 0.004, from[2]], nl, frame), put([from[0], from[1] - 0.004, from[2]], nl, frame),
+    const v = [put([from[0], from[1] + 0.005, from[2]], nl, frame), put([from[0], from[1] - 0.005, from[2]], nl, frame),
       put([to[0], to[1] + 0.003, to[2]], nl, frame), put([to[0], to[1] - 0.003, to[2]], nl, frame)];
     if (sgn > 0) tris.push(v[0], v[3], v[1], v[0], v[2], v[3]);
     else tris.push(v[0], v[1], v[3], v[0], v[3], v[2]);
@@ -809,7 +845,8 @@ function vents(F, skeleton, bind) {
     return [p[0] + g[0] * 0.0015, p[1] + g[1] * 0.0015, p[2] + g[2] * 0.0015, g[0], g[1], g[2]];
   };
   const N = 8;
-  for (const [zc, w, x0, x1] of [[0.018, 0.011, -0.07, 0.085], [0.054, 0.009, -0.06, 0.07]]) {
+  // back over the crown, so they show from behind as well
+  for (const [zc, w, x0, x1] of [[0.018, 0.012, -0.11, 0.085], [0.054, 0.01, -0.095, 0.07]]) {
     for (const s of [-1, 1]) {
       const base = pos.length / 3;
       for (let i = 0; i <= N; i++) {
@@ -856,7 +893,7 @@ function faceOut(pos, nor, tris) {
   }
 }
 
-// ------------------------------------------------------------------ soles: a dark band round the foot of the right shoe and its
+// ------------------------------------------------------------------ soles: a light band round the foot of the right shoe and its dark
 // underside, made directly. F: the shoe's field; n: points round the foot. The band is found on the upper along rays from the middle
 // of the sole, spaced by the ellipse's own angle so the toe and heel get as many as the sides.
 function soles(F, skeleton, bind, n) {
@@ -870,18 +907,20 @@ function soles(F, skeleton, bind, n) {
   const col = [];
   const tris = [];
   const dark = srgb(KIT.sole);
+  // the band in a light rubber under the dark upper: from any distance it marks where the shoe ends on the pedal
+  const band = srgb(KIT.midsole);
   const g = [0, 0, 0];
   const c0 = [0.064, 0.003];
   const world = (p) => {
     const w = qrot(q, p);
     return [t[0] + w[0], t[1] + w[1], t[2] + w[2]];
   };
-  const put = (p, m) => {
+  const put = (p, m, c) => {
     const w = world(p);
     const v = qrot(q, m);
     pos.push(w[0], w[1], w[2]);
     nor.push(v[0], v[1], v[2]);
-    col.push(dark[0], dark[1], dark[2]);
+    col.push(c[0], c[1], c[2]);
   };
   // the upper's point at height y (foot space) on the ray along (dx, dz), and its outward normal flattened to the sole's plane
   const onUpper = (dx, dz, y) => {
@@ -911,8 +950,8 @@ function soles(F, skeleton, bind, n) {
     const l = Math.hypot(dx, dz);
     const b = onUpper(dx / l, dz / l, sy + 0.003);
     const a = onUpper(dx / l, dz / l, top);
-    put([b[0] + b[2] * out, lo, b[1] + b[3] * out], [b[2], 0, b[3]]);
-    put([a[0] + a[2] * out, top, a[1] + a[3] * out], [a[2], 0, a[3]]);
+    put([b[0] + b[2] * out, lo, b[1] + b[3] * out], [b[2], 0, b[3]], band);
+    put([a[0] + a[2] * out, top, a[1] + a[3] * out], [a[2], 0, a[3]], band);
   }
   for (let i = 0; i < n; i++) {
     const a = i * 2;
@@ -921,11 +960,11 @@ function soles(F, skeleton, bind, n) {
   }
   // the underside: a fan from the middle, flat and facing down
   const mid = pos.length / 3;
-  put([c0[0], lo, c0[1]], [0, -1, 0]);
+  put([c0[0], lo, c0[1]], [0, -1, 0], dark);
   for (let i = 0; i < n; i++) {
     const k = i * 2 * 3;
     const p = qrot(qi, [pos[k] - t[0], pos[k + 1] - t[1], pos[k + 2] - t[2]]);
-    put(p, [0, -1, 0]);
+    put(p, [0, -1, 0], dark);
   }
   for (let i = 0; i < n; i++) tris.push(mid, mid + 1 + i, mid + 1 + ((i + 1) % n));
   faceOut(pos, nor, tris);
@@ -935,9 +974,9 @@ function soles(F, skeleton, bind, n) {
 // ------------------------------------------------------------------ decimation
 // Triangles per surface and tier after decimation; the fine grid gives each surface two to four times as many.
 export const TARGETS = {
-  desktop: { jersey: 3900, collar: 200, pants: 3500, skin: 1300, glove: 1200, shoe: 530, helmet: 1700 },
-  phone: { jersey: 3100, collar: 140, pants: 2800, skin: 820, glove: 880, shoe: 336, helmet: 1100 },
-  low: { jersey: 1500, collar: 72, pants: 1380, skin: 400, glove: 420, shoe: 152, helmet: 520 },
+  desktop: { jersey: 3876, collar: 200, pants: 3500, skin: 1300, glove: 1200, shoe: 530, helmet: 1700 },
+  phone: { jersey: 3000, collar: 140, pants: 2752, skin: 1000, glove: 880, shoe: 336, helmet: 1100 },
+  low: { jersey: 1476, collar: 72, pants: 1380, skin: 400, glove: 420, shoe: 152, helmet: 520 },
   // what casts into the sun's map: the outline only, no collar, glasses or vents
   shadow: { jersey: 420, pants: 380, skin: 120, glove: 100, shoe: 60, helmet: 150 },
 };

@@ -52,6 +52,7 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
   mem[CLOCK] = NaN;
   const spot = new Vector3();
   const near = new Vector3();
+  const probe = new Vector3(); // a place the crash view tries, apart from near, which the line tests move
   const turn = new Quaternion();
   const aim = new Quaternion();
   const jolt = [0, 0, 0];
@@ -186,7 +187,7 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
       }
     }
     mem[HELD] += tick;
-    return row.shot;
+    return rider && rider.shown ? row.ridden : row.shot;
   }
 
   // Moves a wanted camera place out of trunks and boulders and off the ground, in place. hold: the picture stands, and so does the way out.
@@ -286,18 +287,35 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
   function hold() {
     const b = shot.subject;
     const bx = b[0], by = b[1], bz = b[2];
-    if (rider && rider.shown) {
-      b[0] = 0.5 * (bx + rider.centre[0]);
-      b[1] = 0.5 * (by + rider.centre[1]);
-      b[2] = 0.5 * (bz + rider.centre[2]);
+    const body = !!rider && rider.shown;
+    // with a rider the line to the middle of the two, else to the rider, else to the bike: the first place that sees both, as a trunk can hide one and not the middle
+    let sx = 0, sz = 0;
+    for (let k = 0; k < (body ? 3 : 1); k++) {
+      const w = k === 0 ? 0.5 : k === 1 ? 1 : 0;
+      if (body) {
+        b[0] = bx + (rider.centre[0] - bx) * w;
+        b[1] = by + (rider.centre[1] - by) * w;
+        b[2] = bz + (rider.centre[2] - bz) * w;
+      }
+      sight(spot);
+      b[0] = bx;
+      b[1] = by;
+      b[2] = bz;
+      if (k === 0) {
+        sx = mem[SIDE_X];
+        sz = mem[SIDE_Z];
+      }
+      if (!body) break;
+      probe.set(spot.x + mem[SIDE_X], spot.y, spot.z + mem[SIDE_Z]);
+      if (!hidden(probe)) {
+        sx = mem[SIDE_X];
+        sz = mem[SIDE_Z];
+        break;
+      }
     }
-    sight(spot);
-    b[0] = bx;
-    b[1] = by;
-    b[2] = bz;
-    mem[HOLD_X] = spot.x + mem[SIDE_X];
+    mem[HOLD_X] = spot.x + sx;
     mem[HOLD_Y] = spot.y;
-    mem[HOLD_Z] = spot.z + mem[SIDE_Z];
+    mem[HOLD_Z] = spot.z + sz;
   }
 
   // True where a trunk or a boulder stands on the first 80 percent of the line from p to the bike, or to the rider.

@@ -648,6 +648,9 @@ export function createTrailScene(ctx) {
   function lost() {
     if (!scenery || scenery.shelved || scenery.plain || !stage.renderer) return;
     scenery.release();
+    // the rider's buffers and bone texture too: let go at exit they would be deleted in the new context, which warns
+    if (figure) figure.release();
+    if (riderShadow) riderShadow.release();
     lostOn = true;
   }
 

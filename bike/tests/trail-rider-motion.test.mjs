@@ -184,6 +184,23 @@ function lowest(rig) {
   return low;
 }
 
+// the lowest outside of the limbs off the bike, m: hips, knee pads and elbows by their reach round the joint, and the sole's corners
+const REACH = { thighL: 0.09, thighR: 0.09, shinL: 0.075, shinR: 0.075, forearmL: 0.045, forearmR: 0.045 };
+function outside(rig) {
+  const mx = rig.sp.root;
+  const near = [0, 0];
+  let low = Infinity;
+  const at = (w, r) => {
+    course.fromWorld(w[0], w[2], near);
+    low = Math.min(low, w[1] - r - groundAt(course, near[0], near[1]));
+  };
+  for (const name in REACH) at(mat(mx, bone(rig.sp, name)), REACH[name]);
+  for (const foot of ['footL', 'footR']) {
+    for (const x of [D.toeTip, -D.heel]) for (const z of [-0.045, 0.045]) at(mat(mx, pointOf(rig.sp, foot, [x, D.cleat[1], z])), 0);
+  }
+  return low;
+}
+
 // the sole of a planted foot against the ground under its cleat
 function soleGap(rig, i) {
   const w = mat(rig.tilt, pointOf(rig.sp, i === 0 ? 'footL' : 'footR', D.cleat.map((x, k) => (k === 2 && i === 0 ? -x : x))));
@@ -375,6 +392,18 @@ test('trail rider motion: through the ledge and the field to a stop with a foot 
   t.diagnostic(`residual ${(m.residual / MM).toFixed(2)} mm, knees ${m.knee.map((x) => x.toFixed(0)).join('-')}, elbows ${m.elbow.map((x) => x.toFixed(0)).join('-')}, saddle ${(m.saddle / MM).toFixed(1)} mm, lowest ${(m.low / MM).toFixed(0)} mm, head ${a.head.map((x) => x.toFixed(1)).join('/')} bb ${a.bb.map((x) => x.toFixed(1)).join('/')} m/s^2 rms/max`);
 });
 
+test('trail rider motion: over the rollers the head is shaken less than the bike', (t) => {
+  const rig = makeRig({ cruise: 7, at: 110 });
+  ride(rig, null, (r) => r.now && r.now.sRef > 128);
+  const m = meter(rig);
+  ride(rig, m, (r) => r.now.sRef > 160, 20 / DT);
+  checkRiding(m, 'rollers');
+  const a = m.accel();
+  assert.ok(a.head[0] < 0.7 * a.bb[0], `head ${a.head[0].toFixed(2)} against bottom bracket ${a.bb[0].toFixed(2)} m/s^2 rms`);
+  assert.ok(a.head[1] < a.bb[1], `largest head ${a.head[1].toFixed(1)} against bottom bracket ${a.bb[1].toFixed(1)} m/s^2`);
+  t.diagnostic(`head ${a.head.map((x) => x.toFixed(1)).join('/')} bb ${a.bb.map((x) => x.toFixed(1)).join('/')} m/s^2 rms/max`);
+});
+
 test('trail rider motion: through the rock garden and the roots', (t) => {
   const rig = makeRig({ cruise: 7, at: 300 });
   const m = meter(rig);
@@ -429,6 +458,25 @@ test('trail rider motion: a blow from the side throws the rider off, and the res
   checkRiding(m, 'after the respawn');
 });
 
+test('trail rider motion: thrown off to either side, hips, knees, elbows and soles stay out of the ground', () => {
+  for (const [at, side] of [[320, -1], [320, 1], [600, -1], [600, 1]]) {
+    const rig = makeRig({ cruise: 7, at: at - 15 });
+    ride(rig, null, (r) => r.now && r.now.sRef > at);
+    assert.ok(rig.knock(2 * side), `the knock at ${at} m is taken`);
+    rig.events.length = 0;
+    let low = Infinity, off = 0;
+    ride(rig, null, (r) => {
+      if (r.motion.state.off) {
+        off++;
+        low = Math.min(low, outside(r));
+      }
+      return r.events.includes('spawn');
+    }, 20 / DT);
+    assert.ok(off > 30, `the rider off the bike for ${off} frames`);
+    assert.ok(low > -12 * MM, `at ${at} m to the ${side < 0 ? 'left' : 'right'} a limb ${(-low / MM).toFixed(1)} mm into the ground`);
+  }
+});
+
 test('trail rider motion: the same ride gives the same targets', () => {
   const a = makeRig({ cruise: 9, at: 120 });
   const b = makeRig({ cruise: 9, at: 120 });
@@ -481,6 +529,9 @@ function heapPerCall() {
         pose.turned(sim.poses, shown);
         input.phase = session.phase;
         motion.update(dt, input);
+        // the page's other calls each frame, so the helpers see every caller they have there
+        motion.drawn(shown, sim.q, out);
+        motion.tilt(input.pose.matrix, m16);
       };
       for (let i = 0; i < 6000 && !until(w); i++) w.frame(DT);
       return w;
@@ -516,7 +567,8 @@ function heapPerCall() {
     bytes.tilt = count((i) => made[i % 3].motion.tilt(made[i % 3].input.pose.matrix, made[i % 3].m16));
     console.log(JSON.stringify({ bytes, foot: down.motion.state.foot, off: off.motion.state.off, phase: [riding.session.phase, down.session.phase, off.session.phase] }));
   `;
-  return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' }));
+  // compiled on this thread, so a measure never runs on code still waiting for the optimiser
+  return JSON.parse(execFileSync(process.execPath, ['--no-concurrent-recompilation', '--input-type=module', '-e', code], { encoding: 'utf8' }));
 }
 
 test('trail rider motion: update, drawn and tilt allocate nothing after warm-up', (t) => {

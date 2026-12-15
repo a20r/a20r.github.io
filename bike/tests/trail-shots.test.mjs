@@ -1320,21 +1320,33 @@ test('trail cameras: with a rider on the bike the bar camera is its eyes, its he
     const p = stage.camera.position;
     assert.ok(Math.hypot(p.x - plain.position[0], p.y - plain.position[1], p.z - plain.position[2]) < 0.05, 'over the bike, as with no rider');
   }
-  // the director cuts to the rider's eyes and away again, and a crash takes the head back into the picture
+  // with the rider shown the director does not cut to its eyes, which show neither hands nor bar: the bar's row takes its ridden shot;
+  // with the rider hidden it cuts to the bar camera as before; a crash takes the head back into the picture
   const rider = riderOf();
   const stage = stageOf({ rider });
   let eyes = 0;
-  let others = 0;
+  let ridden = 0;
   let pose = null;
   for (pose of rideOf(7, 120, 200, true)) {
     rider.at(pose);
     stage.step(pose);
-    const bar = stage.cameras.shot === 'bar';
-    assert.equal(rider.head, !bar, `the head at ${pose.sRef.toFixed(1)} m in the ${stage.cameras.shot}`);
-    if (bar) eyes++;
-    else others++;
+    assert.equal(rider.head, true, `the head at ${pose.sRef.toFixed(1)} m in the ${stage.cameras.shot}`);
+    if (stage.cameras.shot === 'bar') eyes++;
+    if (stage.cameras.shot === 'chaseLow' && pose.sRef > 140) ridden++;
   }
-  assert.ok(eyes > 60 && others > 60, `${eyes} frames from the eyes, ${others} from elsewhere`);
+  assert.ok(eyes === 0 && ridden > 60, `${eyes} frames from the eyes, ${ridden} in the low chase in their place`);
+  {
+    const hidden = riderOf();
+    hidden.shown = false;
+    const plain = stageOf({ rider: hidden });
+    let bars = 0;
+    for (const p of rideOf(7, 120, 200, true)) {
+      hidden.at(p);
+      plain.step(p);
+      if (plain.cameras.shot === 'bar') bars++;
+    }
+    assert.ok(bars > 60, `with the rider hidden ${bars} frames from the bar camera`);
+  }
   for (pose of rideOf(7, 200, 205, true)) {
     rider.at(pose);
     stage.step(pose);
@@ -1763,7 +1775,98 @@ test('trail cameras, slow: on a real ride with the rider, every shot but its own
       }
     }
     assert.equal(app.trail.session.phase, 'finished', name);
-    if (name === 'director') assert.ok(frames.bar > 300, 'the director rides from the eyes too');
+    if (name === 'director') assert.ok(!frames.bar && frames.chaseLow > 300 && frames.chaseHigh > 300, 'with the rider shown the director takes the ridden shots where the eye view was');
     assert.ok(worst >= BODY_CLEAR - 0.005, `${worst.toFixed(3)} m`);
+  }
+});
+
+test('trail cameras, slow: knocked off the bike in the real scene, the crash view cuts at most twice and a trunk hides the rider for no more than its wait', { skip: SLOW }, async () => {
+  const { createBikeSim } = await import('../src/physics/bike-sim.js');
+  const { createTerrain } = await import('../src/physics/terrain.js');
+  const { createSceneTerrain } = await import('../src/app/scene-terrain.js');
+  const { createSpace } = await import('../src/app/space.js');
+  const { createScenes } = await import('../src/app/scenes.js');
+  const { createTrailScene } = await import('../src/trail/index.js');
+  // 645: a trunk stands between the first place and where the rider lands, not between it and the middle of bike and rider
+  for (const at of [345, 470, 645]) {
+    const studioTerrain = createTerrain();
+    const ground = createSceneTerrain(studioTerrain);
+    const sim = createBikeSim({ mode: 'upright', terrain: ground });
+    const settings = { tool: 'drag', timeScale: 1, showRider: true, paused: false };
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(32, WIDE, 0.02, 200);
+    const sun = new THREE.DirectionalLight(0xffffff, 1);
+    const studioGround = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial());
+    const root = new THREE.Group();
+    scene.add(sun, sun.target, studioGround, root);
+    let scenes = null;
+    const rig = createCameraRig(camera, {
+      groundHeight: (x, z) => (scenes ? scenes.current.groundHeight(x, z) : studioTerrain.height(x, z)),
+      groundRef: () => (scenes ? scenes.current.groundRef() : 0),
+    });
+    rig.resize(1280, 720);
+    const app = { stats: { stepMs: 0 }, set(key, value) { settings[key] = value; return true; }, reset() { scenes.current.spawn({}); } };
+    const ctx = {
+      app, sim, ground, studioTerrain, space: createSpace(), settings,
+      stage: { scene, camera, renderer: null, sun, hemi: new THREE.HemisphereLight(), fill: new THREE.DirectionalLight() },
+      rig, bike: { root }, parts: null, overlays: null, interaction: { holding: false, cancel() {}, clearPins() {}, forget() {} }, keyboard: null, quality: null,
+      emit() {}, applyTheme() {}, fit() {}, terrainView: { mesh: studioGround },
+    };
+    scenes = createScenes(ctx);
+    scenes.register('trail', () => createTrailScene(ctx));
+    const trail = await scenes.go('trail', { at: at - 30, cruise: 7, tier: 'desktop', cam: 'director' });
+    camera.aspect = WIDE;
+    camera.updateProjectionMatrix();
+    const view = app.trail.riderView;
+    const colliders = buildScatter(app.trail.course).colliders;
+    // a trunk or a boulder on the first 80 percent of the line from the camera to (x, z), as the crash view itself asks
+    const hides = (x, z) => {
+      const p = camera.position;
+      const lx = x - p.x, lz = z - p.z;
+      const l2 = lx * lx + lz * lz;
+      for (let o = 0; o < colliders.length; o += 3) {
+        const u = ((colliders[o] - p.x) * lx + (colliders[o + 1] - p.z) * lz) / l2;
+        if (u > 0 && u < 0.8 && Math.abs((colliders[o] - p.x) * -lz + (colliders[o + 1] - p.z) * lx) / Math.sqrt(l2) < colliders[o + 2]) return true;
+      }
+      return false;
+    };
+    const state = { poses: sim.poses, act: { brakeFront: 0, brakeRear: 0, dropperLever: 0 }, time: sim.time, dt: 0 };
+    const anchor = new THREE.Vector3();
+    const v = new THREE.Vector3();
+    const last = new THREE.Vector3();
+    let knocked = false;
+    let n = 0, hidden = 0, cuts = 0;
+    for (let i = 0; i < 60 * 30; i++) {
+      trail.beforeStep(FRAME);
+      sim.step(FRAME);
+      state.dt = sim.time - state.time;
+      state.time = sim.time;
+      trail.pose(state, FRAME);
+      ctx.space.toWorld(anchor.fromArray(sim.pointWorld('frame', [0.16, 0.2, 0])));
+      if (!trail.camera(FRAME, anchor)) rig.update(FRAME, anchor);
+      trail.present(FRAME, state.dt);
+      camera.updateMatrixWorld();
+      if (!knocked && ctx.space.sRef >= at) {
+        knocked = true;
+        sim.applyImpulse('frame', sim.pointWorld('frame', [0, 0.25, 0]), [0, 0, 150]);
+      }
+      if (app.trail.cameras.shot !== 'crash') {
+        if (n) break;
+        continue;
+      }
+      const where = `knocked at ${at} m, crash frame ${n}`;
+      if (n && camera.position.distanceTo(last) > 0.3) cuts++;
+      last.copy(camera.position);
+      n++;
+      if (hides(view.centre[0], view.centre[2])) hidden++;
+      for (const [what, point] of [['bike', ctx.space.toWorld(v.fromArray(sim.pointWorld('frame', [0, 0.3, 0]))).toArray()], ['rider', [...view.centre]]]) {
+        v.fromArray(point).project(camera);
+        assert.ok(v.z < 1 && Math.abs(v.x) < 0.95 && Math.abs(v.y) < 0.95, `${where}: the ${what} at ${v.x.toFixed(2)}, ${v.y.toFixed(2)}`);
+      }
+    }
+    assert.ok(n > 60, `${at} m: ${n} frames of the crash view`);
+    assert.ok(cuts <= 2, `${at} m: ${cuts} cuts in the crash`);
+    // the view waits 0.3 s behind a trunk before it moves: up to a quarter of a crash of 1.6 s
+    assert.ok(hidden <= 0.25 * n, `${at} m: the rider behind a trunk in ${hidden} of ${n} frames`);
   }
 });

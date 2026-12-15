@@ -4,7 +4,7 @@ import { LIMITS } from './skeleton.js';
 
 const BLADE_CURL = 0.32; // rad the index finger bends between a free lever and one pulled to the grip
 const FOREARM_TWIST = 0.5; // share of the hand's roll the forearm takes, so the wrist does not wring
-const NECK_SHARE = 0.45; // share of the head's turn the neck takes
+const NECK_SHARE = 0.7; // share of the head's turn the neck takes: the neck stands up from the shoulders, the head not out on a long neck
 const ROUNDS = 3; // passes to put a hand or foot back on its target after the wrist or ankle reached a limit
 const EPS = 1e-9;
 
