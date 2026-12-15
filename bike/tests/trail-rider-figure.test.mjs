@@ -15,7 +15,7 @@ const { Group, Matrix4, SkinnedMesh, Vector3, Quaternion } = await import('three
 const { createSkeleton, pointsFor, restWorld } = await import('../src/trail/rider/skeleton.js');
 const { createSolver, createTargets, createPose } = await import('../src/trail/rider/solver.js');
 const { buildShape } = await import('../src/trail/rider/shape.js');
-const { createFigure, figureSteps } = await import('../src/trail/rider/figure.js');
+const { createFigure, figureSteps, SHADOW_LAYER } = await import('../src/trail/rider/figure.js');
 
 const BUDGET = { desktop: 25000, phone: 12000, low: 6000 }; // RIDER.md 8
 const GRIP_R = 0.0164; // the grip's rubber
@@ -52,11 +52,22 @@ function boneToGroup(fig, bone, p) {
   return new Vector3(...p).applyMatrix4(fig.bones[skeleton.index[bone]].matrixWorld);
 }
 
-test('one skinned mesh, two materials, triangles within each tier budget', () => {
+test('one skinned mesh, two materials, triangles within each tier budget; on desktop a small proxy casts the shadow', () => {
   for (const [tier, fig] of Object.entries(figures)) {
+    // drawn by the view cameras (layer 0): the one mesh; the shadow proxy is on its own layer
     let meshes = 0;
-    fig.group.traverse((o) => { if (o.isMesh) meshes++; });
+    fig.group.traverse((o) => { if (o.isMesh && o.layers.isEnabled(0)) meshes++; });
     assert.equal(meshes, 1, `${tier}: meshes`);
+    assert.equal(fig.mesh.castShadow, false, 'the full mesh never goes into the shadow pass');
+    if (tier === 'desktop') {
+      const proxy = fig.shadowMesh;
+      assert.ok(proxy instanceof SkinnedMesh && proxy.parent === fig.group);
+      assert.ok(proxy.castShadow && !proxy.layers.isEnabled(0) && proxy.layers.isEnabled(SHADOW_LAYER));
+      assert.equal(proxy.skeleton, fig.mesh.skeleton, 'one skeleton for both');
+      const st = proxy.geometry.index.count / 3;
+      assert.equal(fig.counts.shadowTriangles, st);
+      assert.ok(st <= 3000, `shadow proxy: ${st} triangles`);
+    } else assert.equal(fig.shadowMesh, null, `${tier}: no shadow proxy by default`);
     assert.ok(fig.mesh instanceof SkinnedMesh);
     assert.ok(fig.group instanceof Group);
     assert.equal(fig.materials.length, 2);
@@ -312,7 +323,7 @@ test('showHead(false) folds the head, helmet and glasses away in the same draw c
   assert.ok(box() > 0.15);
 });
 
-test('posing allocates nothing and is quick', () => {
+test('posing allocates nothing and is quick', (ctx) => {
   const fig = figures.desktop;
   const solver = createSolver(skeleton);
   const t = createTargets();
@@ -345,6 +356,7 @@ test('posing allocates nothing and is quick', () => {
   return new Promise((resolve) => setTimeout(() => {
     obs.disconnect();
     const young = minor.filter((t) => t >= t0 && t <= t1).length;
+    ctx.diagnostic(`setPose: ${us.toFixed(2)} us, ${young} young collections in ${N} poses`);
     assert.equal(young, 0, `${young} young collections over ${N} poses`);
     assert.ok(us < 20, `setPose takes ${us.toFixed(2)} us`);
     resolve();
@@ -377,24 +389,26 @@ test('built in steps: yields often, returns the same figure, and a second build 
   assert.equal(a.value.mesh.geometry.attributes.position.array, fig.mesh.geometry.attributes.position.array);
   fig.dispose();
   a.value.dispose();
-  // the shadow flag follows the tier unless asked
-  assert.equal(figures.desktop.mesh.castShadow, true);
-  assert.equal(figures.phone.mesh.castShadow, false);
-  assert.equal(figures.low.mesh.castShadow, false);
+  // the shadow follows the tier unless asked: on desktop the proxy casts it
+  assert.equal(figures.desktop.shadowMesh.castShadow, true);
+  assert.equal(figures.phone.shadowMesh, null);
+  assert.equal(figures.low.shadowMesh, null);
 });
 
 test('dispose lets the geometry, materials and bone texture go and leaves the scene', () => {
-  const fig = createFigure({ skeleton, tier: 'low' });
+  const fig = createFigure({ skeleton, tier: 'low', shadow: true });
   const parent = new Group();
   parent.add(fig.group);
   const gone = [];
   fig.mesh.geometry.addEventListener('dispose', () => gone.push('geometry'));
+  fig.shadowMesh.geometry.addEventListener('dispose', () => gone.push('shadow geometry'));
+  fig.shadowMesh.customDepthMaterial.addEventListener('dispose', () => gone.push('riderDepth'));
   for (const m of fig.materials) m.addEventListener('dispose', () => gone.push(m.name));
   fig.skeleton.computeBoneTexture();
   let textureGone = false;
   fig.skeleton.boneTexture.addEventListener('dispose', () => { textureGone = true; });
   fig.dispose();
-  assert.deepEqual(gone.sort(), ['geometry', 'riderHard', 'riderSoft']);
+  assert.deepEqual(gone.sort(), ['geometry', 'riderDepth', 'riderHard', 'riderSoft', 'shadow geometry']);
   assert.ok(textureGone);
   assert.equal(parent.children.length, 0);
   assert.ok(restWorld(skeleton).head[1] > 1.5);

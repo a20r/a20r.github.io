@@ -1,16 +1,14 @@
 // Owner: rider:figure. The rider as one skinned mesh in riding kit: the bones of skeleton.js, the surfaces of shape.js, two materials
 // (cloth and skin, then the helmet's shell and the glasses).
 
-import { Bone, BufferAttribute, BufferGeometry, Group, MeshStandardMaterial, Skeleton, SkinnedMesh } from 'three';
+import { Bone, BufferAttribute, BufferGeometry, Group, MeshDepthMaterial, MeshStandardMaterial, Skeleton, SkinnedMesh } from 'three';
 import { buildShapeSteps } from './shape.js';
 
 const HIDDEN = 1e-4; // the head bone's scale while the head is hidden: its triangles fold to a point and draw nothing
+// The layer of the shadow proxy: the sun's shadow camera takes it once this layer is enabled on it, the view cameras never draw it.
+export const SHADOW_LAYER = 7;
 
-// The figure in steps, for the trail's pacer: yields between a few ms of building, returns what createFigure returns.
-// shadow: whether the mesh casts into the sun's shadow map (desktop); the weaker tiers draw a proxy instead.
-export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'desktop' }) {
-  const t0 = performance.now();
-  const shape = yield* buildShapeSteps({ skeleton, tier });
+function skinnedGeometry(shape, groups) {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(shape.position, 3));
   geometry.setAttribute('normal', new BufferAttribute(shape.normal, 3));
@@ -18,11 +16,24 @@ export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'de
   geometry.setAttribute('skinIndex', new BufferAttribute(shape.skinIndex, 4));
   geometry.setAttribute('skinWeight', new BufferAttribute(shape.skinWeight, 4));
   geometry.setIndex(new BufferAttribute(shape.index, 1));
-  for (const g of shape.groups) geometry.addGroup(g.start, g.count, g.material);
+  if (groups) for (const g of shape.groups) geometry.addGroup(g.start, g.count, g.material);
+  return geometry;
+}
+
+// The figure in steps, for the trail's pacer: yields between a few ms of building, returns what createFigure returns.
+// shadow: whether the rider casts into the sun's shadow map (desktop), through a proxy of about 3,000 triangles on SHADOW_LAYER: the
+// full mesh in the shadow pass as well would cost its triangles twice.
+export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'desktop' }) {
+  const t0 = performance.now();
+  const shape = yield* buildShapeSteps({ skeleton, tier });
+  const outline = shadow ? yield* buildShapeSteps({ skeleton, tier: 'shadow' }) : null;
+  // the geometry and the bones are a few ms more: a slice of their own
+  yield 1;
+  const geometry = skinnedGeometry(shape, true);
   // the colours are in the vertices, already linear
   const materials = [
     new MeshStandardMaterial({ name: 'riderSoft', vertexColors: true, roughness: 0.86, metalness: 0 }),
-    new MeshStandardMaterial({ name: 'riderHard', vertexColors: true, roughness: 0.42, metalness: 0.05 }),
+    new MeshStandardMaterial({ name: 'riderHard', vertexColors: true, roughness: 0.62, metalness: 0.02 }),
   ];
   const group = new Group();
   group.name = 'rider';
@@ -38,14 +49,28 @@ export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'de
   mesh.name = 'riderBody';
   // the pose moves every vertex: a bounding sphere from the bind pose would cull the rider by mistake
   mesh.frustumCulled = false;
-  mesh.castShadow = !!shadow;
+  mesh.castShadow = false;
   mesh.receiveShadow = true;
   group.add(mesh);
+  let shadowMesh = null;
+  if (outline) {
+    shadowMesh = new SkinnedMesh(skinnedGeometry(outline, false), materials[0]);
+    shadowMesh.name = 'riderShadow';
+    shadowMesh.frustumCulled = false;
+    shadowMesh.castShadow = true;
+    shadowMesh.receiveShadow = false;
+    shadowMesh.layers.set(SHADOW_LAYER);
+    // its own depth material: the skinned depth program then goes with the figure, not with the renderer's shared one, which keeps it
+    shadowMesh.customDepthMaterial = new MeshDepthMaterial();
+    shadowMesh.customDepthMaterial.name = 'riderDepth';
+    group.add(shadowMesh);
+  }
   // bind at the pose the surfaces were made in
   for (let i = 0; i < bones.length; i++) bones[i].quaternion.fromArray(shape.bind, i * 4);
   group.updateMatrixWorld(true);
   const rig = new Skeleton(bones);
   mesh.bind(rig, mesh.matrixWorld);
+  if (shadowMesh) shadowMesh.bind(rig, shadowMesh.matrixWorld);
   for (const bone of bones) bone.quaternion.set(0, 0, 0, 1);
   group.updateMatrixWorld(true);
   const pelvis = bones[skeleton.index.pelvis];
@@ -75,12 +100,17 @@ export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'de
   function dispose() {
     if (group.parent) group.parent.remove(group);
     geometry.dispose();
+    if (shadowMesh) {
+      shadowMesh.geometry.dispose();
+      shadowMesh.customDepthMaterial.dispose();
+    }
     for (const mat of materials) mat.dispose();
     rig.dispose();
   }
 
   const counts = {
     triangles: shape.counts.triangles,
+    shadowTriangles: outline ? outline.counts.triangles : 0,
     vertices: shape.counts.vertices,
     parts: shape.counts.parts,
     materials: materials.length,
@@ -92,6 +122,7 @@ export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'de
   return {
     group,
     mesh,
+    shadowMesh,
     bones,
     skeleton: rig,
     materials,

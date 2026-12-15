@@ -22,21 +22,22 @@ const BIND = {
 };
 
 // Kit colours (sRGB): deep teal jersey against the orange and brown of the forest, charcoal pants, black gloves, grey shoes and helmet,
-// the purple of the fork and grips as the one accent at the collar and the glove straps, smoked lenses in light frames.
+// the purple of the fork and grips as the one accent at the collar and the glove straps, rose lenses with a light tint in dark frames.
 export const KIT = {
   jersey: 0x1c6670,
   accent: 0x6b3fb5,
   pants: 0x2f3236,
   glove: 0x18191b,
   gloveKnuckle: 0x2a2c30,
-  shoe: 0x3b3e43,
+  shoe: 0x45484d,
+  strap: 0x24262a,
   sole: 0x151516,
   skin: 0xb88c72,
   hair: 0x2a211b,
   helmet: 0x3d4146,
   vent: 0x141517,
-  lens: 0x3b3550,
-  frame: 0xdedbd2,
+  lens: 0x6a4640,
+  frame: 0x2b2d31,
 };
 
 const GRIP_R = 0.0164; // the grip's rubber, radius
@@ -141,24 +142,26 @@ function surfaces(d) {
   const jersey = [
     ell('pelvis', [-0.01, 0.045, 0], [0.12, 0.085, 0.152], 0.03),
     // the loose bottom of the jersey, over the pants' hips all round the hem
-    ell('pelvis', [-0.02, 0.02, 0], [0.142, 0.1, 0.19], 0.03),
-    ell('spine1', [0.02, 0.06, 0], [0.108, 0.095, 0.146], 0.07),
+    ell('pelvis', [-0.02, 0.02, 0], [0.13, 0.095, 0.166], 0.03),
+    ell('spine1', [0.02, 0.07, 0], [0.12, 0.11, 0.162], 0.07),
     ell('spine2', [0.03, 0.06, 0], [0.115, 0.1, 0.154], 0.05),
-    ell('spine2', [0.04, 0.16, 0], [0.118, 0.12, 0.162], 0.04),
-    ell('spine2', [-0.03, 0.15, 0], [0.075, 0.12, 0.142], 0.04),
+    ell('spine2', [0.0, 0.15, 0], [0.1, 0.13, 0.172], 0.05),
+    ell('spine2', [-0.03, 0.14, 0], [0.082, 0.13, 0.158], 0.05),
+    // the trapezius: from the neck's base down to the shoulders, so the neck comes out of a slope and not a flat top
+    ...both([cone('spine2', [-0.025, 0.282, 0.03], [-0.035, 0.235, 0.15], 0.046, 0.046, 0.04)]),
     cone('spine2', [0.0, 0.222, -0.11], [0.0, 0.222, 0.11], 0.06, 0.06, 0.04),
     ...both([
-      cone('clavicleR', [-0.02, 0.02, 0], [-0.05, 0.012, 0.15], 0.05, 0.045, 0.03),
-      ell('upperArmR', [0.0, -0.035, 0.008], [0.055, 0.068, 0.052], 0.03),
-      cone('upperArmR', [0, -0.04, 0], [0, -0.27, 0], 0.045, 0.039, 0.025),
-      ell('upperArmR', [0.004, -0.16, 0], [0.044, 0.095, 0.044], 0.02),
-      cone('forearmR', [0, 0, 0], [0.235, 0, 0], 0.041, 0.033, 0.025),
-      ell('forearmR', [0.07, 0.004, 0], [0.08, 0.045, 0.047], 0.02),
+      cone('clavicleR', [-0.02, 0.02, 0], [-0.05, 0.012, 0.15], 0.05, 0.05, 0.03),
+      ell('upperArmR', [0.0, -0.035, 0.008], [0.06, 0.072, 0.058], 0.03),
+      cone('upperArmR', [0, -0.04, 0], [0, -0.27, 0], 0.05, 0.042, 0.025),
+      ell('upperArmR', [0.006, -0.15, 0], [0.05, 0.1, 0.049], 0.02),
+      cone('forearmR', [0, 0, 0], [0.235, 0, 0], 0.044, 0.034, 0.025),
+      ell('forearmR', [0.07, 0.004, 0], [0.085, 0.048, 0.05], 0.02),
       // the cuff: the sleeve ends 34 mm short of the wrist, inside the glove's cuff
       cut(box('forearmR', [0.286, 0, 0], [0.06, 0.08, 0.08], 0.002), 0.004),
     ]),
-    // the hem, lower at the back; no cut at the neck, which comes out of the shoulders' smooth top (a cut edge is finer than the grid)
-    cut(box('pelvis', [0, -0.2, 0], [0.34, 0.2, 0.3], 0.002, 0.006, -12), 0.012),
+    // the hem, a little higher in front so the jersey does not run down between the thighs; the collar is a ring on the neck
+    cut(box('pelvis', [0, -0.175, 0], [0.34, 0.2, 0.3], 0.002, 0.006, 2.3), 0.022),
   ];
   // ---- pants: hips, seat, legs with knee pads under the cloth, cut at the waist under the jersey and at the cuff over the shoe
   const pants = [
@@ -181,12 +184,12 @@ function surfaces(d) {
   ];
   // ---- skin: neck and head, a plain face
   const skin = [
-    cone('neck', [0, -0.05, 0], [0.02, 0.1, 0], 0.058, 0.052, 0.02),
+    cone('neck', [0, -0.05, 0], [0.02, 0.1, 0], 0.064, 0.056, 0.02),
     ell('head', [0.005, 0.088, 0], [0.098, 0.102, 0.077], 0.02),
     ell('head', [0.058, 0.035, 0], [0.058, 0.07, 0.064], 0.025),
     ell('head', [0.056, -0.006, 0], [0.05, 0.04, 0.056], 0.02),
     ell('head', [0.087, -0.016, 0], [0.026, 0.024, 0.029], 0.015),
-    cone('head', [0.098, 0.073, 0], [0.116, 0.044, 0], 0.009, 0.013, 0.01),
+    cone('head', [0.096, 0.07, 0], [0.108, 0.048, 0], 0.008, 0.011, 0.01),
     ...both([
       ell('head', [0.072, 0.048, 0.038], [0.034, 0.03, 0.03], 0.015),
       ell('head', [-0.006, 0.066, 0.074], [0.022, 0.031, 0.011], 0.008),
@@ -246,16 +249,23 @@ function surfaces(d) {
   const helmet = [
     ell('head', [-0.005, 0.105, 0], [0.142, 0.112, 0.104], 0.02),
     // the back comes lower, over the occiput
-    ell('head', [-0.06, 0.07, 0], [0.085, 0.095, 0.097], 0.03),
+    ell('head', [-0.06, 0.06, 0], [0.088, 0.1, 0.1], 0.03),
     // the rim: two fingers above the brows in front, over the tops of the ears, low at the back
-    keep(plane('head', [0.28, -1, 0], -0.078), 0.006),
+    keep(plane('head', [0.36, -1, 0], -0.066), 0.006),
     // the visor, thick enough for the grid
     box('head', [0.14, 0.13, 0], [0.028, 0.006, 0.07], 0.006, 0.02, -18),
-    // vents: grooves front to back over the top
-    ...[-0.05, -0.017, 0.017, 0.05].map((z) => cut(cone('head', [0.09, 0.213 - 0.16 * Math.abs(z), z], [-0.08, 0.213 - 0.16 * Math.abs(z), z * 1.12], 0.01, 0.01), 0.004)),
+  ];
+  // ---- the collar: the jersey's top round the neck, 3 mm proud of it and in the accent, its own surface so its edge stays sharp on
+  // the jersey's coarse grid
+  const grow = (s) => (s.kind === 0 ? { ...s, r: s.r.map((v) => v + 0.003) } : { ...s, ra: s.ra + 0.003, rb: s.rb + 0.003 });
+  const collar = [
+    ...jersey.filter((s) => s.op === 0 && (s.bone === 'spine2' || s.bone.startsWith('clavicle')) && (s.kind === 1 || s.c[1] > 0.1)).map(grow),
+    keep(oval('neck', [0.006, 0, 0], 0.077, 0.074), 0.002),
+    keep(plane('neck', [0, -1, 0], 0.07)),
   ];
   return [
     { name: 'jersey', shapes: jersey, falloff: 0.022, colour: KIT.jersey, material: 0 },
+    { name: 'collar', shapes: collar, falloff: 0.02, colour: KIT.accent, material: 0 },
     { name: 'pants', shapes: pants, falloff: 0.022, colour: KIT.pants, material: 0 },
     { name: 'skin', shapes: skin, falloff: 0.02, colour: KIT.skin, material: 0 },
     { name: 'glove', shapes: glove, falloff: 0.006, colour: KIT.glove, material: 0, side: 1, twin: true },
@@ -524,6 +534,8 @@ function* polygonise(recs, F, h, tk) {
             if (due(tk)) yield* pause(tk);
           }
         }
+        // a row of far samples costs no field call but still takes time
+        if (now() - tk.t > SLICE) yield* pause(tk);
       }
     }
   }
@@ -614,7 +626,7 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
-// Colour of a vertex: the garment's colour, the accent bands, the sole, the vents, and shading in the creases.
+// Colour of a vertex: the garment's colour, the glove's knuckles and strap, the shoe's strap, the hair, and shading in the creases.
 function paint(surf, recs, bind, skeleton, p, n, occl) {
   const local = (bone) => {
     const bi = skeleton.index[bone];
@@ -625,23 +637,18 @@ function paint(surf, recs, bind, skeleton, p, n, occl) {
   let c = srgb(surf.colour);
   const side = surf.side || 0;
   switch (surf.name) {
-    case 'jersey': {
-      // the collar band, soft at its edge: the triangles are larger than a hard line could follow
-      const nk = local('neck');
-      const r = Math.hypot(nk[0] - 0.01, nk[2]);
-      c = mixc(c, srgb(KIT.accent), smooth(0.082, 0.07, r) * smooth(-0.08, -0.064, nk[1]));
-      break;
-    }
     case 'glove': {
       const hnd = local(side > 0 ? 'handR' : 'handL');
       if (hnd[1] > 0.02 && hnd[0] > 0.02 && hnd[0] < 0.1) c = srgb(KIT.gloveKnuckle);
       // the cuff's strap in the accent colour
-      c = mixc(c, srgb(KIT.accent), smooth(-0.014, -0.02, hnd[0]) * smooth(-0.046, -0.04, hnd[0]));
+      c = mixc(c, srgb(KIT.accent), smooth(-0.026, -0.031, hnd[0]) * smooth(-0.044, -0.039, hnd[0]));
       break;
     }
     case 'shoe': {
       const f = local(side > 0 ? 'footR' : 'footL');
-      c = mixc(c, srgb(KIT.sole), smooth(0.021, 0.015, f[1] + skeleton.dims.ankle));
+      const up = f[1] + skeleton.dims.ankle;
+      // a strap over the instep (the sole is laid on, soles())
+      c = mixc(c, srgb(KIT.strap), smooth(0.05, 0.058, f[0]) * smooth(0.098, 0.09, f[0]) * smooth(0.04, 0.048, up));
       break;
     }
     case 'skin': {
@@ -652,12 +659,6 @@ function paint(surf, recs, bind, skeleton, p, n, occl) {
       const ear = ((h[0] + 0.006) / 0.026) ** 2 + ((h[1] - 0.066) / 0.036) ** 2;
       if (Math.abs(h[2]) > 0.06) hair *= smooth(0.8, 1.2, ear);
       c = mixc(c, srgb(KIT.hair), hair);
-      break;
-    }
-    case 'helmet': {
-      const hd = local('head');
-      // the glasses band sits on the face, apart from the helmet: here only the vents go dark
-      if (hd[1] > 0.19 && occl < 0.75) c = srgb(KIT.vent);
       break;
     }
     default:
@@ -773,13 +774,175 @@ function glasses(skeleton, bind) {
   return { pos, nor, col, tris, bone: bi };
 }
 
+// ------------------------------------------------------------------ helmet vents: dark slots laid on the shell, made directly
+// F: the helmet's field. A slot is a strip from back to front at z across, found on the shell along rays from inside the head.
+function vents(F, skeleton, bind) {
+  const bi = skeleton.index.head;
+  const q = bind.wq[bi];
+  const t = bind.wp[bi];
+  const pos = [];
+  const nor = [];
+  const col = [];
+  const tris = [];
+  const dark = srgb(KIT.vent);
+  const g = [0, 0, 0];
+  const c0 = [-0.01, 0.07, 0];
+  const world = (p) => {
+    const w = qrot(q, p);
+    return [t[0] + w[0], t[1] + w[1], t[2] + w[2]];
+  };
+  // the shell's point above head-space (x, z), 1.5 mm proud of it along the normal
+  const onShell = (x, z) => {
+    const d = [x - c0[0], 0.2 - c0[1], z - c0[2]];
+    const l = Math.hypot(d[0], d[1], d[2]);
+    let lo = 0.03;
+    let hi = 0.25;
+    const at = (s) => world([c0[0] + (d[0] * s) / l, c0[1] + (d[1] * s) / l, c0[2] + (d[2] * s) / l]);
+    for (let i = 0; i < 30; i++) {
+      const m = (lo + hi) / 2;
+      const p = at(m);
+      if (field(F, p[0], p[1], p[2], null) < 0) lo = m;
+      else hi = m;
+    }
+    const p = at(lo);
+    gradient(F, p[0], p[1], p[2], field(F, p[0], p[1], p[2], null), 0.001, g);
+    return [p[0] + g[0] * 0.0015, p[1] + g[1] * 0.0015, p[2] + g[2] * 0.0015, g[0], g[1], g[2]];
+  };
+  const N = 8;
+  for (const [zc, w, x0, x1] of [[0.018, 0.011, -0.07, 0.085], [0.054, 0.009, -0.06, 0.07]]) {
+    for (const s of [-1, 1]) {
+      const base = pos.length / 3;
+      for (let i = 0; i <= N; i++) {
+        const x = x0 + ((x1 - x0) * i) / N;
+        // rounded ends: the slot narrows to a point at both
+        const half = (w / 2) * Math.sqrt(Math.max(0.05, Math.sin((Math.PI * i) / N)));
+        for (const e of [-1, 1]) {
+          const v = onShell(x, s * (zc + e * half) * (1 + 0.15 * (x0 - x) / (x0 - x1)));
+          pos.push(v[0], v[1], v[2]);
+          nor.push(v[3], v[4], v[5]);
+          col.push(dark[0], dark[1], dark[2]);
+        }
+      }
+      // wound to face out of the shell
+      for (let i = 0; i < N; i++) {
+        const a = base + i * 2;
+        if (s > 0) tris.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+        else tris.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+  }
+  faceOut(pos, nor, tris);
+  return { pos, nor, col, tris, bone: bi };
+}
+
+// each triangle turned to face along its first vertex's normal
+function faceOut(pos, nor, tris) {
+  for (let k = 0; k < tris.length; k += 3) {
+    const [a, b, c] = [tris[k] * 3, tris[k + 1] * 3, tris[k + 2] * 3];
+    const ux = pos[b] - pos[a];
+    const uy = pos[b + 1] - pos[a + 1];
+    const uz = pos[b + 2] - pos[a + 2];
+    const vx = pos[c] - pos[a];
+    const vy = pos[c + 1] - pos[a + 1];
+    const vz = pos[c + 2] - pos[a + 2];
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    if (nx * nor[a] + ny * nor[a + 1] + nz * nor[a + 2] < 0) {
+      const sw = tris[k + 1];
+      tris[k + 1] = tris[k + 2];
+      tris[k + 2] = sw;
+    }
+  }
+}
+
+// ------------------------------------------------------------------ soles: a dark band round the foot of the right shoe and its
+// underside, made directly. F: the shoe's field; n: points round the foot. The band is found on the upper along rays from the middle
+// of the sole, spaced by the ellipse's own angle so the toe and heel get as many as the sides.
+function soles(F, skeleton, bind, n) {
+  const bi = skeleton.index.footR;
+  const q = bind.wq[bi];
+  const t = bind.wp[bi];
+  const qi = [-q[0], -q[1], -q[2], q[3]];
+  const sy = -skeleton.dims.ankle;
+  const pos = [];
+  const nor = [];
+  const col = [];
+  const tris = [];
+  const dark = srgb(KIT.sole);
+  const g = [0, 0, 0];
+  const c0 = [0.064, 0.003];
+  const world = (p) => {
+    const w = qrot(q, p);
+    return [t[0] + w[0], t[1] + w[1], t[2] + w[2]];
+  };
+  const put = (p, m) => {
+    const w = world(p);
+    const v = qrot(q, m);
+    pos.push(w[0], w[1], w[2]);
+    nor.push(v[0], v[1], v[2]);
+    col.push(dark[0], dark[1], dark[2]);
+  };
+  // the upper's point at height y (foot space) on the ray along (dx, dz), and its outward normal flattened to the sole's plane
+  const onUpper = (dx, dz, y) => {
+    let lo = 0;
+    let hi = 0.25;
+    const at = (s) => world([c0[0] + dx * s, y, c0[1] + dz * s]);
+    for (let i = 0; i < 30; i++) {
+      const m = (lo + hi) / 2;
+      const p = at(m);
+      if (field(F, p[0], p[1], p[2], null) < 0) lo = m;
+      else hi = m;
+    }
+    const p = at(lo);
+    gradient(F, p[0], p[1], p[2], field(F, p[0], p[1], p[2], null), 0.001, g);
+    const m = qrot(qi, g);
+    const l = Math.hypot(m[0], m[2]) || 1;
+    return [c0[0] + dx * lo, c0[1] + dz * lo, m[0] / l, m[2] / l];
+  };
+  // a lip 4 mm proud of the upper, as soles have, which also covers the upper's decimation; from just under its underside to 2.2 cm up
+  const out = 0.004;
+  const lo = sy - 0.0015;
+  const top = sy + 0.022;
+  for (let i = 0; i < n; i++) {
+    const u = (2 * Math.PI * i) / n;
+    const dx = 0.15 * Math.cos(u);
+    const dz = 0.056 * Math.sin(u);
+    const l = Math.hypot(dx, dz);
+    const b = onUpper(dx / l, dz / l, sy + 0.003);
+    const a = onUpper(dx / l, dz / l, top);
+    put([b[0] + b[2] * out, lo, b[1] + b[3] * out], [b[2], 0, b[3]]);
+    put([a[0] + a[2] * out, top, a[1] + a[3] * out], [a[2], 0, a[3]]);
+  }
+  for (let i = 0; i < n; i++) {
+    const a = i * 2;
+    const b = ((i + 1) % n) * 2;
+    tris.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  // the underside: a fan from the middle, flat and facing down
+  const mid = pos.length / 3;
+  put([c0[0], lo, c0[1]], [0, -1, 0]);
+  for (let i = 0; i < n; i++) {
+    const k = i * 2 * 3;
+    const p = qrot(qi, [pos[k] - t[0], pos[k + 1] - t[1], pos[k + 2] - t[2]]);
+    put(p, [0, -1, 0]);
+  }
+  for (let i = 0; i < n; i++) tris.push(mid, mid + 1 + i, mid + 1 + ((i + 1) % n));
+  faceOut(pos, nor, tris);
+  return { pos, nor, col, tris, bone: bi };
+}
+
 // ------------------------------------------------------------------ decimation
 // Triangles per surface and tier after decimation; the fine grid gives each surface two to four times as many.
 export const TARGETS = {
-  desktop: { jersey: 4300, pants: 3900, skin: 1300, glove: 1300, shoe: 650, helmet: 1700 },
-  phone: { jersey: 3100, pants: 2800, skin: 820, glove: 880, shoe: 420, helmet: 1100 },
-  low: { jersey: 1500, pants: 1380, skin: 400, glove: 420, shoe: 200, helmet: 520 },
+  desktop: { jersey: 3900, collar: 200, pants: 3500, skin: 1300, glove: 1200, shoe: 530, helmet: 1700 },
+  phone: { jersey: 3100, collar: 140, pants: 2800, skin: 820, glove: 880, shoe: 336, helmet: 1100 },
+  low: { jersey: 1500, collar: 72, pants: 1380, skin: 400, glove: 420, shoe: 152, helmet: 520 },
+  // what casts into the sun's map: the outline only, no collar, glasses or vents
+  shadow: { jersey: 760, pants: 700, skin: 220, glove: 200, shoe: 100, helmet: 280 },
 };
+// points round each sole: three triangles each
+const SOLE = { desktop: 40, phone: 28, low: 16 };
 const LONG = 0.004; // weight of an edge's length against its quadric error, so flat cloth keeps even triangles
 
 // Moves grid vertices onto the field's zero along its gradient (forward differences).
@@ -1031,9 +1194,10 @@ function* decimate(pos, tris, target, guard, tk) {
 // Grid cell per surface and tier for the fine mesh, metres; finer where shapes are small (fingers, face, helmet vents). The fine mesh
 // has two to four times the triangles the decimation keeps.
 export const CELLS = {
-  desktop: { jersey: 0.023, pants: 0.023, skin: 0.011, glove: 0.006, shoe: 0.0098, helmet: 0.0075 },
-  phone: { jersey: 0.026, pants: 0.026, skin: 0.012, glove: 0.0068, shoe: 0.011, helmet: 0.0085 },
-  low: { jersey: 0.032, pants: 0.032, skin: 0.015, glove: 0.008, shoe: 0.013, helmet: 0.0125 },
+  desktop: { jersey: 0.023, collar: 0.009, pants: 0.023, skin: 0.011, glove: 0.006, shoe: 0.0098, helmet: 0.0075 },
+  phone: { jersey: 0.026, collar: 0.01, pants: 0.026, skin: 0.012, glove: 0.0068, shoe: 0.011, helmet: 0.0085 },
+  low: { jersey: 0.032, collar: 0.014, pants: 0.032, skin: 0.015, glove: 0.008, shoe: 0.013, helmet: 0.0125 },
+  shadow: { jersey: 0.032, pants: 0.032, skin: 0.015, glove: 0.008, shoe: 0.013, helmet: 0.0125 },
 };
 const JOINTS = ['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'upperArmL', 'upperArmR', 'forearmL', 'forearmR', 'handL', 'handR', 'neck', 'spine1'];
 
@@ -1050,7 +1214,7 @@ export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
   if (byTier[name]) return byTier[name];
   const tk = { t: t0, n: 0, worst: 0, progress: 0 };
   const bind = bindPose(skeleton);
-  const all = surfaces(skeleton.dims);
+  const all = surfaces(skeleton.dims).filter((s) => TARGETS[name][s.name]);
   const joints = JOINTS.map((b) => bind.wp[skeleton.index[b]]);
   const guard = (x, y, z) => {
     let best = Infinity;
@@ -1069,6 +1233,8 @@ export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
   const g = [0, 0, 0];
   const p = [0, 0, 0];
   const stages = { grid: 0, project: 0, decimate: 0, attributes: 0, fine: 0 };
+  let helmetF = null;
+  let shoeF = null;
   for (let s = 0; s < all.length; s++) {
     const surf = all[s];
     tk.progress = s / all.length;
@@ -1151,10 +1317,12 @@ export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
     }
     stages.attributes += now() - tc;
     stages[surf.name] = now() - ts;
+    if (surf.name === 'helmet') helmetF = F;
+    if (surf.name === 'shoe') shoeF = F;
   }
   yield* pause(tk);
-  // glasses: rigid on the head
-  {
+  // glasses and vents rigid on the head, soles rigid on the feet (the shadow level leaves them out)
+  if (name !== 'shadow') {
     const gl = glasses(skeleton, bind);
     const base = Pos.length / 3;
     Pos.push(...gl.pos);
@@ -1163,7 +1331,29 @@ export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
     for (let v = 0; v < gl.pos.length / 3; v++) SI.push(gl.bone, 0, 0, 0), SW.push(1, 0, 0, 0);
     for (const t of gl.tris) idx[1].push(base + t);
     parts.glasses = gl.tris.length / 3;
+    const vt = vents(helmetF, skeleton, bind);
+    const vb = Pos.length / 3;
+    Pos.push(...vt.pos);
+    Nor.push(...vt.nor);
+    Col.push(...vt.col);
+    for (let v = 0; v < vt.pos.length / 3; v++) SI.push(vt.bone, 0, 0, 0), SW.push(1, 0, 0, 0);
+    for (const k of vt.tris) idx[1].push(vb + k);
+    parts.vents = vt.tris.length / 3;
+    // the soles: the right one and its mirror on the left foot
+    const so = soles(shoeF, skeleton, bind, SOLE[name]);
+    for (const [bone, m] of [[so.bone, 1], [skeleton.index.footL, -1]]) {
+      const sb = Pos.length / 3;
+      for (let v = 0; v < so.pos.length / 3; v++) {
+        Pos.push(so.pos[v * 3], so.pos[v * 3 + 1], m * so.pos[v * 3 + 2]);
+        Nor.push(so.nor[v * 3], so.nor[v * 3 + 1], m * so.nor[v * 3 + 2]);
+        Col.push(so.col[v * 3], so.col[v * 3 + 1], so.col[v * 3 + 2]);
+        SI.push(bone, 0, 0, 0), SW.push(1, 0, 0, 0);
+      }
+      for (let k = 0; k < so.tris.length; k += 3) idx[0].push(sb + so.tris[k], sb + so.tris[k + (m > 0 ? 1 : 2)], sb + so.tris[k + (m > 0 ? 2 : 1)]);
+    }
+    parts.soles = (2 * so.tris.length) / 3;
   }
+  yield* pause(tk);
   const vertices = Pos.length / 3;
   const count = idx[0].length + idx[1].length;
   const index = vertices > 65535 ? new Uint32Array(count) : new Uint16Array(count);
