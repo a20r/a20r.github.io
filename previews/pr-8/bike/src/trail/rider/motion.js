@@ -22,6 +22,7 @@ const SPEED_TIME = 0.15; // s, the speed the body carries along
 const TRACK_TIME = 0.4; // s, how soon that carried position comes back to the bike
 const SLACK = 0.12; // m the body may fall behind or run ahead of the bike before it is pulled along
 const LAG = 0.2; // m the body may lag the bike up or down before it is pulled along
+const SWELL = 2.2; // m of rollers averaged, centred, into the height the body follows: it rises with a roller it sees coming
 const SLACK_LO = -SLACK, LAG_LO = -LAG;
 
 // the ready position, in a level frame at the bottom bracket
@@ -52,8 +53,8 @@ const MOMENT_MAX = 250; // N m
 const BRAKE_X = 0.012; // m back per m/s^2 of braking
 const BRAKE_Y = 0.006;
 const BRAKE_MAX = 6; // m/s^2 counted
-const ROUGH_Y = 0.035; // m lower through roots and rocks
-const ROUGH_TRUNK = 4 * DEG;
+const ROUGH_Y = 0.07; // m lower through roots and rocks
+const ROUGH_TRUNK = 10 * DEG;
 const ROUGH_AHEAD = 1; // s of travel ahead that counts as rough
 const SEPARATION = 0.3; // the body leans this share less than the bike in a bend
 const SEP_PEDAL = 0.6; // less of it while pedalling, which keeps the hips over the cranks and the inside thigh off the saddle
@@ -61,7 +62,8 @@ const LEAN_HEIGHT = 0.35; // m of the hips' side shift per radian the body leans
 const KNEE_BASE = 0.12; // the knees' poles a little out: more turns the shin, and the heel in against the ankle's twist limit
 const KNEE_PEDAL = [0.2, 0.1]; // the pedal knee's pole out with the other foot down, a little more as its pedal comes forward: out twists the heel in, onto the chainstay with the pedal back and over the crank arm with it forward
 const KNEE_OUT = 0.25; // more on the inside knee per radian of lean
-const ELBOW_POLE = [-1, -0.3, 0.45]; // elbows back and a little out and down: the upper arms hang from the shoulders instead of winging out level with them
+const ELBOW_POLE = [-0.8, -0.25, 0.75]; // elbows back and out and a little down: bent out over the bar, not tucked to the ribs nor winging up level
+const STAND_POLE = [-0.8, -0.6, 0.3]; // astride at a stop the bent arms hang down by the sides, not back and out like a hand on the hip
 const ELBOW_OUT = 0.5;
 const ROCK = 2.5 * DEG; // roll of the hips with each pedal stroke on the saddle
 const BOB = 0.008; // m the hips rise and fall with each stroke out of the saddle
@@ -84,8 +86,8 @@ const DROP_H = 0.1; // m, a step at least this high is ridden as a drop
 const PRELOAD = [0.7, 0.35, 0.35]; // s before the front wheel reaches the lip: sinking starts, is deepest, gives way to the push
 const PRELOAD_Y = 0.07;
 const LIP_TIME = 0.4; // s from the deepest preload to the full push, one movement so the head is not jerked
-const LIP_X = -0.06; // m: at the lip the hips go back and the arms push the bike out in front
-const LIP_Y = 0.05;
+const LIP_X = -0.12; // m: at the lip the hips go back and the arms push the bike out in front
+const LIP_Y = -0.03; // m: and stay low, so the body does not stand up tall over the lip
 const LIP_AFTER = 0.3; // s after the lip that the push lasts
 const ABSORB_Y = 0.12;
 const ABSORB_X = -0.03;
@@ -121,6 +123,7 @@ const POST_TIME = 0.45; // s for the post to go down under the rider
 const LOOK_TIME = 1.2; // s of travel ahead the eyes are on
 const LOOK_MIN = 4; // m
 const LOOK_UP = 0.2; // m above the grade line
+const LOOK_ROUGH = 0.45; // s less ahead through roots and rocks: the eyes come down to the next few metres
 const LOOK_EASE = 0.25; // s
 
 // reach: the body gives way before a limb would have to straighten or fold up
@@ -132,7 +135,7 @@ const GIVE = 0.05; // m over which a limb's reach starts to move the body, short
 const GIVE_IN = 0.1; // m on the bent side, where the bike can come up at the body fast
 const SADDLE_CLEAR = 0.035; // m between the sit points and the saddle top while standing
 const SADDLE_DEPTH = 0.09; // m of saddle and clamp under its top
-const WRIST_UP = 8 * DEG; // the knuckles ride a little above the forearm's line
+const WRIST_UP = 26 * DEG; // the knuckles ride above the shoulder-to-grip line, in line with the forearm, so the fingers wrap the grip from above
 
 // crash
 const OVER = 1, SIDE = 2; // over the bars; to the side with the bike
@@ -145,13 +148,20 @@ const SIDE_FALL = 0.45; // s from leaving the bike to lying on the ground
 const SIDE_ROLL = 85 * DEG; // the body ends on its side
 const LET_GO = 45 * DEG; // the drawn lean at which the rider leaves a bike that falls over
 const LET_GO_LATE = 0.5; // s, or this long into the fall
-const LIE = 0.11; // m from the pelvis to the ground it lies on
+const LIE = 0.13; // m from the pelvis to the ground it lies on, its seat or its back
 const LIE_HEAD = 0.1;
-const LIE_HAND = 0.03;
+const LIE_HAND = 0.045; // m from the grip to the back of the closed fist
+const LIE_HIP = 0.095; // m round the hip joint the thigh fills
+const LIE_KNEE = 0.08; // m from the knee joint to the front of its pad
+const SOLE_HALF = 0.05; // m from the sole's middle to its edge
+const TIP = [0.06, -0.01, 0.027]; // the index fingertip from the grip centre, hand space, inboard of a right hand at -Z
+const LIE_ELBOW = 0.05;
+const POLE_UP = 0.25; // the least upward part of a lying knee's or elbow's bend, so neither bends into the ground
 const LIE_NX = 29, LIE_NZ = 13, LIE_STEP = 0.2; // the ground under a fall, sampled once when the rider leaves the bike
 
 // saddle and bars of the bike
 const SADDLE = BODIES.find((b) => b.name === 'saddle');
+const ROT0 = Float64Array.from(SADDLE.rot0);
 const SIT_BACK = 0.205; // m behind the nose where the sit bones rest, the rear third of the 260 mm saddle
 const SIT_UP = 0.039; // m above the rail axis there, 55 mm off the centre line (the cover in seat.js)
 const NOSE_UP = 0.019;
@@ -303,6 +313,28 @@ export function createMotion({ skeleton, course }) {
   const DS = course.ds;
   const LAST = course.n - 1.000001;
   const lineT = course.tables.gradeLine;
+  // the rollers' rise over the grade line, averaged over SWELL m round each point: the legs and arms take only what is left, and
+  // the body moves with the bike rather than after it
+  const swell = new Float64Array(lineT.length);
+  {
+    const dev = new Float64Array(lineT.length);
+    for (const f of course.features) {
+      if (f.type !== 'rollers') continue;
+      // over a straight line between the ends, so the rise starts and ends with the rollers
+      const i0 = Math.max(Math.floor((f.x0 - S0) / DS), 0), i1 = Math.min(Math.ceil((f.x1 - S0) / DS), dev.length - 1);
+      const e0 = course.profile(S0 + i0 * DS) - lineT[i0], e1 = course.profile(S0 + i1 * DS) - lineT[i1];
+      for (let i = i0; i <= i1; i++) dev[i] = course.profile(S0 + i * DS) - lineT[i] - e0 - ((e1 - e0) * (i - i0)) / (i1 - i0);
+    }
+    const k = Math.round(SWELL / 2 / DS);
+    let sum = 0;
+    for (let j = 0; j <= k && j < dev.length; j++) sum += dev[j];
+    for (let i = 0; i < dev.length; i++) {
+      const a = i - k - 1, b = i + k;
+      if (i > 0 && b < dev.length) sum += dev[b];
+      if (a >= 0) sum -= dev[a];
+      swell[i] = sum / (Math.min(b, dev.length - 1) - Math.max(i - k, 0) + 1);
+    }
+  }
   const xT = course.tables.X;
   const zT = course.tables.Z;
   const drops = [];
@@ -314,7 +346,7 @@ export function createMotion({ skeleton, course }) {
 
   const m = new Float64Array(MEM);
   // scratch: vectors and quaternions by offset
-  const v = new Float64Array(164);
+  const v = new Float64Array(168);
   const T = 0, D = 1, ANG = 2, LIFT = 3; // a scalar target, a time step, an angle and a rise for the helpers
   const AXIS = 4; // axis and angle for qaxis, 4
   const FQ = 8, PQ = 12, PQS = 16, CQ = 20, Q1 = 24, Q2 = 28, SQ = 32; // quaternions
@@ -323,12 +355,16 @@ export function createMotion({ skeleton, course }) {
   const FX = 127, FY = 130, FZ = 133, CC = 136, CN = 139, SIT_ = 142, LOCAL = 145, CRQ = 148, ROOTV = 152;
   const DXYZ = 36; // the pelvis's move in a reach pass, for the sit points' clearance
   const REF = 158, PROG = 160; // the body's reference point, and the drop programme's offsets x, y and trunk, from track to torso
+  const QT = 164; // a target's quaternion worked on here: the helpers then only ever see typed arrays, and box nothing
   const spot = [0, 0];
   const lie = new Float64Array(LIE_NX * LIE_NZ); // heights of the ground under a fall over root's level, on a grid in root's x and z
   const root = new Float64Array(16); // the crash frame, sim world to world: level, at the bottom bracket where the rider left the bike
   const base = new Float64Array(48); // the pose the rider left the bike in, root space
   const B_PP = 0, B_PQ = 3, B_CQ = 7, B_H = 11, B_F = 25, B_LEAN = 39, B_PIV = 40, B_LAND = 43; // pelvis p and q, chest q, hands and feet p and q, lean, pivot, landing height
   const tipMatrix = new Float64Array(16); // the drawn matrix tipped onto a planted foot
+  // the sole's corners in foot space, toe and heel at either edge: read from here, a sum made in the frame would be boxed
+  const bones2 = Float64Array.from([dims.upperArm, dims.forearm, dims.thigh, dims.shin]); // the two bones of an arm, then a leg
+  const corners = Float64Array.from([dims.toeTip, cleat[1], SOLE_HALF, -dims.heel, cleat[1], SOLE_HALF, dims.toeTip, cleat[1], -SOLE_HALF, -dims.heel, cleat[1], -SOLE_HALF]);
 
   const targets = {
     pelvis: { p: [0.5, 0.5, 0.5], q: [0.5, 0.5, 0.5, 0.5] },
@@ -363,6 +399,14 @@ export function createMotion({ skeleton, course }) {
   }
   m[SNAP] = 1;
 
+  // a target's quaternion q into v[o..o+3] and back, by hand: the quaternion helpers then only ever see typed arrays
+  function take(q, o) {
+    v[o] = q[0]; v[o + 1] = q[1]; v[o + 2] = q[2]; v[o + 3] = q[3];
+  }
+  function put(o, q) {
+    q[0] = v[o]; q[1] = v[o + 1]; q[2] = v[o + 2]; q[3] = v[o + 3];
+  }
+
   // v[o] kept inside [lo, hi] by a give of width w at each end that starts with the slope of v[o] itself, so nothing is struck; in
   // place, where a call that is not inlined would box the number on the way in and out
   function softAt(o, lo, hi, w) {
@@ -381,11 +425,12 @@ export function createMotion({ skeleton, course }) {
     v[V1] = SADDLE.origin[0] - 2 * SADDLE.rot0[2] * SADDLE.rot0[3] * q;
     v[V1 + 1] = SADDLE.origin[1] + c * q;
     v[V1 + 2] = 0;
-    qrot(frame.q, 0, v, V1, v, SP);
+    take(frame.q, QT);
+    qrot(v, QT, v, V1, v, SP);
     v[SP] += frame.p[0];
     v[SP + 1] += frame.p[1];
     v[SP + 2] += frame.p[2];
-    qmul(frame.q, 0, SADDLE.rot0, 0, v, SQ);
+    qmul(v, QT, ROT0, 0, v, SQ);
   }
 
   // the point v[LOCAL..] in the drawn saddle body into sim space at v[o..]
@@ -503,7 +548,8 @@ export function createMotion({ skeleton, course }) {
     const f = targets.feet[i];
     v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = a;
     qaxis(v, AXIS, v, Q1, 0);
-    qmul(v, FQ, v, Q1, f.q, 0);
+    qmul(v, FQ, v, Q1, v, QT);
+    put(QT, f.q);
     v[LOCAL] = -Math.sin(a) * PLATFORM_UP;
     v[LOCAL + 1] = Math.cos(a) * PLATFORM_UP;
     v[LOCAL + 2] = (i === 0 ? -1 : 1) * PLATFORM_OUT;
@@ -513,13 +559,46 @@ export function createMotion({ skeleton, course }) {
     f.p[2] = pedal.p[2] + v[V1 + 2];
   }
 
+  // corner c of shoe i's sole into v[V2..], from its ankle in v[ANK + 3i..]
+  function sole(i, c) {
+    v[LOCAL] = corners[3 * c];
+    v[LOCAL + 1] = corners[3 * c + 1];
+    v[LOCAL + 2] = corners[3 * c + 2];
+    take(targets.feet[i].q, QT);
+    qrot(v, QT, v, LOCAL, v, V2);
+    for (let k = 0; k < 3; k++) v[V2 + k] += v[ANK + 3 * i + k];
+  }
+
+  // where the solver's two-bone chain from v[o..] to v[e..] bends toward pole, an arm (kind 0) or a leg (1), into v[V3..]
+  function bend(o, e, pole, kind) {
+    const a = bones2[2 * kind], b = bones2[2 * kind + 1];
+    let ux = v[e] - v[o], uy = v[e + 1] - v[o + 1], uz = v[e + 2] - v[o + 2];
+    const dist = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1e-6;
+    ux /= dist;
+    uy /= dist;
+    uz /= dist;
+    const dd = Math.min(Math.max(dist, Math.abs(a - b) + 0.01), a + b);
+    const k = pole[0] * ux + pole[1] * uy + pole[2] * uz;
+    let wx = pole[0] - k * ux, wy = pole[1] - k * uy, wz = pole[2] - k * uz;
+    const wl = Math.sqrt(wx * wx + wy * wy + wz * wz) || 1;
+    wx /= wl;
+    wy /= wl;
+    wz /= wl;
+    const ca = Math.min(Math.max((a * a + dd * dd - b * b) / (2 * a * dd), -1), 1);
+    const sa = Math.sqrt(1 - ca * ca);
+    v[V3] = v[o] + a * (ca * ux + sa * wx);
+    v[V3 + 1] = v[o + 1] + a * (ca * uy + sa * wy);
+    v[V3 + 2] = v[o + 2] + a * (ca * uz + sa * wz);
+  }
+
   // ankle of foot i into v[ANK + 3i..] from the cleat target and the sole's turn
   function ankle(i) {
     const f = targets.feet[i];
     v[LOCAL] = cleat[0];
     v[LOCAL + 1] = cleat[1];
     v[LOCAL + 2] = cleat[2];
-    qrot(f.q, 0, v, LOCAL, v, V1);
+    take(f.q, QT);
+    qrot(v, QT, v, LOCAL, v, V1);
     v[ANK + 3 * i] = f.p[0] - v[V1];
     v[ANK + 3 * i + 1] = f.p[1] - v[V1 + 1];
     v[ANK + 3 * i + 2] = f.p[2] - v[V1 + 2];
@@ -532,7 +611,8 @@ export function createMotion({ skeleton, course }) {
     v[LOCAL] = sg * BAR[0];
     v[LOCAL + 1] = sg * BAR[1];
     v[LOCAL + 2] = BAR[2];
-    qrot(steer.q, 0, v, LOCAL, v, HZ);
+    take(steer.q, QT);
+    qrot(v, QT, v, LOCAL, v, HZ);
     // knuckles along the line from the shoulder to the grip, square to the bar
     let fx = h.p[0] - v[SHO + 3 * i], fy = h.p[1] - v[SHO + 3 * i + 1], fz = h.p[2] - v[SHO + 3 * i + 2];
     const along = fx * v[HZ] + fy * v[HZ + 1] + fz * v[HZ + 2];
@@ -559,11 +639,12 @@ export function createMotion({ skeleton, course }) {
       v[HX + k] = c * x + s * y;
       v[HY_ + k] = c * y - s * x;
     }
-    qframe(v, HX, HY_, HZ, h.q, 0);
+    qframe(v, HX, HY_, HZ, v, QT);
+    put(QT, h.q);
     v[LOCAL] = grip[0];
     v[LOCAL + 1] = grip[1];
     v[LOCAL + 2] = grip[2];
-    qrot(h.q, 0, v, LOCAL, v, V1);
+    qrot(v, QT, v, LOCAL, v, V1);
     v[WRI + 3 * i] = h.p[0] - v[V1];
     v[WRI + 3 * i + 1] = h.p[1] - v[V1 + 1];
     v[WRI + 3 * i + 2] = h.p[2] - v[V1 + 2];
@@ -685,7 +766,8 @@ export function createMotion({ skeleton, course }) {
     m[XR] += m[VS] * dt;
     m[XR] += (bx - m[XR]) * (dt > 0 ? 1 - Math.exp(-dt / TRACK_TIME) : 0);
     m[XR] = clamp(m[XR], bx - 2 * SLACK, bx + 2 * SLACK);
-    v[T] = by - line;
+    const sw = swell[i0] + (swell[i0 + 1] - swell[i0]) * (u - i0);
+    v[T] = by - line - sw;
     spring(m, HY, v, T, D, BODY_W);
     m[HY] = clamp(m[HY], v[T] - 2 * LAG, v[T] + 2 * LAG);
     v[ANG] = m[XR] - bx;
@@ -693,7 +775,7 @@ export function createMotion({ skeleton, course }) {
     const refX = bx + v[ANG];
     v[ANG] = m[HY] - v[T];
     softAt(ANG, LAG_LO, LAG, LAG);
-    const refY = line + v[T] + v[ANG];
+    const refY = line + v[T] + v[ANG] + sw;
 
     // roots and rocks ahead
     const sRef = pose.sRef;
@@ -851,7 +933,8 @@ export function createMotion({ skeleton, course }) {
       v[LOCAL] = GRIP[0];
       v[LOCAL + 1] = GRIP[1];
       v[LOCAL + 2] = 0;
-      qrot(steer.q, 0, v, LOCAL, v, V1);
+      take(steer.q, QT);
+      qrot(v, QT, v, LOCAL, v, V1);
       for (let k = 0; k < 3; k++) v[V2 + k] = steer.p[k] + v[V1 + k] - frame.p[k];
       v[Q2] = -fq[0];
       v[Q2 + 1] = -fq[1];
@@ -934,7 +1017,8 @@ export function createMotion({ skeleton, course }) {
       v[LOCAL] = GRIP[0];
       v[LOCAL + 1] = GRIP[1];
       v[LOCAL + 2] = (i === 0 ? -1 : 1) * GRIP[2];
-      qrot(steer.q, 0, v, LOCAL, v, V1);
+      take(steer.q, QT);
+      qrot(v, QT, v, LOCAL, v, V1);
       h.p[0] = steer.p[0] + v[V1];
       h.p[1] = steer.p[1] + v[V1 + 1];
       h.p[2] = steer.p[2] + v[V1 + 2];
@@ -983,7 +1067,9 @@ export function createMotion({ skeleton, course }) {
         // a foot on its way to the ground turns about its cleat
         v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = turn;
         qaxis(v, AXIS, v, Q1, 0);
-        qmul(f.q, 0, v, Q1, f.q, 0);
+        take(f.q, QT);
+        qmul(v, QT, v, Q1, v, QT);
+        put(QT, f.q);
       } else {
         v[ANG] = state.pedals[i] + turn;
         onPedal(i, i === 0 ? poses.pedalL : poses.pedalR);
@@ -1001,9 +1087,9 @@ export function createMotion({ skeleton, course }) {
       const pedalOut = KNEE_PEDAL[0] + KNEE_PEDAL[1] * (fwd > 0 ? fwd : 0);
       k[2] = sg * (KNEE_BASE * (1 - 0.5 * seat) + KNEE_OUT * inside + (state.footSide === sg ? 0.3 : pedalOut) * foot);
       const e = targets.elbows[i];
-      e[0] = ELBOW_POLE[0];
-      e[1] = ELBOW_POLE[1];
-      e[2] = sg * (ELBOW_POLE[2] + ELBOW_OUT * inside);
+      e[0] = ELBOW_POLE[0] + (STAND_POLE[0] - ELBOW_POLE[0]) * foot;
+      e[1] = ELBOW_POLE[1] + (STAND_POLE[1] - ELBOW_POLE[1]) * foot;
+      e[2] = sg * (ELBOW_POLE[2] + (STAND_POLE[2] - ELBOW_POLE[2]) * foot + ELBOW_OUT * inside);
     }
 
     // pelvis and chest out
@@ -1109,7 +1195,9 @@ export function createMotion({ skeleton, course }) {
     for (let k = 0; k < 3; k++) f.p[k] += (v[V2 + k] - f.p[k]) * w;
     f.p[1] += STEP_UP * Math.sin(Math.PI * w);
     v[ANG] = w;
-    qblend(f.q, 0, v, Q1, v, ANG, f.q, 0);
+    take(f.q, QT);
+    qblend(v, QT, v, Q1, v, ANG, v, QT);
+    put(QT, f.q);
     // no further than the leg reaches short of its give: the foot hangs toward the ground until the hips come down on their spring,
     // where a reach into the give would pull them down a step every frame
     hips();
@@ -1135,14 +1223,14 @@ export function createMotion({ skeleton, course }) {
   // eyes on the trail about LOOK_TIME of travel ahead, carried from the world into target space through the drawn matrix
   function look(input) {
     const dt = v[D];
-    const ahead = Math.max(LOOK_MIN, LOOK_TIME * Math.abs(input.telemetry.speed));
+    const ahead = Math.max(LOOK_MIN, (LOOK_TIME - LOOK_ROUGH * m[ROUGH]) * Math.abs(input.telemetry.speed));
     const mx = state.tilt !== 0 ? tipped(input.pose.matrix, tipMatrix) : input.pose.matrix;
     const s = input.pose.sRef + ahead;
     const u = Math.min(Math.max((s - S0) / DS, 0), LAST);
     const i = Math.floor(u);
     const f = u - i;
     v[V1] = xT[i] + (xT[i + 1] - xT[i]) * f;
-    v[V1 + 1] = lineT[i] + (lineT[i + 1] - lineT[i]) * f + LOOK_UP;
+    v[V1 + 1] = lineT[i] + (lineT[i + 1] - lineT[i]) * f + LOOK_UP * (1 - m[ROUGH]);
     v[V1 + 2] = zT[i] + (zT[i + 1] - zT[i]) * f;
     toSim(mx, V1, V2);
     const k = dt > 0 ? 1 - Math.exp(-dt / LOOK_EASE) : 0;
@@ -1227,7 +1315,7 @@ export function createMotion({ skeleton, course }) {
     m[VLAST] = t.speed;
     m[ACC] = 0;
     m[XR] = bx;
-    m[HY] = by - line;
+    m[HY] = by - line - (swell[i] + (swell[i + 1] - swell[i]) * (u - i));
     m[HY + 1] = 0;
     const still = Math.abs(t.speed) < STOP_SPEED;
     m[PLANT] = still ? 1 : 0;
@@ -1328,7 +1416,8 @@ export function createMotion({ skeleton, course }) {
         v[CN + k] = base[B_PIV + k];
       }
     }
-    withBody(B_PP, v, P);
+    withBody(B_PP);
+    for (let k = 0; k < 3; k++) v[P + k] = v[V4 + k];
     qmul(v, CRQ, base, B_PQ, v, PQ);
     qmul(v, CRQ, base, B_CQ, v, CQ);
     shoulders();
@@ -1337,7 +1426,8 @@ export function createMotion({ skeleton, course }) {
       const sg = i === 0 ? -1 : 1;
       // hands let go and reach out for the ground: beside the shoulders over the bars, ahead and down on the side the body falls to
       const h = targets.hands[i];
-      withBody(B_H + 7 * i, h.p, 0);
+      withBody(B_H + 7 * i);
+      for (let k = 0; k < 3; k++) h.p[k] = v[V4 + k];
       if (m[CRASH] === SIDE) {
         v[V1] = 0.3;
         v[V1 + 1] = -0.45;
@@ -1349,24 +1439,46 @@ export function createMotion({ skeleton, course }) {
         qrot(v, CQ, v, LOCAL, v, V1);
       }
       for (let k = 0; k < 3; k++) h.p[k] += (v[SHO + 3 * i + k] + v[V1 + k] - h.p[k]) * out;
-      qmul(v, CRQ, base, B_H + 7 * i + 3, h.q, 0);
+      qmul(v, CRQ, base, B_H + 7 * i + 3, v, Q1);
+      // on the side the hand turns palm down to the ground it reaches for, so the fingers do not point into it
+      if (m[CRASH] === SIDE) {
+        v[Q2] = 0;
+        v[Q2 + 1] = 0;
+        v[Q2 + 2] = 0;
+        v[Q2 + 3] = 1;
+        v[ANG] = out;
+        qblend(v, Q1, v, Q2, v, ANG, v, Q1);
+      }
+      for (let k = 0; k < 4; k++) h.q[k] = v[Q1 + k];
       // feet off the pedals, the legs bent below the hips
       const f = targets.feet[i];
-      withBody(B_F + 7 * i, f.p, 0);
+      withBody(B_F + 7 * i);
+      for (let k = 0; k < 3; k++) f.p[k] = v[V4 + k];
       v[LOCAL] = 0.3;
       v[LOCAL + 1] = -0.6;
       v[LOCAL + 2] = sg * 0.08;
       qrot(v, PQ, v, LOCAL, v, V1);
       for (let k = 0; k < 3; k++) f.p[k] += (v[HIPS + 3 * i + k] + v[V1 + k] - f.p[k]) * out;
-      qmul(v, CRQ, base, B_F + 7 * i + 3, f.q, 0);
+      qmul(v, CRQ, base, B_F + 7 * i + 3, v, Q1);
+      // and the sole turns from the pedal's angle to square under the shin, inside the ankle's reach
+      v[ANG] = out;
+      qblend(v, Q1, v, PQ, v, ANG, v, Q1);
+      for (let k = 0; k < 4; k++) f.q[k] = v[Q1 + k];
       v[LOCAL] = 1;
       v[LOCAL + 1] = 0;
       v[LOCAL + 2] = sg * 0.3;
-      qrot(v, PQ, v, LOCAL, targets.knees[i], 0);
+      qrot(v, PQ, v, LOCAL, v, V1);
+      for (let k = 0; k < 3; k++) targets.knees[i][k] = v[V1 + k];
       v[LOCAL] = -0.5;
       v[LOCAL + 1] = 0;
       v[LOCAL + 2] = sg;
-      qrot(v, CQ, v, LOCAL, targets.elbows[i], 0);
+      qrot(v, CQ, v, LOCAL, v, V1);
+      for (let k = 0; k < 3; k++) targets.elbows[i][k] = v[V1 + k];
+      // on the side the down knee and elbow bend up off the ground; over the bars the roll keeps its tuck
+      if (m[CRASH] === SIDE) {
+        if (targets.knees[i][1] < POLE_UP) targets.knees[i][1] = POLE_UP;
+        if (targets.elbows[i][1] < POLE_UP) targets.elbows[i][1] = POLE_UP;
+      }
     }
     // nothing under the ground: the body rises by its deepest part, hands and feet each by their own
     clearOf(P, LIE);
@@ -1378,23 +1490,68 @@ export function createMotion({ skeleton, course }) {
     if (v[LIFT] > lift) lift = v[LIFT];
     clearOf(SHO + 3, LIE);
     if (v[LIFT] > lift) lift = v[LIFT];
+    clearOf(HIPS, LIE_HIP);
+    if (v[LIFT] > lift) lift = v[LIFT];
+    clearOf(HIPS + 3, LIE_HIP);
+    if (v[LIFT] > lift) lift = v[LIFT];
     v[P + 1] += lift;
     state.head[1] += lift;
     for (let i = 0; i < 2; i++) {
+      v[HIPS + 3 * i + 1] += lift;
+      v[SHO + 3 * i + 1] += lift;
       const h = targets.hands[i];
       h.p[1] += lift;
       for (let k = 0; k < 3; k++) v[V3 + k] = h.p[k];
       clearOf(V3, LIE_HAND);
-      h.p[1] += v[LIFT];
-      // the foot by its cleat and its ankle, whichever way up the roll has left it
+      let rise = v[LIFT];
+      v[LOCAL] = TIP[0];
+      v[LOCAL + 1] = TIP[1];
+      v[LOCAL + 2] = i === 0 ? TIP[2] : -TIP[2];
+      take(h.q, QT);
+      qrot(v, QT, v, LOCAL, v, V3);
+      for (let k = 0; k < 3; k++) v[V3 + k] += h.p[k];
+      clearOf(V3, 0.012);
+      if (v[LIFT] > rise) rise = v[LIFT];
+      h.p[1] += rise;
+      // the foot by its cleat, ankle, toe and heel, whichever way up the roll has left it
       const f = targets.feet[i];
       f.p[1] += lift;
       for (let k = 0; k < 3; k++) v[V3 + k] = f.p[k];
       ankle(i);
       clearOf(V3, 0.01);
-      const up = v[LIFT];
+      let up = v[LIFT];
       clearOf(ANK + 3 * i, 0.05);
-      f.p[1] += v[LIFT] > up ? v[LIFT] : up;
+      if (v[LIFT] > up) up = v[LIFT];
+      for (let c = 0; c < 4; c++) {
+        sole(i, c);
+        clearOf(V2, 0.01);
+        if (v[LIFT] > up) up = v[LIFT];
+      }
+      f.p[1] += up;
+      v[ANK + 3 * i + 1] += up;
+    }
+    // then the knees and elbows where the solver will bend them: the whole body rises by the deeper, so hands and feet stay clear
+    lift = 0;
+    for (let i = 0; i < 2; i++) {
+      bend(HIPS + 3 * i, ANK + 3 * i, targets.knees[i], 1);
+      clearOf(V3, LIE_KNEE);
+      if (v[LIFT] > lift) lift = v[LIFT];
+      const h = targets.hands[i];
+      v[LOCAL] = grip[0];
+      v[LOCAL + 1] = grip[1];
+      v[LOCAL + 2] = grip[2];
+      take(h.q, QT);
+      qrot(v, QT, v, LOCAL, v, V4);
+      for (let k = 0; k < 3; k++) v[V4 + k] = h.p[k] - v[V4 + k];
+      bend(SHO + 3 * i, V4, targets.elbows[i], 0);
+      clearOf(V3, LIE_ELBOW);
+      if (v[LIFT] > lift) lift = v[LIFT];
+    }
+    v[P + 1] += lift;
+    state.head[1] += lift;
+    for (let i = 0; i < 2; i++) {
+      targets.hands[i].p[1] += lift;
+      targets.feet[i].p[1] += lift;
     }
     for (let k = 0; k < 3; k++) targets.pelvis.p[k] = v[P + k];
     for (let k = 0; k < 4; k++) {
@@ -1415,15 +1572,15 @@ export function createMotion({ skeleton, course }) {
     state.pedals[1] *= 1 - out;
   }
 
-  // base point at offset o carried with the body: the new centre plus the body's turn of its offset from the old one, into out[oo..]
-  function withBody(o, out, oo) {
+  // base point at offset o carried with the body: the new centre plus the body's turn of its offset from the old one, into v[V4..]
+  function withBody(o) {
     v[V4] = base[o] - v[CC];
     v[V4 + 1] = base[o + 1] - v[CC + 1];
     v[V4 + 2] = base[o + 2] - v[CC + 2];
-    qrot(v, CRQ, v, V4, out, oo);
-    out[oo] += v[CN];
-    out[oo + 1] += v[CN + 1];
-    out[oo + 2] += v[CN + 2];
+    qrot(v, CRQ, v, V4, v, V4);
+    v[V4] += v[CN];
+    v[V4 + 1] += v[CN + 1];
+    v[V4 + 2] += v[CN + 2];
   }
 
   // how far root-space point v[o..] must rise to be `clear` above the ground sampled under the fall, into v[LIFT]; a number handed
@@ -1469,7 +1626,10 @@ export function createMotion({ skeleton, course }) {
     base[o] = v[V3];
     base[o + 1] = v[V3 + 1];
     base[o + 2] = v[V3 + 2];
-    if (q) qmul(v, Q2, q, 0, base, o + 3);
+    if (q) {
+      take(q, QT);
+      qmul(v, Q2, v, QT, base, o + 3);
+    }
   }
 
   // The rider leaves the bike: a level frame at the bottom bracket becomes the root, and the pose of this moment is kept in its space.
@@ -1494,7 +1654,8 @@ export function createMotion({ skeleton, course }) {
     v[WZ] = mx[8] * hx + mx[10] * hz; v[WZ + 1] = mx[9]; v[WZ + 2] = -mx[8] * hz + mx[10] * hx;
     qframe(v, WX, WY, WZ, v, Q2);
     carry(mx, targets.pelvis.p, targets.pelvis.q, B_PP);
-    qmul(v, Q2, targets.chest.q, 0, base, B_CQ);
+    take(targets.chest.q, QT);
+    qmul(v, Q2, v, QT, base, B_CQ);
     for (let i = 0; i < 2; i++) {
       carry(mx, targets.hands[i].p, targets.hands[i].q, B_H + 7 * i);
       carry(mx, targets.feet[i].p, targets.feet[i].q, B_F + 7 * i);
@@ -1574,7 +1735,9 @@ export function createMotion({ skeleton, course }) {
       rel = Math.PI * Math.round(rel / Math.PI);
       v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = rel + state.pedals[i];
       qaxis(v, AXIS, v, Q1, 0);
-      qmul(frame.q, 0, v, Q1, to.q, 0);
+      take(frame.q, QT);
+      qmul(v, QT, v, Q1, v, QT);
+      put(QT, to.q);
       to.p[0] = from.p[0];
       to.p[1] = from.p[1];
       to.p[2] = from.p[2];

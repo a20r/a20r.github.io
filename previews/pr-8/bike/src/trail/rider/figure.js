@@ -97,8 +97,8 @@ export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'de
     head.scale.setScalar(headShown ? 1 : HIDDEN);
   }
 
-  function dispose() {
-    if (group.parent) group.parent.remove(group);
+  // Hands the renderer its buffers, programs and bone texture back and keeps the figure in its scene: they are sent again at the next draw.
+  function release() {
     geometry.dispose();
     if (shadowMesh) {
       shadowMesh.geometry.dispose();
@@ -106,6 +106,11 @@ export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'de
     }
     for (const mat of materials) mat.dispose();
     rig.dispose();
+  }
+
+  function dispose() {
+    if (group.parent) group.parent.remove(group);
+    release();
   }
 
   const counts = {
@@ -129,6 +134,7 @@ export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'de
     setPose,
     showHead,
     get headShown() { return headShown; },
+    release,
     dispose,
     counts,
   };
