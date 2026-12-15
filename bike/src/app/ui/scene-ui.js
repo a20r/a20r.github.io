@@ -20,7 +20,8 @@ const LOADED = 0.9; // share of the progress line that building takes; entering 
 const LEAF_COLOURS = ['#c8642a', '#d09a34', '#a83a22', '#7a3324', '#b0702c']; // sugar maple orange, gold, scarlet, maroon, rust
 const LEAVES = 9; // drifting over the veil while the trail loads
 
-const CAMERAS = { director: 'Director', chase: 'Chase', bar: 'Bar', wheel: 'Wheel', orbit: 'Orbit', side: 'Side', drone: 'Drone' };
+// bar is the rider's own eyes; a longer name than 'Rider' wraps the ride strip on a 390 px phone
+const CAMERAS = { director: 'Director', chase: 'Chase', bar: 'Rider', wheel: 'Wheel', orbit: 'Orbit', side: 'Side', drone: 'Drone' };
 // labels of the studio controls the trail writes over: it steers, and while the automatic rider is on it also pedals and brakes
 const STEERED = ['Steering'];
 const RIDDEN = ['Pedal torque', 'Front brake lever', 'Rear brake lever', 'Spin cranks', 'Back-pedal'];

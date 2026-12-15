@@ -1,7 +1,7 @@
 // Owner: W8. The trail cameras: places the director's shots and the cameras held by name on the page's camera, cuts between them, keeps them out of trunks and off the ground, and hands the camera to the orbit rig and back.
 
 import { Quaternion, Vector3 } from 'three';
-import { SHOTS, MOTION, directorRow, withoutDrone, evaluate, rush, shake } from './shots.js';
+import { SHOTS, MOTION, directorRow, withoutDrone, evaluate, eyeView, rush, shake } from './shots.js';
 import { TIERS } from './tiers.js';
 import { RECORD } from './scatter.js';
 
@@ -28,18 +28,25 @@ const STEMS = { bike: 1, stem: 0.15, under: 0.4 }; // the wedge to the bike: m o
 const LONGEST = 0.25; // s, the longest frame the filters take in one step
 const RIG_FLOOR = 0.06; // m over the scene's reference line: lower than this the rig's orbit does not stand
 const RIG_LOWEST = -20 * DEG; // and it does not look up at the bike more steeply than this
+const BODY_CLEAR = 0.15; // m every camera but the rider's own keeps from the rider's body
+const EYE_SNAP = 0.5; // the low-passed head axes start again from the head's own where they differ by more than this (about 30 degrees)
+const CRASH_ROOM = 0.6; // m of the picture kept round the bike and round the rider in the crash view
+const CRASH_WIDEST = 80; // degrees, the widest the crash view's lens opens to keep both in the picture
+const BIKE_HALF = 1.1; // m from the middle of the bike to past the end of either tyre
+const CRASH_BLOCKED = 0.3; // s a trunk may stand between the crash view and the crash before the view moves round it
 
 // filter states and timers live in one array: a number kept in a closure variable is boxed at every write
-const LAST_S = 0, LAST_V = 1, SPEED = 2, RUSH = 3, LEAN = 4, SLOPE = 5, OFF_X = 6, OFF_Z = 7, HELD = 8, AIR = 9, CLOCK = 10, TIME = 11, IDLE = 12, CRASHED = 13, RISE = 14, RISE_EL = 15, LENS = 16, SIDE_X = 17, SIDE_Z = 18;
+const LAST_S = 0, LAST_V = 1, SPEED = 2, RUSH = 3, LEAN = 4, SLOPE = 5, OFF_X = 6, OFF_Z = 7, HELD = 8, AIR = 9, CLOCK = 10, TIME = 11, IDLE = 12, CRASHED = 13, RISE = 14, RISE_EL = 15, LENS = 16, SIDE_X = 17, SIDE_Z = 18, CRASH_FOV = 19, HOLD_X = 20, HOLD_Y = 21, HOLD_Z = 22, BLOCKED = 23;
 
 const number = (x) => (x - x === 0 ? x : 0);
 
 // sim: optional, for the tyres' contact (a cut waits while both are in the air). parts: optional, the parts module or a function that returns it once it is there (a selected part hands the camera to the owner).
-export function createCameras({ camera, rig, course, scenery, sim = null, parts = null }) {
+// rider: optional, the rider's view of index.js (shown, spheres, centre, radius, eye, forward, up, showHead): the bar camera becomes its eyes, every other camera keeps out of its body and the crash view keeps it in the picture.
+export function createCameras({ camera, rig, course, scenery, sim = null, parts = null, rider = null }) {
   const shot = { position: [0, 0, 0], target: [0, 0, 0], fov: camera.fov, up: [0, 1, 0], subject: [0, 0, 0], shot: '', from: 0, to: 0 };
   // the pose the shots are given: the speed low-passed, and for the bar camera the lean and the slope
   const view = { sRef: 0, speed: 0, heading: 0, slope: 0, lean: 0, steer: 0, place: null, matrix: null };
-  const mem = new Float64Array(19);
+  const mem = new Float64Array(24);
   mem[RISE] = LENS_TIME;
   mem[LAST_S] = NaN;
   mem[CLOCK] = NaN;
@@ -48,6 +55,11 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
   const turn = new Quaternion();
   const aim = new Quaternion();
   const jolt = [0, 0, 0];
+  // the head's axes as the eye view follows them, low-passed
+  const ahead = new Float64Array(3);
+  const above = new Float64Array(3);
+  let eyes = false; // the eye view has the head's axes to start from
+  let headless = -1; // the rider's head as the cameras last set it: 1 hidden for the eye view, 0 shown, -1 not yet set
   const tyres = sim && sim.telemetry ? sim.telemetry.tyre : null;
   // asked once; its answer is read every frame, so a change of the system setting shows at once
   const reduce = typeof globalThis.matchMedia === 'function' ? globalThis.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -65,6 +77,7 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
   let saved = null; // the owner's view while the crash view has the camera
   let seen = rig ? rig.inputs : 0; // commands to the rig taken note of
   let phase = ''; // the session's at the last frame
+  let looking = false; // the picture is the rider's own eye view this frame
   const selected = () => {
     const p = typeof parts === 'function' ? parts() : parts;
     return p ? p.selected : null;
@@ -125,6 +138,7 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
     fresh = true;
     saved = free && rig ? rig.save() : null;
     mem[LENS] = camera.fov;
+    mem[CRASH_FOV] = 0;
   }
 
   function endCrash() {
@@ -203,12 +217,128 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
       mem[OFF_X] = p.x - x;
       mem[OFF_Z] = p.z - z;
     }
+    keepOff(p);
     const floor = scenery.groundHeight(p.x, p.z) + CLEARANCE;
     if (p.y < floor) p.y = floor;
   }
 
+  // Moves a camera place out of the rider's body, in place: straight out of every sphere of it the place is in. The eye view stands in the head by design.
+  function keepOff(p) {
+    if (!rider || !rider.shown || looking) return;
+    const c = rider.centre;
+    const reach = rider.radius + BODY_CLEAR;
+    const cx = p.x - c[0], cy = p.y - c[1], cz = p.z - c[2];
+    if (!(cx * cx + cy * cy + cz * cz < reach * reach)) return;
+    const sp = rider.spheres;
+    // spheres overlap, so out of one can be into the next: a few rounds
+    for (let round = 0; round < 4; round++) {
+      let moved = false;
+      for (let k = 0; k + 3 < sp.length; k += 4) {
+        const dx = p.x - sp[k], dy = p.y - sp[k + 1], dz = p.z - sp[k + 2];
+        const r = sp[k + 3] + BODY_CLEAR;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (!(d2 < r * r)) continue;
+        const d = Math.sqrt(d2);
+        if (d < 1e-6) p.y = sp[k + 1] + r;
+        else {
+          p.x = sp[k] + (dx * r) / d;
+          p.y = sp[k + 1] + (dy * r) / d;
+          p.z = sp[k + 2] + (dz * r) / d;
+        }
+        moved = true;
+      }
+      if (!moved) return;
+    }
+  }
+
+  // The rider's head, helmet and glasses are hidden in its own eye view and only there.
+  function head(hide) {
+    if (!rider || typeof rider.showHead !== 'function') return;
+    const want = hide ? 1 : 0;
+    if (headless === want) return;
+    headless = want;
+    rider.showHead(!hide);
+  }
+
+  // The head's axes low-passed by the riding clock: the head moves less than the bike and this takes out the rest; a cut or a far jump starts again from the head.
+  function follow(tick) {
+    const f = rider.forward;
+    const u = rider.up;
+    const fx = f[0] - ahead[0], fy = f[1] - ahead[1], fz = f[2] - ahead[2];
+    const ux = u[0] - above[0], uy = u[1] - above[1], uz = u[2] - above[2];
+    if (fresh || !eyes || !(fx * fx + fy * fy + fz * fz + ux * ux + uy * uy + uz * uz < EYE_SNAP * EYE_SNAP)) {
+      for (let k = 0; k < 3; k++) {
+        ahead[k] = f[k];
+        above[k] = u[k];
+      }
+      eyes = true;
+      return;
+    }
+    if (!(tick > 0)) return;
+    const w = 1 - Math.exp(-tick / SHOTS.bar.eye.turn);
+    for (let k = 0; k < 3; k++) {
+      ahead[k] += (f[k] - ahead[k]) * w;
+      above[k] += (u[k] - above[k]) * w;
+    }
+  }
+
+  // Where the crash view stands from now on: its plain place in spot, slid until it sees the bike, or the bike and the rider thrown off it.
+  function hold() {
+    const b = shot.subject;
+    const bx = b[0], by = b[1], bz = b[2];
+    if (rider && rider.shown) {
+      b[0] = 0.5 * (bx + rider.centre[0]);
+      b[1] = 0.5 * (by + rider.centre[1]);
+      b[2] = 0.5 * (bz + rider.centre[2]);
+    }
+    sight(spot);
+    b[0] = bx;
+    b[1] = by;
+    b[2] = bz;
+    mem[HOLD_X] = spot.x + mem[SIDE_X];
+    mem[HOLD_Y] = spot.y;
+    mem[HOLD_Z] = spot.z + mem[SIDE_Z];
+  }
+
+  // True where a trunk or a boulder stands on the first 80 percent of the line from p to the bike, or to the rider.
+  function hidden(p) {
+    const b = shot.subject;
+    return blocked(p, b[0], b[2]) || (!!rider && rider.shown && blocked(p, rider.centre[0], rider.centre[2]));
+  }
+
+  // a point of the line the push-out moves is in or beside a trunk
+  function blocked(p, x, z) {
+    for (let k = 1; k <= SIGHT.points; k++) {
+      const t = (SIGHT.reach * k) / SIGHT.points;
+      const ax = p.x + (x - p.x) * t;
+      const az = p.z + (z - p.z) * t;
+      near.set(ax, p.y, az);
+      scenery.pushOut(near);
+      if (near.x !== ax || near.z !== az) return true;
+    }
+    return false;
+  }
+
+  // The crash view with the rider off the bike: it looks between the two and opens its lens, never closing it again in one crash, until both are in the picture.
+  function both(p) {
+    const b = shot.subject;
+    const c = rider.centre;
+    const bx = b[0] - p.x, by = b[1] - p.y, bz = b[2] - p.z;
+    const rx = c[0] - p.x, ry = c[1] - p.y, rz = c[2] - p.z;
+    const db = Math.sqrt(bx * bx + by * by + bz * bz) || 1;
+    const dr = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1;
+    const apart = Math.acos(Math.min(Math.max((bx * rx + by * ry + bz * rz) / (db * dr), -1), 1));
+    const half = apart / 2 + Math.max(Math.atan((BIKE_HALF + CRASH_ROOM) / db), Math.atan((rider.radius + CRASH_ROOM) / dr));
+    const wide = Math.min(camera.aspect, 1);
+    const need = (2 * Math.atan(Math.tan(Math.min(half, 1.5)) / wide)) / DEG;
+    mem[CRASH_FOV] = Math.min(Math.max(mem[CRASH_FOV], need), CRASH_WIDEST + (camera.aspect < 1 ? 15 : 0));
+    shot.target[0] = 0.5 * (b[0] + c[0]);
+    shot.target[1] = 0.5 * (b[1] + c[1]);
+    shot.target[2] = 0.5 * (b[2] + c[2]);
+  }
+
   // The crash view has no lane of its own. Where a trunk or a boulder stands on its line to the bike, the camera slides sideways until the line is clear:
-  // asked once, at the cut, so the picture stands while the bike tumbles.
+  // asked at the cut, so the picture stands while the bike tumbles, and again only where a trunk comes between.
   function sight(p) {
     mem[SIDE_X] = 0;
     mem[SIDE_Z] = 0;
@@ -405,6 +535,9 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
       // every frame, also under a shot: the rig's follow point keeps up with the bike
       rig.update(dtReal, anchor, frame);
       if (free && !crashed) {
+        looking = false;
+        eyes = false;
+        head(false);
         if (first) first = false;
         else lens(dt);
         if (mem[RISE] < LENS_TIME) rise(dt);
@@ -422,6 +555,9 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
     else if (chosen === 'director') id = direct(s, tick);
     else if (chosen === 'orbit' && kept && !driven) {
       // the scene's rig takes the picture over as it stands
+      looking = false;
+      eyes = false;
+      head(false);
       cutAway(false);
       on = 'orbit';
       return true;
@@ -429,20 +565,40 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
     if (!drone) id = withoutDrone(id);
 
     const onBar = SHOTS[id].kind === 'bar';
+    // with a rider on the bike the bar camera is its eyes
+    looking = onBar && !!rider && !!rider.shown;
+    if (!looking) eyes = false;
+    head(looking);
     view.sRef = s;
     view.speed = mem[SPEED];
     view.heading = number(pose.heading);
     view.lean = onBar ? mem[LEAN] : number(pose.lean);
     view.slope = onBar ? mem[SLOPE] : number(pose.slope);
-    evaluate(id, view, course, camera.aspect, mem[TIME], shot);
+    if (looking) {
+      follow(tick);
+      eyeView(rider.eye, ahead, above, camera.aspect, shot);
+    } else evaluate(id, view, course, camera.aspect, mem[TIME], shot);
     spot.set(shot.position[0], shot.position[1], shot.position[2]);
     if (id === 'crash') {
-      if (fresh) sight(spot);
-      spot.x += mem[SIDE_X];
-      spot.z += mem[SIDE_Z];
+      // the crash view stands where it first stood and turns with the bike: riding along beside it, it would pass behind trunks
+      if (fresh) hold();
+      spot.set(mem[HOLD_X], mem[HOLD_Y], mem[HOLD_Z]);
+      // the crash went on behind a trunk: a cut to where it is seen again
+      mem[BLOCKED] = hidden(spot) ? mem[BLOCKED] + tick : 0;
+      if (mem[BLOCKED] > CRASH_BLOCKED) {
+        spot.set(shot.position[0], shot.position[1], shot.position[2]);
+        hold();
+        spot.set(mem[HOLD_X], mem[HOLD_Y], mem[HOLD_Z]);
+        mem[BLOCKED] = 0;
+        fresh = true;
+      }
     }
     clear(spot, dt, stands);
     let fov = shot.fov;
+    if (id === 'crash' && rider && rider.shown) {
+      both(spot);
+      if (mem[CRASH_FOV] > fov) fov = mem[CRASH_FOV];
+    }
     if (!(reduce && reduce.matches)) {
       shake(id, mem[SPEED], mem[TIME], jolt);
       spot.x += jolt[0];

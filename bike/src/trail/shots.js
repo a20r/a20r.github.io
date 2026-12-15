@@ -5,7 +5,7 @@ import { CAMERAS, MASKS, WHEELBASE, HILL_FALL } from './course-data.js';
 const DEG = Math.PI / 180;
 const STEP_RUN = 3; // m to either side of a step over which the camera rail takes its height
 const TIGHT = 14; // m, bend radius from which a rail camera is fully to the outside
-const SUBJECT = 0.6; // m above the rail: the middle of the bike, which the shots frame
+const SUBJECT = 0.9; // m above the rail: the middle of the bike and its rider, which the shots frame
 const PORTRAIT_FRAME = 0.3; // share of the frame height, from the bottom, where the subject sits in portrait
 const FAR = 10; // m from the bar camera to its target
 const LANE_SLACK = 3; // m past the end of a lane where a side camera still keeps to it
@@ -16,11 +16,12 @@ const BIKE_REACH = 1.1; // m from the middle of the bike to past the end of eith
 
 // Distances in m, lenses in degrees of vertical field of view, times in s; portrait: what changes when the view is taller than wide; rush: degrees the lens opens at speed
 export const SHOTS = {
-  // pass: `ahead` of the start, `right` of the centre line, `up` above the rail, panning with the bike; from `hold` to `until` m it rises onto the shot `then`, rolling off within `ease` m of it
-  // at the edge of the cleared corridor: the hillside keeps no other ground free of trunks at the start
-  opening: { kind: 'pass', ahead: 3.2, right: 0.65, up: 0.5, hold: 4.2, ease: 0.8, until: 12, then: 'chase', fov: 38, portrait: { fov: 50 } },
+  // pass: a lead shot, `ahead` of the bike and `right` of the centre line, looking back at the bike and its rider coming on; it rises from `up` to `rise` above the rail by `until` m,
+  // where the director cuts to `then`; at the edge of the cleared corridor: the hillside keeps no other ground free of trunks at the start
+  opening: { kind: 'pass', ahead: 3.2, right: 0.65, up: 0.55, rise: 1.0, until: 12, then: 'chase', fov: 40, portrait: { fov: 52, frame: 0.38 } },
   // rail: on the centre line `back` behind the bike plus `lag` seconds of travel, `up` above the rail, `out` toward the outside of a bend; looks `ahead` of the bike, `look` above the rail
-  chase: { kind: 'rail', back: 3.6, up: 1.45, out: 0.25, lag: 0.3, ahead: 2.5, look: 0.9, fov: 60, rush: 4, portrait: { back: 4.3, up: 1.75, fov: 75 } },
+  // high enough that the trail ahead reads over the rider's shoulders
+  chase: { kind: 'rail', back: 2.7, up: 1.95, out: 0.25, lag: 0.2, ahead: 3.5, look: 1.1, fov: 60, rush: 4, portrait: { back: 3.3, up: 2.2, fov: 75 } },
   chaseLow: { kind: 'rail', back: 3.1, up: 0.85, out: 0.25, lag: 0.3, ahead: 2.5, look: 0.7, fov: 60, rush: 4, portrait: { back: 3.8, up: 1.05, fov: 75 } },
   chaseHigh: { kind: 'rail', back: 4.2, up: 2.0, out: 0.25, lag: 0.3, ahead: 2.5, look: 0.9, fov: 50, rush: 4, portrait: { back: 4.9, up: 2.3, fov: 63 } },
   chaseOver: { kind: 'rail', back: 6, up: 3.2, out: 0, lag: 0.35, ahead: 1.5, look: 0.7, fov: 55, rush: 0, portrait: { back: 6.6, up: 3.5, fov: 68 } },
@@ -31,10 +32,11 @@ export const SHOTS = {
   // where the orbit rig starts from when it is chosen by name, and its lens
   orbit: { kind: 'rail', back: 4.2, up: 1.9, out: 0, lag: 0, ahead: 0, look: 0.85, fov: 40, rush: 0, portrait: { back: 4.2, up: 1.9, fov: 52 } },
   // bar: `ahead` of the middle of the bike, `up` above the tread, pitched by `pitch` degrees, taking `follow` of the slope and the lean; `smooth`: the low-pass the caller gives both
-  bar: { kind: 'bar', ahead: -0.5, up: 1.6, pitch: -13, follow: 0.3, smooth: 0.2, fov: 76, rush: 4, portrait: { fov: 88 } },
-  // wheel: `ahead` of the front axle and `out` to one side, `up` above the ground there and never under `level` above the tread; looks at the axle, `look` above the tread
-  // inside the cleared corridor, so no trunk can stand in it
-  wheel: { kind: 'wheel', ahead: 1.1, out: 0.65, side: 1, up: 0.45, level: 0.2, look: 0.37, fov: 45, rush: 0, portrait: { fov: 60, frame: 0.36 } },
+  // eye: with a rider on the bike, the view from its eyes (eyeView): `pitch` degrees under where the head looks, the head's turn low-passed by `turn` s
+  bar: { kind: 'bar', ahead: -0.5, up: 1.6, pitch: -13, follow: 0.3, smooth: 0.2, fov: 76, rush: 4, eye: { pitch: -8, turn: 0.15 }, portrait: { fov: 88 } },
+  // wheel: `ahead` of the front axle and `out` to one side, `up` above the ground there and never under `level` above the tread; looks at a point `back` behind the axle and `look` above the tread,
+  // low beside the front wheel with the rider over it in the picture; inside the cleared corridor, so no trunk can stand in it
+  wheel: { kind: 'wheel', ahead: 1.5, out: 0.65, side: 1, up: 0.45, level: 0.2, back: 0.35, look: 0.85, fov: 62, rush: 0, portrait: { fov: 74, frame: 0.36 } },
   // side: `out` to one side (1 is downhill), `up` above the hillside there, level with the bike
   // 0.6 m inside the 7 m lanes, more than a trunk radius
   side: { kind: 'side', side: 1, out: 6.4, up: 1.2, ahead: 0, fov: 35, rush: 0, portrait: { fov: 47 } },
@@ -148,33 +150,20 @@ function rail(shot, tall, course, out) {
 
 function pass(shot, tall, course, out) {
   const view = tall ? shot.portrait : shot;
-  const next = SHOTS[shot.then];
-  const nextView = tall ? next.portrait : next;
   const p = out.position;
   const q = out.target;
   const b = out.subject;
-  // the move ends exactly on the next shot, so the cut to it shows nothing
-  rail(next, tall, course, out);
-  // the camera keeps its height and its side until the rear tyre has gone by
-  const u = Math.min(Math.max((mem[S] - shot.hold) / (shot.until - shot.hold), 0), 1);
-  const e = u * u * (3 - 2 * u);
-  // it stands until the next shot's place on the rail reaches it, and never rolls back toward that place
-  const on = mem[S] - nextView.back - next.lag * mem[V];
-  const x = shot.ahead - on;
-  const w = shot.ease;
-  const wait = x >= w ? x : x <= -w ? 0 : ((x + w) * (x + w)) / (4 * w);
-  // whatever the speed, the last metre brings it onto the rail camera
-  const v = Math.min(Math.max(mem[S] - shot.until + 1, 0), 1);
-  mem[AT] = on + wait * (1 - v * v * (3 - 2 * v));
+  // the camera keeps its distance as the bike comes on, so the rider never runs into it nor out of the picture
+  const u = Math.min(Math.max(mem[S] / shot.until, 0), 1);
+  mem[AT] = Math.max(mem[S], 0) + shot.ahead;
   sample(course);
-  const d = shot.right * (1 - e) + next.out * Math.min(Math.max(mem[KAPPA] * TIGHT, -1), 1) * e;
-  p[0] = mem[SX] + d * Math.sin(mem[PSI]);
-  p[1] = mem[RAIL] + (shot.up * (1 - e) + nextView.up * e);
-  p[2] = mem[SZ] + d * Math.cos(mem[PSI]);
-  q[0] = b[0] + (q[0] - b[0]) * e;
-  q[1] = b[1] + (q[1] - b[1]) * e;
-  q[2] = b[2] + (q[2] - b[2]) * e;
-  out.fov = view.fov + (out.fov - view.fov) * e;
+  p[0] = mem[SX] + shot.right * Math.sin(mem[PSI]);
+  p[1] = mem[RAIL] + shot.up + (shot.rise - shot.up) * u * u * (3 - 2 * u);
+  p[2] = mem[SZ] + shot.right * Math.cos(mem[PSI]);
+  q[0] = b[0];
+  q[1] = b[1];
+  q[2] = b[2];
+  out.fov = view.fov;
 }
 
 function bar(shot, tall, course, out) {
@@ -201,6 +190,51 @@ function bar(shot, tall, course, out) {
   up[1] = Math.cos(roll);
   up[2] = Math.sin(roll) * ch;
   out.fov = tall ? shot.portrait.fov : shot.fov;
+}
+
+// The rider's view, into out as evaluate fills it: from the eye point along the head's forward turned SHOTS.bar.eye.pitch degrees down about its right, with the head's up.
+// eye, forward, up: world [x, y, z]; forward and up need not be of unit length nor square to each other, as low-passed axes are not.
+export function eyeView(eye, forward, up, aspect, out) {
+  const shot = SHOTS.bar;
+  if (!out.up) out.up = [0, 1, 0];
+  if (!out.subject) out.subject = [0, 0, 0];
+  const p = out.position;
+  const q = out.target;
+  const u = out.up;
+  let fl = Math.sqrt(forward[0] * forward[0] + forward[1] * forward[1] + forward[2] * forward[2]);
+  if (!(fl > 1e-9)) fl = 1;
+  const fx = forward[0] / fl, fy = forward[1] / fl, fz = forward[2] / fl;
+  // the up square to the forward
+  const along = up[0] * fx + up[1] * fy + up[2] * fz;
+  let ux = up[0] - along * fx, uy = up[1] - along * fy, uz = up[2] - along * fz;
+  let ul = Math.sqrt(ux * ux + uy * uy + uz * uz);
+  if (!(ul > 1e-9)) {
+    ux = 0;
+    uy = 1;
+    uz = 0;
+    ul = 1;
+  }
+  ux /= ul;
+  uy /= ul;
+  uz /= ul;
+  const a = shot.eye.pitch * DEG;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  p[0] = eye[0];
+  p[1] = eye[1];
+  p[2] = eye[2];
+  q[0] = p[0] + FAR * (fx * c + ux * s);
+  q[1] = p[1] + FAR * (fy * c + uy * s);
+  q[2] = p[2] + FAR * (fz * c + uz * s);
+  u[0] = ux * c - fx * s;
+  u[1] = uy * c - fy * s;
+  u[2] = uz * c - fz * s;
+  out.subject[0] = q[0];
+  out.subject[1] = q[1];
+  out.subject[2] = q[2];
+  out.fov = aspect < 1 ? shot.portrait.fov : shot.fov;
+  out.shot = 'bar';
+  return out;
 }
 
 // course -> { d, off }: the height of the ground `d` beside the centre line above the ground line, every BESIDE_GRID m from half a cell in
@@ -245,13 +279,13 @@ function wheel(shot, tall, course, out) {
   p[0] = mem[SX] + c.d * Math.sin(mem[PSI]);
   p[1] = Math.max(ground + shot.up, mem[TREAD] + shot.level);
   p[2] = mem[SZ] + c.d * Math.cos(mem[PSI]);
-  mem[AT] = mem[S] + WHEELBASE / 2;
+  mem[AT] = mem[S] + WHEELBASE / 2 - shot.back;
   sample(course);
   const tip = shot.look * Math.sin(mem[LEAN]);
   q[0] = mem[SX] + tip * Math.sin(mem[PSI]);
   q[1] = mem[TREAD] + shot.look * Math.cos(mem[LEAN]);
   q[2] = mem[SZ] + tip * Math.cos(mem[PSI]);
-  // this shot frames the axle, not the middle of the bike
+  // this shot frames the front of the bike and the rider over it, not the middle of the bike
   b[0] = q[0];
   b[1] = q[1];
   b[2] = q[2];
@@ -327,7 +361,9 @@ function fixed(shot, tall, course, out) {
   let turn = Math.atan2(lz, lx) - toBike;
   turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
   const half = Math.atan(mem[ASPECT] * Math.tan((fov * DEG) / 2));
-  const most = Math.min(FIXED_HOLD * half, Math.max(half - Math.atan(BIKE_REACH / Math.sqrt(bx * bx + bz * bz)), 0));
+  // the middle of bike and rider leans with the bike over the tyres, which stay on the ground
+  const reach = BIKE_REACH + SUBJECT * Math.abs(Math.sin(mem[LEAN]));
+  const most = Math.min(FIXED_HOLD * half, Math.max(half - Math.atan(reach / Math.sqrt(bx * bx + bz * bz)), 0));
   turn = Math.min(Math.max(turn, -most), most);
   const flat = Math.sqrt(lx * lx + lz * lz);
   q[0] = p[0] + flat * Math.cos(toBike + turn);
