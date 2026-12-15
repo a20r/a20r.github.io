@@ -1,0 +1,1149 @@
+// Owner: rider:figure. The rider's surfaces as plain arrays: rounded shapes in each bone's space, blended into one surface per garment at a
+// riding bind pose, turned into triangles on a grid (surface nets), with skin weights, normals and colours.
+
+// Bind pose: local turns as [axis, degrees] pairs applied left to right; a riding crouch in the middle of what the motion asks for, so the
+// skin deforms least where it is seen most.
+const BIND = {
+  pelvis: [[[0, 0, 1], -25]],
+  spine1: [[[0, 0, 1], -8]],
+  spine2: [[[0, 0, 1], -12]],
+  neck: [[[0, 0, 1], 18]],
+  head: [[[0, 0, 1], 22]],
+  upperArmR: [[[0, 0, 1], 80], [[1, 0, 0], -16]],
+  upperArmL: [[[0, 0, 1], 80], [[1, 0, 0], 16]],
+  forearmR: [[[0, 0, 1], -55]],
+  forearmL: [[[0, 0, 1], -55]],
+  thighR: [[[0, 0, 1], 80], [[1, 0, 0], -4]],
+  thighL: [[[0, 0, 1], 80], [[1, 0, 0], 4]],
+  shinR: [[[0, 0, 1], -70]],
+  shinL: [[[0, 0, 1], -70]],
+  footR: [[[0, 0, 1], 15]],
+  footL: [[[0, 0, 1], 15]],
+};
+
+// Kit colours (sRGB): deep teal jersey against the orange and brown of the forest, charcoal pants, black gloves, grey shoes and helmet,
+// the purple of the fork and grips as the one accent at the collar and cuffs.
+export const KIT = {
+  jersey: 0x1c6670,
+  accent: 0x6b3fb5,
+  pants: 0x2f3236,
+  glove: 0x18191b,
+  gloveKnuckle: 0x2a2c30,
+  shoe: 0x3b3e43,
+  sole: 0x151516,
+  skin: 0xb88c72,
+  helmet: 0x3d4146,
+  vent: 0x141517,
+  lens: 0xd8b27a,
+  frame: 0x151516,
+};
+
+const GRIP_R = 0.0164; // the grip's rubber, radius
+
+// ------------------------------------------------------------------ pacing
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const SLICE = 2.5; // ms of work between two yields: the trail's pacer wants one at least every 4 ms
+// counts calls and says when a slice of work is used up
+const due = (tk) => ((++tk.n & 7) === 0 && now() - tk.t > SLICE);
+function* pause(tk) {
+  const t = now();
+  if (t - tk.t > tk.worst) tk.worst = t - tk.t;
+  yield tk.progress;
+  tk.t = now();
+}
+
+// ------------------------------------------------------------------ math (build time only)
+const qmul = (a, b) => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+];
+const qaxis = (ax, deg) => {
+  const l = Math.hypot(ax[0], ax[1], ax[2]);
+  const s = Math.sin((deg * Math.PI) / 360) / l;
+  return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos((deg * Math.PI) / 360)];
+};
+const qrot = (q, v) => {
+  const [x, y, z, w] = q;
+  const tx = 2 * (y * v[2] - z * v[1]);
+  const ty = 2 * (z * v[0] - x * v[2]);
+  const tz = 2 * (x * v[1] - y * v[0]);
+  return [v[0] + w * tx + (y * tz - z * ty), v[1] + w * ty + (z * tx - x * tz), v[2] + w * tz + (x * ty - y * tx)];
+};
+
+// Local and world pose of every bone at the bind pose; the pelvis stands where the rest pose has it.
+export function bindPose(skeleton) {
+  const n = skeleton.count;
+  const q = new Float64Array(n * 4);
+  const wp = [];
+  const wq = [];
+  for (const b of skeleton.bones) {
+    let lq = [0, 0, 0, 1];
+    for (const [ax, deg] of BIND[b.name] || []) lq = qmul(lq, qaxis(ax, deg));
+    q.set(lq, b.index * 4);
+    const off = skeleton.rest[b.name].offset;
+    if (b.parentIndex < 0) {
+      wp[b.index] = off.slice();
+      wq[b.index] = lq;
+    } else {
+      const p = b.parentIndex;
+      const o = qrot(wq[p], off);
+      wp[b.index] = [wp[p][0] + o[0], wp[p][1] + o[1], wp[p][2] + o[2]];
+      wq[b.index] = qmul(wq[p], lq);
+    }
+  }
+  return { q, wp, wq };
+}
+
+// ------------------------------------------------------------------ shapes
+// A shape is { bone, kind, ... } in the bone's space. kinds: ell (centre c, radii r, optional pitch about Z in degrees), cone (a, b,
+// radii ra, rb), box (centre c, half sizes h, corner radius rr, optional pitch), oval (vertical elliptic cylinder: centre c, radii
+// rx, rz), plane (normal n, offset o: keeps n.p < o). op: 'add' (smooth union, k), 'cut' (smooth subtraction), 'keep' (intersection).
+const ell = (bone, c, r, k = 0.02, pitch = 0) => ({ bone, kind: 0, c, r, k, pitch, op: 0 });
+const cone = (bone, a, b, ra, rb, k = 0.02) => ({ bone, kind: 1, a, b, ra, rb, k, op: 0 });
+const box = (bone, c, h, rr, k = 0.01, pitch = 0) => ({ bone, kind: 2, c, h, rr, k, pitch, op: 0 });
+const oval = (bone, c, rx, rz) => ({ bone, kind: 3, c, rx, rz, k: 0, op: 2 });
+const plane = (bone, n, o, k = 0) => ({ bone, kind: 4, n, o, k, op: 2 });
+const cut = (s, k = 0.004) => ({ ...s, op: 1, k });
+const keep = (s, k = 0) => ({ ...s, op: 2, k });
+
+const mz = (v) => [v[0], v[1], -v[2]];
+// the left side's copy of a right-side shape
+function mirror(s) {
+  const t = { ...s, bone: s.bone.replace(/R$/, 'L') };
+  for (const key of ['c', 'a', 'b', 'n']) if (s[key]) t[key] = mz(s[key]);
+  return t;
+}
+const both = (list) => [...list, ...list.map(mirror)];
+
+// Fingers closed round the bar: a chain of rounded cones on an arc about the grip axis through g, from angle a0 to a1 (degrees, 0 is
+// forward, 90 up), at z, finger radius fr, lifted off the bar by lift.
+function fingerArc(bone, g, z, a0, a1, fr, segs, lift = 0) {
+  const R = GRIP_R + fr + lift;
+  const out = [];
+  let prev = null;
+  for (let i = 0; i <= segs; i++) {
+    const a = ((a0 + ((a1 - a0) * i) / segs) * Math.PI) / 180;
+    const p = [g[0] + R * Math.cos(a), g[1] + R * Math.sin(a), z];
+    if (prev) out.push(cone(bone, prev, p, fr * (1 - 0.06 * (i - 1)), fr * (1 - 0.06 * i), 0.004));
+    prev = p;
+  }
+  return out;
+}
+
+// The surfaces: shapes, the bones their skin may follow, the falloff of the weights, their colour and their material (0 soft, 1 hard).
+function surfaces(d) {
+  const G = d.grip;
+  const hx = d.index[0];
+  // ---- jersey: torso and sleeves, cut at the hem, the collar and the cuffs
+  const jersey = [
+    ell('pelvis', [-0.01, 0.045, 0], [0.122, 0.085, 0.168], 0.03),
+    ell('spine1', [0.02, 0.06, 0], [0.11, 0.095, 0.152], 0.04),
+    ell('spine2', [0.03, 0.06, 0], [0.118, 0.1, 0.158], 0.04),
+    ell('spine2', [0.04, 0.16, 0], [0.122, 0.12, 0.168], 0.04),
+    ell('spine2', [-0.045, 0.15, 0], [0.085, 0.13, 0.15], 0.04),
+    cone('spine2', [0.0, 0.225, -0.12], [0.0, 0.225, 0.12], 0.072, 0.072, 0.04),
+    ...both([
+      cone('clavicleR', [-0.02, 0.02, 0], [-0.05, 0.015, 0.15], 0.058, 0.05, 0.03),
+      ell('upperArmR', [0.0, -0.035, 0.012], [0.066, 0.08, 0.062], 0.03),
+      cone('upperArmR', [0, -0.04, 0], [0, -0.27, 0], 0.051, 0.044, 0.025),
+      ell('upperArmR', [0.005, -0.17, 0], [0.05, 0.1, 0.05], 0.02),
+      cone('forearmR', [0, 0, 0], [0.235, 0, 0], 0.045, 0.036, 0.025),
+      ell('forearmR', [0.07, 0.004, 0], [0.085, 0.05, 0.052], 0.02),
+      // the cuff: the sleeve ends 25 mm short of the wrist, over the glove
+      cut(box('forearmR', [0.296, 0, 0], [0.06, 0.08, 0.08], 0.002), 0.004),
+    ]),
+    // the hem, lower at the back, and the neck opening
+    cut(box('pelvis', [0, -0.2, 0], [0.34, 0.2, 0.3], 0.002, 0.006, -12), 0.006),
+    cut(cone('neck', [0.0, -0.06, 0], [0.03, 0.2, 0], 0.06, 0.056), 0.008),
+  ];
+  // ---- pants: hips, seat, legs with knee pads under the cloth, cut at the waist under the jersey and at the cuff over the shoe
+  const pants = [
+    ell('pelvis', [-0.015, 0.02, 0], [0.116, 0.095, 0.162], 0.03),
+    ell('pelvis', [0.045, -0.02, 0], [0.07, 0.065, 0.1], 0.03),
+    ell('spine1', [0.015, 0.0, 0], [0.1, 0.07, 0.14], 0.03),
+    ...both([
+      ell('pelvis', [-0.07, -0.035, 0.068], [0.08, 0.088, 0.078], 0.03),
+      cone('thighR', [0, -0.02, 0], [0, -0.39, 0], 0.086, 0.061, 0.035),
+      ell('thighR', [0.03, -0.16, 0], [0.072, 0.155, 0.07], 0.025),
+      ell('thighR', [-0.022, -0.19, 0], [0.068, 0.14, 0.066], 0.025),
+      // knee pad: a shell over the knee cap, on the shin's top
+      ell('shinR', [0.052, -0.035, 0], [0.05, 0.105, 0.066], 0.02),
+      ell('shinR', [0.035, 0.01, 0], [0.05, 0.06, 0.06], 0.02),
+      cone('shinR', [0, 0, 0], [0, -0.38, 0], 0.058, 0.045, 0.03),
+      ell('shinR', [-0.03, -0.12, 0], [0.056, 0.11, 0.055], 0.025),
+      cut(box('shinR', [0, -0.484, 0], [0.12, 0.1, 0.12], 0.002), 0.004),
+    ]),
+    keep(plane('pelvis', [0, 1, 0], 0.11), 0.004),
+  ];
+  // ---- skin: neck and head, a plain face
+  const skin = [
+    cone('neck', [0, -0.05, 0], [0.02, 0.1, 0], 0.056, 0.05, 0.02),
+    ell('head', [0.005, 0.088, 0], [0.098, 0.102, 0.077], 0.02),
+    ell('head', [0.058, 0.035, 0], [0.058, 0.07, 0.064], 0.025),
+    ell('head', [0.056, -0.006, 0], [0.05, 0.04, 0.056], 0.02),
+    ell('head', [0.087, -0.016, 0], [0.026, 0.024, 0.029], 0.015),
+    cone('head', [0.098, 0.073, 0], [0.116, 0.044, 0], 0.009, 0.013, 0.01),
+    ...both([
+      ell('head', [0.072, 0.048, 0.038], [0.034, 0.03, 0.03], 0.015),
+      ell('head', [-0.006, 0.066, 0.074], [0.022, 0.031, 0.011], 0.008),
+    ]),
+    // the crown is inside the helmet: not made
+    cut(box('head', [0, 0.185, 0], [0.13, 0.1, 0.11], 0.005, 0, 14.6), 0.004),
+  ];
+  // ---- right glove, closed round the bar along Z through the grip point, index finger free in front for the lever
+  const knuckle = [hx, d.fingers[1] + 0.014, 0];
+  // the outer fingers are drawn in the hand's space and carried by their own bone
+  const fo = d.fingers;
+  const toFingers = (c) => ({ ...c, bone: 'fingersR', a: [c.a[0] - fo[0], c.a[1] - fo[1], c.a[2] - fo[2]], b: [c.b[0] - fo[0], c.b[1] - fo[1], c.b[2] - fo[2]] });
+  const glove = [
+    cone('forearmR', [0.19, 0, 0], [0.262, 0.004, 0], 0.033, 0.03, 0.01),
+    box('handR', [0.044, 0.016, 0.004], [0.04, 0.013, 0.04], 0.012, 0.012, -6),
+    ell('handR', [0.03, 0.0, -0.022], [0.032, 0.02, 0.018], 0.01),
+    ell('handR', [0.03, 0.002, 0.024], [0.034, 0.018, 0.016], 0.01),
+    // the three outer fingers from their knuckles over the front of the bar and under it
+    ...[
+      ...fingerArc('handR', G, -0.0045, 72, -150, 0.0098, 5),
+      ...fingerArc('handR', G, 0.0155, 74, -150, 0.0094, 5),
+      ...fingerArc('handR', G, 0.0335, 78, -145, 0.0086, 5),
+      cone('handR', [knuckle[0] - 0.004, knuckle[1], -0.004], [G[0] + 0.02, G[1] + 0.018, -0.004], 0.0105, 0.0098, 0.006),
+      cone('handR', [knuckle[0] - 0.006, knuckle[1] - 0.002, 0.016], [G[0] + 0.02, G[1] + 0.019, 0.0155], 0.01, 0.0094, 0.006),
+      cone('handR', [knuckle[0] - 0.008, knuckle[1] - 0.004, 0.033], [G[0] + 0.019, G[1] + 0.02, 0.0335], 0.0092, 0.0086, 0.006),
+    ].map(toFingers),
+    // the index: forward over the top of the bar, then down round the lever blade in front of it
+    cone('indexR', [-0.002, 0.012, 0.0], [0.03, 0.006, -0.002], 0.0102, 0.0094, 0.006),
+    cone('indexR', [0.03, 0.006, -0.002], [0.047, -0.014, -0.003], 0.0094, 0.0088, 0.004),
+    cone('indexR', [0.047, -0.014, -0.003], [0.043, -0.035, -0.003], 0.0088, 0.008, 0.004),
+    // the thumb under the bar, toward the fingertips
+    cone('thumbR', [0, 0, 0], [0.028, -0.022, -0.004], 0.014, 0.011, 0.008),
+    cone('thumbR', [0.028, -0.022, -0.004], [0.052, -0.026, 0.006], 0.011, 0.0095, 0.005),
+    cone('thumbR', [0.052, -0.026, 0.006], [0.068, -0.022, 0.014], 0.0095, 0.0088, 0.004),
+    // the bar runs through the fist
+    cut(cone('handR', [G[0], G[1], -0.2], [G[0], G[1], 0.2], GRIP_R - 0.0012, GRIP_R - 0.0012), 0.002),
+  ];
+  // ---- right shoe: sole with the cleat under the ball of the foot, upper, heel cup and collar
+  const sy = -d.ankle;
+  const shoe = [
+    box('footR', [0.065, sy + 0.008, 0.002], [0.15, 0.008, 0.06], 0.006, 0.004),
+    keep(oval('footR', [0.064, 0, 0.003], 0.148, 0.054)),
+    ell('footR', [0.085, sy + 0.035, 0.004], [0.13, 0.034, 0.05], 0.02),
+    ell('footR', [0.16, sy + 0.028, 0.006], [0.06, 0.026, 0.046], 0.02),
+    ell('footR', [-0.03, sy + 0.05, 0], [0.055, 0.05, 0.044], 0.02),
+    cone('footR', [-0.008, sy + 0.045, 0], [-0.012, 0.028, 0], 0.05, 0.043, 0.02),
+    ell('footR', [0.05, sy + 0.06, 0.0], [0.07, 0.035, 0.04], 0.025),
+    keep(plane('footR', [0, 1, 0], 0.03), 0.004),
+    // nothing below the sole's flat underside, where the cleat is
+    keep(plane('footR', [0, -1, 0], d.ankle), 0.002),
+  ];
+  // ---- helmet: half shell with a lowered back, visor and vents; glasses are made apart
+  const helmet = [
+    ell('head', [0.0, 0.106, 0], [0.134, 0.112, 0.104], 0.02),
+    ell('head', [-0.05, 0.075, 0], [0.09, 0.1, 0.095], 0.03),
+    keep(plane('head', [0.26, -1, 0], -0.07), 0.006),
+    box('head', [0.148, 0.12, 0], [0.032, 0.0035, 0.088], 0.003, 0.012, -14),
+    ...[-0.052, -0.018, 0.018, 0.052].map((z) => cut(cone('head', [0.085, 0.232, z], [-0.075, 0.232, z * 1.1], 0.0085, 0.0085), 0.004)),
+    ...[-0.07, 0.07].map((z) => cut(cone('head', [0.06, 0.2, z], [-0.04, 0.215, z * 1.05], 0.007, 0.007), 0.004)),
+  ];
+  return [
+    { name: 'jersey', shapes: jersey, falloff: 0.022, colour: KIT.jersey, material: 0 },
+    { name: 'pants', shapes: pants, falloff: 0.022, colour: KIT.pants, material: 0 },
+    { name: 'skin', shapes: skin, falloff: 0.02, colour: KIT.skin, material: 0 },
+    { name: 'glove', shapes: glove, falloff: 0.006, colour: KIT.glove, material: 0, side: 1, twin: true },
+    { name: 'shoe', shapes: shoe, falloff: 0.012, colour: KIT.shoe, material: 0, side: 1, twin: true },
+    { name: 'helmet', shapes: helmet, falloff: 0.02, colour: KIT.helmet, material: 1 },
+  ];
+}
+
+// ------------------------------------------------------------------ distance fields
+// Compiles a surface into flat records evaluated in the bind pose's world space.
+function compile(list, skeleton, bind) {
+  const I = skeleton.index;
+  const recs = list.map((s) => {
+    const bi = I[s.bone];
+    if (bi === undefined) throw new Error(`rider shape on unknown bone ${s.bone}`);
+    const q = bind.wq[bi];
+    const t = bind.wp[bi];
+    const pr = ((s.pitch || 0) * Math.PI) / 180;
+    return { ...s, bi, q, t, pc: Math.cos(pr), ps: Math.sin(pr) };
+  });
+  // world to bone space as a matrix: the rows are the bone's axes in world space
+  for (const r of recs) {
+    r.m = [...qrot(r.q, [1, 0, 0]), ...qrot(r.q, [0, 1, 0]), ...qrot(r.q, [0, 0, 1])];
+    // bounding sphere in world space (radius 0: none)
+    let c = null;
+    let rad = 0;
+    if (r.kind === 0) {
+      c = r.c;
+      rad = Math.max(...r.r);
+    } else if (r.kind === 1) {
+      c = [(r.a[0] + r.b[0]) / 2, (r.a[1] + r.b[1]) / 2, (r.a[2] + r.b[2]) / 2];
+      rad = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1], r.b[2] - r.a[2]) / 2 + Math.max(r.ra, r.rb);
+    } else if (r.kind === 2) {
+      c = r.c;
+      rad = Math.hypot(...r.h);
+    }
+    r.br = rad;
+    r.nl = r.n ? Math.hypot(r.n[0], r.n[1], r.n[2]) : 1;
+    if (c) {
+      const w = qrot(r.q, c);
+      r.bc = [r.t[0] + w[0], r.t[1] + w[1], r.t[2] + w[2]];
+    }
+  }
+  return recs;
+}
+
+// A compiled surface packed for the field, STRIDE numbers a record: kind, op, blend, bounding sphere (radius, centre), the bone's origin,
+// world to bone rows, then the shape's own numbers. One layout for every kind keeps the field's loop on one path.
+const STRIDE = 30;
+function pack(recs) {
+  const F = new Float64Array(recs.length * STRIDE);
+  recs.forEach((r, i) => {
+    const o = i * STRIDE;
+    F[o] = r.kind;
+    F[o + 1] = r.op;
+    F[o + 2] = r.k;
+    F[o + 3] = r.br;
+    if (r.bc) F.set(r.bc, o + 4);
+    F.set(r.t, o + 7);
+    F.set(r.m, o + 10);
+    const P = o + 19;
+    switch (r.kind) {
+      case 0:
+        F.set(r.c, P);
+        F.set(r.r, P + 3);
+        F[P + 6] = r.pc;
+        F[P + 7] = r.ps;
+        break;
+      case 1:
+        F.set(r.a, P);
+        F.set(r.b, P + 3);
+        F[P + 6] = r.ra;
+        F[P + 7] = r.rb;
+        break;
+      case 2:
+        F.set(r.c, P);
+        F.set(r.h, P + 3);
+        F[P + 6] = r.pc;
+        F[P + 7] = r.ps;
+        F[P + 8] = r.rr;
+        break;
+      case 3:
+        F.set(r.c, P);
+        F[P + 3] = r.rx;
+        F[P + 4] = r.rz;
+        break;
+      default:
+        F[P] = r.n[0] / r.nl;
+        F[P + 1] = r.n[1] / r.nl;
+        F[P + 2] = r.n[2] / r.nl;
+        F[P + 3] = r.o;
+    }
+  });
+  return F;
+}
+
+function smin(a, b, k) {
+  if (k <= 0) return Math.min(a, b);
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
+// field of a packed surface at a world point; per (optional): the raw distance of each record
+function field(F, x, y, z, per) {
+  let d = Infinity;
+  const end = F.length;
+  for (let o = 0, i = 0; o < end; o += STRIDE, i++) {
+    const op = F[o + 1];
+    const k = F[o + 2];
+    const br = F[o + 3];
+    // a shape whose bounding sphere is farther than the blend reaches cannot change the union or the cut
+    if (per === null && br > 0 && d !== Infinity) {
+      const bx = x - F[o + 4];
+      const by = y - F[o + 5];
+      const bz = z - F[o + 6];
+      const lb = Math.sqrt(bx * bx + by * by + bz * bz) - br;
+      if (op === 0 && lb >= d + k) continue;
+      if (op === 1 && lb >= k - d) continue;
+    }
+    const dx = x - F[o + 7];
+    const dy = y - F[o + 8];
+    const dz = z - F[o + 9];
+    let px = F[o + 10] * dx + F[o + 11] * dy + F[o + 12] * dz;
+    let py = F[o + 13] * dx + F[o + 14] * dy + F[o + 15] * dz;
+    let pz = F[o + 16] * dx + F[o + 17] * dy + F[o + 18] * dz;
+    const P = o + 19;
+    const kind = F[o];
+    let s;
+    if (kind === 1) {
+      // round cone from a (radius ra) to b (radius rb)
+      const ax = F[P];
+      const ay = F[P + 1];
+      const az = F[P + 2];
+      const bax = F[P + 3] - ax;
+      const bay = F[P + 4] - ay;
+      const baz = F[P + 5] - az;
+      const ra = F[P + 6];
+      const rb = F[P + 7];
+      const l2 = bax * bax + bay * bay + baz * baz;
+      const rr = ra - rb;
+      const a2 = l2 - rr * rr;
+      const il2 = 1 / l2;
+      const pax = px - ax;
+      const pay = py - ay;
+      const paz = pz - az;
+      const yy = pax * bax + pay * bay + paz * baz;
+      const zz = yy - l2;
+      const qx = pax * l2 - bax * yy;
+      const qy = pay * l2 - bay * yy;
+      const qz = paz * l2 - baz * yy;
+      const x2 = qx * qx + qy * qy + qz * qz;
+      const y2 = yy * yy * l2;
+      const z2 = zz * zz * l2;
+      const kk = Math.sign(rr) * rr * rr * x2;
+      if (Math.sign(zz) * a2 * z2 > kk) s = Math.sqrt(x2 + z2) * il2 - rb;
+      else if (Math.sign(yy) * a2 * y2 < kk) s = Math.sqrt(x2 + y2) * il2 - ra;
+      else s = (Math.sqrt(x2 * a2 * il2) + yy * rr) * il2 - ra;
+    } else if (kind === 0 || kind === 2) {
+      // ellipsoid or rounded box about c, pitched about Z
+      px -= F[P];
+      py -= F[P + 1];
+      pz -= F[P + 2];
+      const pc = F[P + 6];
+      const ps = F[P + 7];
+      const xr = pc * px + ps * py;
+      py = -ps * px + pc * py;
+      px = xr;
+      const a = F[P + 3];
+      const b = F[P + 4];
+      const c = F[P + 5];
+      if (kind === 0) {
+        const xa = px / a;
+        const yb = py / b;
+        const zc = pz / c;
+        const k0 = Math.sqrt(xa * xa + yb * yb + zc * zc);
+        const k1 = Math.sqrt((xa * xa) / (a * a) + (yb * yb) / (b * b) + (zc * zc) / (c * c));
+        s = k1 > 1e-12 ? (k0 * (k0 - 1)) / k1 : -Math.min(a, b, c);
+      } else {
+        const rr = F[P + 8];
+        const qx = Math.abs(px) - a + rr;
+        const qy = Math.abs(py) - b + rr;
+        const qz = Math.abs(pz) - c + rr;
+        const mx = qx > 0 ? qx : 0;
+        const my = qy > 0 ? qy : 0;
+        const mz = qz > 0 ? qz : 0;
+        s = Math.sqrt(mx * mx + my * my + mz * mz) + Math.min(Math.max(qx, qy, qz), 0) - rr;
+      }
+    } else if (kind === 3) {
+      // vertical elliptic cylinder
+      const rx = F[P + 3];
+      const rz = F[P + 4];
+      const ux = (px - F[P]) / rx;
+      const uz = (pz - F[P + 2]) / rz;
+      const k0 = Math.sqrt(ux * ux + uz * uz);
+      const k1 = Math.sqrt((ux * ux) / (rx * rx) + (uz * uz) / (rz * rz));
+      s = k1 > 1e-12 ? (k0 * (k0 - 1)) / k1 : -Math.min(rx, rz);
+    } else {
+      s = F[P] * px + F[P + 1] * py + F[P + 2] * pz - F[P + 3];
+    }
+    if (per !== null) per[i] = s;
+    if (op === 0) d = d === Infinity ? s : smin(d, s, k);
+    else if (op === 1) d = -smin(-d, s, k);
+    else d = -smin(-d, -s, k);
+  }
+  return d;
+}
+
+// ------------------------------------------------------------------ surface nets
+function bounds(recs) {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  const grow = (r, p, pad) => {
+    const w = qrot(r.q, p);
+    for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k], r.t[k] + w[k] - pad);
+      hi[k] = Math.max(hi[k], r.t[k] + w[k] + pad);
+    }
+  };
+  for (const r of recs) {
+    if (r.op !== 0) continue;
+    if (r.kind === 0) grow(r, r.c, Math.max(...r.r));
+    else if (r.kind === 1) {
+      grow(r, r.a, r.ra);
+      grow(r, r.b, r.rb);
+    } else if (r.kind === 2) grow(r, r.c, Math.hypot(...r.h));
+  }
+  return { lo, hi };
+}
+
+// Triangles of the surface field < 0 on a grid of cell h: one vertex per cell the surface crosses, one quad per crossed grid edge.
+function* polygonise(recs, F, h, tk) {
+  const { lo, hi } = bounds(recs);
+  const nx = Math.ceil((hi[0] - lo[0]) / h) + 3;
+  const ny = Math.ceil((hi[1] - lo[1]) / h) + 3;
+  const nz = Math.ceil((hi[2] - lo[2]) / h) + 3;
+  const ox = lo[0] - h;
+  const oy = lo[1] - h;
+  const oz = lo[2] - h;
+  const N = nx * ny * nz;
+  const val = new Float32Array(N);
+  // every fourth sample first, then every second, then all: far from the surface a sample only needs its sign, and the nearest
+  // sample of the pass before stands for it
+  for (let k = 0; k < nz; k += 4) {
+    for (let j = 0; j < ny; j += 4) {
+      for (let i = 0; i < nx; i += 4) {
+        val[i + nx * (j + ny * k)] = field(F, ox + i * h, oy + j * h, oz + k * h, null);
+        if (due(tk)) yield* pause(tk);
+      }
+    }
+  }
+  for (let C = 2; C >= 1; C--) {
+    const S = C * 2; // the spacing of the pass before
+    const far = h * (C === 2 ? 5.5 : 2); // more than the distance to the nearest sample before, and what the next pass needs
+    const near = (i, n) => Math.min(Math.round(i / S) * S, (n - 1) - ((n - 1) % S));
+    for (let k = 0; k < nz; k += C) {
+      const kc = near(k, nz);
+      for (let j = 0; j < ny; j += C) {
+        const jc = near(j, ny);
+        for (let i = 0; i < nx; i += C) {
+          const ic = near(i, nx);
+          if (i === ic && j === jc && k === kc) continue;
+          const c = val[ic + nx * (jc + ny * kc)];
+          if (c > far || c < -far) val[i + nx * (j + ny * k)] = c;
+          else {
+            val[i + nx * (j + ny * k)] = field(F, ox + i * h, oy + j * h, oz + k * h, null);
+            if (due(tk)) yield* pause(tk);
+          }
+        }
+      }
+    }
+  }
+  const cell = new Int32Array(N).fill(-1);
+  const pos = [];
+  const corner = new Float64Array(8);
+  const E = [0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7];
+  for (let k = 0; k < nz - 1; k++) {
+    for (let j = 0; j < ny - 1; j++) {
+      for (let i = 0; i < nx - 1; i++) {
+        let mask = 0;
+        for (let c = 0; c < 8; c++) {
+          const v = val[i + (c & 1) + nx * (j + ((c >> 1) & 1) + ny * (k + (c >> 2)))];
+          corner[c] = v;
+          if (v < 0) mask |= 1 << c;
+        }
+        if (mask === 0 || mask === 255) continue;
+        let sx = 0;
+        let sy = 0;
+        let sz = 0;
+        let cnt = 0;
+        for (let e = 0; e < 24; e += 2) {
+          const a = E[e];
+          const b = E[e + 1];
+          const va = corner[a];
+          const vb = corner[b];
+          if (va < 0 === vb < 0) continue;
+          const t = va / (va - vb);
+          sx += (a & 1) + t * ((b & 1) - (a & 1));
+          sy += ((a >> 1) & 1) + t * (((b >> 1) & 1) - ((a >> 1) & 1));
+          sz += (a >> 2) + t * ((b >> 2) - (a >> 2));
+          cnt++;
+        }
+        cell[i + nx * (j + ny * k)] = pos.length / 3;
+        pos.push(ox + (i + sx / cnt) * h, oy + (j + sy / cnt) * h, oz + (k + sz / cnt) * h);
+      }
+      if (due(tk)) yield* pause(tk);
+    }
+  }
+  const tris = [];
+  const quad = (a, b, c, e, flip) => {
+    if (a < 0 || b < 0 || c < 0 || e < 0) return;
+    if (flip) {
+      const s = b;
+      b = e;
+      e = s;
+    }
+    // split along the shorter diagonal
+    const d1 = (pos[a * 3] - pos[c * 3]) ** 2 + (pos[a * 3 + 1] - pos[c * 3 + 1]) ** 2 + (pos[a * 3 + 2] - pos[c * 3 + 2]) ** 2;
+    const d2 = (pos[b * 3] - pos[e * 3]) ** 2 + (pos[b * 3 + 1] - pos[e * 3 + 1]) ** 2 + (pos[b * 3 + 2] - pos[e * 3 + 2]) ** 2;
+    if (d1 <= d2) tris.push(a, b, c, a, c, e);
+    else tris.push(a, b, e, b, c, e);
+  };
+  const at = (i, j, k) => cell[i + nx * (j + ny * k)];
+  for (let k = 1; k < nz - 1; k++) {
+    for (let j = 1; j < ny - 1; j++) {
+      for (let i = 1; i < nx - 1; i++) {
+        const in0 = val[i + nx * (j + ny * k)] < 0;
+        if (in0 !== val[i + 1 + nx * (j + ny * k)] < 0) quad(at(i, j - 1, k - 1), at(i, j, k - 1), at(i, j, k), at(i, j - 1, k), !in0);
+        if (in0 !== val[i + nx * (j + 1 + ny * k)] < 0) quad(at(i - 1, j, k - 1), at(i - 1, j, k), at(i, j, k), at(i, j, k - 1), !in0);
+        if (in0 !== val[i + nx * (j + ny * (k + 1))] < 0) quad(at(i - 1, j - 1, k), at(i, j - 1, k), at(i, j, k), at(i - 1, j, k), !in0);
+      }
+      if (due(tk)) yield* pause(tk);
+    }
+  }
+  return { pos, tris };
+}
+
+// gradient of the field by forward differences from its value d0 at the point
+function gradient(F, x, y, z, d0, e, out) {
+  out[0] = field(F, x + e, y, z, null) - d0;
+  out[1] = field(F, x, y + e, z, null) - d0;
+  out[2] = field(F, x, y, z + e, null) - d0;
+  const l = Math.hypot(out[0], out[1], out[2]) || 1;
+  out[0] /= l;
+  out[1] /= l;
+  out[2] /= l;
+}
+
+const srgb = (hex) => [0, 1, 2].map((k) => {
+  const c = ((hex >> (16 - 8 * k)) & 255) / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+// Colour of a vertex: the garment's colour, the accent bands, the sole, the vents, and shading in the creases.
+function paint(surf, recs, bind, skeleton, p, n, occl) {
+  const local = (bone) => {
+    const bi = skeleton.index[bone];
+    const q = bind.wq[bi];
+    const t = bind.wp[bi];
+    return qrot([-q[0], -q[1], -q[2], q[3]], [p[0] - t[0], p[1] - t[1], p[2] - t[2]]);
+  };
+  let c = srgb(surf.colour);
+  const side = surf.side || 0;
+  switch (surf.name) {
+    case 'jersey': {
+      const nk = local('neck');
+      if (Math.hypot(nk[0] - 0.01, nk[2]) < 0.085 && nk[1] > -0.07) c = srgb(KIT.accent);
+      for (const s of ['L', 'R']) {
+        const f = local('forearm' + s);
+        if (f[0] > 0.208 && Math.hypot(f[1], f[2]) < 0.07) c = srgb(KIT.accent);
+      }
+      break;
+    }
+    case 'glove': {
+      const hnd = local(side > 0 ? 'handR' : 'handL');
+      if (hnd[1] > 0.02 && hnd[0] > 0.02 && hnd[0] < 0.1) c = srgb(KIT.gloveKnuckle);
+      break;
+    }
+    case 'shoe': {
+      const f = local(side > 0 ? 'footR' : 'footL');
+      const y = f[1] + skeleton.dims.ankle;
+      if (y < 0.017) c = srgb(KIT.sole);
+      else if (y < 0.021) c = mixc(srgb(KIT.shoe), [0.6, 0.6, 0.6], 0.35);
+      break;
+    }
+    case 'helmet': {
+      const hd = local('head');
+      // the glasses band sits on the face, apart from the helmet: here only the vents go dark
+      if (hd[1] > 0.19 && occl < 0.75) c = srgb(KIT.vent);
+      break;
+    }
+    default:
+      break;
+  }
+  const shade = 0.35 + 0.65 * occl;
+  return [c[0] * shade, c[1] * shade, c[2] * shade];
+}
+
+// how open a point is: 1 in the open, less in creases (the field sampled along the normal)
+function openness(F, p, n, h) {
+  let o = 0;
+  let wsum = 0;
+  for (let i = 1; i <= 3; i++) {
+    const s = h * 1.2 * i;
+    const d = field(F, p[0] + n[0] * s, p[1] + n[1] * s, p[2] + n[2] * s, null);
+    const w = 1 / i;
+    o += w * Math.max(0, Math.min(1, d / s));
+    wsum += w;
+  }
+  return o / wsum;
+}
+
+// ------------------------------------------------------------------ glasses: a wrap shield and its frame, made directly
+function glasses(skeleton, bind) {
+  const bi = skeleton.index.head;
+  const q = bind.wq[bi];
+  const t = bind.wp[bi];
+  const pos = [];
+  const nor = [];
+  const col = [];
+  const tris = [];
+  const lens = srgb(KIT.lens);
+  const frame = srgb(KIT.frame);
+  const put = (p, nl, c) => {
+    const w = qrot(q, p);
+    const nw = qrot(q, nl);
+    const l = Math.hypot(nw[0], nw[1], nw[2]);
+    pos.push(t[0] + w[0], t[1] + w[1], t[2] + w[2]);
+    nor.push(nw[0] / l, nw[1] / l, nw[2] / l);
+    col.push(...c);
+    return pos.length / 3 - 1;
+  };
+  // the shield: a band on a cylinder about a vertical axis behind the eyes, a little wider than the face
+  const cx = -0.012;
+  const R = 0.106;
+  const cols = 14;
+  const rows = 4;
+  const a0 = -62;
+  const a1 = 62;
+  const yTop = 0.093;
+  const yLow = (a) => 0.047 + 0.012 * (Math.abs(a) / 62) ** 2 - (Math.abs(a) < 9 ? 0.0 : 0);
+  const grid = [];
+  for (let i = 0; i <= cols; i++) {
+    const a = a0 + ((a1 - a0) * i) / cols;
+    const ar = (a * Math.PI) / 180;
+    const row = [];
+    for (let j = 0; j <= rows; j++) {
+      const y = yLow(a) + ((yTop - yLow(a)) * j) / rows;
+      // the shield leans in at the bottom
+      const r = R - 0.006 * (1 - j / rows);
+      const nl = [Math.cos(ar), 0.1, Math.sin(ar)];
+      const isFrame = j === rows || Math.abs(a) > 56;
+      row.push(put([cx + r * Math.cos(ar), y, r * Math.sin(ar)], nl, isFrame ? frame : lens));
+    }
+    grid.push(row);
+  }
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) tris.push(grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j], grid[i + 1][j + 1], grid[i][j + 1]);
+  // the frame's top bar stands a little proud of the lens
+  const top = [];
+  for (let i = 0; i <= cols; i++) {
+    const a = a0 + ((a1 - a0) * i) / cols;
+    const ar = (a * Math.PI) / 180;
+    const nl = [Math.cos(ar), 0.4, Math.sin(ar)];
+    top.push([put([cx + (R + 0.004) * Math.cos(ar), yTop - 0.003, (R + 0.004) * Math.sin(ar)], nl, frame),
+      put([cx + (R + 0.002) * Math.cos(ar), yTop + 0.004, (R + 0.002) * Math.sin(ar)], [Math.cos(ar), 1, Math.sin(ar)], frame)]);
+  }
+  for (let i = 0; i < cols; i++) tris.push(grid[i][rows], grid[i + 1][rows], top[i + 1][0], grid[i][rows], top[i + 1][0], top[i][0], top[i][0], top[i + 1][0], top[i + 1][1], top[i][0], top[i + 1][1], top[i][1]);
+  // the arms back to the ears, under the helmet's sides
+  for (const s of [-1, 1]) {
+    const a = ((s * 62) * Math.PI) / 180;
+    const from = [cx + R * Math.cos(a), yTop - 0.012, R * Math.sin(a)];
+    const to = [-0.03, 0.074, s * 0.08];
+    const nl = [0, 0, s];
+    const v = [put([from[0], from[1] + 0.004, from[2]], nl, frame), put([from[0], from[1] - 0.004, from[2]], nl, frame),
+      put([to[0], to[1] + 0.003, to[2]], nl, frame), put([to[0], to[1] - 0.003, to[2]], nl, frame)];
+    if (s > 0) tris.push(v[0], v[1], v[3], v[0], v[3], v[2]);
+    else tris.push(v[0], v[3], v[1], v[0], v[2], v[3]);
+  }
+  return { pos, nor, col, tris, bone: bi };
+}
+
+// ------------------------------------------------------------------ decimation
+// Triangles per surface and tier after decimation; the fine grid gives each surface two to four times as many.
+export const TARGETS = {
+  desktop: { jersey: 4300, pants: 3900, skin: 1300, glove: 1300, shoe: 650, helmet: 1700 },
+  phone: { jersey: 3100, pants: 2800, skin: 820, glove: 880, shoe: 420, helmet: 1100 },
+  low: { jersey: 1500, pants: 1380, skin: 400, glove: 420, shoe: 200, helmet: 520 },
+};
+const LONG = 0.004; // weight of an edge's length against its quadric error, so flat cloth keeps even triangles
+
+// Moves grid vertices onto the field's zero along its gradient (forward differences).
+function* project(F, pos, h, tk) {
+  const e = h * 0.2;
+  for (let v = 0; v < pos.length; v += 3) {
+    const x = pos[v];
+    const y = pos[v + 1];
+    const z = pos[v + 2];
+    const d0 = field(F, x, y, z, null);
+    let gx = field(F, x + e, y, z, null) - d0;
+    let gy = field(F, x, y + e, z, null) - d0;
+    let gz = field(F, x, y, z + e, null) - d0;
+    const l = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
+    gx /= l;
+    gy /= l;
+    gz /= l;
+    pos[v] = x - d0 * gx;
+    pos[v + 1] = y - d0 * gy;
+    pos[v + 2] = z - d0 * gz;
+    if (due(tk)) yield* pause(tk);
+  }
+}
+
+// Collapses edges into one of their ends, cheapest first by the quadric error of the planes around them, until `target` triangles
+// remain; keeps the surface's topology and turns no triangle over. guard(x, y, z): a factor on the cost near the joints.
+function* decimate(pos, tris, target, guard, tk) {
+  const nv = pos.length / 3;
+  const nf = tris.length / 3;
+  const P = pos;
+  const F = Int32Array.from(tris);
+  const alive = new Uint8Array(nf).fill(1);
+  const dead = new Uint8Array(nv);
+  const stamp = new Int32Array(nv);
+  const vf = Array.from({ length: nv }, () => []);
+  for (let f = 0; f < nf; f++) {
+    for (let k = 0; k < 3; k++) vf[F[f * 3 + k]].push(f);
+    if (due(tk)) yield* pause(tk);
+  }
+  const Q = new Float64Array(nv * 10);
+  const imp = new Float64Array(nv);
+  for (let v = 0; v < nv; v++) {
+    imp[v] = guard(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]);
+    if (due(tk)) yield* pause(tk);
+  }
+  const N = new Float64Array(6); // a triangle's normal before and after a move
+  const normal = (a, b, c, o) => {
+    const ax = P[b * 3] - P[a * 3];
+    const ay = P[b * 3 + 1] - P[a * 3 + 1];
+    const az = P[b * 3 + 2] - P[a * 3 + 2];
+    const bx = P[c * 3] - P[a * 3];
+    const by = P[c * 3 + 1] - P[a * 3 + 1];
+    const bz = P[c * 3 + 2] - P[a * 3 + 2];
+    N[o] = ay * bz - az * by;
+    N[o + 1] = az * bx - ax * bz;
+    N[o + 2] = ax * by - ay * bx;
+  };
+  for (let f = 0; f < nf; f++) {
+    const a = F[f * 3];
+    normal(a, F[f * 3 + 1], F[f * 3 + 2], 0);
+    const l = Math.sqrt(N[0] * N[0] + N[1] * N[1] + N[2] * N[2]);
+    if (l < 1e-18) continue;
+    const area = l / 2;
+    const nx = N[0] / l;
+    const ny = N[1] / l;
+    const nz = N[2] / l;
+    const dd = -(nx * P[a * 3] + ny * P[a * 3 + 1] + nz * P[a * 3 + 2]);
+    for (let j = 0; j < 3; j++) {
+      const o = F[f * 3 + j] * 10;
+      Q[o] += nx * nx * area;
+      Q[o + 1] += nx * ny * area;
+      Q[o + 2] += nx * nz * area;
+      Q[o + 3] += nx * dd * area;
+      Q[o + 4] += ny * ny * area;
+      Q[o + 5] += ny * nz * area;
+      Q[o + 6] += ny * dd * area;
+      Q[o + 7] += nz * nz * area;
+      Q[o + 8] += nz * dd * area;
+      Q[o + 9] += dd * dd * area;
+    }
+    if (due(tk)) yield* pause(tk);
+  }
+  const cost = (u, v) => {
+    const x = P[v * 3];
+    const y = P[v * 3 + 1];
+    const z = P[v * 3 + 2];
+    const a = u * 10;
+    const b = v * 10;
+    const err = (Q[a] + Q[b]) * x * x + 2 * (Q[a + 1] + Q[b + 1]) * x * y + 2 * (Q[a + 2] + Q[b + 2]) * x * z + 2 * (Q[a + 3] + Q[b + 3]) * x +
+      (Q[a + 4] + Q[b + 4]) * y * y + 2 * (Q[a + 5] + Q[b + 5]) * y * z + 2 * (Q[a + 6] + Q[b + 6]) * y +
+      (Q[a + 7] + Q[b + 7]) * z * z + 2 * (Q[a + 8] + Q[b + 8]) * z + (Q[a + 9] + Q[b + 9]);
+    const dx = P[u * 3] - x;
+    const dy = P[u * 3 + 1] - y;
+    const dz = P[u * 3 + 2] - z;
+    const l2 = dx * dx + dy * dy + dz * dz;
+    return ((err > 0 ? err : 0) + LONG * l2 * l2) * (imp[u] > imp[v] ? imp[u] : imp[v]);
+  };
+  // binary heap in typed arrays: the cost, then u, v and their stamps when it was pushed
+  let cap = nf * 2 + 1024;
+  let HC = new Float64Array(cap);
+  let HE = new Int32Array(cap * 4);
+  let size = 0;
+  const push = (c, u, v) => {
+    if (size === cap) {
+      cap *= 2;
+      const hc = new Float64Array(cap);
+      hc.set(HC);
+      HC = hc;
+      const he = new Int32Array(cap * 4);
+      he.set(HE);
+      HE = he;
+    }
+    let i = size++;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (HC[p] <= c) break;
+      HC[i] = HC[p];
+      HE[i * 4] = HE[p * 4];
+      HE[i * 4 + 1] = HE[p * 4 + 1];
+      HE[i * 4 + 2] = HE[p * 4 + 2];
+      HE[i * 4 + 3] = HE[p * 4 + 3];
+      i = p;
+    }
+    HC[i] = c;
+    HE[i * 4] = u;
+    HE[i * 4 + 1] = v;
+    HE[i * 4 + 2] = stamp[u];
+    HE[i * 4 + 3] = stamp[v];
+  };
+  const top = new Int32Array(4);
+  const pop = () => {
+    for (let k = 0; k < 4; k++) top[k] = HE[k];
+    size--;
+    const c = HC[size];
+    const e = size * 4;
+    let i = 0;
+    for (;;) {
+      const l = i * 2 + 1;
+      if (l >= size) break;
+      const m = l + 1 < size && HC[l + 1] < HC[l] ? l + 1 : l;
+      if (HC[m] >= c) break;
+      HC[i] = HC[m];
+      for (let k = 0; k < 4; k++) HE[i * 4 + k] = HE[m * 4 + k];
+      i = m;
+    }
+    HC[i] = c;
+    for (let k = 0; k < 4; k++) HE[i * 4 + k] = HE[e + k];
+  };
+  // the ring of a vertex, marked with a generation so no set is needed
+  const markU = new Int32Array(nv);
+  const markV = new Int32Array(nv);
+  let gen = 0;
+  const ring = (u, mark, out) => {
+    out.length = 0;
+    for (const f of vf[u]) {
+      if (!alive[f]) continue;
+      for (let k = 0; k < 3; k++) {
+        const w = F[f * 3 + k];
+        if (w !== u && mark[w] !== gen) {
+          mark[w] = gen;
+          out.push(w);
+        }
+      }
+    }
+  };
+  const Nu = [];
+  const Nv = [];
+  for (let f = 0; f < nf; f++) {
+    for (let k = 0; k < 3; k++) push(cost(F[f * 3 + k], F[f * 3 + ((k + 1) % 3)]), F[f * 3 + k], F[f * 3 + ((k + 1) % 3)]);
+    if (due(tk)) yield* pause(tk);
+  }
+  let faces = nf;
+  while (faces > target && size > 0) {
+    if (due(tk)) yield* pause(tk);
+    pop();
+    const u = top[0];
+    const v = top[1];
+    if (dead[u] || dead[v] || stamp[u] !== top[2] || stamp[v] !== top[3]) continue;
+    gen++;
+    ring(u, markU, Nu);
+    if (markU[v] !== gen) continue;
+    ring(v, markV, Nv);
+    let common = 0;
+    for (let i = 0; i < Nv.length; i++) if (markU[Nv[i]] === gen) common++;
+    if (common !== 2) continue;
+    // no triangle of u may turn over or collapse when u moves onto v
+    let ok = true;
+    for (const f of vf[u]) {
+      if (!alive[f]) continue;
+      const a = F[f * 3];
+      const b = F[f * 3 + 1];
+      const c = F[f * 3 + 2];
+      if (a === v || b === v || c === v) continue;
+      normal(a, b, c, 0);
+      normal(a === u ? v : a, b === u ? v : b, c === u ? v : c, 3);
+      const lb = Math.sqrt(N[0] * N[0] + N[1] * N[1] + N[2] * N[2]);
+      const la = Math.sqrt(N[3] * N[3] + N[4] * N[4] + N[5] * N[5]);
+      if (la < 1e-14 || N[0] * N[3] + N[1] * N[4] + N[2] * N[5] < 0.4 * lb * la) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    const fv = vf[v];
+    for (const f of vf[u]) {
+      if (!alive[f]) continue;
+      const a = F[f * 3];
+      const b = F[f * 3 + 1];
+      const c = F[f * 3 + 2];
+      if (a === v || b === v || c === v) {
+        alive[f] = 0;
+        faces--;
+        continue;
+      }
+      for (let k = 0; k < 3; k++) if (F[f * 3 + k] === u) F[f * 3 + k] = v;
+      fv.push(f);
+    }
+    for (let i = 0; i < 10; i++) Q[v * 10 + i] += Q[u * 10 + i];
+    if (imp[u] > imp[v]) imp[v] = imp[u];
+    dead[u] = 1;
+    stamp[v]++;
+    gen++;
+    ring(v, markV, Nv);
+    for (let i = 0; i < Nv.length; i++) {
+      const w = Nv[i];
+      push(cost(v, w), v, w);
+      push(cost(w, v), w, v);
+    }
+  }
+  // compact
+  const map = new Int32Array(nv).fill(-1);
+  const outPos = [];
+  const outTris = [];
+  for (let f = 0; f < nf; f++) {
+    if (!alive[f]) continue;
+    for (let k = 0; k < 3; k++) {
+      const v = F[f * 3 + k];
+      if (map[v] < 0) {
+        map[v] = outPos.length / 3;
+        outPos.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]);
+      }
+      outTris.push(map[v]);
+    }
+  }
+  return { pos: outPos, tris: outTris };
+}
+
+// ------------------------------------------------------------------ build
+// Grid cell per surface and tier for the fine mesh, metres; finer where shapes are small (fingers, face, helmet vents). The fine mesh
+// has two to four times the triangles the decimation keeps.
+export const CELLS = {
+  desktop: { jersey: 0.023, pants: 0.023, skin: 0.011, glove: 0.006, shoe: 0.0098, helmet: 0.009 },
+  phone: { jersey: 0.026, pants: 0.026, skin: 0.012, glove: 0.0068, shoe: 0.011, helmet: 0.01 },
+  low: { jersey: 0.032, pants: 0.032, skin: 0.015, glove: 0.008, shoe: 0.013, helmet: 0.0125 },
+};
+const JOINTS = ['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'upperArmL', 'upperArmR', 'forearmL', 'forearmR', 'handL', 'handR', 'neck', 'spine1'];
+
+// built shapes by skeleton dimensions and tier: a second entry to the trail takes them as they are
+const built = new WeakMap();
+
+// The whole figure for a tier in steps: a generator that yields after at most a few ms of work and returns the arrays, ready for a
+// BufferGeometry; groups: [{ start, count, material }].
+export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
+  const t0 = now();
+  const name = TARGETS[tier] ? tier : 'desktop';
+  let byTier = built.get(skeleton.dims);
+  if (!byTier) built.set(skeleton.dims, (byTier = {}));
+  if (byTier[name]) return byTier[name];
+  const tk = { t: t0, n: 0, worst: 0, progress: 0 };
+  const bind = bindPose(skeleton);
+  const all = surfaces(skeleton.dims);
+  const joints = JOINTS.map((b) => bind.wp[skeleton.index[b]]);
+  const guard = (x, y, z) => {
+    let best = Infinity;
+    for (const j of joints) best = Math.min(best, (x - j[0]) ** 2 + (y - j[1]) ** 2 + (z - j[2]) ** 2);
+    return 1 + 3 * Math.exp(-best / (0.075 * 0.075));
+  };
+  // the left side's bone for each right side bone
+  const twin = skeleton.bones.map((b) => (/R$/.test(b.name) ? skeleton.index[b.name.replace(/R$/, 'L')] : b.index));
+  const Pos = [];
+  const Nor = [];
+  const Col = [];
+  const SI = [];
+  const SW = [];
+  const idx = [[], []];
+  const parts = {};
+  const g = [0, 0, 0];
+  const p = [0, 0, 0];
+  const stages = { grid: 0, project: 0, decimate: 0, attributes: 0, fine: 0 };
+  for (let s = 0; s < all.length; s++) {
+    const surf = all[s];
+    tk.progress = s / all.length;
+    const ts = now();
+    const recs = compile(surf.shapes, skeleton, bind);
+    const h = CELLS[name][surf.name];
+    const F = pack(recs);
+    const fine = yield* polygonise(recs, F, h, tk);
+    const ta = now();
+    yield* project(F, fine.pos, h, tk);
+    const tb = now();
+    const { pos, tris } = yield* decimate(fine.pos, fine.tris, TARGETS[name][surf.name], guard, tk);
+    const tc = now();
+    stages.grid += ta - ts;
+    stages.project += tb - ta;
+    stages.decimate += tc - tb;
+    stages.fine += fine.tris.length / 3;
+    const base = Pos.length / 3;
+    const per = new Float64Array(recs.length);
+    // the bones whose shapes make the surface, and each union record's place among them
+    const bones = [...new Set(recs.filter((r) => r.op === 0).map((r) => r.bi))];
+    const slot = recs.map((r) => (r.op === 0 ? bones.indexOf(r.bi) : -1));
+    const near = new Float64Array(bones.length);
+    const wt = new Float64Array(bones.length);
+    const taken = new Uint8Array(bones.length);
+    for (let v = 0; v < pos.length / 3; v++) {
+      const x = pos[v * 3];
+      const y = pos[v * 3 + 1];
+      const z = pos[v * 3 + 2];
+      gradient(F, x, y, z, field(F, x, y, z, per), h * 0.1, g);
+      // weights: each bone by how near the point is to the bone's own shapes, the four strongest kept
+      near.fill(Infinity);
+      for (let i = 0; i < recs.length; i++) if (slot[i] >= 0 && per[i] < near[slot[i]]) near[slot[i]] = per[i];
+      for (let b = 0; b < bones.length; b++) wt[b] = Math.exp((-2 * Math.max(0, near[b])) / surf.falloff);
+      taken.fill(0);
+      let sum = 0;
+      const at = SI.length;
+      for (let k = 0; k < 4; k++) {
+        let m = -1;
+        for (let b = 0; b < bones.length; b++) if (!taken[b] && (m < 0 || wt[b] > wt[m])) m = b;
+        if (m < 0) {
+          SI.push(0);
+          SW.push(0);
+          continue;
+        }
+        taken[m] = 1;
+        SI.push(bones[m]);
+        SW.push(wt[m]);
+        sum += wt[m];
+      }
+      for (let k = 0; k < 4; k++) SW[at + k] /= sum || 1;
+      p[0] = x;
+      p[1] = y;
+      p[2] = z;
+      const occl = openness(F, p, g, Math.max(h, 0.006));
+      const c = paint(surf, recs, bind, skeleton, p, g, occl);
+      Col.push(c[0], c[1], c[2]);
+      Pos.push(x, y, z);
+      Nor.push(g[0], g[1], g[2]);
+      if (due(tk)) yield* pause(tk);
+    }
+    for (const t of tris) idx[surf.material].push(base + t);
+    parts[surf.name] = (parts[surf.name] || 0) + tris.length / 3;
+    // the left hand's glove and the left shoe: the right ones in the mirror (z negated, the winding turned, the bones swapped)
+    if (surf.twin) {
+      const end = Pos.length / 3;
+      const base2 = end;
+      for (let v = base; v < end; v++) {
+        Pos.push(Pos[v * 3], Pos[v * 3 + 1], -Pos[v * 3 + 2]);
+        Nor.push(Nor[v * 3], Nor[v * 3 + 1], -Nor[v * 3 + 2]);
+        Col.push(Col[v * 3], Col[v * 3 + 1], Col[v * 3 + 2]);
+        for (let k = 0; k < 4; k++) {
+          SI.push(twin[SI[v * 4 + k]]);
+          SW.push(SW[v * 4 + k]);
+        }
+        if (due(tk)) yield* pause(tk);
+      }
+      for (let t = 0; t < tris.length; t += 3) idx[surf.material].push(base2 + tris[t], base2 + tris[t + 2], base2 + tris[t + 1]);
+      parts[surf.name] += tris.length / 3;
+    }
+    stages.attributes += now() - tc;
+    stages[surf.name] = now() - ts;
+  }
+  yield* pause(tk);
+  // glasses: rigid on the head
+  {
+    const gl = glasses(skeleton, bind);
+    const base = Pos.length / 3;
+    Pos.push(...gl.pos);
+    Nor.push(...gl.nor);
+    Col.push(...gl.col);
+    for (let v = 0; v < gl.pos.length / 3; v++) SI.push(gl.bone, 0, 0, 0), SW.push(1, 0, 0, 0);
+    for (const t of gl.tris) idx[1].push(base + t);
+    parts.glasses = gl.tris.length / 3;
+  }
+  const vertices = Pos.length / 3;
+  const count = idx[0].length + idx[1].length;
+  const index = vertices > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+  index.set(idx[0], 0);
+  index.set(idx[1], idx[0].length);
+  const out = {
+    position: new Float32Array(Pos),
+    normal: new Float32Array(Nor),
+    color: new Float32Array(Col),
+    skinIndex: new Uint16Array(SI),
+    skinWeight: new Float32Array(SW),
+    index,
+    groups: [{ start: 0, count: idx[0].length, material: 0 }, { start: idx[0].length, count: idx[1].length, material: 1 }],
+    bind: bind.q,
+    counts: { triangles: count / 3, vertices, parts, ms: now() - t0, longestStep: Math.max(tk.worst, now() - tk.t), stages },
+  };
+  byTier[name] = out;
+  return out;
+}
+
+// The same in one go.
+export function buildShape(options) {
+  const it = buildShapeSteps(options);
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+  }
+}
