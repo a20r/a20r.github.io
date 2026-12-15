@@ -9,16 +9,20 @@ const DEG = Math.PI / 180;
 // every change of mode eases over one of these
 const SEAT_TIME = 0.5; // s to sit down or to stand up
 const FOOT_TIME = 0.35; // s for a foot between its pedal and the ground
+const FOOT_WAIT = 0.8; // of the way down, where a foot waits for the hips to bring the ground within the leg's reach
+const HANG_OK = 0.002; // m short of the ground that still lets it on
 const PEDAL_TIME = 0.3; // s between the heels-down stance and the pedalling stroke
 const LET_GO_TIME = 0.25; // s for hands and feet to leave the bike in a crash
 // the body rides on the legs and arms as on springs: what the bike does faster than these, the limbs take
 const BODY_W = 4.5; // rad/s, up and down
+const STAND_W = 7; // rad/s, up and down with a foot on its way to or on the ground, which waits for the hips
 const FORE_W = 5; // rad/s, fore and aft and to the side
 const TRUNK_W = 6; // rad/s
 const SPEED_TIME = 0.15; // s, the speed the body carries along
 const TRACK_TIME = 0.4; // s, how soon that carried position comes back to the bike
 const SLACK = 0.12; // m the body may fall behind or run ahead of the bike before it is pulled along
 const LAG = 0.2; // m the body may lag the bike up or down before it is pulled along
+const SLACK_LO = -SLACK, LAG_LO = -LAG;
 
 // the ready position, in a level frame at the bottom bracket
 const READY_X = -0.07; // m: hips just behind the bottom bracket
@@ -33,9 +37,10 @@ const PUSH_Y = 0.7; // low enough that the leg reaches the bottom of the stroke
 const PUSH_TRUNK = 38 * DEG;
 const STAND_X = 0.17; // m: a foot on the ground, the rider stands astride in front of the saddle's nose
 const STAND_Y = 0.55; // until the ground under the planted foot is known
-const STAND_LEG = 0.92; // of thigh plus shin from the hip to the planted ankle: the standing leg nearly straight, short of the give
+const STAND_LEG = 0.91; // of thigh plus shin from the hip to the planted ankle: the standing leg nearly straight, short of the give
+const STAND_LO = 0.4, STAND_HI = 0.7; // m of the stance's hips over the ride line
 const STAND_Z = -0.03; // m toward the planted foot, in the tipped bike's plane
-const STAND_TRUNK = 70 * DEG;
+const STAND_TRUNK = 86 * DEG; // upright at a stop: a lower chest crowds the arms, which push the hips up off the planted foot
 
 // weight with the terrain
 const STEEP_X = 0.25; // m back per radian of downhill slope
@@ -72,8 +77,9 @@ const FLEX_GIVE = 0.12; // rad over which the sole gives way to it
 
 // a drop: preload, extend at the lip, neutral in the air, absorb on the landing
 const DROP_H = 0.1; // m, a step at least this high is ridden as a drop
-const PRELOAD = [0.7, 0.35, 0.2]; // s before the front wheel reaches the lip: sinking starts, is deepest, gives way to the push
+const PRELOAD = [0.7, 0.35, 0.35]; // s before the front wheel reaches the lip: sinking starts, is deepest, gives way to the push
 const PRELOAD_Y = 0.07;
+const LIP_TIME = 0.4; // s from the deepest preload to the full push, one movement so the head is not jerked
 const LIP_X = -0.06; // m: at the lip the hips go back and the arms push the bike out in front
 const LIP_Y = 0.05;
 const LIP_AFTER = 0.3; // s after the lip that the push lasts
@@ -94,6 +100,7 @@ const STEP_UP = 0.1; // m a foot lifts on its way between ground and pedal
 const FOOT_OUT = 0.33; // m from the centre plane to the planted cleat
 const FOOT_AHEAD = 0.25; // m ahead of the bottom bracket: the ball of the foot under the hip of the stance
 const PLANT_UP = 0.006; // m the planted sole stands above the drawn ground, which grass and litter hide a little of
+const REPLANT = 0.3; // m the bike can move from a planted foot before the foot is set down afresh beside it
 const TOE_OUT = 12 * DEG;
 
 // the dropper, drawn only: the sim has no rider weight on its saddle
@@ -244,20 +251,25 @@ function spring(m, i, v, t, d, w) {
 }
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
-// x kept inside [lo, hi] by a give of width w at each end that starts with the slope of x itself, so nothing is struck
-const soft = (x, lo, hi, w) => (x > hi - w ? hi - w + w * Math.tanh((x - hi + w) / w) : x < lo + w ? lo + w - w * Math.tanh((lo + w - x) / w) : x);
-const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const unit = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const ease = (c) => c * c * (3 - 2 * c);
+// in two parts, each small enough that the compiler always inlines it: a call that is not inlined boxes the number it returns
+const smooth = (x) => ease(unit(x));
 // the inverse of smooth on [0, 1]
 const unsmooth = (y) => (y <= 0 ? 0 : y >= 1 ? 1 : 0.5 - Math.sin(Math.asin(1 - 2 * y) / 3));
 // the depth of an absorb a of the way through, 0 to 1 and back
-const absorbing = (a) => smooth(a / RISE) * (1 - smooth((a - RISE) / (1 - RISE)));
+const rise = (a) => smooth(a / RISE);
+const fall = (a) => 1 - smooth((a - RISE) / (1 - RISE));
+const absorbing = (a) => rise(a) * fall(a);
 
 // state in one array: a number kept in a closure variable is boxed at every write
 const SNAP = 0, VS = 1, XR = 2, HY = 3, OX = 5, OY = 7, OZ = 9, TR = 11, SEAT = 13, FOOT = 14, PEDW = 15, POST = 16, THUMB = 17;
 const STILL = 18, PLANT = 19, COAST = 20, DSEQ = 21, LOWER = 22, AIR = 23, LAND = 24, LOOKX = 25, LOOKY = 26, LOOKZ = 27;
 const BL = 28, BR = 29, ACC = 30, VLAST = 31, CRASH = 32, CT = 33, CSIDE = 34, OFF = 35, LASTX = 36, PHASE = 37, ROUGH = 38;
-const TILTED = 39, AX = 40, AY = 41, UX = 42, UY = 43, STANDY = 44, CAUGHT = 45, ABSA = 46, LASTY = 47, RUN = 48;
-const MEM = 49;
+const TILTED = 39, AX = 40, AY = 41, UX = 42, UY = 43, STANDY = 44, CAUGHT = 45, ABSA = 46, LASTY = 47, RUN = 48, HANG = 49;
+const GW = 50, GOK = 53, GSIDE = 54; // the planted spot in the world, whether it is held, and for which side
+const GCI = 55; // the next slot of the ground cache to fill
+const MEM = 56;
 // phases by number
 const SETTLING = 1, RIDING = 2, PUSHING = 3, TUMBLING = 4, FADING = 5, FINISHED = 6;
 
@@ -268,6 +280,7 @@ export function createMotion({ skeleton, course }) {
   const HIP = dims.hipWidth / 2;
   const LEG = dims.thigh + dims.shin;
   const ARM = dims.upperArm + dims.forearm;
+  const LEG_LO = LEG_MIN * LEG, LEG_HI = LEG_MAX * LEG, ARM_LO = ARM_MIN * ARM, ARM_HI = ARM_MAX * ARM;
   const sit = points.sitR.p; // pelvis space; the left one is its mirror
   const cleat = dims.cleat; // foot space
   const grip = dims.grip; // hand space
@@ -291,13 +304,17 @@ export function createMotion({ skeleton, course }) {
   const m = new Float64Array(MEM);
   // scratch: vectors and quaternions by offset
   const v = new Float64Array(164);
-  const T = 0, D = 1, ANG = 2; // a scalar target, a time step and an angle for the helpers
+  const T = 0, D = 1, ANG = 2, LIFT = 3; // a scalar target, a time step, an angle and a rise for the helpers
   const AXIS = 4; // axis and angle for qaxis, 4
   const FQ = 8, PQ = 12, PQS = 16, CQ = 20, Q1 = 24, Q2 = 28, SQ = 32; // quaternions
   const P = 40, PS = 43, SP = 46, V1 = 49, V2 = 52, V3 = 55, V4 = 58, HIPS = 61, ANK = 67, SHO = 73, WRI = 79;
   const HX = 91, HY_ = 94, HZ = 97, S1 = 100, S2 = 103, GS = 106, WX = 118, WY = 121, WZ = 124;
   const FX = 127, FY = 130, FZ = 133, CC = 136, CN = 139, SIT_ = 142, LOCAL = 145, CRQ = 148, ROOTV = 152;
+  const DXYZ = 36; // the pelvis's move in a reach pass, for the sit points' clearance
+  const REF = 158, PROG = 160; // the body's reference point, and the drop programme's offsets x, y and trunk, from track to torso
   const spot = [0, 0];
+  const GC_N = 16;
+  const ground = new Float64Array(3 * GC_N).fill(NaN); // the last points asked of the ground, world x and z, and its height there
   const root = new Float64Array(16); // the crash frame, sim world to world: level, at the bottom bracket where the rider left the bike
   const base = new Float64Array(48); // the pose the rider left the bike in, root space
   const B_PP = 0, B_PQ = 3, B_CQ = 7, B_H = 11, B_F = 25, B_LEAN = 39, B_PIV = 40, B_LAND = 43; // pelvis p and q, chest q, hands and feet p and q, lean, pivot, landing height
@@ -336,11 +353,19 @@ export function createMotion({ skeleton, course }) {
   }
   m[SNAP] = 1;
 
+  // v[o] kept inside [lo, hi] by a give of width w at each end that starts with the slope of v[o] itself, so nothing is struck; in
+  // place, where a call that is not inlined would box the number on the way in and out
+  function softAt(o, lo, hi, w) {
+    const x = v[o];
+    if (x > hi - w) v[o] = hi - w + w * Math.tanh((x - hi + w) / w);
+    else if (x < lo + w) v[o] = lo + w - w * Math.tanh((lo + w - x) / w);
+  }
+
   // ---- geometry of the bike in sim space
 
   // the drawn saddle body for the post at share `post` of its travel: frame * origin * rot0 * (0, q, 0), into v[SP..] and v[SQ..]
-  function saddle(frame, post) {
-    const q = DROPPER.travel * post;
+  function saddle(frame) {
+    const q = DROPPER.travel * m[POST];
     // rot0 is a turn about Z: its +Y is (-sin a, cos a)
     const c = 1 - 2 * SADDLE.rot0[2] * SADDLE.rot0[2];
     v[V1] = SADDLE.origin[0] - 2 * SADDLE.rot0[2] * SADDLE.rot0[3] * q;
@@ -353,11 +378,8 @@ export function createMotion({ skeleton, course }) {
     qmul(frame.q, 0, SADDLE.rot0, 0, v, SQ);
   }
 
-  // a point (x, y, z) in the drawn saddle body into sim space at v[o..]
-  function onSaddle(x, y, z, o) {
-    v[LOCAL] = x;
-    v[LOCAL + 1] = y;
-    v[LOCAL + 2] = z;
+  // the point v[LOCAL..] in the drawn saddle body into sim space at v[o..]
+  function onSaddle(o) {
     qrot(v, SQ, v, LOCAL, v, o);
     v[o] += v[SP];
     v[o + 1] += v[SP + 1];
@@ -381,8 +403,9 @@ export function createMotion({ skeleton, course }) {
     m[UY] = nx;
   }
 
-  // out = matrix * the turn by `angle` about the lean line: the drawn bike tipped further, column-major 4 by 4
-  function tipped(matrix, angle, out) {
+  // out = matrix * the turn by m[TILTED] about the lean line: the drawn bike tipped further, column-major 4 by 4
+  function tipped(matrix, out) {
+    const angle = m[TILTED];
     const ux = m[UX], uy = m[UY], ax = m[AX], ay = m[AY];
     const c = Math.cos(angle), s = Math.sin(angle), k = 1 - c;
     const l00 = c + ux * ux * k, l01 = ux * uy * k, l02 = uy * s;
@@ -463,8 +486,9 @@ export function createMotion({ skeleton, course }) {
     for (let k = 0; k < 3; k++) state.head[k] = v[V4 + k] + v[S2 + k];
   }
 
-  // foot i on its pedal with the sole turned a from the frame (v[FQ]): the cleat over the platform's centre on its top face
-  function onPedal(i, a, pedal) {
+  // foot i on its pedal with the sole turned v[ANG] from the frame (v[FQ]): the cleat over the platform's centre on its top face
+  function onPedal(i, pedal) {
+    const a = v[ANG];
     state.pedals[i] = a;
     const f = targets.feet[i];
     v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = a;
@@ -536,15 +560,17 @@ export function createMotion({ skeleton, course }) {
   }
 
   // moves the pelvis (and the chest with it) so that every limb can reach; returns the move's length
-  function reach(standing) {
-    let moved = 0;
+  function reach() {
+    const standing = 1 - state.seat;
     for (let pass = 0; pass < 3; pass++) {
       hips();
       let dx = 0, dy = 0, dz = 0;
       for (let i = 0; i < 2; i++) {
         const ex = v[HIPS + 3 * i] - v[ANK + 3 * i], ey = v[HIPS + 3 * i + 1] - v[ANK + 3 * i + 1], ez = v[HIPS + 3 * i + 2] - v[ANK + 3 * i + 2];
         const d = Math.sqrt(ex * ex + ey * ey + ez * ez);
-        const k = d > 1e-6 ? soft(d, LEG_MIN * LEG, LEG_MAX * LEG, GIVE) / d - 1 : 0;
+        v[ANG] = d;
+        softAt(ANG, LEG_LO, LEG_HI, GIVE);
+        const k = d > 1e-6 ? v[ANG] / d - 1 : 0;
         // the larger correction of the two legs wins on each axis
         if (Math.abs(k * ex) > Math.abs(dx)) dx = k * ex;
         if (Math.abs(k * ey) > Math.abs(dy)) dy = k * ey;
@@ -554,66 +580,83 @@ export function createMotion({ skeleton, course }) {
       for (let i = 0; i < 2; i++) {
         const ex = v[SHO + 3 * i] + dx - v[WRI + 3 * i], ey = v[SHO + 3 * i + 1] + dy - v[WRI + 3 * i + 1], ez = v[SHO + 3 * i + 2] + dz - v[WRI + 3 * i + 2];
         const d = Math.sqrt(ex * ex + ey * ey + ez * ez);
-        const k = d > 1e-6 ? soft(d, ARM_MIN * ARM, ARM_MAX * ARM, GIVE) / d - 1 : 0;
+        v[ANG] = d;
+        softAt(ANG, ARM_LO, ARM_HI, GIVE);
+        const k = d > 1e-6 ? v[ANG] / d - 1 : 0;
         dx += k * ex;
         dy += k * ey;
         dz += k * ez;
       }
       if (standing > 0) {
-        // the sit points stay clear of the saddle's top while standing
-        for (let i = 0; i < 2; i++) {
-          v[LOCAL] = sit[0];
-          v[LOCAL + 1] = sit[1];
-          v[LOCAL + 2] = (i === 0 ? -1 : 1) * sit[2];
-          qrot(v, PQ, v, LOCAL, v, V1);
-          const sx = v[P] + dx + v[V1] - v[SP], sy = v[P + 1] + dy + v[V1 + 1] - v[SP + 1], sz = v[P + 2] + dz + v[V1 + 2] - v[SP + 2];
-          // in the saddle's own axes
-          v[V2] = sx;
-          v[V2 + 1] = sy;
-          v[V2 + 2] = sz;
-          v[Q2] = -v[SQ];
-          v[Q2 + 1] = -v[SQ + 1];
-          v[Q2 + 2] = -v[SQ + 2];
-          v[Q2 + 3] = v[SQ + 3];
-          qrot(v, Q2, v, V2, v, V3);
-          // the top runs from the tail's height to the nose's; the push fades past the ends and below the saddle's depth, where the
-          // body is beside or in front of the saddle rather than on it
-          const u = clamp((v[V3] - TAIL[0]) / (NOSE[0] - TAIL[0]), 0, 1);
-          const top = TAIL[1] + (NOSE[1] - TAIL[1]) * u;
-          const fade = smooth((NOSE[0] + 0.03 - v[V3]) / 0.04) * smooth((v[V3] - TAIL[0] + 0.04) / 0.04) * smooth((v[V3 + 1] - top + SADDLE_DEPTH + 0.03) / 0.03);
-          if (fade > 0) {
-            const under = (top + SADDLE_CLEAR - v[V3 + 1]) * standing * fade;
-            // straight up: along the saddle's own up the push would also drive the hips back off a nose they stand in front of
-            if (under > 0) dy += under;
-          }
-        }
+        v[DXYZ] = dx;
+        v[DXYZ + 1] = dy;
+        v[DXYZ + 2] = dz;
+        sitClear();
+        dy = v[DXYZ + 1];
       }
       const l = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (!(l > 1e-5)) break;
       v[P] += dx;
       v[P + 1] += dy;
       v[P + 2] += dz;
-      moved += l;
     }
-    return moved;
+  }
+
+  // the sit points clear of the saddle's top while standing, for the pelvis moved by v[DXYZ..]: any push up goes into v[DXYZ + 1]
+  function sitClear() {
+    const standing = 1 - state.seat;
+    for (let i = 0; i < 2; i++) {
+      v[LOCAL] = sit[0];
+      v[LOCAL + 1] = sit[1];
+      v[LOCAL + 2] = (i === 0 ? -1 : 1) * sit[2];
+      qrot(v, PQ, v, LOCAL, v, V1);
+      const sx = v[P] + v[DXYZ] + v[V1] - v[SP], sy = v[P + 1] + v[DXYZ + 1] + v[V1 + 1] - v[SP + 1], sz = v[P + 2] + v[DXYZ + 2] + v[V1 + 2] - v[SP + 2];
+      // in the saddle's own axes
+      v[V2] = sx;
+      v[V2 + 1] = sy;
+      v[V2 + 2] = sz;
+      v[Q2] = -v[SQ];
+      v[Q2 + 1] = -v[SQ + 1];
+      v[Q2 + 2] = -v[SQ + 2];
+      v[Q2 + 3] = v[SQ + 3];
+      qrot(v, Q2, v, V2, v, V3);
+      // the top runs from the tail's height to the nose's; the push fades past the ends and below the saddle's depth, where the
+      // body is beside or in front of the saddle rather than on it
+      const u = clamp((v[V3] - TAIL[0]) / (NOSE[0] - TAIL[0]), 0, 1);
+      const top = TAIL[1] + (NOSE[1] - TAIL[1]) * u;
+      const fade = smooth((NOSE[0] + 0.03 - v[V3]) / 0.04) * smooth((v[V3] - TAIL[0] + 0.04) / 0.04) * smooth((v[V3 + 1] - top + SADDLE_DEPTH + 0.03) / 0.03);
+      if (fade > 0) {
+        const under = (top + SADDLE_CLEAR - v[V3 + 1]) * standing * fade;
+        // straight up: along the saddle's own up the push would also drive the hips back off a nose they stand in front of
+        if (under > 0) v[DXYZ + 1] += under;
+      }
+    }
   }
 
   // ---- riding
 
-  function ride(dt, input) {
+  // In five parts, each small enough for the compiler to inline its helpers: a call left standing boxes the numbers it hands over.
+  function ride(input) {
+    track(input);
+    posture(input);
+    torso(input);
+    limbs(input);
+    finish(input);
+  }
+
+  // where the body rides: the trail line, the body's lag behind the bike, the roots ahead and the drop programme, into v[REF..], v[PROG..]
+  function track(input) {
+    const dt = v[D];
     const poses = input.poses;
     const frame = poses.frame;
     const pose = input.pose;
     const t = input.telemetry;
-    const c = input.controls;
     const speed = t.speed;
-    const lean = pose.lean;
-    const slope = pose.slope;
     const bx = frame.p[0], by = frame.p[1];
-    v[D] = dt;
 
     // the trail line under the bottom bracket, read by hand
-    let u = clamp((bx - S0) / DS, 0, LAST);
+    // Math.min and max for a bound read from a closure: a conditional between it and a computed number would box the number
+    let u = Math.min(Math.max((bx - S0) / DS, 0), LAST);
     let i0 = Math.floor(u);
     const line = lineT[i0] + (lineT[i0 + 1] - lineT[i0]) * (u - i0);
 
@@ -624,7 +667,6 @@ export function createMotion({ skeleton, course }) {
     m[VS] += (speed - m[VS]) * ks;
     const vy = dt > 0 ? (by - m[LASTY]) / dt : 0;
     m[LASTY] = by;
-    const braking = clamp(m[ACC], 0, BRAKE_MAX);
 
     // where the bottom bracket would be on a smooth ride: the body follows that, and the limbs take the rest
     // carried on at the body's speed, then drawn back toward the bike: integrated the other way round it would lead by a frame
@@ -634,14 +676,12 @@ export function createMotion({ skeleton, course }) {
     v[T] = by - line;
     spring(m, HY, v, T, D, BODY_W);
     m[HY] = clamp(m[HY], v[T] - 2 * LAG, v[T] + 2 * LAG);
-    const refX = bx + soft(m[XR] - bx, -SLACK, SLACK, SLACK);
-    const refY = line + v[T] + soft(m[HY] - v[T], -LAG, LAG, LAG);
-
-    // modes
-    const seat = smooth(m[SEAT]);
-    const foot = smooth(m[FOOT]);
-    const pedw = smooth(m[PEDW]) * (1 - foot);
-    const push = pedw * (1 - seat);
+    v[ANG] = m[XR] - bx;
+    softAt(ANG, SLACK_LO, SLACK, SLACK);
+    const refX = bx + v[ANG];
+    v[ANG] = m[HY] - v[T];
+    softAt(ANG, LAG_LO, LAG, LAG);
+    const refY = line + v[T] + v[ANG];
 
     // roots and rocks ahead
     const sRef = pose.sRef;
@@ -655,13 +695,15 @@ export function createMotion({ skeleton, course }) {
     for (let k = 0; k < dropAt.length; k++) {
       const tau = (dropAt[k] - frontX) / Math.max(speed, 1);
       if (tau > PRELOAD[0] || tau < -LIP_AFTER - 0.3) continue;
-      const sink = smooth((PRELOAD[0] - tau) / (PRELOAD[0] - PRELOAD[1])) * smooth((tau - PRELOAD[2] + 0.1) / 0.1);
-      const lip = smooth((PRELOAD[2] - tau) / PRELOAD[2]) * smooth((tau + LIP_AFTER) / 0.2);
-      progY += -PRELOAD_Y * sink + LIP_Y * lip;
+      const sink = smooth((PRELOAD[0] - tau) / (PRELOAD[0] - PRELOAD[1]));
+      const push = smooth((PRELOAD[2] - tau) / LIP_TIME);
+      const lip = push * smooth((tau + LIP_AFTER) / 0.3);
+      progY += -PRELOAD_Y * sink * (1 - push) + LIP_Y * lip;
       progX += LIP_X * lip;
       progTrunk += 6 * DEG * lip;
     }
-    const airborne = !t.tyre.front.active && !t.tyre.rear.active;
+    // a landing is the rear tyre's: on a roll-down the front is already down when the rear drops off and hits
+    const airborne = !t.tyre.rear.active;
     if (airborne) m[AIR] += dt;
     else {
       if (m[AIR] >= AIR_MIN) {
@@ -682,8 +724,28 @@ export function createMotion({ skeleton, course }) {
       progX += ABSORB_X * w;
     }
 
+    v[REF] = refX;
+    v[REF + 1] = refY;
+    v[PROG] = progX;
+    v[PROG + 1] = progY;
+    v[PROG + 2] = progTrunk;
+  }
+
+  // the body's place over the bike: ready, weight with the slope and the brakes, out of the saddle, astride a foot down; on its springs
+  function posture(input) {
+    const poses = input.poses;
+    const pose = input.pose;
+    const lean = pose.lean;
+    const slope = pose.slope;
+    const seat = state.seat;
+    const foot = state.foot;
+    const pedw = state.pedalling * (1 - foot);
+    const push = pedw * (1 - seat);
+    const braking = Math.min(Math.max(m[ACC], 0), BRAKE_MAX);
+    const refX = v[REF], refY = v[REF + 1];
+
     // the ready position with the weight placed by the slope, the brakes and the couple
-    const moment = clamp(input.rider.moment, -MOMENT_MAX, MOMENT_MAX);
+    const moment = Math.min(Math.max(input.rider.moment, -MOMENT_MAX), MOMENT_MAX);
     let ox = READY_X + STEEP_X * slope - MOMENT_X * moment - BRAKE_X * braking;
     let oy = READY_Y + STEEP_Y * slope - BRAKE_Y * braking - ROUGH_Y * m[ROUGH];
     let trunk = READY_TRUNK - ROUGH_TRUNK * m[ROUGH];
@@ -691,33 +753,44 @@ export function createMotion({ skeleton, course }) {
     ox += (PUSH_X - ox) * push;
     oy += (PUSH_Y - oy) * push;
     trunk += (PUSH_TRUNK - trunk) * push;
-    // a foot down: astride in front of the saddle, the hips as high as the leg to the ground allows; the drawn bike tips onto it
+    // a foot down: astride in front of the saddle, the hips as high as the leg to the ground allows (planned in plant); the drawn
+    // bike tips onto it
     m[TILTED] = m[CRASH] > 0 ? 0 : TILT * foot * state.footSide;
     state.tilt = m[TILTED];
     leanLine(poses);
-    if (foot > 0) {
-      groundSpot(input);
-      const ax = v[GS] - cleat[0], ay = v[GS + 1] - cleat[1];
-      const hx = refX + m[OX] - ax, hz = m[OZ] + state.footSide * HIP - v[GS + 2];
-      const reachLeg = STAND_LEG * LEG;
-      m[STANDY] = clamp(ay + Math.sqrt(Math.max(0, reachLeg * reachLeg - hx * hx - hz * hz)) - refY, 0.4, 0.7);
-    }
+    if (foot > 0) groundSpot(input);
+    else m[GOK] = 0;
     const sep = SEPARATION * (1 - SEP_PEDAL * pedw);
     let oz = -sep * lean * LEAN_HEIGHT;
-    // forward over the top tube first, then down onto the leg; back up first on the way to the pedal
-    ox += (STAND_X - ox) * smooth(foot / 0.5);
-    oy += (m[STANDY] - oy) * smooth((foot - 0.4) / 0.6);
+    // forward over the top tube first, then down onto the leg; back up clear of the nose before back over it on the way to the pedal
+    // the stance is in front of the nose in the bike's frame: a bike pitched down a slope moves the nose back under level hips
+    ox += (STAND_X - STAND_Y * slope - ox) * smooth(foot / 0.15);
+    oy += (m[STANDY] - oy) * smooth((foot - 0.4) / 0.5);
     oz += (state.footSide * -STAND_Z - oz) * foot;
     trunk += (STAND_TRUNK - trunk) * foot;
     trunk += (SEAT_TRUNK - trunk) * seat;
     v[T] = ox;
     spring(m, OX, v, T, D, FORE_W);
     v[T] = oy;
-    spring(m, OY, v, T, D, BODY_W);
+    if (foot > 0) spring(m, OY, v, T, D, STAND_W);
+    else spring(m, OY, v, T, D, BODY_W);
     v[T] = oz;
     spring(m, OZ, v, T, D, FORE_W);
     v[T] = trunk;
     spring(m, TR, v, T, D, TRUNK_W);
+  }
+
+  // the pelvis standing or seated, and the chest
+  function torso(input) {
+    const frame = input.poses.frame;
+    const lean = input.pose.lean;
+    const seat = state.seat;
+    const foot = state.foot;
+    const pedw = state.pedalling * (1 - foot);
+    const push = pedw * (1 - seat);
+    const sep = SEPARATION * (1 - SEP_PEDAL * pedw);
+    const refX = v[REF], refY = v[REF + 1];
+    const progX = v[PROG], progY = v[PROG + 1], progTrunk = v[PROG + 2];
 
     // pedal phase: the right crank points up at q = -pi/2 and turns forward
     const crank = input.q.crank;
@@ -737,15 +810,18 @@ export function createMotion({ skeleton, course }) {
     qmul(v, Q2, v, Q1, v, PQ);
 
     // the seated pelvis: sit points on the saddle's rear third, turned with the frame, rocking a little with the stroke
-    saddle(frame, m[POST]);
+    saddle(frame);
     v[FQ] = frame.q[0]; v[FQ + 1] = frame.q[1]; v[FQ + 2] = frame.q[2]; v[FQ + 3] = frame.q[3];
     v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = SEAT_PELVIS;
     qaxis(v, AXIS, v, Q1, 0);
     qmul(v, FQ, v, Q1, v, Q2);
-    v[AXIS] = 1; v[AXIS + 1] = 0; v[AXIS + 2] = 0; v[AXIS + 3] = ROCK * Math.sin(crank) * smooth(m[PEDW]);
+    v[AXIS] = 1; v[AXIS + 1] = 0; v[AXIS + 2] = 0; v[AXIS + 3] = ROCK * Math.sin(crank) * state.pedalling;
     qaxis(v, AXIS, v, Q1, 0);
     qmul(v, Q2, v, Q1, v, PQS);
-    onSaddle(SIT[0], SIT[1], 0, SIT_);
+    v[LOCAL] = SIT[0];
+    v[LOCAL + 1] = SIT[1];
+    v[LOCAL + 2] = 0;
+    onSaddle(SIT_);
     v[LOCAL] = sit[0];
     v[LOCAL + 1] = sit[1];
     v[LOCAL + 2] = 0;
@@ -753,15 +829,7 @@ export function createMotion({ skeleton, course }) {
     v[PS] = v[SIT_] - v[V1];
     v[PS + 1] = v[SIT_ + 1] - v[V1 + 1];
     v[PS + 2] = v[SIT_ + 2] - v[V1 + 2];
-    if (seat > 0) {
-      // up to the saddle's height before back onto it, and forward off it before down: the path stays above the nose
-      const wy = smooth(seat / 0.6), wx = smooth((seat - 0.25) / 0.75);
-      v[P] += (v[PS] - v[P]) * wx;
-      v[P + 1] += (v[PS + 1] - v[P + 1]) * wy + SEAT_LIFT * Math.sin(Math.PI * seat);
-      v[P + 2] += (v[PS + 2] - v[P + 2]) * wx;
-      v[ANG] = seat;
-      qblend(v, PQ, v, PQS, v, ANG, v, PQ);
-    }
+    if (seat > 0) seatBlend();
 
     // the chest: the trunk's angle above level, leaning less than the bike
     v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = bend;
@@ -769,9 +837,32 @@ export function createMotion({ skeleton, course }) {
     v[AXIS] = 1; v[AXIS + 1] = 0; v[AXIS + 2] = 0; v[AXIS + 3] = -sep * 1.15 * lean - m[TILTED];
     qaxis(v, AXIS, v, Q2, 0);
     qmul(v, Q2, v, Q1, v, CQ);
+  }
+
+  // the pelvis eased onto the saddle with the seat's weight: up to the saddle's height before back onto it, and forward off it
+  // before down, so the path stays above the nose
+  function seatBlend() {
+    const seat = state.seat;
+    const wy = smooth(seat / 0.6), wx = smooth((seat - 0.25) / 0.75);
+    v[P] += (v[PS] - v[P]) * wx;
+    v[P + 1] += (v[PS + 1] - v[P + 1]) * wy + SEAT_LIFT * Math.sin(Math.PI * seat);
+    v[P + 2] += (v[PS + 2] - v[P + 2]) * wx;
+    v[ANG] = seat;
+    qblend(v, PQ, v, PQS, v, ANG, v, PQ);
+  }
+
+  // the limbs: feet on the pedals or one on the ground, hands on the grips, the body given way where a limb could not reach
+  function limbs(input) {
+    const poses = input.poses;
+    const frame = poses.frame;
+    const slope = input.pose.slope;
+    const seat = state.seat;
+    const foot = state.foot;
+    const braking = Math.min(Math.max(m[ACC], 0), BRAKE_MAX);
+    const crank = input.q.crank;
 
     // feet on the pedals: the cleat over the spindle on the platform's top face, the platform turned with the sole
-    const heel = clamp(HEEL - HEEL_STEEP * slope + HEEL_BRAKE * braking, 0, HEEL_MAX);
+    const heel = Math.min(Math.max(HEEL - HEEL_STEEP * slope + HEEL_BRAKE * braking, 0), HEEL_MAX);
     const pitch = 2 * Math.atan2(frame.q[2], frame.q[3]);
     for (let i = 0; i < 2; i++) {
       const sg = i === 0 ? -1 : 1;
@@ -781,14 +872,15 @@ export function createMotion({ skeleton, course }) {
       const toe = ANKLE_MEAN - ANKLE_SWING * Math.sin(past);
       const stand = heel - pitch;
       const pedalling = -toe - pitch;
-      let a = stand + (pedalling - stand) * smooth(m[PEDW]);
+      let a = stand + (pedalling - stand) * state.pedalling;
       // a foot on the ground leaves its pedal level in the frame
       if (state.footSide === sg) a *= 1 - foot;
-      onPedal(i, a, pedal);
+      v[ANG] = a;
+      onPedal(i, pedal);
     }
 
     // a foot to the ground
-    if (foot > 0) plant(input, foot);
+    if (foot > 0) plant(input);
 
     // hands on the grips of the turned bars
     const steer = poses.steer;
@@ -808,7 +900,7 @@ export function createMotion({ skeleton, course }) {
     shoulders();
     for (let i = 0; i < 2; i++) hand(i, steer);
     const p0 = v[P], p1 = v[P + 1], p2 = v[P + 2];
-    reach(1 - seat);
+    reach();
     if (seat < 1) {
       const w = 1 - seat;
       m[OX] += (v[P] - p0) * w;
@@ -817,6 +909,16 @@ export function createMotion({ skeleton, course }) {
     }
     shoulders();
     for (let i = 0; i < 2; i++) hand(i, steer);
+  }
+
+  // the ankles' limit, the poles, the targets out, the fingers and the eyes
+  function finish(input) {
+    const dt = v[D];
+    const poses = input.poses;
+    const c = input.controls;
+    const lean = input.pose.lean;
+    const seat = state.seat;
+    const foot = state.foot;
 
     // a shin leaning further forward than the ankle bends turns the sole and its platform toes down, so the solver need not hold it
     hips();
@@ -829,13 +931,18 @@ export function createMotion({ skeleton, course }) {
       const qx = f.q[0], qy = f.q[1], qz = f.q[2], qw = f.q[3];
       const up = Math.atan2(2 * (qx * qy + qw * qz), 1 - 2 * (qy * qy + qz * qz)) + shinLean;
       if (up <= FLEX_UP - FLEX_GIVE) continue;
-      const turn = soft(up, -10, FLEX_UP, FLEX_GIVE) - up;
+      v[ANG] = up;
+      softAt(ANG, -10, FLEX_UP, FLEX_GIVE);
+      const turn = v[ANG] - up;
       if (foot > 0 && state.footSide === (i === 0 ? -1 : 1)) {
         // a foot on its way to the ground turns about its cleat
         v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = turn;
         qaxis(v, AXIS, v, Q1, 0);
         qmul(f.q, 0, v, Q1, f.q, 0);
-      } else onPedal(i, state.pedals[i] + turn, i === 0 ? poses.pedalL : poses.pedalR);
+      } else {
+        v[ANG] = state.pedals[i] + turn;
+        onPedal(i, i === 0 ? poses.pedalL : poses.pedalR);
+      }
     }
 
     // poles: knees forward and a little out, the inside one further out in a bend; elbows out and back
@@ -867,25 +974,40 @@ export function createMotion({ skeleton, course }) {
     targets.brake[1] = m[BR];
     targets.thumb = m[THUMB];
 
-    look(input, Math.max(LOOK_MIN, LOOK_TIME * Math.abs(speed)), dt);
+    look(input);
   }
 
-  // the spot on the drawn ground beside the bike for the foot on side state.footSide, through the tipped matrix, into v[GS..]
+  // the spot on the drawn ground beside the bike for the foot on side state.footSide, through the tipped matrix, into v[GS..]; found
+  // once and held in the world, so a planted foot does not slide with the bike and the ground is not asked again every frame
   function groundSpot(input) {
     const frame = input.poses.frame;
-    const mx = tipped(input.pose.matrix, m[TILTED], tipMatrix);
+    const mx = tipped(input.pose.matrix, tipMatrix);
     v[GS] = frame.p[0] + FOOT_AHEAD;
     v[GS + 1] = frame.p[1] - 0.3;
     v[GS + 2] = state.footSide * FOOT_OUT;
-    for (let pass = 0; pass < 2; pass++) {
-      toWorld(mx, GS, V3);
-      v[V3 + 1] = groundUnder(V3) + PLANT_UP;
-      toSim(mx, V3, GS);
+    toWorld(mx, GS, V3);
+    const dx = v[V3] - m[GW], dz = v[V3 + 2] - m[GW + 2];
+    if (m[GOK] === 0 || m[GSIDE] !== state.footSide || dx * dx + dz * dz > REPLANT * REPLANT) {
+      for (let pass = 0; pass < 2; pass++) {
+        if (pass > 0) toWorld(mx, GS, V3);
+        v[V3 + 1] = groundUnder(V3) + PLANT_UP;
+        toSim(mx, V3, GS);
+      }
+      m[GW] = v[V3];
+      m[GW + 1] = v[V3 + 1];
+      m[GW + 2] = v[V3 + 2];
+      m[GOK] = 1;
+      m[GSIDE] = state.footSide;
     }
+    v[V3] = m[GW];
+    v[V3 + 1] = m[GW + 1];
+    v[V3 + 2] = m[GW + 2];
+    toSim(mx, V3, GS);
   }
 
   // the foot on side state.footSide to the ground spot, weight w; it reaches no further than the leg does, so the hips lead the way down
-  function plant(input, w) {
+  function plant(input) {
+    const w = state.foot;
     const i = state.footSide < 0 ? 0 : 1;
     const f = targets.feet[i];
     const mx = tipMatrix;
@@ -909,18 +1031,32 @@ export function createMotion({ skeleton, course }) {
     worldAxes(mx, WY, FY);
     worldAxes(mx, WZ, FZ);
     qframe(v, FX, FY, FZ, v, Q1);
+    // the hips' height over the planted ankle for the leg at its stance reach, for the posture's next frame
+    v[LOCAL] = cleat[0];
+    v[LOCAL + 1] = cleat[1];
+    v[LOCAL + 2] = cleat[2];
+    qrot(v, Q1, v, LOCAL, v, V1);
+    hips();
+    const gx = v[HIPS + 3 * i] - v[V2] + v[V1], gz = v[HIPS + 3 * i + 2] - v[V2 + 2] + v[V1 + 2];
+    const reachLeg = STAND_LEG * LEG;
+    const up = Math.sqrt(Math.max(0, reachLeg * reachLeg - gx * gx - gz * gz));
+    m[STANDY] = Math.min(Math.max(v[V2 + 1] - v[V1 + 1] + up - v[HIPS + 3 * i + 1] + v[P + 1] - v[REF + 1] - v[PROG + 1], STAND_LO), STAND_HI);
+    // how far the ground is out of the leg's reach from where the hips are now: the foot waits on its way down for this
+    const gy = v[HIPS + 3 * i + 1] - v[V2 + 1] + v[V1 + 1];
+    m[HANG] = Math.sqrt(gx * gx + gy * gy + gz * gz) - (LEG_HI - GIVE);
     // from the pedal to the ground through an arc that clears both
     for (let k = 0; k < 3; k++) f.p[k] += (v[V2 + k] - f.p[k]) * w;
     f.p[1] += STEP_UP * Math.sin(Math.PI * w);
     v[ANG] = w;
     qblend(f.q, 0, v, Q1, v, ANG, f.q, 0);
-    // no further than the leg reaches: the foot hangs toward the ground until the hips come down
+    // no further than the leg reaches short of its give: the foot hangs toward the ground until the hips come down on their spring,
+    // where a reach into the give would pull them down a step every frame
     hips();
     ankle(i);
     const ex = v[ANK + 3 * i] - v[HIPS + 3 * i], ey = v[ANK + 3 * i + 1] - v[HIPS + 3 * i + 1], ez = v[ANK + 3 * i + 2] - v[HIPS + 3 * i + 2];
     const d = Math.sqrt(ex * ex + ey * ey + ez * ez);
-    if (d > LEG_MAX * LEG) {
-      const k = (LEG_MAX * LEG) / d - 1;
+    if (d > LEG_HI - GIVE) {
+      const k = (LEG_HI - GIVE) / d - 1;
       f.p[0] += k * ex;
       f.p[1] += k * ey;
       f.p[2] += k * ez;
@@ -936,10 +1072,12 @@ export function createMotion({ skeleton, course }) {
   }
 
   // eyes on the trail about LOOK_TIME of travel ahead, carried from the world into target space through the drawn matrix
-  function look(input, ahead, dt) {
-    const mx = state.tilt !== 0 ? tipped(input.pose.matrix, m[TILTED], tipMatrix) : input.pose.matrix;
+  function look(input) {
+    const dt = v[D];
+    const ahead = Math.max(LOOK_MIN, LOOK_TIME * Math.abs(input.telemetry.speed));
+    const mx = state.tilt !== 0 ? tipped(input.pose.matrix, tipMatrix) : input.pose.matrix;
     const s = input.pose.sRef + ahead;
-    const u = clamp((s - S0) / DS, 0, LAST);
+    const u = Math.min(Math.max((s - S0) / DS, 0), LAST);
     const i = Math.floor(u);
     const f = u - i;
     v[V1] = xT[i] + (xT[i + 1] - xT[i]) * f;
@@ -967,7 +1105,8 @@ export function createMotion({ skeleton, course }) {
 
   // ---- modes and their timers
 
-  function modes(dt, input, phase) {
+  function modes(input, phase) {
+    const dt = v[D];
     const t = input.telemetry;
     const speed = Math.abs(t.speed);
     const sRef = input.pose.sRef;
@@ -975,7 +1114,11 @@ export function createMotion({ skeleton, course }) {
     m[STILL] = speed < STOP_SPEED ? m[STILL] + dt : 0;
     if (m[STILL] >= STOP_TIME) m[PLANT] = 1;
     if (speed > GO_SPEED && phase !== FINISHED) m[PLANT] = 0;
-    m[FOOT] = clamp(m[FOOT] + (m[PLANT] > 0 ? dt : -dt) / FOOT_TIME, 0, 1);
+    // on its way down the foot waits short of the ground until the hips bring it within reach, and is never lifted back for it
+    let top = Math.max(FOOT_WAIT, m[FOOT]);
+    if (m[HANG] < HANG_OK) top = 1;
+    if (m[PLANT] > 0) m[FOOT] = Math.min(m[FOOT] + dt / FOOT_TIME, top);
+    else m[FOOT] = Math.max(m[FOOT] - dt / FOOT_TIME, 0);
     // the stroke while the cranks turn, heels down while they stand
     const spinning = Math.abs(t.cadence) > SPIN;
     m[PEDW] = clamp(m[PEDW] + (spinning ? dt : -dt) / PEDAL_TIME, 0, 1);
@@ -1037,6 +1180,8 @@ export function createMotion({ skeleton, course }) {
     m[AIR] = 0;
     m[LAND] = ABSORB_TIME;
     m[ABSA] = 0;
+    m[HANG] = 0;
+    m[GOK] = 0;
     m[LASTY] = input.poses.frame.p[1];
     m[ROUGH] = 0;
     m[CRASH] = 0;
@@ -1048,12 +1193,12 @@ export function createMotion({ skeleton, course }) {
     state.crash = '';
     state.off = false;
     targets.root = null;
-    modes(0, input, phase);
     // the springs start at rest where the ride would put them
     v[D] = 0;
+    modes(input, phase);
     const lean = input.pose.lean;
     const foot = smooth(m[FOOT]);
-    m[OX] = READY_X + STEEP_X * input.pose.slope + (STAND_X - READY_X - STEEP_X * input.pose.slope) * foot;
+    m[OX] = READY_X + STEEP_X * input.pose.slope + (STAND_X - (STAND_Y + STEEP_X) * input.pose.slope - READY_X) * foot;
     m[OY] = READY_Y + STEEP_Y * input.pose.slope + (STAND_Y - READY_Y - STEEP_Y * input.pose.slope) * foot;
     m[OZ] = -SEPARATION * lean * LEAN_HEIGHT * (1 - foot) + state.footSide * -STAND_Z * foot;
     m[TR] = READY_TRUNK + (STAND_TRUNK - READY_TRUNK) * foot;
@@ -1062,11 +1207,17 @@ export function createMotion({ skeleton, course }) {
     m[OY + 1] = 0;
     m[OZ + 1] = 0;
     m[TR + 1] = 0;
+    // a stance from the start: one still pass finds the hips' height over the planted foot, so the foot is not left hanging
+    if (foot > 0) {
+      ride(input);
+      m[OY] += (m[STANDY] - m[OY]) * foot;
+    }
   }
 
   // ---- off the bike
 
-  function crash(dt, input) {
+  function crash(input) {
+    const dt = v[D];
     m[CT] += dt;
     if (m[OFF] === 0) {
       // to the side: the rider goes down with the bike and puts a foot out until the bike is well over, then leaves it
@@ -1077,7 +1228,7 @@ export function createMotion({ skeleton, course }) {
         m[PLANT] = 1;
         m[FOOT] = clamp(m[FOOT] + dt / FOOT_TIME, 0, 1);
         state.foot = smooth(m[FOOT]);
-        ride(dt, input);
+        ride(input);
         return;
       }
       leave(input);
@@ -1282,10 +1433,12 @@ export function createMotion({ skeleton, course }) {
       m[CSIDE] = input.side > 0 ? 1 : input.side < 0 ? -1 : 0;
       state.crash = m[CRASH] === SIDE ? 'side' : 'over';
     }
-    if (m[CRASH] > 0) crash(dt, input);
+    // the frame's step for the helpers, in the array: a number handed to a call that is not inlined is boxed
+    v[D] = dt;
+    if (m[CRASH] > 0) crash(input);
     else {
-      modes(dt, input, phase);
-      ride(dt, input);
+      modes(input, phase);
+      ride(input);
     }
     m[SNAP] = 0;
     return targets;
@@ -1295,7 +1448,7 @@ export function createMotion({ skeleton, course }) {
   // poses: the drawn poses (frame, pedalL, pedalR read); q: sim.q; out: { saddle, pedalL, pedalR }, each { p, q }, filled.
   function drawn(poses, q, out) {
     const frame = poses.frame;
-    saddle(frame, m[POST]);
+    saddle(frame);
     for (let k = 0; k < 3; k++) out.saddle.p[k] = v[SP + k];
     for (let k = 0; k < 4; k++) out.saddle.q[k] = v[SQ + k];
     for (let i = 0; i < 2; i++) {
@@ -1316,7 +1469,7 @@ export function createMotion({ skeleton, course }) {
 
   // The drawn bike's matrix with the tilt onto a planted foot: matrix times the turn about the tyres' line; out is a Float64Array(16).
   function tilt(matrix, out) {
-    return tipped(matrix, state.tilt, out);
+    return tipped(matrix, out);
   }
 
   return { update, targets, state, reset, drawn, tilt };
