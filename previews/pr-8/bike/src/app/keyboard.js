@@ -85,7 +85,8 @@ export function createKeyboard({ sim, app }) {
       e.preventDefault();
       app.actions.hop();
     } else if (code === 'KeyR') {
-      app.reset();
+      // on the trail R alone shows or hides the rider (scene-ui.js) and Shift R goes back to the last station
+      if (e.shiftKey || !app.trail) app.reset();
     } else if (MODE_KEYS[code]) {
       app.setMode(MODE_KEYS[code]);
     } else if (code === 'KeyP') {

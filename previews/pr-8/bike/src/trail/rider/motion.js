@@ -26,8 +26,8 @@ const SLACK_LO = -SLACK, LAG_LO = -LAG;
 
 // the ready position, in a level frame at the bottom bracket
 const READY_X = -0.07; // m: hips just behind the bottom bracket
-const READY_Y = 0.79; // m
-const READY_TRUNK = 30 * DEG; // the back this far above level: chest low
+const READY_Y = 0.77; // m
+const READY_TRUNK = 28 * DEG; // the back this far above level: chest low
 const PELVIS_SHARE = 0.75; // of the trunk's bend that the pelvis takes, hinging at the hips
 const SEAT_TRUNK = 50 * DEG;
 const SEAT_PELVIS = -24 * DEG; // relative to the frame: the pelvis rolls forward on the saddle
@@ -55,8 +55,9 @@ const ROUGH_TRUNK = 4 * DEG;
 const ROUGH_AHEAD = 1; // s of travel ahead that counts as rough
 const SEPARATION = 0.3; // the body leans this share less than the bike in a bend
 const SEP_PEDAL = 0.6; // less of it while pedalling, which keeps the hips over the cranks and the inside thigh off the saddle
-const LEAN_HEIGHT = 0.5; // m of the hips' side shift per radian the body leans less than the bike: a full 1.1 puts the inside thigh over the saddle
+const LEAN_HEIGHT = 0.35; // m of the hips' side shift per radian the body leans less than the bike: more brings the inside thigh onto the nose as its pedal goes down
 const KNEE_BASE = 0.12; // the knees' poles a little out: more turns the shin, and the heel in against the ankle's twist limit
+const KNEE_PEDAL = [0.2, 0.2]; // the pedal knee's pole out with the other foot down, and more as its pedal comes forward: out twists the heel in, onto the chainstay with the pedal back
 const KNEE_OUT = 0.25; // more on the inside knee per radian of lean
 const ELBOW_OUT = 0.5;
 const ROCK = 2.5 * DEG; // roll of the hips with each pedal stroke on the saddle
@@ -90,17 +91,20 @@ const AIR_MIN = 0.06; // s of both tyres off the ground that make a landing
 const LAND_SOFT = 0.3; // m/s down onto the ground's line that the tyres and fork take alone
 const LAND_HARD = 1; // m/s more for the whole absorb
 const RISE = 0.33; // of the absorb spent going down
+const ABSORB_W = 25; // rad/s: a landing that comes while the last is still taken carries on from the body's speed, not with a jolt
 
 // stopping
 const STOP_SPEED = 0.3; // m/s
 const STOP_TIME = 0.4; // s under STOP_SPEED before a foot goes down
 const GO_SPEED = 0.35; // m/s at which the foot goes back on its pedal
 const TILT = 8 * DEG; // the bike leans onto the planted foot, in the picture only
+const STAND_ROLL = 6 * DEG; // and the pelvis with it, which lifts the pedal side's hip off the top tube
 const STEP_UP = 0.1; // m a foot lifts on its way between ground and pedal
 const FOOT_OUT = 0.33; // m from the centre plane to the planted cleat
 const FOOT_AHEAD = 0.25; // m ahead of the bottom bracket: the ball of the foot under the hip of the stance
 const PLANT_UP = 0.006; // m the planted sole stands above the drawn ground, which grass and litter hide a little of
 const REPLANT = 0.3; // m the bike can move from a planted foot before the foot is set down afresh beside it
+const SIDE_PICK = 0.02; // m the right's ground stands above the left's for the right foot to go down: the uphill foot
 const TOE_OUT = 12 * DEG;
 
 // the dropper, drawn only: the sim has no rider weight on its saddle
@@ -118,10 +122,11 @@ const LOOK_EASE = 0.25; // s
 
 // reach: the body gives way before a limb would have to straighten or fold up
 const LEG_MAX = 0.985; // of thigh plus shin: the knee never locks
-const LEG_MIN = 0.45;
+const LEG_MIN = 0.4;
 const ARM_MAX = 0.975;
-const ARM_MIN = 0.45;
+const ARM_MIN = 0.38;
 const GIVE = 0.05; // m over which a limb's reach starts to move the body, short of its limit
+const GIVE_IN = 0.1; // m on the bent side, where the bike can come up at the body fast
 const SADDLE_CLEAR = 0.035; // m between the sit points and the saddle top while standing
 const SADDLE_DEPTH = 0.09; // m of saddle and clamp under its top
 const WRIST_UP = 8 * DEG; // the knuckles ride a little above the forearm's line
@@ -140,6 +145,7 @@ const LET_GO_LATE = 0.5; // s, or this long into the fall
 const LIE = 0.11; // m from the pelvis to the ground it lies on
 const LIE_HEAD = 0.1;
 const LIE_HAND = 0.03;
+const LIE_NX = 29, LIE_NZ = 13, LIE_STEP = 0.2; // the ground under a fall, sampled once when the rider leaves the bike
 
 // saddle and bars of the bike
 const SADDLE = BODIES.find((b) => b.name === 'saddle');
@@ -268,8 +274,9 @@ const STILL = 18, PLANT = 19, COAST = 20, DSEQ = 21, LOWER = 22, AIR = 23, LAND 
 const BL = 28, BR = 29, ACC = 30, VLAST = 31, CRASH = 32, CT = 33, CSIDE = 34, OFF = 35, LASTX = 36, PHASE = 37, ROUGH = 38;
 const TILTED = 39, AX = 40, AY = 41, UX = 42, UY = 43, STANDY = 44, CAUGHT = 45, ABSA = 46, LASTY = 47, RUN = 48, HANG = 49;
 const GW = 50, GOK = 53, GSIDE = 54; // the planted spot in the world, whether it is held, and for which side
-const GCI = 55; // the next slot of the ground cache to fill
-const MEM = 56;
+const GX0 = 55, GZ0 = 56; // the corner of the ground sampled under a fall, root space
+const ABS = 57; // the absorb's depth on its spring, and its speed
+const MEM = 59;
 // phases by number
 const SETTLING = 1, RIDING = 2, PUSHING = 3, TUMBLING = 4, FADING = 5, FINISHED = 6;
 
@@ -313,8 +320,7 @@ export function createMotion({ skeleton, course }) {
   const DXYZ = 36; // the pelvis's move in a reach pass, for the sit points' clearance
   const REF = 158, PROG = 160; // the body's reference point, and the drop programme's offsets x, y and trunk, from track to torso
   const spot = [0, 0];
-  const GC_N = 16;
-  const ground = new Float64Array(3 * GC_N).fill(NaN); // the last points asked of the ground, world x and z, and its height there
+  const lie = new Float64Array(LIE_NX * LIE_NZ); // heights of the ground under a fall over root's level, on a grid in root's x and z
   const root = new Float64Array(16); // the crash frame, sim world to world: level, at the bottom bracket where the rider left the bike
   const base = new Float64Array(48); // the pose the rider left the bike in, root space
   const B_PP = 0, B_PQ = 3, B_CQ = 7, B_H = 11, B_F = 25, B_LEAN = 39, B_PIV = 40, B_LAND = 43; // pelvis p and q, chest q, hands and feet p and q, lean, pivot, landing height
@@ -569,7 +575,8 @@ export function createMotion({ skeleton, course }) {
         const ex = v[HIPS + 3 * i] - v[ANK + 3 * i], ey = v[HIPS + 3 * i + 1] - v[ANK + 3 * i + 1], ez = v[HIPS + 3 * i + 2] - v[ANK + 3 * i + 2];
         const d = Math.sqrt(ex * ex + ey * ey + ez * ez);
         v[ANG] = d;
-        softAt(ANG, LEG_LO, LEG_HI, GIVE);
+        softAt(ANG, LEG_LO, 1e9, GIVE_IN);
+        softAt(ANG, -1e9, LEG_HI, GIVE);
         const k = d > 1e-6 ? v[ANG] / d - 1 : 0;
         // the larger correction of the two legs wins on each axis
         if (Math.abs(k * ex) > Math.abs(dx)) dx = k * ex;
@@ -581,7 +588,8 @@ export function createMotion({ skeleton, course }) {
         const ex = v[SHO + 3 * i] + dx - v[WRI + 3 * i], ey = v[SHO + 3 * i + 1] + dy - v[WRI + 3 * i + 1], ez = v[SHO + 3 * i + 2] + dz - v[WRI + 3 * i + 2];
         const d = Math.sqrt(ex * ex + ey * ey + ez * ez);
         v[ANG] = d;
-        softAt(ANG, ARM_LO, ARM_HI, GIVE);
+        softAt(ANG, ARM_LO, 1e9, GIVE_IN);
+        softAt(ANG, -1e9, ARM_HI, GIVE);
         const k = d > 1e-6 ? v[ANG] / d - 1 : 0;
         dx += k * ex;
         dy += k * ey;
@@ -717,12 +725,11 @@ export function createMotion({ skeleton, course }) {
       }
       m[AIR] = 0;
     }
-    if (m[LAND] < ABSORB_TIME) {
-      m[LAND] += dt;
-      const w = m[ABSA] * absorbing(m[LAND] / ABSORB_TIME);
-      progY -= ABSORB_Y * w;
-      progX += ABSORB_X * w;
-    }
+    if (m[LAND] < ABSORB_TIME) m[LAND] += dt;
+    v[T] = m[LAND] < ABSORB_TIME ? m[ABSA] * absorbing(m[LAND] / ABSORB_TIME) : 0;
+    spring(m, ABS, v, T, D, ABSORB_W);
+    progY -= ABSORB_Y * m[ABS];
+    progX += ABSORB_X * m[ABS];
 
     v[REF] = refX;
     v[REF + 1] = refY;
@@ -805,7 +812,7 @@ export function createMotion({ skeleton, course }) {
     v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = PELVIS_SHARE * bend;
     qaxis(v, AXIS, v, Q1, 0);
     // the body stays upright while the drawn bike tips onto a planted foot
-    v[AXIS] = 1; v[AXIS + 1] = 0; v[AXIS + 2] = 0; v[AXIS + 3] = -sep * lean - m[TILTED];
+    v[AXIS] = 1; v[AXIS + 1] = 0; v[AXIS + 2] = 0; v[AXIS + 3] = -sep * lean - m[TILTED] + STAND_ROLL * foot * state.footSide;
     qaxis(v, AXIS, v, Q2, 0);
     qmul(v, Q2, v, Q1, v, PQ);
 
@@ -952,11 +959,13 @@ export function createMotion({ skeleton, course }) {
       const k = targets.knees[i];
       k[0] = 1;
       k[1] = 0.1;
-      k[2] = sg * (KNEE_BASE * (1 - 0.5 * seat) + KNEE_OUT * inside + (state.footSide === sg ? 0.3 : 0.4) * foot);
+      const fwd = Math.sin(input.q.crank + Math.PI / 2 + (i === 0 ? Math.PI : 0));
+      const pedalOut = KNEE_PEDAL[0] + KNEE_PEDAL[1] * (fwd > 0 ? fwd : 0);
+      k[2] = sg * (KNEE_BASE * (1 - 0.5 * seat) + KNEE_OUT * inside + (state.footSide === sg ? 0.3 : pedalOut) * foot);
       const e = targets.elbows[i];
-      e[0] = -0.3;
-      e[1] = -0.1;
-      e[2] = sg * (0.95 + ELBOW_OUT * inside);
+      e[0] = -0.1;
+      e[1] = -0.75;
+      e[2] = sg * (0.65 + ELBOW_OUT * inside);
     }
 
     // pelvis and chest out
@@ -975,6 +984,20 @@ export function createMotion({ skeleton, course }) {
     targets.thumb = m[THUMB];
 
     look(input);
+  }
+
+  // the uphill foot goes down: the side whose ground beside the bike stands higher, the left unless the right is clearly higher
+  function chooseSide(input) {
+    const frame = input.poses.frame;
+    const mx = input.pose.matrix;
+    for (let i = 0; i < 2; i++) {
+      v[GS] = frame.p[0] + FOOT_AHEAD;
+      v[GS + 1] = frame.p[1] - 0.3;
+      v[GS + 2] = (i === 0 ? -1 : 1) * FOOT_OUT;
+      toWorld(mx, GS, V3);
+      v[V2 + i] = groundUnder(V3);
+    }
+    state.footSide = v[V2 + 1] > v[V2] + SIDE_PICK ? 1 : -1;
   }
 
   // the spot on the drawn ground beside the bike for the foot on side state.footSide, through the tipped matrix, into v[GS..]; found
@@ -1112,7 +1135,10 @@ export function createMotion({ skeleton, course }) {
     const sRef = input.pose.sRef;
     // a foot goes down after a stop and comes back on the pedal when the bike moves off
     m[STILL] = speed < STOP_SPEED ? m[STILL] + dt : 0;
-    if (m[STILL] >= STOP_TIME) m[PLANT] = 1;
+    if (m[STILL] >= STOP_TIME && m[PLANT] === 0) {
+      if (m[FOOT] === 0) chooseSide(input);
+      m[PLANT] = 1;
+    }
     if (speed > GO_SPEED && phase !== FINISHED) m[PLANT] = 0;
     // on its way down the foot waits short of the ground until the hips bring it within reach, and is never lifted back for it
     let top = Math.max(FOOT_WAIT, m[FOOT]);
@@ -1180,6 +1206,8 @@ export function createMotion({ skeleton, course }) {
     m[AIR] = 0;
     m[LAND] = ABSORB_TIME;
     m[ABSA] = 0;
+    m[ABS] = 0;
+    m[ABS + 1] = 0;
     m[HANG] = 0;
     m[GOK] = 0;
     m[LASTY] = input.poses.frame.p[1];
@@ -1190,6 +1218,7 @@ export function createMotion({ skeleton, course }) {
     m[BL] = clamp(+input.controls.brakeFront || 0, 0, 1);
     m[BR] = clamp(+input.controls.brakeRear || 0, 0, 1);
     state.footSide = -1;
+    if (m[PLANT] > 0) chooseSide(input);
     state.crash = '';
     state.off = false;
     targets.root = null;
@@ -1227,7 +1256,8 @@ export function createMotion({ skeleton, course }) {
         state.footSide = m[CSIDE] === 0 ? -1 : m[CSIDE];
         m[PLANT] = 1;
         m[FOOT] = clamp(m[FOOT] + dt / FOOT_TIME, 0, 1);
-        state.foot = smooth(m[FOOT]);
+        const fo = m[FOOT];
+        state.foot = fo * fo * (3 - 2 * fo);
         ride(input);
         return;
       }
@@ -1235,11 +1265,13 @@ export function createMotion({ skeleton, course }) {
     }
     m[CAUGHT] += dt;
     const tc = m[CAUGHT];
-    const out = smooth(tc / LET_GO_TIME);
+    // eased by hand here: this function is too big for the compiler to inline every call, and a call left out boxes its number
+    const go = tc < LET_GO_TIME ? tc / LET_GO_TIME : 1;
+    const out = go * go * (3 - 2 * go);
     if (m[CRASH] === OVER) {
       // over the bars: a forward roll through the air, a landing on the back and a short slide
       const a = clamp(tc / FLIGHT, 0, 1);
-      v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = -FLIGHT_ROLL * smooth(a);
+      v[AXIS] = 0; v[AXIS + 1] = 0; v[AXIS + 2] = 1; v[AXIS + 3] = -FLIGHT_ROLL * a * a * (3 - 2 * a);
       qaxis(v, AXIS, v, CRQ, 0);
       const slide = tc > FLIGHT ? SLIDE * (1 - Math.exp(-(tc - FLIGHT) / SLIDE_TIME)) : 0;
       for (let k = 0; k < 3; k++) v[CC + k] = base[B_PP + k];
@@ -1263,13 +1295,19 @@ export function createMotion({ skeleton, course }) {
     hips();
     for (let i = 0; i < 2; i++) {
       const sg = i === 0 ? -1 : 1;
-      // hands let go and reach out beside the shoulders, as for the ground
+      // hands let go and reach out for the ground: beside the shoulders over the bars, ahead and down on the side the body falls to
       const h = targets.hands[i];
       withBody(B_H + 7 * i, h.p, 0);
-      v[LOCAL] = 0.25;
-      v[LOCAL + 1] = -0.05;
-      v[LOCAL + 2] = sg * 0.42;
-      qrot(v, CQ, v, LOCAL, v, V1);
+      if (m[CRASH] === SIDE) {
+        v[V1] = 0.3;
+        v[V1 + 1] = -0.45;
+        v[V1 + 2] = m[CSIDE] * 0.25 + sg * 0.12;
+      } else {
+        v[LOCAL] = 0.25;
+        v[LOCAL + 1] = -0.05;
+        v[LOCAL + 2] = sg * 0.42;
+        qrot(v, CQ, v, LOCAL, v, V1);
+      }
       for (let k = 0; k < 3; k++) h.p[k] += (v[SHO + 3 * i + k] + v[V1 + k] - h.p[k]) * out;
       qmul(v, CRQ, base, B_H + 7 * i + 3, h.q, 0);
       // feet off the pedals, the legs bent below the hips
@@ -1291,23 +1329,32 @@ export function createMotion({ skeleton, course }) {
       qrot(v, CQ, v, LOCAL, targets.elbows[i], 0);
     }
     // nothing under the ground: the body rises by its deepest part, hands and feet each by their own
-    let lift = clearOf(P, LIE);
+    clearOf(P, LIE);
+    let lift = v[LIFT];
     for (let k = 0; k < 3; k++) v[V3 + k] = state.head[k];
-    lift = Math.max(lift, clearOf(V3, LIE_HEAD));
-    lift = Math.max(lift, clearOf(SHO, LIE), clearOf(SHO + 3, LIE));
+    clearOf(V3, LIE_HEAD);
+    if (v[LIFT] > lift) lift = v[LIFT];
+    clearOf(SHO, LIE);
+    if (v[LIFT] > lift) lift = v[LIFT];
+    clearOf(SHO + 3, LIE);
+    if (v[LIFT] > lift) lift = v[LIFT];
     v[P + 1] += lift;
     state.head[1] += lift;
     for (let i = 0; i < 2; i++) {
       const h = targets.hands[i];
       h.p[1] += lift;
       for (let k = 0; k < 3; k++) v[V3 + k] = h.p[k];
-      h.p[1] += clearOf(V3, LIE_HAND);
+      clearOf(V3, LIE_HAND);
+      h.p[1] += v[LIFT];
       // the foot by its cleat and its ankle, whichever way up the roll has left it
       const f = targets.feet[i];
       f.p[1] += lift;
       for (let k = 0; k < 3; k++) v[V3 + k] = f.p[k];
       ankle(i);
-      f.p[1] += Math.max(clearOf(V3, 0.01), clearOf(ANK + 3 * i, 0.05));
+      clearOf(V3, 0.01);
+      const up = v[LIFT];
+      clearOf(ANK + 3 * i, 0.05);
+      f.p[1] += v[LIFT] > up ? v[LIFT] : up;
     }
     for (let k = 0; k < 3; k++) targets.pelvis.p[k] = v[P + k];
     for (let k = 0; k < 4; k++) {
@@ -1339,12 +1386,39 @@ export function createMotion({ skeleton, course }) {
     out[oo + 2] += v[CN + 2];
   }
 
-  // how far root-space point v[o..] must rise to be `clear` above the drawn ground
+  // how far root-space point v[o..] must rise to be `clear` above the ground sampled under the fall, into v[LIFT]; a number handed
+  // back from a call would be boxed
   function clearOf(o, clear) {
-    for (let k = 0; k < 3; k++) v[ROOTV + k] = v[o + k];
-    toWorld(root, ROOTV, ROOTV + 3);
-    const g = groundUnder(ROOTV + 3) - root[13];
-    return Math.max(0, g + clear - v[o + 1]);
+    lieAt(o);
+    const d = v[LIFT] + clear - v[o + 1];
+    v[LIFT] = d > 0 ? d : 0;
+  }
+
+  // the height of the ground sampled under the fall at root-space point v[o..], into v[LIFT]
+  function lieAt(o) {
+    const x = Math.min(Math.max((v[o] - m[GX0]) / LIE_STEP, 0), LIE_NX - 1.000001);
+    const z = Math.min(Math.max((v[o + 2] - m[GZ0]) / LIE_STEP, 0), LIE_NZ - 1.000001);
+    const a = Math.floor(x), b = Math.floor(z);
+    const fx = x - a, fz = z - b;
+    const k = a * LIE_NZ + b;
+    const g0 = lie[k] + (lie[k + 1] - lie[k]) * fz;
+    const g1 = lie[k + LIE_NZ] + (lie[k + LIE_NZ + 1] - lie[k + LIE_NZ]) * fz;
+    v[LIFT] = g0 + (g1 - g0) * fx;
+  }
+
+  // the ground under the fall into lie[], once: the course is asked here and not frame by frame
+  function sampleLie() {
+    m[GX0] = m[CRASH] === OVER ? -0.8 : -1.6;
+    m[GZ0] = m[CRASH] === OVER ? -1.2 : m[CSIDE] < 0 ? -2 : m[CSIDE] > 0 ? -0.4 : -1.2;
+    for (let a = 0; a < LIE_NX; a++) {
+      for (let b = 0; b < LIE_NZ; b++) {
+        v[ROOTV] = m[GX0] + a * LIE_STEP;
+        v[ROOTV + 1] = 0;
+        v[ROOTV + 2] = m[GZ0] + b * LIE_STEP;
+        toWorld(root, ROOTV, ROOTV + 3);
+        lie[a * LIE_NZ + b] = groundUnder(ROOTV + 3) - root[13];
+      }
+    }
   }
 
   // a sim-space pose (p, q) of the last frame carried into root space at base[o..]: p through the matrix and root, q turned by v[Q2..]
@@ -1399,8 +1473,9 @@ export function createMotion({ skeleton, course }) {
     v[V3] = base[B_PP] + m[RUN];
     v[V3 + 1] = base[B_PP + 1];
     v[V3 + 2] = base[B_PP + 2];
-    toWorld(root, V3, V2);
-    base[B_LAND] = groundUnder(V2) - root[13] + LIE;
+    sampleLie();
+    lieAt(V3);
+    base[B_LAND] = v[LIFT] + LIE;
     m[OFF] = 1;
     m[CAUGHT] = 0;
     state.off = true;

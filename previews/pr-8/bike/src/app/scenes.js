@@ -1,10 +1,10 @@
 // Owner: W3. The scene manager: the studio as a scene, lazy loading of the others, the switch with everything of the studio saved and put back, and the address.
 
 const NUMBERS = ['at', 'freeze', 'cruise'];
-const SWITCHES = ['auto', 'assist', 'ui', 'debug'];
+const SWITCHES = ['auto', 'assist', 'ui', 'debug', 'rider'];
 const NAMES = ['cam', 'tier'];
 // parameters that mean nothing in the studio and leave the address with the scene; debug stays, the studio reads it too
-const LEAVE = ['scene', 'at', 'freeze', 'cruise', 'auto', 'assist', 'ui', 'cam', 'tier'];
+const LEAVE = ['scene', 'at', 'freeze', 'cruise', 'auto', 'assist', 'ui', 'cam', 'tier', 'rider'];
 // the controls a scene's rider writes; the suspension and tyre settings stay as the user left them
 const RIDER_CONTROLS = ['riderMass', 'brakeFront', 'brakeRear', 'crankTorque', 'steerTarget'];
 const SETTINGS = ['tool', 'timeScale', 'showRider', 'paused'];

@@ -1,4 +1,5 @@
 // Owner: W10. The trail scene: the course, its terrain, the rider, the session and the pose, the scenery with its look installed on the page's renderer and lights, the ladder, and the shot and free cameras.
+// The rider on the bike: its figure, posed every frame by the motion and the solver of src/trail/rider/.
 
 import { Object3D, Vector3 } from 'three';
 import { createCourse } from './course.js';
@@ -11,8 +12,13 @@ import { scatterSteps } from './scatter.js';
 import { deviceTier, createLadder } from './tiers.js';
 import { createScenery } from './scenery.js';
 import { createCameras, CAMERA_NAMES } from './cameras.js';
-import { createBikeShadow } from './bike-shadow.js';
+import { createBikeShadow, createRiderShadow } from './bike-shadow.js';
 import { createStats, createDebug } from './debug.js';
+import { createSkeleton, pointsFor } from './rider/skeleton.js';
+import { createSolver } from './rider/solver.js';
+import { figureSteps } from './rider/figure.js';
+import { buildShapeSteps } from './rider/shape.js';
+import { createMotion } from './rider/motion.js';
 
 const RIDER_MASS = 80; // kg, the rider nobody sees
 const FLOOR = 0.25; // m the camera floor lies above the ground
@@ -25,6 +31,8 @@ const STEP_MS = 4; // ms a building step is given: a slice stops taking steps th
 const SLOW_PAGE = 50; // ms: a page that takes longer than this for its turn between two slices is not animating anyway
 const STRETCH_MS = 250; // ms a slice may then take, at most
 const SCATTER_SHARE = 0.1; // of the progress line: planting the forest, before the scenery builds
+const RIDER_SHARE = 0.06; // of the progress line: the rider, after the scenery
+const OUTLINE_SHARE = 0.2; // of the rider's share: the outline that casts its shadow
 const TURNED = ['steer', 'forkLower', 'frontWheel']; // the bodies the bars carry
 const COMPILE_LIMIT = 30000; // ms the shaders get behind the veil; after that the first frames compile what is left
 const COUNT_EVERY = 30; // frames between two readings of what the layers say they draw
@@ -38,6 +46,14 @@ const BIKE_MASS = Object.values(MASS).reduce((sum, part) => sum + part.m, 0); //
 const SLOW_ENTRY = 10000; // ms of the scene's own work in an entry, building and compiling, after which the ride starts a tier down; the page's frames between slices are not counted
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
+
+// The rider's body as spheres for the cameras to keep out of: bone, centre in the bone's space (m), radius (m).
+const BODY = [
+  ['pelvis', [-0.02, 0, 0], 0.17], ['spine1', [0, 0.1, 0], 0.16], ['spine2', [0, 0.14, 0], 0.2], ['head', [0.02, 0.09, 0], 0.16],
+  ['upperArmL', [0, -0.15, 0], 0.075], ['upperArmR', [0, -0.15, 0], 0.075], ['forearmL', [0.13, 0, 0], 0.065], ['forearmR', [0.13, 0, 0], 0.065],
+  ['handL', [0.07, -0.01, 0], 0.06], ['handR', [0.07, -0.01, 0], 0.06], ['thighL', [0, -0.21, 0], 0.1], ['thighR', [0, -0.21, 0], 0.1],
+  ['shinL', [0, -0.2, 0], 0.08], ['shinR', [0, -0.2, 0], 0.08], ['footL', [0.06, -0.05, 0], 0.08], ['footR', [0.06, -0.05, 0], 0.08],
+];
 
 // What the address says beyond the options the scene manager reads: the layers to build, the plain look, a fixed pixel ratio.
 function extras(options) {
@@ -138,6 +154,34 @@ export function createTrailScene(ctx) {
   let entryWork = 0; // ms of building since the last entry ended, as the pacers count it
   let lostOn = false; // the scenery was let go when the context went, and waits for it to come back
   let ownImpulse = null; // the sim's applyImpulse, while the trail reads the blows given through it
+  let figure = null; // the rider drawn on the bike: figure.js, built once with the trail and sent to the renderer at each entry
+  let motion = null; // its targets each frame: motion.js
+  let solver = null;
+  let riderPose = null; // the solved pose: solver.js createPose
+  let riderShadow = null; // its outline in the shadow pass, where the sun casts
+  let riderShown = true; // the owner's choice: the toggle, the key, the address
+  let riderClock = 0; // sim time the rider was last posed at
+  let frozenPoses = null; // the drawn poses of the freeze loop, the bars turned
+  const riderInput = { poses: null, q: null, telemetry: null, controls: null, pose: null, rider: null, phase: 'settling', crash: '', side: 0 }; // motion.js, CONTRACTS
+  const riderDrawn = { saddle: { p: [0, 0, 0], q: [0, 0, 0, 1] }, pedalL: { p: [0, 0, 0], q: [0, 0, 0, 1] }, pedalR: { p: [0, 0, 0], q: [0, 0, 0, 1] } };
+  const tilted = new Float64Array(16); // the drawn matrix tipped onto a planted foot
+  let drawnMatrix = null; // the matrix the bike and the rider are drawn with this frame
+  const bodyBone = new Int32Array(BODY.length);
+  const bodyAt = Float64Array.from(BODY.flatMap(([, p]) => p));
+  const eyeAt = new Float64Array(3); // the point between the eyes, head space
+  // For the cameras, world space, filled every frame the rider is drawn: the body as spheres (x, y, z, r), a sphere round all of it,
+  // the eye point and the head's forward and up; showHead(false) hides head, helmet and glasses for a view from the eyes.
+  const riderView = {
+    shown: false,
+    spheres: new Float64Array(BODY.length * 4),
+    centre: new Float64Array(3),
+    radius: 0,
+    eye: new Float64Array(3),
+    forward: new Float64Array(3),
+    up: new Float64Array(3),
+    showHead: (on) => figure && figure.showHead(on),
+  };
+  for (let k = 0; k < BODY.length; k++) riderView.spheres[k * 4 + 3] = BODY[k][2];
   // ms: all of prepare() by the clock and the building in it, its longest stretch without a frame (and on a page too slow to animate, where slices are longer),
   // the longest single step of a building generator and whose it was, the parts that cannot be cut, the last enter() and its shader compile; slices and late are counts
   const timings = { prepare: 0, work: 0, slice: 0, stretched: 0, slices: 0, late: 0, step: [0, ''], blocks: {}, enter: 0, compile: 0, own: 0 };
@@ -186,19 +230,29 @@ export function createTrailScene(ctx) {
       stats.tier = tier;
       proxy = createBikeShadow({ bike });
       await block('scenery', dress);
+      session.on('crash', (e) => {
+        riderInput.crash = e && e.reason ? e.reason : 'crash';
+      });
       session.on('spawn', (e) => {
         pose.snap();
         now = pose.update(0, false);
         rail = NaN;
+        // the rider starts again from the bike as it stands
+        if (motion) motion.reset();
+        riderInput.crash = '';
+        riderInput.side = 0;
         if (outside) return;
         // a respawn of the session's own: the sim dropped every user force, as on a reset from the app
         if (ctx.interaction) ctx.interaction.forget();
         if (ctx.emit) ctx.emit('reset', { mode: sim.mode, x: e.station });
       });
-      await inSlices('scenery', scenery.prepare(), (done) => onProgress(SCATTER_SHARE + (1 - SCATTER_SHARE) * done));
+      await inSlices('scenery', scenery.prepare(), (done) => onProgress(SCATTER_SHARE + (1 - SCATTER_SHARE - RIDER_SHARE) * done));
       // the scenery times its own steps and knows which layer each belongs to
       const longest = scenery.timings ? scenery.timings.longest : [0, ''];
       if (longest[0] >= timings.step[0] - 0.5) timings.step = [longest[0], longest[1]];
+      // from where the scenery's line ended, to the last digit, so the progress never falls
+      const from = SCATTER_SHARE + (1 - SCATTER_SHARE - RIDER_SHARE);
+      await dressRider(inSlices, (done) => onProgress(Math.min(from + (1 - from) * done, 1)));
     } catch (error) {
       scrap();
       throw error;
@@ -215,9 +269,33 @@ export function createTrailScene(ctx) {
     onProgress(1);
   }
 
+  // The rider: skeleton, solver and motion, the figure for the tier, and where the sun casts, the outline for its shadow. A rider that
+  // cannot be made is told of once and the trail is ridden without one.
+  async function dressRider(inSlices, report) {
+    try {
+      const skeleton = createSkeleton();
+      const made = await inSlices('rider', figureSteps({ skeleton, tier: built.tier, shadow: false }), (done) => report((1 - OUTLINE_SHARE) * done));
+      // the low tier has no shadow map and its ladder only steps down
+      const outline = built.tier === 'low' ? null : await inSlices('rider', buildShapeSteps({ skeleton, tier: 'shadow' }), (done) => report(1 - OUTLINE_SHARE + OUTLINE_SHARE * done));
+      solver = createSolver(skeleton);
+      riderPose = solver.createPose();
+      motion = createMotion({ skeleton, course });
+      riderShadow = outline ? createRiderShadow({ outline, skeleton: made.skeleton }) : null;
+      for (let k = 0; k < BODY.length; k++) bodyBone[k] = skeleton.index[BODY[k][0]];
+      const eye = pointsFor(skeleton.dims).eye.p;
+      eyeAt[0] = eye[0];
+      eyeAt[1] = eye[1];
+      eyeAt[2] = eye[2];
+      figure = made;
+    } catch (error) {
+      console.error(error);
+      figure = motion = solver = riderPose = riderShadow = null;
+    }
+  }
+
   // A preparation that failed leaves nothing half built behind: the next try on this scene starts from the tables again.
   function scrap() {
-    for (const thing of [debug, scenery, proxy]) {
+    for (const thing of [debug, scenery, proxy, figure, riderShadow]) {
       try {
         if (thing) thing.dispose();
       } catch (error) {
@@ -225,12 +303,13 @@ export function createTrailScene(ctx) {
       }
     }
     course = terrain = rider = session = pose = scenery = cameras = ladder = stats = debug = proxy = built = null;
+    figure = motion = solver = riderPose = riderShadow = null;
   }
 
   // The scenery with what hangs on it, the cameras and the overlay: at the first entry, and again after an exit that gave it up.
   function dress() {
     scenery = createScenery({ renderer: stage.renderer, scene: stage.scene, camera: stage.camera, course, scatter: built.scatter, tier: built.tier, layers: built.layers, plain: built.plain });
-    cameras = createCameras({ camera: stage.camera, rig, course, scenery, sim, parts: () => ctx.parts });
+    cameras = createCameras({ camera: stage.camera, rig, course, scenery, sim, parts: () => ctx.parts, rider: riderView });
     debug = createDebug({ trail: { course, session, rider, cameras, stats }, scenery, stage, bike, app });
   }
 
@@ -311,8 +390,14 @@ export function createTrailScene(ctx) {
     map.render = function (lights, scene, camera) {
       // the proxy is in the scene for this pass only, so the picture never draws it
       if (proxied) proxy.show(true);
+      // the rider's outline follows the bones the renderer has just posed for this frame
+      if (riderShadow && riderView.shown) {
+        riderShadow.update();
+        riderShadow.show(true);
+      }
       pass.call(this, lights, scene, camera);
       proxy.show(false);
+      if (riderShadow) riderShadow.show(false);
       // switched off while the debug overlay counts the layers one by one
       if (!this.autoUpdate) return;
       stats.shadowCalls = counted.calls;
@@ -329,8 +414,9 @@ export function createTrailScene(ctx) {
     cameras.update(0, now, session);
     scenery.update(0, now, camera);
     try {
-      // the renderer compiles hidden objects too: the studio's own ground is left out, and the shadow proxy, which only the depth material draws
-      const roots = scene.children.filter((o) => o !== proxy.group && o.visible);
+      // the renderer compiles hidden objects too: the studio's own ground is left out, and the shadow proxy, which only the depth material draws;
+      // a hidden rider is compiled all the same, so showing it later needs no program
+      const roots = scene.children.filter((o) => o !== proxy.group && (o.visible || (figure && o === figure.group)));
       const all = async () => {
         // off the main thread where the browser can; elsewhere the programs are made here and the first frame waits for the driver
         if (renderer.extensions.has('KHR_parallel_shader_compile')) await Promise.race([Promise.all(roots.map((o) => renderer.compileAsync(o, camera, scene))), new Promise((resolve) => setTimeout(resolve, COMPILE_LIMIT))]);
@@ -401,11 +487,20 @@ export function createTrailScene(ctx) {
       beforeStep(FREEZE_STEP);
       sim.settle(FREEZE_STEP);
       now = pose.update(FREEZE_STEP, false);
+      if (figure && riderShown) {
+        if (!frozenPoses) {
+          frozenPoses = Object.create(sim.poses);
+          for (const name of TURNED) frozenPoses[name] = { p: [0, 0, 0], q: [0, 0, 0, 1] };
+        }
+        pose.turned(sim.poses, frozenPoses);
+        ride(FREEZE_STEP, frozenPoses);
+      }
       // the camera and the scenery ride along: the still has the clock, the light and the trees of a ride to this place
       cameras.update(FREEZE_STEP, now, session);
       scenery.update(FREEZE_STEP, now, stage.camera);
     }
     app.set('paused', true);
+    riderClock = sim.time;
     froze = true;
     still = STILL_FRAMES;
   }
@@ -430,6 +525,14 @@ export function createTrailScene(ctx) {
       if (o.isMesh) flags.set(o, o.castShadow);
     });
     hookBike(true);
+    if (figure) {
+      stage.scene.add(figure.group);
+      if (riderShadow) stage.scene.add(riderShadow.group);
+      for (const material of figure.materials) scenery.attach(material);
+      if (options.rider !== undefined) riderShown = options.rider !== false;
+      figure.group.visible = riderShown;
+      riderClock = sim.time;
+    }
     sunCast = stage.sun.castShadow;
     if (!ownImpulse) {
       ownImpulse = sim.applyImpulse;
@@ -476,6 +579,10 @@ export function createTrailScene(ctx) {
         rider.assist = !!on;
         return rider.assist;
       },
+      // the rider drawn on the bike; hidden, the ride is drawn as before it had one
+      get riderShown() { return !!figure && riderShown; },
+      showRider,
+      riderView,
       replay,
       // for tools: the bike put at `at` metres as the address parameter does it, optionally under another camera
       freeze(at, cam) {
@@ -567,6 +674,16 @@ export function createTrailScene(ctx) {
       if (!scenery.plain) material.dispose();
     }
     hooked.clear();
+    if (figure) {
+      for (const material of figure.materials) scenery.detach(material);
+      // out of the scene with its buffers, programs and bone texture; the same objects are sent again at the next entry
+      figure.dispose();
+      if (riderShadow) {
+        stage.scene.remove(riderShadow.group);
+        riderShadow.release();
+      }
+      riderView.shown = false;
+    }
     for (const [mesh, was] of flags) mesh.castShadow = was;
     flags.clear();
     // the scene manager puts the sun back as well; the renderer has to see it before the studio's first shadow pass
@@ -633,16 +750,45 @@ export function createTrailScene(ctx) {
   function place(state, dtReal) {
     now = pose.update(dtReal, intent.held || !!settings.paused);
     space.set(now.matrix, now);
-    bike.root.matrix.fromArray(now.matrix);
-    bike.root.matrixWorldNeedsUpdate = true;
     if (shownFrom !== state) {
-      // inherits everything from the app's state; only the three turned bodies are its own
+      // inherits everything from the app's state; the three turned bodies, the saddle, the pedals and the levers are its own
       shownFrom = state;
       shown = Object.create(state);
       shown.poses = Object.create(state.poses);
       for (const name of TURNED) shown.poses[name] = { p: [0, 0, 0], q: [0, 0, 0, 1] };
+      if (state.act) shown.act = Object.create(state.act);
     }
     pose.turned(state.poses, shown.poses);
+    // the motion reads the physics' saddle and pedals: last frame's drawn ones would lower the saddle again every frame
+    const poses = shown.poses;
+    poses.saddle = state.poses.saddle;
+    poses.pedalL = state.poses.pedalL;
+    poses.pedalR = state.poses.pedalR;
+    // the rider's clock is the sim's: still while paused, slowed with the time scale
+    const dt = sim.time > riderClock ? sim.time - riderClock : 0;
+    riderClock = sim.time;
+    const on = !!figure && riderShown;
+    let matrix = now.matrix;
+    if (on) {
+      ride(dt, shown.poses);
+      if (motion.state.tilt !== 0) matrix = motion.tilt(now.matrix, tilted);
+      figure.setPose(riderPose, matrix);
+      seen(matrix);
+    }
+    riderView.shown = on;
+    drawnMatrix = matrix;
+    // the drawn saddle on the drawn dropper and the pedals turned under the soles; the sim's own while no rider is drawn
+    if (on) {
+      poses.saddle = riderDrawn.saddle;
+      poses.pedalL = riderDrawn.pedalL;
+      poses.pedalR = riderDrawn.pedalR;
+    }
+    if (state.act) {
+      const lever = state.act.dropperLever;
+      shown.act.dropperLever = on && motion.targets.thumb > lever ? motion.targets.thumb : lever;
+    }
+    bike.root.matrix.fromArray(matrix);
+    bike.root.matrixWorldNeedsUpdate = true;
     const tyre = sim.telemetry.tyre;
     press(0, tyre.rear, shown.poses.rearWheel.p, WHEEL.rear.tyreRadius);
     press(1, tyre.front, shown.poses.frontWheel.p, WHEEL.front.tyreRadius);
@@ -653,7 +799,7 @@ export function createTrailScene(ctx) {
   function press(i, tyre, hub, radius) {
     const { trailTyreHub, trailTyreAt, trailTyreUp } = scenery.tyres;
     const reach = trailTyreHub.value[i];
-    const m = now.matrix;
+    const m = drawnMatrix;
     if (!tyre.active || !tyreGround(course, m, tyre.point, contact)) {
       reach.w = 0;
       return;
@@ -667,12 +813,92 @@ export function createTrailScene(ctx) {
     trailTyreUp.value[i].set(contact[3], contact[4], contact[5]);
   }
 
+  // One frame of the rider: the motion's targets from the drawn bike, the pose solved for them, the drawn saddle and pedals.
+  function ride(dt, poses) {
+    const input = riderInput;
+    input.poses = poses;
+    input.q = sim.q;
+    input.telemetry = sim.telemetry;
+    input.controls = sim.controls;
+    input.pose = now;
+    input.rider = rider.state;
+    input.phase = session.phase;
+    motion.update(dt, input);
+    solver.solve(motion.targets, riderPose);
+    motion.drawn(poses, sim.q, riderDrawn);
+  }
+
+  // The point of bone k's sphere (BODY) or of the eye (k = -1) in the world, into out at o: through the solved pose and the drawn matrix,
+  // or the crash frame while the rider is off the bike.
+  function worldPoint(m, k, out, o) {
+    const b = k < 0 ? bodyBone[3] : bodyBone[k];
+    const at = k < 0 ? eyeAt : bodyAt;
+    const i = k < 0 ? 0 : k * 3;
+    const ox = at[i], oy = at[i + 1], oz = at[i + 2];
+    const wp = riderPose.wp, wq = riderPose.wq;
+    const qx = wq[b * 4], qy = wq[b * 4 + 1], qz = wq[b * 4 + 2], qw = wq[b * 4 + 3];
+    const tx = 2 * (qy * oz - qz * oy), ty = 2 * (qz * ox - qx * oz), tz = 2 * (qx * oy - qy * ox);
+    const x = wp[b * 3] + ox + qw * tx + (qy * tz - qz * ty);
+    const y = wp[b * 3 + 1] + oy + qw * ty + (qz * tx - qx * tz);
+    const z = wp[b * 3 + 2] + oz + qw * tz + (qx * ty - qy * tx);
+    out[o] = m[0] * x + m[4] * y + m[8] * z + m[12];
+    out[o + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+    out[o + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+  }
+
+  // Where the rider is in the world this frame, for the cameras (riderView).
+  function seen(matrix) {
+    const m = riderPose.rooted ? riderPose.root : matrix;
+    const view = riderView;
+    const sp = view.spheres;
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let k = 0; k < BODY.length; k++) {
+      worldPoint(m, k, sp, k * 4);
+      const r = sp[k * 4 + 3];
+      x0 = Math.min(x0, sp[k * 4] - r);
+      x1 = Math.max(x1, sp[k * 4] + r);
+      y0 = Math.min(y0, sp[k * 4 + 1] - r);
+      y1 = Math.max(y1, sp[k * 4 + 1] + r);
+      z0 = Math.min(z0, sp[k * 4 + 2] - r);
+      z1 = Math.max(z1, sp[k * 4 + 2] + r);
+    }
+    view.centre[0] = 0.5 * (x0 + x1);
+    view.centre[1] = 0.5 * (y0 + y1);
+    view.centre[2] = 0.5 * (z0 + z1);
+    view.radius = 0.5 * Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0));
+    worldPoint(m, -1, view.eye, 0);
+    // the head's own axes: +X where the face looks, +Y up through the crown
+    const h = bodyBone[3] * 4;
+    const wq = riderPose.wq;
+    const qx = wq[h], qy = wq[h + 1], qz = wq[h + 2], qw = wq[h + 3];
+    const fx = 1 - 2 * (qy * qy + qz * qz), fy = 2 * (qx * qy + qz * qw), fz = 2 * (qx * qz - qy * qw);
+    const ux = 2 * (qx * qy - qz * qw), uy = 1 - 2 * (qx * qx + qz * qz), uz = 2 * (qy * qz + qx * qw);
+    view.forward[0] = m[0] * fx + m[4] * fy + m[8] * fz;
+    view.forward[1] = m[1] * fx + m[5] * fy + m[9] * fz;
+    view.forward[2] = m[2] * fx + m[6] * fy + m[10] * fz;
+    view.up[0] = m[0] * ux + m[4] * uy + m[8] * uz;
+    view.up[1] = m[1] * ux + m[5] * uy + m[9] * uz;
+    view.up[2] = m[2] * ux + m[6] * uy + m[10] * uz;
+  }
+
+  // Shows or hides the rider; shown again it starts from the bike as it stands. Returns what is shown.
+  function showRider(on) {
+    const want = !!on;
+    if (figure && want && !riderShown) motion.reset();
+    riderShown = want;
+    if (figure) figure.group.visible = want;
+    return !!figure && riderShown;
+  }
+
   // An impulse from the owner's tools. The physics keeps the bike upright, so a blow across the trail that would put it down is the
   // session's to call a crash, and the pose draws the fall; the part along the trail and up is the physics' alone.
   function blow(body, point, impulse, options) {
     ownImpulse(body, point, impulse, options);
     const dv = impulse[2] / (BIKE_MASS + sim.controls.riderMass);
-    if (session.knock(dv)) pose.fall(dv);
+    if (session.knock(dv)) {
+      pose.fall(dv);
+      riderInput.side = dv > 0 ? 1 : -1;
+    }
   }
 
   // The cameras run the rig: under a shot it takes on the shot's view after each frame, so a command to it (a drag, a pinch, a view)

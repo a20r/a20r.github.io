@@ -1,6 +1,7 @@
 // Owner: W10. The bike's shadow on the weaker tiers: one low mesh per rigid body, posed from the bodies of the model and drawn in the shadow pass only.
+// The rider's shadow on every tier with a sun that casts: the figure's coarse outline, skinned here from its posed bones.
 
-import { BufferAttribute, BufferGeometry, Group, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, DynamicDrawUsage, Group, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from 'three';
 import { WHEEL, DRIVE, FORK, SHOCK, PT, TUBE, DROPPER } from '../spec.js';
 
 const SIDES = 6; // of a tube
@@ -219,6 +220,72 @@ export function createBikeShadow({ bike }) {
       for (const [mesh] of pairs) mesh.geometry.dispose();
       material.dispose();
       pairs.length = 0;
+      group.clear();
+    },
+  };
+}
+
+// The rider in the shadow pass: one mesh of the outline (shape.js at its 'shadow' level, made in the same bind pose as the figure),
+// skinned on the CPU from the bones the renderer has just posed, so the pass draws it with the depth program every plain caster shares.
+// outline: { position, skinIndex, skinWeight, index }; skeleton: the figure's Skeleton, whose boneMatrices take bind space to world.
+export function createRiderShadow({ outline, skeleton }) {
+  const group = new Group();
+  group.name = 'trail-rider-shadow';
+  group.visible = false;
+  const material = new MeshBasicMaterial({ color: 0x000000 });
+  const bind = outline.position;
+  const si = outline.skinIndex;
+  const sw = outline.skinWeight;
+  const n = bind.length / 3;
+  const geometry = new BufferGeometry();
+  const position = new BufferAttribute(new Float32Array(n * 3), 3);
+  position.setUsage(DynamicDrawUsage);
+  geometry.setAttribute('position', position);
+  geometry.setIndex(new BufferAttribute(outline.index, 1));
+  const mesh = new Mesh(geometry, material);
+  mesh.name = 'trail-rider-shadow-body';
+  mesh.castShadow = true;
+  mesh.matrixAutoUpdate = false;
+  // its vertices are in the world already and move every frame
+  mesh.frustumCulled = false;
+  group.add(mesh);
+  const out = position.array;
+
+  return {
+    group,
+    calls: 1,
+    triangles: outline.index.length / 3,
+    // Poses the outline from the bone matrices of this frame: the renderer has updated them before its shadow pass.
+    update() {
+      const B = skeleton.boneMatrices;
+      for (let v = 0, a = 0, w4 = 0; v < n; v++, a += 3, w4 += 4) {
+        const x = bind[a], y = bind[a + 1], z = bind[a + 2];
+        let ox = 0, oy = 0, oz = 0;
+        for (let k = 0; k < 4; k++) {
+          const w = sw[w4 + k];
+          if (w === 0) continue;
+          const o = si[w4 + k] * 16;
+          ox += w * (B[o] * x + B[o + 4] * y + B[o + 8] * z + B[o + 12]);
+          oy += w * (B[o + 1] * x + B[o + 5] * y + B[o + 9] * z + B[o + 13]);
+          oz += w * (B[o + 2] * x + B[o + 6] * y + B[o + 10] * z + B[o + 14]);
+        }
+        out[a] = ox;
+        out[a + 1] = oy;
+        out[a + 2] = oz;
+      }
+      position.needsUpdate = true;
+    },
+    show(on) {
+      group.visible = !!on;
+    },
+    // Hands the renderer its buffers back; they are sent again when the outline next casts.
+    release() {
+      geometry.dispose();
+      material.dispose();
+    },
+    dispose() {
+      geometry.dispose();
+      material.dispose();
       group.clear();
     },
   };

@@ -29,7 +29,8 @@ const KEYS = [
   ['[ and ]', 'Cruise speed'],
   ['Q', 'Auto rider'],
   ['X', 'Slow motion while held'],
-  ['R', 'Back to the last station'],
+  ['R', 'Show or hide the rider'],
+  ['Shift R', 'Back to the last station'],
 ];
 const LET_GO = {
   back: 'Force released: it was pulling the bike back up the trail.',
@@ -428,6 +429,14 @@ export function createSceneUI(app, root) {
     sync();
   }
 
+  function showRider(on, tell = false) {
+    const trail = app.trail;
+    if (!trail || !trail.showRider) return;
+    trail.showRider(on);
+    sync();
+    if (tell) say(trail.riderShown ? 'Rider shown.' : 'Rider hidden.');
+  }
+
   function setAuto(on, tell = false) {
     const trail = app.trail;
     if (!trail) return;
@@ -482,11 +491,12 @@ export function createSceneUI(app, root) {
   // a director the owner's orbit has paused is still the choice
   const directed = () => !!app.trail && (app.trail.camera === 'director' || app.trail.cameras.paused);
   const directorSw = toggle({ label: 'Director', get: directed, set: (v) => app.trail && app.trail.setCamera(v ? 'director' : 'chase') });
+  const riderSw = toggle({ label: 'Show rider', get: () => !!(app.trail && app.trail.riderShown), set: (v) => showRider(v) });
   const sheetClose = h('button', { type: 'button', class: 'btn is-icon is-quiet', 'aria-label': 'Close', title: 'Close' }, icon('close'));
   sheetClose.addEventListener('click', () => shut(true));
   const sheet = h('div', { class: 'ride-sheet glass', id: 'ride-sheet', role: 'dialog', 'aria-label': 'Ride settings', hidden: true },
     h('div', { class: 'ride-sheet-head' }, h('p', { class: 'label' }, 'Ride settings'), sheetClose),
-    autoSw.el, assistSw.el, directorSw.el, again,
+    autoSw.el, assistSw.el, directorSw.el, riderSw.el, again,
     h('p', { class: 'fine' }, 'With the auto rider off, Pedal and Brake act directly.'));
 
   function open() {
@@ -670,6 +680,7 @@ export function createSceneUI(app, root) {
     autoSw.sync();
     assistSw.sync();
     directorSw.sync();
+    riderSw.sync();
     if (trail.auto !== rode) mark();
   }
 
@@ -802,6 +813,8 @@ export function createSceneUI(app, root) {
     if (!trail) return;
     if (code === 'KeyC') nextCamera();
     else if (code === 'KeyQ') setAuto(!trail.auto, true);
+    // Shift R is the app's: back to the last station
+    else if (code === 'KeyR' && !e.shiftKey) showRider(!trail.riderShown, true);
     else if (code === 'BracketLeft') stepCruise(-1);
     else if (code === 'BracketRight') stepCruise(1);
     else if (code === 'KeyX') slow(true);
