@@ -1,4 +1,4 @@
-// Parts list with prices. The selected row opens a card with the controls that actuate that part.
+// Parts list. The selected row opens a card with the controls that actuate that part.
 
 import { h, icon, money } from './dom.js';
 import { createScope, button } from './widgets.js';
@@ -145,12 +145,9 @@ export function createPartsPane({ app, kit, frame, unframe }) {
     if (hovered && rows.has(hovered)) rows.get(hovered).li.classList.add('is-hovered');
   }
 
-  const total = PARTS.reduce((sum, p) => sum + p.price, 0);
-  const count = h('span', { class: 'pane-aside num' }, money(total));
+  const count = h('span', { class: 'pane-aside num' }, `${PARTS.length} parts`);
   const body = h('div', { class: 'pane-body', id: 'pane-parts' },
-    h('ul', { class: 'parts' }, PARTS.map((p) => row(p, true))),
-    h('p', { class: 'parts-total' }, h('span', null, `Total, ${PARTS.length} parts`), h('span', { class: 'num' }, money(total))),
-    h('p', { class: 'parts-foot' }, 'Prices as quoted for the build.'),
+    h('ul', { class: 'parts' }, PARTS.map((p) => row(p, false))),
     EXTRAS.length ? h('div', { class: 'parts-extra' },
       h('p', { class: 'label' }, 'Also on the bike'),
       h('ul', { class: 'parts' }, EXTRAS.map((p) => row(p, false)))) : null);
