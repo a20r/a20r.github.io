@@ -3,6 +3,7 @@
 import { PT, BODIES, DROPPER, DRIVE } from '../../spec.js';
 import { groundAt } from '../ground-data.js';
 import { pointsFor, LIMITS } from './skeleton.js';
+import { ANKLE_LOADED } from './solver.js';
 
 const DEG = Math.PI / 180;
 
@@ -26,10 +27,10 @@ const SWELL = 2.2; // m of rollers averaged, centred, into the height the body f
 const SLACK_LO = -SLACK, LAG_LO = -LAG;
 
 // the ready position, in a level frame at the bottom bracket
-const READY_X = -0.07; // m: hips just behind the bottom bracket
-const READY_Y = 0.81; // m: the knees about 65 degrees bent at level cranks, a ready stance rather than a squat over the saddle
-const READY_TRUNK = 28 * DEG; // the back this far above level: chest low
-const PELVIS_SHARE = 0.75; // of the trunk's bend that the pelvis takes, hinging at the hips
+const READY_X = -0.206; // of thigh plus shin: hips back behind the bottom bracket, so the rear shin stands up and its heel can drop
+const READY_Y = 0.958; // of thigh plus shin: as high as the front leg's reach lets them, well above the dropped saddle, not a squat
+const READY_TRUNK = 27 * DEG; // the back this far above level: chest low toward the bar
+const PELVIS_SHARE = 0.85; // of the trunk's bend that the pelvis takes, hinging at the hips: a flat back rather than a hunch
 const SHOULDER_BACK = 0.13; // m the shoulders keep behind the grips on level ground, so the head is not out over the bar
 const LIFT_LEAN = 0.3; // rad of lean by which that is gone: in a bend the chest stays low and the inside thigh off the nose
 const SEAT_TRUNK = 50 * DEG;
@@ -46,7 +47,7 @@ const STAND_Z = -0.03; // m toward the planted foot, in the tipped bike's plane
 const STAND_TRUNK = 86 * DEG; // upright at a stop: a lower chest crowds the arms, which push the hips up off the planted foot
 
 // weight with the terrain
-const STEEP_X = 0.25; // m back per radian of downhill slope
+const STEEP_X = 0.4; // m back per radian of downhill slope
 const STEEP_Y = 0.15; // m lower per radian
 const MOMENT_X = 0.0004; // m back per N m of the couple that lifts the front: the picture shows the body movement the physics models
 const MOMENT_MAX = 250; // N m
@@ -60,7 +61,7 @@ const SEPARATION = 0.3; // the body leans this share less than the bike in a ben
 const SEP_PEDAL = 0.6; // less of it while pedalling, which keeps the hips over the cranks and the inside thigh off the saddle
 const LEAN_HEIGHT = 0.35; // m of the hips' side shift per radian the body leans less than the bike: more brings the inside thigh onto the nose as its pedal goes down
 const KNEE_BASE = 0.12; // the knees' poles a little out: more turns the shin, and the heel in against the ankle's twist limit
-const KNEE_PEDAL = [0.2, 0.1]; // the pedal knee's pole out with the other foot down, a little more as its pedal comes forward: out twists the heel in, onto the chainstay with the pedal back and over the crank arm with it forward
+const KNEE_PEDAL = [0.2, 0.05]; // the pedal knee's pole out with the other foot down, a little more as its pedal comes forward: out twists the heel in, onto the chainstay with the pedal back and over the crank arm with it forward
 const KNEE_OUT = 0.25; // more on the inside knee per radian of lean
 const ELBOW_POLE = [-0.8, -0.25, 0.75]; // elbows back and out and a little down: bent out over the bar, not tucked to the ribs nor winging up level
 const STAND_POLE = [-0.8, -0.6, 0.3]; // astride at a stop the bent arms hang down by the sides, not back and out like a hand on the hip
@@ -69,7 +70,7 @@ const ROCK = 2.5 * DEG; // roll of the hips with each pedal stroke on the saddle
 const BOB = 0.008; // m the hips rise and fall with each stroke out of the saddle
 
 // feet
-const HEEL = 10 * DEG; // heels below the toes against the horizon on a descent
+const HEEL = 10 * DEG; // heels below the toes against the bike, standing
 const HEEL_STEEP = 0.5; // more per radian of slope
 const HEEL_BRAKE = 1.5 * DEG; // more per m/s^2 of braking
 const HEEL_MAX = 25 * DEG;
@@ -78,7 +79,9 @@ const ANKLE_SWING = 11 * DEG;
 const SPIN = 8; // rpm of the cranks from which the feet pedal rather than stand
 const PLATFORM_UP = DRIVE.pedal.bodyThickness / 2; // the sole rests on the top face of the platform
 const PLATFORM_OUT = DRIVE.pedal.qFactor; // the cleat sits over the platform's centre
-const FLEX_UP = -LIMITS.ankleFlex[0] - 0.05; // rad the ankle bends toes up at most, short of the solver's limit
+const ANKLE_FREE = -LIMITS.ankleFlex[0]; // rad the ankle bends toes up by itself; under the rider's weight on a pedal, ANKLE_LOADED
+const FLEX_UP = ANKLE_LOADED - 0.05; // rad a loaded ankle bends toes up at most, short of the solver's limit
+const FLEX_FREE = ANKLE_FREE - 0.05; // the same with a foot down or off the bike: the pedal foot turns toes down, its heel off the crank
 const FLEX_GIVE = 0.12; // rad over which the sole gives way to it
 
 // a drop: preload, extend at the lip, neutral in the air, absorb on the landing
@@ -120,10 +123,11 @@ const PRESS = 0.15; // s for the thumb to press the trigger
 const POST_TIME = 0.45; // s for the post to go down under the rider
 
 // head
-const LOOK_TIME = 1.2; // s of travel ahead the eyes are on
-const LOOK_MIN = 4; // m
+const LOOK_TIME = 2; // s of travel ahead the eyes are on
+const LOOK_MIN = 12.5; // m of trail ahead of the bottom bracket's place, eased: the eyes on the trail 10 m off or more, not on the front wheel
+const LOOK_MAX = 16.5; // m: 15 off
 const LOOK_UP = 0.2; // m above the grade line
-const LOOK_ROUGH = 0.45; // s less ahead through roots and rocks: the eyes come down to the next few metres
+const LOOK_ROUGH = 0.5; // s less ahead through roots and rocks, down to LOOK_MIN
 const LOOK_EASE = 0.25; // s
 
 // reach: the body gives way before a limb would have to straighten or fold up
@@ -302,6 +306,7 @@ export function createMotion({ skeleton, course }) {
   const LEG = dims.thigh + dims.shin;
   const ARM = dims.upperArm + dims.forearm;
   const LEG_LO = LEG_MIN * LEG, LEG_HI = LEG_MAX * LEG, ARM_LO = ARM_MIN * ARM, ARM_HI = ARM_MAX * ARM;
+  const readyX = READY_X * LEG, readyY = READY_Y * LEG; // m: the ready position scales with the legs
   const sit = points.sitR.p; // pelvis space; the left one is its mirror
   const cleat = dims.cleat; // foot space
   const grip = dims.grip; // hand space
@@ -379,6 +384,8 @@ export function createMotion({ skeleton, course }) {
     root: null,
     // world up carried into target space, so the head stays level while the bike leans (the solver's headUp)
     headUp: [0.5, 0.5, 0.5],
+    // rad each ankle may bend toes up this frame (the solver's ankleUp): more on a loaded pedal than off it
+    ankleUp: [0.5, 0.5],
   };
   const state = {
     seat: 0, // 1 seated
@@ -839,8 +846,8 @@ export function createMotion({ skeleton, course }) {
 
     // the ready position with the weight placed by the slope, the brakes and the couple
     const moment = Math.min(Math.max(input.rider.moment, -MOMENT_MAX), MOMENT_MAX);
-    let ox = READY_X + STEEP_X * slope - MOMENT_X * moment - BRAKE_X * braking;
-    let oy = READY_Y + STEEP_Y * slope - BRAKE_Y * braking - ROUGH_Y * m[ROUGH];
+    let ox = readyX + STEEP_X * slope - MOMENT_X * moment - BRAKE_X * braking;
+    let oy = readyY + STEEP_Y * slope - BRAKE_Y * braking - ROUGH_Y * m[ROUGH];
     let trunk = READY_TRUNK - ROUGH_TRUNK * m[ROUGH];
     // out of the saddle on the pedals
     ox += (PUSH_X - ox) * push;
@@ -998,7 +1005,7 @@ export function createMotion({ skeleton, course }) {
       // angle of this foot's crank past the top, forward
       const past = crank + Math.PI / 2 + (i === 0 ? Math.PI : 0);
       const toe = ANKLE_MEAN - ANKLE_SWING * Math.sin(past);
-      const stand = heel - pitch;
+      const stand = heel;
       const pedalling = -toe - pitch;
       let a = stand + (pedalling - stand) * state.pedalling;
       // a foot on the ground leaves its pedal level in the frame
@@ -1049,7 +1056,10 @@ export function createMotion({ skeleton, course }) {
     const seat = state.seat;
     const foot = state.foot;
 
-    // a shin leaning further forward than the ankle bends turns the sole and its platform toes down, so the solver need not hold it
+    // a shin leaning further forward than the ankle bends turns the sole and its platform toes down, so the solver need not hold it;
+    // with a foot going down the weight comes off the pedals and the limit comes down to FLEX_FREE
+    const free = Math.min(2 * foot, 1);
+    targets.ankleUp[0] = targets.ankleUp[1] = ANKLE_LOADED + (ANKLE_FREE - ANKLE_LOADED) * free;
     hips();
     for (let i = 0; i < 2; i++) {
       const f = targets.feet[i];
@@ -1058,7 +1068,8 @@ export function createMotion({ skeleton, course }) {
       const d = Math.sqrt(hx * hx + hy * hy + hz * hz);
       const shinLean = Math.atan2(hx, hy) + Math.acos(clamp((dims.shin * dims.shin + d * d - dims.thigh * dims.thigh) / (2 * dims.shin * d), -1, 1));
       const qx = f.q[0], qy = f.q[1], qz = f.q[2], qw = f.q[3];
-      const up = Math.atan2(2 * (qx * qy + qw * qz), 1 - 2 * (qy * qy + qz * qz)) + shinLean;
+      // the bend counted higher by what the limit came down, so FLEX_UP stands for both
+      const up = Math.atan2(2 * (qx * qy + qw * qz), 1 - 2 * (qy * qy + qz * qz)) + shinLean + (FLEX_UP - FLEX_FREE) * free;
       if (up <= FLEX_UP - FLEX_GIVE) continue;
       v[ANG] = up;
       softAt(ANG, -10, FLEX_UP, FLEX_GIVE);
@@ -1220,10 +1231,10 @@ export function createMotion({ skeleton, course }) {
     v[out + 2] = mx[8] * x + mx[9] * y + mx[10] * z;
   }
 
-  // eyes on the trail about LOOK_TIME of travel ahead, carried from the world into target space through the drawn matrix
+  // eyes on the trail about LOOK_TIME of travel ahead, 10 to 15 m, carried from the world into target space through the drawn matrix
   function look(input) {
     const dt = v[D];
-    const ahead = Math.max(LOOK_MIN, (LOOK_TIME - LOOK_ROUGH * m[ROUGH]) * Math.abs(input.telemetry.speed));
+    const ahead = Math.min(Math.max(LOOK_MIN, (LOOK_TIME - LOOK_ROUGH * m[ROUGH]) * Math.abs(input.telemetry.speed)), LOOK_MAX);
     const mx = state.tilt !== 0 ? tipped(input.pose.matrix, tipMatrix) : input.pose.matrix;
     const s = input.pose.sRef + ahead;
     const u = Math.min(Math.max((s - S0) / DS, 0), LAST);
@@ -1355,8 +1366,8 @@ export function createMotion({ skeleton, course }) {
     modes(input, phase);
     const lean = input.pose.lean;
     const foot = smooth(m[FOOT]);
-    m[OX] = READY_X + STEEP_X * input.pose.slope + (STAND_X - (STAND_Y + STEEP_X) * input.pose.slope - READY_X) * foot;
-    m[OY] = READY_Y + STEEP_Y * input.pose.slope + (STAND_Y - READY_Y - STEEP_Y * input.pose.slope) * foot;
+    m[OX] = readyX + STEEP_X * input.pose.slope + (STAND_X - (STAND_Y + STEEP_X) * input.pose.slope - readyX) * foot;
+    m[OY] = readyY + STEEP_Y * input.pose.slope + (STAND_Y - readyY - STEEP_Y * input.pose.slope) * foot;
     m[OZ] = -SEPARATION * lean * LEAN_HEIGHT * (1 - foot) + state.footSide * -STAND_Z * foot;
     m[TR] = READY_TRUNK + (STAND_TRUNK - READY_TRUNK) * foot;
     m[TR] += (SEAT_TRUNK - m[TR]) * smooth(m[SEAT]);
@@ -1392,6 +1403,7 @@ export function createMotion({ skeleton, course }) {
       leave(input);
     }
     m[CAUGHT] += dt;
+    targets.ankleUp[0] = targets.ankleUp[1] = ANKLE_FREE;
     const tc = m[CAUGHT];
     // eased by hand here: this function is too big for the compiler to inline every call, and a call left out boxes its number
     const go = tc < LET_GO_TIME ? tc / LET_GO_TIME : 1;

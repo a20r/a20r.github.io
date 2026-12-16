@@ -373,6 +373,94 @@ function checkRiding(m, label) {
   }
 }
 
+// The attack position, standing on both pedals past the start: back low, chest down, hips back and up off the saddle, heels down,
+// eyes well ahead; and how high the chest rides seated, to compare
+const SIT_TOP = [...railPoint(0.205, 0.039), 0]; // the saddle's top under the sit bones
+const LEVEL = 0.2; // the cranks count as level within this sine of their angle
+function stance(rig) {
+  const s = { n: 0, seated: [], torso: { desc: [], flat: [] }, chest: { desc: [], flat: [] }, back: { desc: [], flat: [] }, sit: [], knee: [[], []], elbow: [], elbowDown: [], heel: [[], []], look: [] };
+  s.sample = () => {
+    const { sp, motion, session } = rig;
+    const st = motion.state;
+    const fr = rig.shown.frame;
+    if (session.phase !== 'riding' || st.off || st.foot > 0.01) return;
+    const chest = bone(sp, 'neck')[1] - fr.p[1];
+    if (st.seat > 0.99) s.seated.push(chest);
+    if (st.seat > 0.01 || st.pedalling > 0.05 || rig.now.sRef < 35) return;
+    s.n++;
+    const slope = rig.now.slope;
+    const pitch = 2 * Math.atan2(fr.q[2], fr.q[3]);
+    const hip = bone(sp, 'pelvis');
+    const sl = bone(sp, 'upperArmL'), sr = bone(sp, 'upperArmR');
+    const torso = Math.atan2((sl[1] + sr[1]) / 2 - hip[1], (sl[0] + sr[0]) / 2 - hip[0]) / DEG;
+    const kind = slope < -0.05 ? 'desc' : slope > -0.02 ? 'flat' : '';
+    if (kind) {
+      s.torso[kind].push(torso);
+      s.chest[kind].push(chest);
+      s.back[kind].push(fr.p[0] - hip[0]);
+    }
+    const top = toSim(rig.drawn.saddle, SIT_TOP)[1];
+    for (const sd of [-1, 1]) s.sit.push(pointOf(sp, 'pelvis', [D.sit[0], D.sit[1], sd * D.sit[2]])[1] - top);
+    // the leg whose pedal is ahead, then the one behind
+    const leftAhead = Math.sin(rig.sim.q.crank + 1.5 * Math.PI) > 0;
+    for (const [i, sd] of [[0, 'L'], [1, 'R']]) {
+      const k = (i === 0) === leftAhead ? 0 : 1;
+      const hp = bone(sp, 'thigh' + sd), kn = bone(sp, 'shin' + sd), an = bone(sp, 'foot' + sd);
+      if (Math.abs(Math.sin(rig.sim.q.crank)) < LEVEL) s.knee[k].push(angle(sub(kn, hp), sub(an, kn)) / DEG);
+      // the sole against the bike, heel below the toes counted up
+      const toe = qrot(boneQ(sp, 'foot' + sd), [1, 0, 0]);
+      if (kind === 'desc') s.heel[k].push((Math.atan2(toe[1], Math.hypot(toe[0], toe[2])) - pitch) / DEG);
+      const sh = bone(sp, 'upperArm' + sd), el = bone(sp, 'forearm' + sd), wr = bone(sp, 'hand' + sd);
+      s.elbow.push(angle(sub(el, sh), sub(wr, el)) / DEG);
+      s.elbowDown.push(sh[1] - el[1]);
+    }
+    const eye = pointOf(sp, 'head', [D.eye[0], D.eye[1], 0]);
+    const look = motion.targets.look;
+    s.look.push(Math.hypot(look[0] - eye[0], look[2] - eye[2]));
+  };
+  return s;
+}
+
+const share = (a, p) => {
+  const b = Float64Array.from(a).sort();
+  return b[Math.round(p * (b.length - 1))];
+};
+const within = (x, lo, hi) => x >= lo && x <= hi;
+
+function checkStance(s, label) {
+  const mid = (a) => share(a, 0.5);
+  assert.ok(s.n > 1000 && s.seated.length > 100, `${label}: ${s.n} frames standing, ${s.seated.length} seated`);
+  for (const k of ['desc', 'flat']) {
+    // the back 30 to 45 degrees above level, the chest clearly lower than seated, the hips well behind the bottom bracket
+    assert.ok(within(mid(s.torso[k]), 30, 45), `${label}: the back ${mid(s.torso[k]).toFixed(1)} degrees above level (${k})`);
+    const low = mid(s.seated) - mid(s.chest[k]);
+    assert.ok(low > 0.1, `${label}: the chest ${(low / MM).toFixed(0)} mm lower than seated (${k})`);
+    assert.ok(mid(s.back[k]) > (k === 'desc' ? 0.15 : 0.1), `${label}: the hips ${(mid(s.back[k]) / MM).toFixed(0)} mm behind the bottom bracket (${k})`);
+  }
+  // up off the dropped saddle, not sitting on it
+  assert.ok(share(s.sit, 0.05) > 0.1, `${label}: the sit bones ${(share(s.sit, 0.05) / MM).toFixed(0)} mm over the saddle`);
+  // at level cranks the front knee bent 30 to 60 degrees; the rear one a little more, the hips low enough for the rollers
+  assert.ok(within(mid(s.knee[0]), 30, 60) && within(mid(s.knee[1]), 30, 70), `${label}: knees ${mid(s.knee[0]).toFixed(0)} and ${mid(s.knee[1]).toFixed(0)} degrees`);
+  // elbows bent and down, not locked and not up at the shoulders
+  assert.ok(within(mid(s.elbow), 60, 110) && share(s.elbowDown, 0.05) > 0.1, `${label}: elbows ${mid(s.elbow).toFixed(0)} degrees, ${(share(s.elbowDown, 0.05) / MM).toFixed(0)} mm under the shoulders`);
+  // heels dropped 5 to 15 degrees against the bike going down, the rear one too
+  for (const k of [0, 1]) assert.ok(within(mid(s.heel[k]), 5, 15), `${label}: the ${k ? 'rear' : 'front'} heel ${mid(s.heel[k]).toFixed(1)} degrees down`);
+  // the eyes 10 to 15 m up the trail
+  assert.ok(within(mid(s.look), 10, 15), `${label}: the eyes ${mid(s.look).toFixed(1)} m ahead`);
+}
+
+const stanceNote = (s) =>
+  `back ${['desc', 'flat'].map((k) => share(s.torso[k], 0.5).toFixed(1)).join('/')} deg, chest ${['desc', 'flat'].map((k) => ((share(s.seated, 0.5) - share(s.chest[k], 0.5)) / MM).toFixed(0)).join('/')} mm under seated, hips ${['desc', 'flat'].map((k) => (share(s.back[k], 0.5) / MM).toFixed(0)).join('/')} mm back, sit bones ${(share(s.sit, 0.05) / MM).toFixed(0)} mm up, knees ${share(s.knee[0], 0.5).toFixed(0)}/${share(s.knee[1], 0.5).toFixed(0)}, elbows ${share(s.elbow, 0.5).toFixed(0)}, heels ${share(s.heel[0], 0.5).toFixed(1)}/${share(s.heel[1], 0.5).toFixed(1)} deg, eyes ${share(s.look, 0.5).toFixed(1)} m ahead`;
+
+test('trail rider motion: standing, the rider is low over the bike with the hips back and up, heels down and the eyes ahead', (t) => {
+  const rig = makeRig({ cruise: 7 });
+  const s = stance(rig);
+  ride(rig, s, (r) => r.session.phase === 'finished', 200 / DT);
+  assert.equal(rig.session.phase, 'finished');
+  checkStance(s, 'cruise 7');
+  t.diagnostic(stanceNote(s));
+});
+
 test('trail rider motion: through the ledge and the field to a stop with a foot down', (t) => {
   const rig = makeRig({ cruise: 7, at: 500 });
   const m = meter(rig);
@@ -585,7 +673,8 @@ test('trail rider motion, slow: whole rides at cruise 5, 7 and 9', { skip: SLOW 
   for (const cruise of [5, 7, 9]) {
     const rig = makeRig({ cruise });
     const m = meter(rig);
-    ride(rig, m, stopped(1.5), 200 / DT);
+    const s = stance(rig);
+    ride(rig, { sample: () => (m.sample(), s.sample()) }, stopped(1.5), 200 / DT);
     assert.equal(rig.session.phase, 'finished', `cruise ${cruise}`);
     assert.ok(!rig.events.includes('crash') && !rig.events.includes('stall'), `cruise ${cruise}: ${rig.events.join(' ')}`);
     checkRiding(m, `cruise ${cruise}`);
@@ -594,6 +683,8 @@ test('trail rider motion, slow: whole rides at cruise 5, 7 and 9', { skip: SLOW 
     assert.ok(a.head[0] < (cruise < 9 ? 1 : 1.1) * a.bb[0], `cruise ${cruise}: head ${a.head[0].toFixed(2)} against bottom bracket ${a.bb[0].toFixed(2)} m/s^2 rms`);
     assert.ok(a.head[1] < 1.5 * a.bb[1], `cruise ${cruise}: largest head ${a.head[1].toFixed(1)} against bottom bracket ${a.bb[1].toFixed(1)} m/s^2`);
     assert.ok(rig.motion.state.foot > 0.999 && m.planted.every((g) => Math.abs(g - PLANT_UP) < SOLE), `cruise ${cruise}: a foot down at the finish`);
+    checkStance(s, `cruise ${cruise}`);
+    t.diagnostic(`cruise ${cruise}: ${stanceNote(s)}`);
     t.diagnostic(`cruise ${cruise}: residual ${(m.residual / MM).toFixed(2)} mm, knees ${m.knee.map((x) => x.toFixed(0)).join('-')}, elbows ${m.elbow.map((x) => x.toFixed(0)).join('-')}, saddle ${(m.saddle / MM).toFixed(1)} mm, lowest ${(m.low / MM).toFixed(0)} mm, pelvis ${m.pelvisStep.toFixed(2)} m/s, head ${a.head.map((x) => x.toFixed(1)).join('/')} bb ${a.bb.map((x) => x.toFixed(1)).join('/')} m/s^2 rms/max, clear ${Object.keys(CLEAR).map((k) => `${k} ${(m[k] / MM).toFixed(1)}`).join(', ')} mm`);
   }
 });

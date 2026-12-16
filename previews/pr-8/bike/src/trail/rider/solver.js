@@ -4,7 +4,7 @@ import { LIMITS } from './skeleton.js';
 
 const BLADE_CURL = 0.32; // rad the index finger bends between a free lever and one pulled to the grip
 const FOREARM_TWIST = 0.5; // share of the hand's roll the forearm takes, so the wrist does not wring
-const NECK_SHARE = 0.7; // share of the head's turn the neck takes: the neck stands up from the shoulders, the head not out on a long neck
+const NECK_SHARE = 0.45; // share of the head's turn the neck takes: the neck follows the low back forward and the head turns up on it
 const ROUNDS = 3; // passes to put a hand or foot back on its target after the wrist or ankle reached a limit
 const EPS = 1e-9;
 
@@ -17,7 +17,11 @@ const limitsOf = (t, s1, s2) => Float64Array.of(t[0], t[1], s1[0], s1[1], s2[0],
 const SPINE = limitsOf([-LIMITS.spineTwist, LIMITS.spineTwist], [-LIMITS.spineFlex[1], -LIMITS.spineFlex[0]], [-LIMITS.spineSide, LIMITS.spineSide]);
 const NECK = limitsOf([-LIMITS.neckYaw, LIMITS.neckYaw], [-LIMITS.neckPitch[1], -LIMITS.neckPitch[0]], [-LIMITS.neckRoll, LIMITS.neckRoll]);
 const HAND = limitsOf([-1.3, 1.3], [-LIMITS.wristDeviation[1], -LIMITS.wristDeviation[0]], [-LIMITS.wristFlex[1], -LIMITS.wristFlex[0]]);
-const FOOT = limitsOf([-LIMITS.ankleRoll, LIMITS.ankleRoll], [-LIMITS.ankleFlex[1], -LIMITS.ankleFlex[0]], [-LIMITS.ankleRoll, LIMITS.ankleRoll]);
+// rad the ankle bends toes up under the rider's weight (targets.ankleUp), past its own reach: a heel dropped 5 to 10 degrees behind
+// a shin leaning 40 needs 45 to 50
+export const ANKLE_LOADED = 0.85;
+const ANKLE_FREE = -LIMITS.ankleFlex[0];
+const FOOT = limitsOf([-LIMITS.ankleRoll, LIMITS.ankleRoll], [-LIMITS.ankleFlex[1], ANKLE_FREE], [-LIMITS.ankleRoll, LIMITS.ankleRoll]);
 const SHARE = Float64Array.of(1, 0.5, NECK_SHARE);
 const ALL = 0;
 const HALF = 1;
@@ -270,6 +274,7 @@ export function createTargets() {
     elbows: [Float64Array.of(-0.3, -0.5, -1), Float64Array.of(-0.3, -0.5, 1)],
     root: null,
     headUp: null, // optional: the up the head keeps level with, sim space; null keeps sim +Y
+    ankleUp: null, // optional [2]: rad each ankle may bend toes up, up to ANKLE_LOADED; null or less keeps the skeleton's limit
   };
 }
 
@@ -544,6 +549,9 @@ export function createSolver(skeleton) {
     const g = t.feet[i].p;
     unitT(t.feet[i].q);
     place(r);
+    // the toes-up limit this frame: the skeleton's own, or more for a foot the motion has loaded on its pedal
+    const up = t.ankleUp ? t.ankleUp[i] : 0;
+    FOOT[3] = up > ANKLE_FREE ? (up < ANKLE_LOADED ? up : ANKLE_LOADED) : ANKLE_FREE;
     const pole = t.knees[i];
     C[3] = pole[0];
     C[4] = pole[1];
