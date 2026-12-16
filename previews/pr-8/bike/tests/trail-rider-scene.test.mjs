@@ -1,4 +1,4 @@
-// The rider in the trail scene: on by default beside the bike's root and never under it, the address and the toggle hide it and the
+// The rider in the trail scene: hidden by default for now, beside the bike's root and never under it, the address and the toggle hide it and the
 // ride is then drawn as before it had one, and leaving the trail lets every part of it go.
 
 import test from 'node:test';
@@ -101,9 +101,13 @@ test('trail rider: drawn beside the bike, hidden by the toggle and the address, 
   const { ctx, scenes } = fakeApp();
   const { sim, stage, space, bike, app } = ctx;
   const children = stage.scene.children.length;
-  const trail = await scenes.go('trail', { at: 0, cruise: 7, tier: 'desktop' });
+  await scenes.go('trail', { at: 0, cruise: 7, tier: 'desktop' });
+  assert.equal(app.trail.riderShown, false, 'hidden by default');
+  assert.equal(named(stage.scene, 'rider').visible, false);
+  await scenes.go('studio');
+  const trail = await scenes.go('trail', { at: 0, cruise: 7, tier: 'desktop', rider: true });
   const state = { poses: sim.poses, act: { brakeFront: 0, brakeRear: 0, dropperLever: 0 }, time: sim.time, dt: 0 };
-  assert.equal(app.trail.riderShown, true, 'a rider by default');
+  assert.equal(app.trail.riderShown, true, 'shown when the address asks for it');
   const figure = named(stage.scene, 'rider');
   assert.ok(figure, 'the rider stands in the scene');
   assert.equal(figure.parent, stage.scene, 'beside the bike, not under it: picking and highlighting walk the bike root');
