@@ -17,7 +17,7 @@ const { createSolver, createTargets, createPose } = await import('../src/trail/r
 const { buildShape } = await import('../src/trail/rider/shape.js');
 const { createFigure, figureSteps, SHADOW_LAYER } = await import('../src/trail/rider/figure.js');
 
-const BUDGET = { desktop: 25000, phone: 12000, low: 6000 }; // RIDER.md 8
+const BUDGET = { desktop: 12000, phone: 12000, low: 6000 }; // RIDER2.md 4
 const GRIP_R = 0.0164; // the grip's rubber
 const skeleton = createSkeleton();
 const P = pointsFor(skeleton.dims);
