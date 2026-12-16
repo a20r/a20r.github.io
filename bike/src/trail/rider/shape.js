@@ -4,8 +4,9 @@
 
 import { ell, cone, box, band, plane, folds, cut, keep, both, compile, field, gradient, polygonise, project, decimate, adjacency, rows, qmul, qaxis, qrot, now, due, pause } from './sdf.js';
 
-// the front seam of the jersey's side panels, as the angle round the trunk from the chest (1.4 rad: a little before the side)
-const SEAM = 1.4;
+// the front seam of the jersey's side panels, as the angle round the trunk from the chest (1.15 rad: far enough forward that the
+// panels show from the front)
+const SEAM = 1.15;
 
 // Bind pose: local turns as [axis, degrees] pairs applied left to right; a riding crouch in the middle of what the motion asks for, so the
 // skin deforms least where it is seen most.
@@ -28,26 +29,27 @@ const BIND = {
 };
 
 // Kit colours (sRGB) and how each takes the light: roughness r, metalness m, the strength of the knit in the normal k. A deep teal
-// jersey with darker side panels, yoke and purple piping reads against the orange crowns and the brown litter; charcoal shorts, grey
+// jersey with darker side panels and purple piping reads against the orange crowns and the brown litter; charcoal shorts, grey
 // pads, black gloves and shoes on a gum sole; a satin slate helmet with a teal stripe, a copper mirror lens in a black frame.
 export const TONES = {
   jersey: { c: 0x18606c, r: 0.92, m: 0, k: 1 },
   panel: { c: 0x123c46, r: 0.92, m: 0, k: 1 },
   piping: { c: 0x7a48c4, r: 0.8, m: 0, k: 0.6 },
-  collar: { c: 0x15535e, r: 0.9, m: 0, k: 0.8 },
+  collar: { c: 0x123c46, r: 0.9, m: 0, k: 0.8 },
   shorts: { c: 0x222428, r: 0.95, m: 0, k: 0.7 },
   waist: { c: 0x18191b, r: 0.85, m: 0, k: 0.5 },
   sock: { c: 0x2e3238, r: 0.95, m: 0, k: 1 },
-  pad: { c: 0x3a3e44, r: 0.6, m: 0, k: 0.1 },
+  pad: { c: 0x30343a, r: 0.5, m: 0, k: 0.05 },
   padSleeve: { c: 0x151619, r: 0.9, m: 0, k: 0.8 },
   padStrap: { c: 0x7a7f88, r: 0.85, m: 0, k: 0.6 },
   glove: { c: 0x2a2c30, r: 0.78, m: 0, k: 0.35 },
   knuckle: { c: 0x141517, r: 0.6, m: 0, k: 0.1 },
   cuff: { c: 0x1c1d20, r: 0.8, m: 0, k: 0.4 },
   shoe: { c: 0x1e2023, r: 0.82, m: 0, k: 0.3 },
-  shoeStrap: { c: 0x4c5056, r: 0.75, m: 0, k: 0.2 },
-  sole: { c: 0x6f5842, r: 0.95, m: 0, k: 0 },
-  shell: { c: 0x3c4855, r: 0.4, m: 0.05, k: 0 },
+  shoeStrap: { c: 0x303337, r: 0.75, m: 0, k: 0.2 },
+  sole: { c: 0x5a4836, r: 0.95, m: 0, k: 0 },
+  shell: { c: 0x232a33, r: 0.5, m: 0.05, k: 0 },
+  chin: { c: 0x1d232a, r: 0.52, m: 0.04, k: 0 },
   block: { c: 0x1c7482, r: 0.5, m: 0.04, k: 0 },
   rim: { c: 0x17191c, r: 0.7, m: 0, k: 0.2 },
   visor: { c: 0x23272d, r: 0.5, m: 0.04, k: 0 },
@@ -61,16 +63,22 @@ export const TONES = {
 const TONE_NAMES = Object.keys(TONES);
 // The helmet's markings drawn per pixel in head space (figure.js), so their edges stay sharp on its large triangles: one colour block,
 // a stripe over the crown from behind the peak to above the strap, wider toward the back (half width w0 + grow * -x, from x < x1 and
-// y + slope * x > y0); the bars of the mouth grille (from x, at y, half height, half width, bar pitch); two slots on each side of the
-// chin bar (centres x, y of each, half length, half width, angle in degrees, from |z|); the goggle lens (centre y, half height, half
-// arc, corner radius, the nose notch's y and its half width and height).
+// y + slope * x > y0); the goggle lens (centre y, half height, half arc, corner radius, the nose notch's y and its half width and height).
 export const HELMET = {
   w0: 0.024, grow: 0.12, x1: 0.055, y0: 0.105, slope: 0.1,
-  grille: [0.165, -0.03, 0.03, 0.021, 0.0072],
-  side: [0.126, -0.014, 0.12, -0.038, 0.015, 0.0042, -24, 0.058],
-  lens: [0.068, 0.0215, 0.098, 0.011, 0.033, 0.034, 0.03],
+  lens: [0.071, 0.021, 0.09, 0.01, 0.04, 0.03, 0.026],
+  // the openings, dark inside, as the rounded boxes that cut them (centre, half sizes, corner): the face under the goggles, the eye port,
+  // the pair of vents in the chin bar (mirrored in z); the shader paints them per pixel too, as a vertex colour would smear over the
+  // flat inside's big triangles
+  face: [0.16, 0.03, 0, 0.08, 0.035, 0.068, 0.02],
+  port: [0.15, 0.072, 0, 0.07, 0.038, 0.092, 0.022],
+  vent: [0.2, -0.042, 0.01, 0.03, 0.0085, 0.003, 0.002],
+  // the lower edge: kept where y > -edge[1] - edge[0] * x, nearly level and over the nape
+  edge: [0.12, 0.07],
 };
-// the look attribute's fourth number: the jersey's panel mask (0 to 1), or these for the helmet's markings and the goggle lens
+const HF = (h) => [h[0], h[1], h[2]];
+// the look attribute's fourth number: the jersey's panel mask (0.02 on the sleeves to 1 on the trunk), or these for the helmet's markings
+// and the goggle lens
 export const HELMET_PAINT = 2;
 export const GOGGLE_PAINT = 3;
 // the kit as plain colours, for anything that reads the old names
@@ -129,48 +137,50 @@ function surfaces(d) {
   // the cloth stands a few centimetres off them, hangs below the belly when bent over and flares a little at the hem.
   const sleeve = [
     // the shoulder cap over the joint, and the sleeve from it to the cuff, loose round the arm
-    ell('upperArmR', [0.004, -0.03, 0.014], [0.072, 0.088, 0.07], 0.045),
-    cone('upperArmR', [0, -0.05, 0.002], [0.004, -0.27, 0], 0.064, 0.056, 0.03),
-    ell('upperArmR', [0.006, -0.15, 0], [0.062, 0.105, 0.06], 0.025),
-    ell('forearmR', [-0.008, 0.0, 0], [0.054, 0.058, 0.056], 0.03),
-    cone('forearmR', [0.01, 0, 0], [0.2, -0.002, 0], 0.056, 0.047, 0.026),
-    ell('forearmR', [0.075, 0.0, 0], [0.088, 0.053, 0.056], 0.022),
+    ell('upperArmR', [0.004, -0.045, 0.02], [0.068, 0.075, 0.06], 0.045),
+    cone('upperArmR', [0, -0.05, 0.002], [0.004, -0.27, 0], 0.056, 0.05, 0.03),
+    ell('upperArmR', [0.006, -0.15, 0], [0.055, 0.1, 0.053], 0.025),
+    ell('forearmR', [-0.008, 0.0, 0], [0.05, 0.052, 0.05], 0.03),
+    cone('forearmR', [0.01, 0, 0], [0.2, -0.002, 0], 0.05, 0.04, 0.026),
+    ell('forearmR', [0.075, 0.0, 0], [0.085, 0.047, 0.05], 0.022),
     // the sleeve hangs a little under the forearm
-    ell('forearmR', [0.1, -0.012, 0], [0.08, 0.046, 0.05], 0.03),
-    // gathered at the cuff, inside the glove's gauntlet
-    cone('forearmR', [0.19, -0.002, 0], [0.226, 0, 0], 0.044, 0.038, 0.014),
+    ell('forearmR', [0.1, -0.012, 0], [0.08, 0.041, 0.045], 0.03),
+    // gathered at the cuff, which ends over the glove's short gauntlet
+    cone('forearmR', [0.19, -0.002, 0], [0.226, 0, 0], 0.04, 0.037, 0.014),
     // compression folds on the inside of the elbow, gathers at the cuff, a fold or two along the upper arm
-    folds('upperArmR', [0, -0.13, 0], [0, -0.31, 0], { amp: 0.0055, lam: 0.04, wob: 0.9, R: 0.095, face: [0, 115], phase: 0.4 }),
+    folds('upperArmR', [0, -0.13, 0], [0, -0.31, 0], { amp: 0.0105, lam: 0.033, wob: 0.9, R: 0.095, face: [0, 115], phase: 0.4 }),
     folds('forearmR', [-0.02, 0, 0], [0.13, 0, 0], { amp: 0.005, lam: 0.038, wob: 0.8, R: 0.09, face: [0, 110], phase: 1.1 }),
-    folds('forearmR', [0.15, 0, 0], [0.235, 0, 0], { amp: 0.003, lam: 0.02, wob: 1.2, R: 0.08, phase: 0.2 }),
+    folds('forearmR', [0.13, 0, 0], [0.222, 0, 0], { amp: 0.004, lam: 0.022, wob: 1.2, R: 0.08, phase: 0.2 }),
     folds('upperArmR', [0, -0.02, 0], [0, -0.26, 0], { amp: 0.003, n: 3, wob: 0.5, R: 0.1, t0: 0.15, t1: 0.95, phase: 2 }),
-    // the cuff ends 9 mm inside the glove's gauntlet
-    cut(box('forearmR', [0.29, 0, 0], [0.058, 0.08, 0.08], 0.002), 0.005),
+    // the cuff's rim, a smooth hem the glove comes out of
+    cut(box('forearmR', [0.287, 0, 0], [0.058, 0.08, 0.08], 0.002), 0.006),
   ];
   const jersey = [
     // chest: a flat plate in front, broad across, the cloth standing off it and spanning the hollows
-    box('spine2', [0.0, 0.122, 0], [0.122, 0.13, 0.172], 0.085, 0.09),
+    box('spine2', [0.0, 0.112, 0], [0.122, 0.12, 0.17], 0.085, 0.09),
     // up to the collar bones, so the neckline is round
-    ell('spine2', [0.03, 0.218, 0], [0.092, 0.072, 0.15], 0.05),
+    ell('spine2', [0.03, 0.205, 0], [0.092, 0.066, 0.15], 0.05),
     // the broad back over the shoulder blades, flat across
-    ell('spine2', [-0.05, 0.15, 0], [0.072, 0.15, 0.2], 0.08),
+    ell('spine2', [-0.05, 0.12, 0], [0.07, 0.14, 0.19], 0.08),
     // the upper back filled up to the collar between the shoulder blades, so it reads as one plane and not a valley
-    ell('spine2', [-0.048, 0.24, 0], [0.056, 0.06, 0.13], 0.06),
+    ell('spine2', [-0.05, 0.215, 0], [0.055, 0.055, 0.13], 0.06),
     // trapezius: the neck comes out of a slope to the shoulders
-    ...both([cone('spine2', [-0.03, 0.262, 0.05], [-0.03, 0.238, 0.165], 0.048, 0.056, 0.06)]),
+    ...both([cone('spine2', [-0.035, 0.235, 0.05], [-0.02, 0.215, 0.165], 0.044, 0.044, 0.06)]),
     // flanks under the arms down to the waist, no pinch
-    ...both([ell('spine2', [-0.025, 0.06, 0.1], [0.098, 0.13, 0.085], 0.06)]),
+    ...both([ell('spine2', [-0.025, 0.06, 0.1], [0.098, 0.13, 0.075], 0.06)]),
     // the waist and belly, straight down from the chest
-    ell('spine1', [0.035, 0.08, 0], [0.125, 0.13, 0.162], 0.09),
+    ell('spine1', [0.035, 0.08, 0], [0.125, 0.13, 0.156], 0.09),
     // bent over, the loose front hangs straight down from the chest and stands off the belly
-    ell('spine1', [0.09, 0.0, 0], [0.07, 0.11, 0.15], 0.09),
+    ell('spine1', [0.07, 0.02, 0], [0.06, 0.11, 0.15], 0.07),
     // the hem round the hips, a little wider than the waist and as wide as the shorts' hips, so it hangs over them
-    box('pelvis', [-0.008, 0.055, 0], [0.13, 0.09, 0.186], 0.085, 0.07),
+    box('pelvis', [-0.004, 0.035, 0], [0.126, 0.11, 0.164], 0.05, 0.07),
     ...both(sleeve.filter((s) => s.op === 0 || s.op === 3)),
     // the collar up the neck into the helmet
-    T(cone('neck', [0.004, -0.04, 0], [0.016, 0.1, 0], 0.074, 0.064, 0.035), 'collar'),
+    T(cone('neck', [0.004, -0.04, 0], [0.016, 0.1, 0], 0.06, 0.054, 0.035), 'collar'),
     // folds: the cloth hangs in long folds from the chest to the hem in front and at the sides
-    folds('spine1', [0, 0.24, 0], [0, -0.08, 0], { amp: 0.0075, n: 5, wob: 0.45, R: 0.25, t0: 0.15, t1: 1, face: [0, 110], phase: 0.3 }),
+    folds('spine1', [0, 0.24, 0], [0, -0.08, 0], { amp: 0.018, n: 5, wob: 0.45, R: 0.25, t0: 0.15, t1: 1, face: [0, 110], phase: 0.3 }),
+    // drag lines from each shoulder point down across the chest toward the middle of the hem, where the bent-over rider pulls the cloth
+    ...both([folds('spine2', [0.02, 0.2, 0.15], [0.07, -0.05, 0.0], { amp: 0.015, n: 3, wob: 0.5, R: 0.09, t0: 0.1, t1: 0.9, face: [0, 80], phase: 0.7 })]),
     // a few long folds down the back from the shoulder blades
     folds('spine2', [0, 0.25, 0], [0, -0.05, 0], { amp: 0.0025, n: 5, wob: 0.4, R: 0.26, t0: 0.3, t1: 1, face: [180, 70], phase: 0.9 }),
     ...both(sleeve.filter((s) => s.op === 1)),
@@ -213,8 +223,8 @@ function surfaces(d) {
   // the knee pad: a hard shell over the knee cap and the top of the shin in a lighter charcoal, its lower half out below the shorts, on
   // a dark sleeve that is the calf 6 mm out (so the sock never shows through it) down to a light strap a hand under the knee
   const pad = [
-    T(box('shinR', [0.046, -0.06, 0], [0.033, 0.105, 0.063], 0.03, 0.006), 'pad'),
-    T(ell('shinR', [0.048, 0.008, 0], [0.045, 0.06, 0.061], 0.014), 'pad'),
+    T(box('shinR', [0.05, -0.055, 0], [0.026, 0.11, 0.058], 0.016, 0.006, [0, 0, 4]), 'pad'),
+    T(ell('shinR', [0.05, 0.012, 0], [0.036, 0.056, 0.058], 0.012), 'pad'),
     ...calf.map((c) => T(c.kind === 1 ? { ...c, ra: c.ra + 0.006, rb: c.rb + 0.006 } : { ...c, r: c.r.map((v) => v + 0.006) }, 'padSleeve')),
     cut(box('shinR', [0, 0.21, 0], [0.13, 0.12, 0.11], 0.002), 0.004),
     cut(box('shinR', [0, -0.3, 0], [0.13, 0.1, 0.11], 0.002), 0.004),
@@ -225,9 +235,9 @@ function surfaces(d) {
   const fo = d.fingers;
   const toFingers = (c) => ({ ...c, bone: 'fingersR', a: [c.a[0] - fo[0], c.a[1] - fo[1], c.a[2] - fo[2]], b: [c.b[0] - fo[0], c.b[1] - fo[1], c.b[2] - fo[2]] });
   const glove = [
-    // the gauntlet over the sleeve's cuff
-    T(cone('forearmR', [0.205, 0, 0], [0.24, 0.002, 0], 0.041, 0.037, 0.008), 'cuff'),
-    T(cone('forearmR', [0.235, 0.002, 0], [0.262, 0.004, 0], 0.034, 0.03, 0.012), 'glove'),
+    // the short gauntlet, its top inside the sleeve's cuff
+    T(cone('forearmR', [0.2, 0, 0], [0.245, 0.002, 0], 0.03, 0.031, 0.008), 'cuff'),
+    T(cone('forearmR', [0.24, 0.002, 0], [0.262, 0.004, 0], 0.032, 0.03, 0.012), 'glove'),
     T(box('handR', [0.044, 0.014, 0.004], [0.04, 0.0105, 0.04], 0.01, 0.012, [0, 0, -6]), 'glove'),
     // the padded knuckle plate on the back of the hand
     T(box('handR', [0.05, 0.022, 0.006], [0.024, 0.005, 0.032], 0.0045, 0.005, [0, 0, -8]), 'knuckle'),
@@ -276,51 +286,56 @@ function surfaces(d) {
     T(band('footR', [0.14, sy + 0.0075, 0.004], 0.084, 0.054, 0.0075, 0.003), 'sole'),
     T(box('footR', [0.03, sy + 0.0075, 0.002], [0.06, 0.0075, 0.056], 0.005), 'sole'),
     T(band('footR', [-0.035, sy + 0.0075, 0], 0.056, 0.05, 0.0075, 0.003), 'sole'),
+    // the rubber wraps up over the toe and round the heel
+    T(ell('footR', [0.198, sy + 0.017, 0.004], [0.026, 0.017, 0.05], 0.008), 'sole'),
+    T(ell('footR', [-0.064, sy + 0.017, 0], [0.022, 0.014, 0.044], 0.006), 'sole'),
     keep(plane('footR', [0, -1, 0], d.ankle), 0.002),
   ];
 
-  // ---- helmet: a full-face shell longer than it is wide, a chin bar that juts out to a blunt point, a peak tilted up, the eye port
-  // and the neck opening
+  // ---- helmet: a full-face shell little bigger than the head: a round dome, cheek pieces down the sides, a wide eye port framed by a
+  // lip with the goggles in it, the face dark in the opening under them, a narrow chin bar that juts forward from the cheeks to a point
+  // ahead of the mouth, a peak over the port; the lower edge nearly level, over the nape
+  const H = HELMET;
   const shell = [
-    // the dome, 2.5 cm over the crown, longer than it is wide or tall, its back a little lower than its brow
-    T(ell('head', [-0.004, 0.088, 0], [0.148, 0.126, 0.113], 0.03, [0, 0, 6]), 'shell'),
-    // the lower shell round the jaw and the nape
-    T(ell('head', [0.0, 0.012, 0], [0.13, 0.09, 0.104], 0.06), 'shell'),
+    // the dome, 2 cm over the crown, longer than it is wide or tall
+    T(ell('head', [-0.004, 0.094, 0], [0.128, 0.112, 0.106], 0.03, [0, 0, 5]), 'shell'),
+    // the lower shell over the nape and down the cheeks; its front stops at the face opening
+    T(ell('head', [0.03, -0.01, 0], [0.14, 0.085, 0.09], 0.04, [0, 0, -10]), 'shell'),
   ];
   const helmet = [
     ...shell,
-    // the chin bar: round the jaw from the cheeks to a blunt point 6 cm in front of the mouth, its front sloping down and forward
-    T(ell('head', [0.098, -0.034, 0], [0.078, 0.056, 0.09], 0.04, [0, 0, -12]), 'shell'),
-    T(ell('head', [0.158, -0.036, 0], [0.034, 0.06, 0.044], 0.035, [0, 0, 22]), 'shell'),
-    // its sides narrow toward the point, so it reads as a V from the front and from above
-    ...both([cut(box('head', [0.215, -0.05, 0.12], [0.06, 0.09, 0.05], 0.002, 0, [0, -32, 0]), 0.03)]),
-    // its foot turned up toward the ears
-    ...both([cut(box('head', [0.11, -0.128, 0.1], [0.12, 0.05, 0.07], 0.002, 0, [-28, 0, 0]), 0.02)]),
-    // the mouth vent: a dark recess down the point, wider at the top, barred per pixel (figure.js)
-    T(cut(box('head', [0.19, -0.03, 0], [0.016, 0.03, 0.02], 0.008, 0, [0, 0, 22]), 0.004), 'vent'),
-    // two vents over the brow, behind the peak
-    ...both([T(cut(box('head', [0.075, 0.195, 0.04], [0.03, 0.012, 0.009], 0.005, 0, [0, 0, -40]), 0.003), 'vent')]),
-    // the peak over the eye port, in the shell's colour, 7 cm past the brow and tilted up
-    T(band('head', [0.122, 0.13, 0], 0.08, 0.088, 0.0045, 0.0045, 0.022, [0, 0, 12]), 'shell'),
-    // the eye port, dark inside, and the opening for the neck
-    T(cut(box('head', [0.17, 0.069, 0], [0.085, 0.035, 0.092], 0.026), 0.008), 'liner'),
-    T(cut(ell('head', [0.0, -0.095, 0], [0.07, 0.065, 0.068]), 0.012), 'liner'),
-    keep(plane('head', [-0.12, -1, 0], 0.06), 0.008),
+    // the lip round the eye port, a centimetre proud of the shell at its sides
+    T(band('head', [0.03, 0.072, 0], 0.105, 0.1, 0.046, 0.014, 0.012), 'shell'),
+    // the chin bar: from each cheek forward and down to a point well ahead of the mouth, a bar about 5 cm tall
+    T(ell('head', [0.085, -0.045, 0], [0.11, 0.03, 0.072], 0.03), 'chin'),
+    // the face opening under the goggles, wide and dark inside: the face in the helmet's shadow
+    T(cut(box('head', HF(H.face), H.face.slice(3, 6), H.face[6]), 0.01), 'liner'),
+    // the eye port, framed by the shell round the goggles
+    T(cut(box('head', HF(H.port), H.port.slice(3, 6), H.port[6]), 0.008), 'liner'),
+    // two short vents in the front of the chin bar
+    ...both([T(cut(box('head', HF(H.vent), H.vent.slice(3, 6), H.vent[6]), 0.003), 'vent')]),
+    // two slim vents over the crown, running fore and aft
+    ...both([T(cut(box('head', [-0.01, 0.2, 0.035], [0.035, 0.012, 0.0055], 0.005), 0.003), 'vent')]),
+    // the peak over the eye port, in the shell's colour, 5 cm past the brow and tilted up
+    T(band('head', [0.1, 0.122, 0], 0.075, 0.082, 0.004, 0.004, 0.022, [0, 0, 10]), 'shell'),
+    // the opening for the neck, and the lower edge
+    T(cut(ell('head', [0.035, -0.1, 0], [0.1, 0.072, 0.07]), 0.012), 'liner'),
+    keep(plane('head', [-H.edge[0], -1, 0], H.edge[1]), 0.008),
   ];
 
-  // ---- goggles: a wide frame in the eye port, standing out of it, with a notch over the nose; the lens is drawn per pixel on its
-  // front (figure.js); behind the port the shell hides the rest
+  // ---- goggles: a wide frame in the eye port, its ends inside the shell, with a notch over the nose; the lens is drawn per pixel on
+  // its front (figure.js)
   const goggles = [
-    T(band('head', [-0.004, 0.068, 0], 0.166, 0.123, 0.03, 0.012), 'frame'),
-    cut(ell('head', [0.17, 0.034, 0], [0.03, 0.019, 0.021]), 0.008),
-    keep(plane('head', [-1, 0, 0], -0.03), 0.004),
+    T(band('head', [-0.004, 0.07, 0], 0.148, 0.1, 0.027, 0.011), 'frame'),
+    cut(ell('head', [0.15, 0.04, 0], [0.03, 0.018, 0.02]), 0.008),
+    keep(plane('head', [-1, 0, 0], -0.05), 0.004),
   ];
-  // the strap round the back of the shell, 4 mm proud of it
+  // the strap round the back of the shell, 4 mm proud of it, from behind the port's lip
   const strap = [
     ...shell.map((s) => T({ ...s, r: s.r.map((v) => v + 0.0045) }, 'strap')),
     keep(plane('head', [0.1, 1, 0], 0.09), 0.002),
-    keep(plane('head', [-0.1, -1, 0], -0.052), 0.002),
-    keep(plane('head', [1, 0, 0], 0.07), 0.004),
+    keep(plane('head', [-0.1, -1, 0], -0.054), 0.002),
+    keep(plane('head', [1, 0, 0], 0.04), 0.004),
   ];
 
   return [
@@ -410,14 +425,14 @@ function paintMarks(surf, local, mixes, out) {
     case 'glove': {
       const f = local('forearmR');
       // a purple tab on the gauntlet's strap
-      const tab = smooth(0.005, 0.0, Math.abs(f[0] - 0.222)) * smooth(-0.005, 0.01, f[1]) * smooth(0.03, 0.02, Math.abs(f[2]));
+      const tab = smooth(0.005, 0.0, Math.abs(f[0] - 0.24)) * smooth(-0.005, 0.01, f[1]) * smooth(0.03, 0.02, Math.abs(f[2]));
       add('piping', tab);
       break;
     }
     case 'helmet': {
       const h = local('head');
       // the lower edge: a dark rubber rim round the opening
-      add('rim', smooth(0.009, 0.004, h[1] + 0.12 * h[0] + 0.06));
+      add('rim', smooth(0.009, 0.004, h[1] + HELMET.edge[0] * h[0] + HELMET.edge[1]));
       break;
     }
     default:
@@ -606,8 +621,9 @@ export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
       yield* rows(nv, (v) => {
         let m = 0;
         for (let b = 0; b < bones.length; b++) if (trunk[b]) m += W[v * bones.length + b];
-        // the shader ends the side panels under the arm and draws the yoke over the shoulders, per pixel in the chest's space
-        Look[(base + v) * 4 + 3] = smooth(0.35, 0.8, m);
+        // the shader ends the side panels under the arm, per pixel in the chest's space
+        // 0.02 at least, so the shader tells the sleeves from the other garments
+        Look[(base + v) * 4 + 3] = 0.02 + 0.98 * smooth(0.35, 0.8, m);
         // the side seam by the angle round the trunk (0 at the chest, pi at the back), in the frames of the trunk's bones by weight;
         // as an arc length, so the shader draws the seam and its piping a constant width
         let ang = 0;

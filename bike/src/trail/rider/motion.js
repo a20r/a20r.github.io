@@ -8,7 +8,7 @@ import { ANKLE_LOADED } from './solver.js';
 const DEG = Math.PI / 180;
 
 // every change of mode eases over one of these
-const SEAT_TIME = 0.5; // s to sit down or to stand up
+const SEAT_TIME = 0.6; // s to sit down or to stand up: the back leans over the bars as the hips reach the saddle, arms not yanked straight
 const FOOT_TIME = 0.35; // s for a foot between its pedal and the ground
 const FOOT_WAIT = 0.8; // of the way down, where a foot waits for the hips to bring the ground within the leg's reach
 const HANG_OK = 0.002; // m short of the ground that still lets it on
@@ -33,8 +33,8 @@ const READY_TRUNK = 27 * DEG; // the back this far above level: chest low toward
 const PELVIS_SHARE = 0.85; // of the trunk's bend that the pelvis takes, hinging at the hips: a flat back rather than a hunch
 const SHOULDER_BACK = 0.13; // m the shoulders keep behind the grips on level ground, so the head is not out over the bar
 const LIFT_LEAN = 0.3; // rad of lean by which that is gone: in a bend the chest stays low and the inside thigh off the nose
-const SEAT_TRUNK = 50 * DEG;
-const SEAT_PELVIS = -24 * DEG; // relative to the frame: the pelvis rolls forward on the saddle
+const SEAT_TRUNK = 33 * DEG; // with the pelvis rolled, the back about 44 degrees up seated: leaning over the bars, elbows bent
+const SEAT_PELVIS = -28 * DEG; // relative to the frame: the pelvis rolls forward on the saddle
 const SEAT_LIFT = 0.04; // m the hips rise on their way onto or off the saddle
 const PUSH_X = 0.0; // m: pedalling out of the saddle, the hips come over the bottom bracket
 const PUSH_Y = 0.7; // low enough that the leg reaches the bottom of the stroke
@@ -54,8 +54,8 @@ const MOMENT_MAX = 250; // N m
 const BRAKE_X = 0.012; // m back per m/s^2 of braking
 const BRAKE_Y = 0.006;
 const BRAKE_MAX = 6; // m/s^2 counted
-const ROUGH_Y = 0.07; // m lower through roots and rocks
-const ROUGH_TRUNK = 10 * DEG;
+const ROUGH_X = 0.04; // m forward through roots and rocks: the rear knee less folded, the hips still over the rear wheel
+const ROUGH_Y = 0.02; // m higher there: a tall loose stance with the chest above the bar and the legs free to give, not a crouch
 const ROUGH_AHEAD = 1; // s of travel ahead that counts as rough
 const SEPARATION = 0.3; // the body leans this share less than the bike in a bend
 const SEP_PEDAL = 0.6; // less of it while pedalling, which keeps the hips over the cranks and the inside thigh off the saddle
@@ -63,7 +63,7 @@ const LEAN_HEIGHT = 0.35; // m of the hips' side shift per radian the body leans
 const KNEE_BASE = 0.12; // the knees' poles a little out: more turns the shin, and the heel in against the ankle's twist limit
 const KNEE_PEDAL = [0.2, 0.05]; // the pedal knee's pole out with the other foot down, a little more as its pedal comes forward: out twists the heel in, onto the chainstay with the pedal back and over the crank arm with it forward
 const KNEE_OUT = 0.25; // more on the inside knee per radian of lean
-const ELBOW_POLE = [-0.8, -0.25, 0.75]; // elbows back and out and a little down: bent out over the bar, not tucked to the ribs nor winging up level
+const ELBOW_POLE = [-0.8, -0.25, 0.5]; // elbows back and out and a little down: a few cm outside the grips, not tucked to the ribs nor winging out past the bar ends
 const STAND_POLE = [-0.8, -0.6, 0.3]; // astride at a stop the bent arms hang down by the sides, not back and out like a hand on the hip
 const ELBOW_OUT = 0.5;
 const ROCK = 2.5 * DEG; // roll of the hips with each pedal stroke on the saddle
@@ -846,9 +846,9 @@ export function createMotion({ skeleton, course }) {
 
     // the ready position with the weight placed by the slope, the brakes and the couple
     const moment = Math.min(Math.max(input.rider.moment, -MOMENT_MAX), MOMENT_MAX);
-    let ox = readyX + STEEP_X * slope - MOMENT_X * moment - BRAKE_X * braking;
-    let oy = readyY + STEEP_Y * slope - BRAKE_Y * braking - ROUGH_Y * m[ROUGH];
-    let trunk = READY_TRUNK - ROUGH_TRUNK * m[ROUGH];
+    let ox = readyX + STEEP_X * slope - MOMENT_X * moment - BRAKE_X * braking + ROUGH_X * m[ROUGH];
+    let oy = readyY + STEEP_Y * slope - BRAKE_Y * braking + ROUGH_Y * m[ROUGH];
+    let trunk = READY_TRUNK;
     // out of the saddle on the pedals
     ox += (PUSH_X - ox) * push;
     oy += (PUSH_Y - oy) * push;

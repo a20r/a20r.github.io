@@ -14,6 +14,7 @@ export const SHADOW_LAYER = 7;
 const KNIT = `
 uniform mat4 riderHead;
 uniform mat4 riderChest;
+uniform mat4 riderNeck;
 varying vec4 vRiderLook;
 varying vec3 vRiderBind;
 varying float vRiderSeam;
@@ -29,6 +30,15 @@ float riderNoise( vec3 x ) {
 	return mix( mix( mix( riderHash( i ), riderHash( i + vec3( 1, 0, 0 ) ), f.x ), mix( riderHash( i + vec3( 0, 1, 0 ) ), riderHash( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
 		mix( mix( riderHash( i + vec3( 0, 0, 1 ) ), riderHash( i + vec3( 1, 0, 1 ) ), f.x ), mix( riderHash( i + vec3( 0, 1, 1 ) ), riderHash( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z );
 }
+// distances to an ellipsoid (radii r) and a rounded box (half sizes h, corner c) about the origin, for the helmet's openings
+float riderEll( vec3 p, vec3 r ) {
+	float k0 = length( p / r );
+	return k0 * ( k0 - 1.0 ) / max( length( p / ( r * r ) ), 1e-6 );
+}
+float riderBox( vec3 p, vec3 h, float c ) {
+	vec3 q = abs( p ) - h + c;
+	return length( max( q, 0.0 ) ) + min( max( q.x, max( q.y, q.z ) ), 0.0 ) - c;
+}
 // the fine grain of the cloth: noise only, so it never lines up into a grid
 float riderKnit( vec3 p ) {
 	return 0.6 * riderNoise( p * 900.0 ) + 0.4 * riderNoise( p * 380.0 );
@@ -43,15 +53,14 @@ const lin = (hex) => [16, 8, 0].map((k) => {
 const glsl = (v) => `vec3( ${v.map((x) => x.toFixed(5)).join(', ')} )`;
 const SHELL = lin(TONES.shell.c);
 const H = HELMET;
-// the yoke's lower edge in the chest's space: its height at the middle, how much it drops toward the front and back, and the shoulder
-// seam's distance from the middle
-const YOKE = [0.19, -0.1, 0.2];
-// The helmet's markings in head space at the bind pose: its stripe, the bars of its mouth grille and the slots on the chin bar's
-// sides, shaded as the shell under them; on the goggles, the lens inside its frame, dark at the top going to copper, with a band of sky.
+// The helmet's markings in head space at the bind pose: its stripe, shaded as the shell under it; on the goggles, the lens inside its
+// frame, dark at the top going to copper, with a band of sky.
 const lensA = lin(TONES.lens.c);
 const lensB = lin(TONES.lensTop.c);
+const v3 = (a) => `vec3( ${a.map((x) => x.toFixed(4)).join(', ')} )`;
 const MARKS = `
 	float riderLens = 0.0;
+	float riderDark = 0.0;
 	if ( vRiderLook.w > 1.5 ) {
 		vec3 helmetP = ( riderHead * vec4( vRiderBind, 1.0 ) ).xyz;
 		vec3 helmetF = fwidth( helmetP );
@@ -74,53 +83,63 @@ const MARKS = `
 				* ( 1.0 - smoothstep( ${H.x1.toFixed(4)} - helmetA, ${H.x1.toFixed(4)} + helmetA, helmetP.x ) )
 				* smoothstep( ${H.y0.toFixed(4)} - helmetA, ${H.y0.toFixed(4)} + helmetA, helmetP.y + ${H.slope.toFixed(4)} * helmetP.x );
 			diffuseColor.rgb = mix( diffuseColor.rgb, ${glsl(lin(TONES.block.c))} * min( helmetShade, 1.2 ), helmetS );
-			// the grille's bars across the dark of the mouth vent
-			float grilleIn = step( ${H.grille[0].toFixed(4)}, helmetP.x ) * step( abs( helmetP.y - ${H.grille[1].toFixed(4)} ), ${H.grille[2].toFixed(4)} ) * step( abs( helmetP.z ), ${H.grille[3].toFixed(4)} );
-			float grilleT = fract( ( helmetP.y - ${H.grille[1].toFixed(4)} ) / ${H.grille[4].toFixed(4)} + 0.5 );
-			float grilleBar = smoothstep( 0.62, 0.7, grilleT ) * ( 1.0 - smoothstep( 0.9, 0.98, grilleT ) );
-			diffuseColor.rgb = mix( diffuseColor.rgb, ${glsl(SHELL)} * 0.7, grilleIn * grilleBar );
-			// two slots on each side of the chin bar, seen along the head's width
-			vec2 sideD = vec2( cos( ${((H.side[6] * Math.PI) / 180).toFixed(4)} ), sin( ${((H.side[6] * Math.PI) / 180).toFixed(4)} ) );
-			vec2 sideA = helmetP.xy - vec2( ${H.side[0].toFixed(4)}, ${H.side[1].toFixed(4)} );
-			vec2 sideB = helmetP.xy - vec2( ${H.side[2].toFixed(4)}, ${H.side[3].toFixed(4)} );
-			float sideS = min( max( abs( dot( sideA, sideD ) ) - ${H.side[4].toFixed(4)}, abs( dot( sideA, vec2( - sideD.y, sideD.x ) ) ) - ${H.side[5].toFixed(4)} ),
-				max( abs( dot( sideB, sideD ) ) - ${H.side[4].toFixed(4)}, abs( dot( sideB, vec2( - sideD.y, sideD.x ) ) ) - ${H.side[5].toFixed(4)} ) );
-			float sideIn = ( 1.0 - smoothstep( - helmetA, helmetA, sideS ) ) * smoothstep( ${H.side[7].toFixed(4)}, ${(H.side[7] + 0.01).toFixed(4)}, abs( helmetP.z ) );
-			diffuseColor.rgb = mix( diffuseColor.rgb, ${glsl(lin(TONES.vent.c))}, sideIn );
+			// inside the face opening, the eye port and the vents (a pair mirrored in z): dark whatever the light, as a face deep in a helmet is
+			float helmetIn = min( riderBox( helmetP - ${v3(H.face.slice(0, 3))}, ${v3(H.face.slice(3, 6))}, ${H.face[6].toFixed(4)} ),
+				min( riderBox( helmetP - ${v3(H.port.slice(0, 3))}, ${v3(H.port.slice(3, 6))}, ${H.port[6].toFixed(4)} ),
+					riderBox( vec3( helmetP.x, helmetP.y, abs( helmetP.z ) ) - ${v3(H.vent.slice(0, 3))}, ${v3(H.vent.slice(3, 6))}, ${H.vent[6].toFixed(4)} ) ) );
+			riderDark = 1.0 - smoothstep( 0.0005, 0.0035, helmetIn );
+			diffuseColor.rgb = mix( diffuseColor.rgb, ${glsl(lin(TONES.liner.c))}, riderDark );
 		}
 	}
 `;
-// The jersey's dark side panels from the hem to under the arm, a yoke over the shoulders front and back, and the purple piping on
-// their edges, from the bind-space position in the chest's space, so their edges stay sharp whatever the size of the triangles under
-// them. The teal's own value scales the purple, so it keeps the shading of the folds.
+// The jersey's colour blocks, per pixel in the chest's space so their edges stay sharp whatever the size of the triangles under them:
+// raglan sleeves a shade darker, their seam running from the collar down to the armpit front and back; dark side panels from the hem up
+// to under the arm, wrapping onto the front so they slim the waist, purple piping on their front edge; a dark crew collar round the foot
+// of the neck (in the neck's space), the neck above it in the helmet's shadow. The teal's own value scales the purple, so it keeps the
+// shading of the folds.
+const RAGLAN = [0.055, 0.7, 0.29]; // the seam's distance from the middle at the collar, its run outward per metre down, the collar's height
+const PANEL = 0.13; // the side panel's width back from its front seam, metres of arc
+// the collar's lower edge in the neck's space (height at the middle, rise per metre back), its height, and how far round the neck it reaches
+const COLLAR = [-0.012, -0.28, 0.024, 0.095];
 const PANELS = `
 	if ( vRiderLook.w > 0.01 && vRiderLook.w < 1.5 ) {
 		vec3 chestP = ( riderChest * vec4( vRiderBind, 1.0 ) ).xyz;
 		float chestA = fwidth( chestP.y ) + 0.0004;
 		float panelTrunk = smoothstep( 0.2, 0.6, vRiderLook.w );
-		// the side panel runs 9 cm back from the front seam, the piping just in front of the seam
 		float panelA = fwidth( vRiderSeam ) + 0.0004;
 		float panelLow = 1.0 - smoothstep( 0.15 - chestA, 0.15 + chestA, chestP.y );
-		float panelSide = smoothstep( - panelA, panelA, vRiderSeam ) * ( 1.0 - smoothstep( 0.09 - panelA, 0.09 + panelA, vRiderSeam ) ) * panelLow;
+		float panelSide = smoothstep( - panelA, panelA, vRiderSeam ) * ( 1.0 - smoothstep( ${PANEL.toFixed(3)} - panelA, ${PANEL.toFixed(3)} + panelA, vRiderSeam ) ) * panelLow;
 		float panelPipe = ( 1.0 - smoothstep( 0.004 - panelA, 0.004 + panelA, abs( vRiderSeam + 0.004 ) ) ) * panelLow;
-		// the yoke from the collar to a hand under it, across the chest and the back to the shoulder seams
-		float yokeY = ${YOKE[0].toFixed(4)} + ${YOKE[1].toFixed(4)} * abs( chestP.x );
-		float yokeIn = 1.0 - smoothstep( ${YOKE[2].toFixed(4)} - chestA, ${YOKE[2].toFixed(4)} + chestA, abs( chestP.z ) );
-		float yoke = smoothstep( yokeY - chestA, yokeY + chestA, chestP.y ) * yokeIn;
-		float yokePipe = ( 1.0 - smoothstep( 0.003 - chestA, 0.003 + chestA, abs( chestP.y - yokeY + 0.004 ) ) ) * yokeIn;
-		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.24, 0.34, 0.38 ), max( panelSide, yoke ) * panelTrunk );
-		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.194, 0.065, 0.552 ) * ( vColor.g / 0.1144 ), max( panelPipe, yokePipe ) * panelTrunk );
+		// the raglan seam: positive on the shoulder's side
+		float raglanD = abs( chestP.z ) - ${RAGLAN[0].toFixed(3)} - ${RAGLAN[1].toFixed(3)} * ( ${RAGLAN[2].toFixed(3)} - chestP.y );
+		float raglanA = fwidth( raglanD ) + 0.0004;
+		float raglan = smoothstep( - raglanA, raglanA, raglanD );
+		vec3 neckP = ( riderNeck * vec4( vRiderBind, 1.0 ) ).xyz;
+		float neckY = neckP.y - ${COLLAR[0].toFixed(3)} - ${COLLAR[1].toFixed(3)} * neckP.x;
+		float neckA = fwidth( neckY ) + 0.0004;
+		float neckR = 1.0 - smoothstep( ${COLLAR[3].toFixed(3)}, ${(COLLAR[3] + 0.01).toFixed(3)}, length( neckP.xz ) );
+		float collar = smoothstep( - neckA, neckA, neckY ) * neckR * panelTrunk;
+		float throat = smoothstep( ${COLLAR[2].toFixed(3)} - neckA, ${COLLAR[2].toFixed(3)} + 0.02, neckY ) * neckR * panelTrunk;
+		// the sleeve's own weight only where it is nearly all sleeve: the trunk's weight fades over big triangles that the raglan seam crosses
+		float sleeve = max( raglan, 1.0 - smoothstep( 0.021, 0.1, vRiderLook.w ) );
+		diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.58, 0.68, 0.72 ), sleeve );
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.3, 0.4, 0.44 ), max( panelSide * panelTrunk, collar ) );
+		diffuseColor.rgb *= 1.0 - 0.5 * throat;
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.194, 0.065, 0.552 ) * ( vColor.g / 0.1144 ), panelPipe * panelTrunk );
 	}
 `;
 const BUMP = `
 	// only where a pixel is a few millimetres of cloth or less: farther off the knit is finer than a pixel and would sparkle
 	float knitPx = length( fwidth( vRiderBind ) );
-	float knitK = vRiderLook.z * ( 1.0 - smoothstep( 0.0012, 0.0035, knitPx ) );
+	float knitK = vRiderLook.z * ( 1.0 - smoothstep( 0.0008, 0.0022, knitPx ) );
 	// soft creases and crumple of the cloth, larger than the knit, fading out before they are finer than a pixel
 	float foldK = vRiderLook.z * clamp( 1.6 - knitPx * 90.0, 0.0, 1.0 );
 	if ( knitK + foldK > 0.01 ) {
 		float foldWarp = riderNoise( vRiderBind * 11.0 );
-		float foldBand = sin( vRiderBind.y * 85.0 + vRiderBind.x * 30.0 + foldWarp * 7.0 ) * smoothstep( 0.4, 0.8, riderNoise( vRiderBind * 6.0 + 3.0 ) );
+		// on the jersey's trunk the creases hang down, across the sleeves and the shorts they bunch round the limb
+		float foldHang = vRiderLook.w > 0.01 && vRiderLook.w < 1.5 ? smoothstep( 0.2, 0.6, vRiderLook.w ) : 0.0;
+		float foldArg = mix( vRiderBind.y * 85.0 + vRiderBind.x * 30.0, vRiderBind.z * 75.0 + vRiderBind.y * 12.0, foldHang );
+		float foldBand = sin( foldArg + foldWarp * 7.0 ) * smoothstep( 0.4, 0.8, riderNoise( vRiderBind * 6.0 + 3.0 ) );
 		float knitH = riderKnit( vRiderBind ) * 0.0005 * knitK + ( foldBand * 0.0012 + riderNoise( vRiderBind * vec3( 50.0, 70.0, 50.0 ) ) * 0.0006 ) * foldK;
 		vec3 knitX = dFdx( - vViewPosition );
 		vec3 knitY = dFdy( - vViewPosition );
@@ -140,20 +159,21 @@ const SHEEN = `
 `;
 // Knit scatters what a smooth coat would mirror: without this the backlit sun draws a white line along the edge of dark cloth.
 const CLOTH = `
-	float riderMatte = 1.0 - 0.9 * smoothstep( 0.0, 0.5, vRiderLook.z );
+	float riderMatte = ( 1.0 - 0.9 * smoothstep( 0.0, 0.5, vRiderLook.z ) ) * ( 1.0 - riderDark );
 	reflectedLight.directSpecular *= riderMatte;
 	reflectedLight.indirectSpecular *= riderMatte;
 `;
 function lookOf(shader) {
   shader.uniforms.riderHead = this.userData.riderHead;
   shader.uniforms.riderChest = this.userData.riderChest;
+  shader.uniforms.riderNeck = this.userData.riderNeck;
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nattribute vec4 riderLook;\nattribute float riderSeam;\nvarying vec4 vRiderLook;\nvarying vec3 vRiderBind;\nvarying float vRiderSeam;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvRiderLook = riderLook;\n\tvRiderBind = position;\n\tvRiderSeam = riderSeam;');
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${KNIT}`)
     .replace('#include <color_fragment>', `#include <color_fragment>\n${PANELS}\n${MARKS}`)
-    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( vRiderLook.x, 0.1, riderLens );')
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( mix( vRiderLook.x, 0.1, riderLens ), 0.95, riderDark );')
     .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mix( vRiderLook.y, 0.7, riderLens );')
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${BUMP}`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${SHEEN}`)
@@ -189,12 +209,15 @@ export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'de
     new MeshStandardMaterial({ name: 'riderSoft', vertexColors: true, roughness: 0.86, metalness: 0 }),
     new MeshStandardMaterial({ name: 'riderHard', vertexColors: true, roughness: 0.62, metalness: 0.02 }),
   ];
-  // bind space to the head's and the chest's own, for the helmet's markings and the jersey's panels: filled once the bones are bound
+  // bind space to the head's, the chest's and the neck's own, for the helmet's markings and the jersey's panels and collar: filled once
+  // the bones are bound
   const riderHead = { value: new Matrix4() };
   const riderChest = { value: new Matrix4() };
+  const riderNeck = { value: new Matrix4() };
   for (const material of materials) {
     material.userData.riderHead = riderHead;
     material.userData.riderChest = riderChest;
+    material.userData.riderNeck = riderNeck;
     material.onBeforeCompile = lookOf;
   }
   const group = new Group();
@@ -235,6 +258,7 @@ export function* figureSteps({ skeleton, tier = 'desktop', shadow = tier === 'de
   if (shadowMesh) shadowMesh.bind(rig, shadowMesh.matrixWorld);
   riderHead.value.copy(rig.boneInverses[skeleton.index.head]);
   riderChest.value.copy(rig.boneInverses[skeleton.index.spine2]);
+  riderNeck.value.copy(rig.boneInverses[skeleton.index.neck]);
   for (const bone of bones) bone.quaternion.set(0, 0, 0, 1);
   group.updateMatrixWorld(true);
   const pelvis = bones[skeleton.index.pelvis];
