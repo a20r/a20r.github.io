@@ -159,7 +159,7 @@ export function createTrailScene(ctx) {
   let solver = null;
   let riderPose = null; // the solved pose: solver.js createPose
   let riderShadow = null; // its outline in the shadow pass, where the sun casts
-  let riderShown = true; // the owner's choice: the toggle, the key, the address
+  let riderShown = false; // hidden by default while the figure is rebuilt; the toggle, the key R and rider=1 show it
   let riderClock = 0; // sim time the rider was last posed at
   let frozenPoses = null; // the drawn poses of the freeze loop, the bars turned
   const riderInput = { poses: null, q: null, telemetry: null, controls: null, pose: null, rider: null, phase: 'settling', crash: '', side: 0 }; // motion.js, CONTRACTS
