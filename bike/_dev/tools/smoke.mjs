@@ -1,0 +1,14 @@
+import { createRequire } from 'module'; const require=createRequire(import.meta.url);
+const { chromium } = require('playwright');
+import http from 'http'; import fs from 'fs'; import path from 'path';
+const ROOT='/home/user/a20r.github.io', SMOKE='/tmp/claude-0/s/474607683141/scratchpad/smoke';
+const mime={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2','.wasm':'application/wasm'};
+const srv=http.createServer((q,s)=>{let u=decodeURIComponent(q.url.split('?')[0]); let f=u.startsWith('/smoke/')?path.join(SMOKE,u.slice(7)||'index.html'):path.join(ROOT,u); if(fs.existsSync(f)&&fs.statSync(f).isDirectory()) f=path.join(f,'index.html'); if(!fs.existsSync(f)){s.writeHead(404);s.end('nf');return;} s.writeHead(200,{'content-type':mime[path.extname(f)]||'application/octet-stream'}); fs.createReadStream(f).pipe(s);});
+await new Promise(r=>srv.listen(0,r)); const port=srv.address().port;
+const t0=Date.now();
+const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+const p=await b.newPage({viewport:{width:640,height:400}});
+p.on('console',m=>console.log('[console]',m.type(),m.text())); p.on('pageerror',e=>console.log('[pageerror]',e.message));
+await p.goto(`http://127.0.0.1:${port}/smoke/index.html`); await p.waitForFunction('window.__ok===true',{timeout:20000});
+console.log('title',await p.title(),'ms',Date.now()-t0);
+await p.screenshot({path:'/tmp/claude-0/s/474607683141/scratchpad/smoke/out.png'}); await b.close(); srv.close();

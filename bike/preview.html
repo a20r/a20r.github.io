@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bike model, work in progress</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #dfe3e8; font: 13px/1.4 system-ui, sans-serif; color: #23262b; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  #note { position: fixed; left: 12px; right: 12px; top: calc(10px + env(safe-area-inset-top)); pointer-events: none; }
+  #note b { display: block; font-size: 14px; }
+  #bar { position: fixed; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); display: flex; gap: 8px; }
+  button { font: inherit; padding: 9px 14px; border: 1px solid #9aa0a8; border-radius: 8px; background: #f4f5f7; color: inherit; }
+  button[aria-pressed="true"] { background: #23262b; border-color: #23262b; color: #fff; }
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/addons/"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="note"><b>Model preview, work in progress</b><span id="status">Loading.</span></div>
+<div id="bar">
+  <button id="move" aria-pressed="true">Motion</button>
+  <button id="side">Side view</button>
+</div>
+<script type="module">
+// Interim viewer for the PR preview. Replaced by index.html once the physics app lands.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createStage, createGround } from './src/app/stage.js';
+import { buildBike, makeState } from './src/model/bike.js';
+import { designQ, swingarmAngleForStroke } from './src/kinematics.js';
+import { DRIVE } from './src/spec.js';
+
+const status = document.getElementById('status');
+try {
+  const canvas = document.getElementById('c');
+  const stage = createStage(canvas);
+  stage.scene.add(createGround());
+  const fit = () => stage.resize(innerWidth, innerHeight);
+  fit();
+  addEventListener('resize', fit);
+
+  const bike = await buildBike({ onWarn: () => {} });
+  stage.scene.add(bike.root);
+  status.textContent = bike.missing.length
+    ? `Detailed: ${bike.built.join(', ')}. Still stick figures: ${bike.missing.join(', ')}. No physics yet.`
+    : 'All parts detailed. No physics yet.';
+
+  const target = new THREE.Vector3(0.15, 0.6, 0);
+  const controls = new OrbitControls(stage.camera, canvas);
+  controls.enableDamping = true;
+  controls.minDistance = 0.4;
+  controls.maxDistance = 12;
+  controls.maxPolarAngle = Math.PI * 0.495;
+  const sideView = () => {
+    // Portrait phones need more distance to fit the wheelbase.
+    const halfWidth = 1.08 / (Math.tan(THREE.MathUtils.degToRad(stage.camera.fov / 2)) * stage.camera.aspect);
+    const dist = Math.max(3.0, halfWidth);
+    stage.camera.position.set(target.x, target.y + 0.25, dist);
+    controls.target.copy(target);
+  };
+  sideView();
+  stage.follow(new THREE.Vector3(0, 0, 0));
+
+  let moving = true;
+  const moveBtn = document.getElementById('move');
+  moveBtn.onclick = () => { moving = !moving; moveBtn.setAttribute('aria-pressed', String(moving)); };
+  document.getElementById('side').onclick = sideView;
+
+  const q0 = designQ();
+  let t = 0;
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+    if (moving) t += dt;
+    const crank = t * 2.2;
+    const bob = 0.5 + 0.5 * Math.sin(t * 1.7);
+    const q = {
+      ...q0,
+      crank,
+      pedalR: -crank,
+      pedalL: -crank,
+      rearWheel: crank * DRIVE.ratio,
+      frontWheel: crank * DRIVE.ratio,
+      forkLower: 0.02 + 0.07 * bob,
+      swingarm: swingarmAngleForStroke(0.004 + 0.026 * bob),
+      steer: 0.3 * Math.sin(t * 0.6),
+      saddle: 0.075 + 0.075 * Math.cos(t * 0.45),
+    };
+    const state = makeState(q);
+    state.time = t;
+    state.dt = moving ? dt : 0;
+    bike.apply(state);
+    controls.update();
+    stage.renderer.render(stage.scene, stage.camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__ready = true;
+} catch (err) {
+  status.textContent = 'The viewer failed to start: ' + err.message;
+  console.error(err);
+  window.__ready = 'error';
+}
+</script>
+</body>
+</html>
