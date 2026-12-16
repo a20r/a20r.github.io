@@ -1725,7 +1725,7 @@ test('trail cameras, slow: on a real ride with the rider, every shot but its own
     };
     scenes = createScenes(ctx);
     scenes.register('trail', () => createTrailScene(ctx));
-    const trail = await scenes.go('trail', { at: 0, cruise: 7, tier: 'desktop', cam: name });
+    const trail = await scenes.go('trail', { at: 0, cruise: 7, tier: 'desktop', cam: name, rider: true });
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
     const view = app.trail.riderView;
@@ -1814,7 +1814,7 @@ test('trail cameras, slow: knocked off the bike in the real scene, the crash vie
     };
     scenes = createScenes(ctx);
     scenes.register('trail', () => createTrailScene(ctx));
-    const trail = await scenes.go('trail', { at: at - 30, cruise: 7, tier: 'desktop', cam: 'director' });
+    const trail = await scenes.go('trail', { at: at - 30, cruise: 7, tier: 'desktop', cam: 'director', rider: true });
     camera.aspect = WIDE;
     camera.updateProjectionMatrix();
     const view = app.trail.riderView;

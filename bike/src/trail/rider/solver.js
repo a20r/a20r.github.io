@@ -4,7 +4,7 @@ import { LIMITS } from './skeleton.js';
 
 const BLADE_CURL = 0.32; // rad the index finger bends between a free lever and one pulled to the grip
 const FOREARM_TWIST = 0.5; // share of the hand's roll the forearm takes, so the wrist does not wring
-const NECK_SHARE = 0.45; // share of the head's turn the neck takes: the neck follows the low back forward and the head turns up on it
+const NECK_SHARE = 0.7; // share of the head's turn the neck takes: the neck stands up from the shoulders, the head not out on a long neck
 const ROUNDS = 3; // passes to put a hand or foot back on its target after the wrist or ankle reached a limit
 const EPS = 1e-9;
 
@@ -462,7 +462,7 @@ export function createSolver(skeleton) {
     const h = HANDB[i];
     const g = t.hands[i].p;
     unitT(t.hands[i].q);
-    // clavicle: a share of the turn that would point it at the wrist, more as the reach nears the arm's length
+    // clavicle: a share of the turn that would point it at the wrist, a little more near the arm's length, so a pushed arm straightens
     place(c);
     endTarget(g, GRIP);
     rotate(wq, SPINE2 * 4, false, off, u * 3, W, 6);
@@ -486,7 +486,7 @@ export function createSolver(skeleton) {
     let nz = (rx * ay - ry * ax) / rl;
     const sn = Math.sqrt(nx * nx + ny * ny + nz * nz);
     const ang = Math.atan2(sn, (rx * ax + ry * ay + rz * az) / rl);
-    const share = 0.12 + 0.4 * Math.min(Math.max((reach - 0.82) / 0.18, 0), 1);
+    const share = 0.12 + 0.15 * Math.min(Math.max((reach - 0.86) / 0.14, 0), 1);
     const kk = sn > EPS ? (ang * share) / sn : 0;
     W[0] = nx * kk;
     W[1] = ny * kk;
