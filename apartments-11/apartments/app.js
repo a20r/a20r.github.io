@@ -53,7 +53,7 @@ function el(tag, attrs = {}, ...kids) {
 }
 
 // ── Filtering ──
-function hoodOf(l) { return l.neighborhood || 'Not set'; }
+function hoodOf(l) { return l.neighborhood || 'Unknown area'; }
 function allHoods() { return [...new Set(listings.map(hoodOf))].sort(); }
 
 function passesFilters(l, ignoreSeen = false) {
@@ -332,7 +332,7 @@ function renderList() {
     ol.append(el('li', {},
       thumb ? el('img', { class: 'l-thumb', referrerpolicy: 'no-referrer', alt: '', loading: 'lazy', src: thumb, onerror: (e) => e.target.remove() }) : el('div', { class: 'l-thumb none', text: '⌂' }),
       el('div', { class: 'l-top' }, el('span', { class: 'l-addr', text: l.address }), el('span', { class: 'l-price', text: fmt(l.rent) })),
-      el('div', { class: 'l-sub', text: [hoodOf(l), layoutLine(l), l.status].filter(Boolean).join(' · ') }),
+      el('div', { class: 'l-sub', text: [l.neighborhood, layoutLine(l), l.status].filter(Boolean).join(' · ') }),
       el('div', { class: 'l-act' },
         l.listing ? el('a', { href: l.listing, target: '_blank', rel: 'noopener noreferrer', text: 'Listing ↗' }) : null,
         el('button', { class: 'link', text: other === 'keep' ? 'Move to kept' : 'Move to passed', onclick: () => { decide(l, other); updateCounts(); renderList(); } }),
@@ -341,7 +341,7 @@ function renderList() {
 }
 
 async function copyList() {
-  const text = listed(view).map((l) => `${l.address}, ${fmt(l.rent)}/mo, ${layoutLine(l)}, ${hoodOf(l)}${l.listing ? `\n${l.listing}` : ''}`).join('\n\n');
+  const text = listed(view).map((l) => `${l.address}, ${fmt(l.rent)}/mo, ${[layoutLine(l), l.neighborhood].filter(Boolean).join(', ')}${l.listing ? `\n${l.listing}` : ''}`).join('\n\n');
   const btn = $('#btn-copy');
   try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; }
   catch (_) { btn.textContent = 'Copy failed'; }
