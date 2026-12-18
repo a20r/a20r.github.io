@@ -158,7 +158,7 @@ function showSlide(c, l, idx) {
   c.querySelectorAll('.bars i').forEach((b, i) => b.classList.toggle('on', i === idx));
   const bars = c.querySelector('.bars');
   if (bars.children.length !== n) bars.replaceChildren(...Array.from({ length: n }, (_, i) => el('i', { class: i === idx ? 'on' : '' })));
-  c.querySelector('.count').textContent = idx < photos.length ? `${idx + 1} / ${photos.length}` : (photos.length ? 'Map' : 'No photos · map');
+  c.querySelector('.count').textContent = idx < photos.length ? `${idx + 1} / ${photos.length}` : (photos.length ? 'Map' : 'No photos');
   c.classList.toggle('on-map', idx >= photos.length);
 }
 
@@ -178,34 +178,35 @@ function stepSlide(c, l, dir) {
 function card(l) {
   const facts = el('dl', { class: 'facts' });
   for (const [label, key] of [['Available', 'available'], ['Dogs', 'dogs'], ['Parking', 'parking'], ['Outdoor', 'outdoor'], ['Bikes', 'bikes'], ['Open house', 'openHouse']]) {
-    if (l[key]) facts.append(el('dt', { text: label }), el('dd', { text: l[key], title: l[key] }));
+    if (l[key]) facts.append(el('div', { class: 'fact' }, el('dt', { text: label }), el('dd', { text: l[key], title: l[key] })));
   }
   const decided = state.decisions[l.id];
   const n = slideCount(l);
+  const eyebrow = [l.neighborhood, l.rank != null ? `Rank ${l.rank}` : null].filter(Boolean).join(' · ');
   const c = el('article', { class: 'card', 'data-id': l.id, 'aria-label': l.address },
     el('div', { class: 'gallery' },
       el('div', { class: 'frame' }),
       el('div', { class: 'bars', 'aria-hidden': 'true' }, Array.from({ length: n }, () => el('i'))),
       el('div', { class: 'chips-top' },
-        el('span', { class: 'count' }),
-        isTour(l) ? el('span', { class: 'tour', text: '3D tour' }) : null),
+        el('span', { class: `status ${STATUS_CLASS[l.status] || ''}`, text: l.status }),
+        decided ? el('span', { class: `status decided-${decided.d}`, text: decided.d === 'keep' ? 'Kept' : 'Passed' }) : null,
+        el('span', { class: 'spacer' }),
+        isTour(l) ? el('span', { class: 'tag', text: '3D tour' }) : null,
+        el('span', { class: 'count tag' })),
       el('button', { class: 'tap prev', 'aria-label': 'Previous photo', tabindex: '-1' }, el('span', { text: '‹' })),
       el('button', { class: 'tap next', 'aria-label': 'Next photo', tabindex: '-1' }, el('span', { text: '›' })),
       el('div', { class: 'shade', 'aria-hidden': 'true' }),
       el('div', { class: 'overlay' },
-        el('div', { class: 'badges' },
-          el('span', { class: `badge ${STATUS_CLASS[l.status] || ''}`, text: l.status }),
-          l.rank != null ? el('span', { class: 'badge', text: `Rank ${l.rank}` }) : null,
-          decided ? el('span', { class: `badge decided-${decided.d}`, text: decided.d === 'keep' ? 'Kept' : 'Passed' }) : null),
+        eyebrow ? el('p', { class: 'eyebrow', text: eyebrow }) : null,
         el('h2', { class: 'addr', text: l.address }),
-        el('div', { class: 'price-row' },
-          el('span', { class: 'price' }, fmt(l.rent), el('small', { text: '/mo' })),
-          el('span', { class: 'layout', text: [layoutLine(l), l.neighborhood].filter(Boolean).join(' · ') })))),
-    el('div', { class: 'stamp keep', text: 'KEEP' }),
-    el('div', { class: 'stamp pass', text: 'PASS' }),
+        el('p', { class: 'price-row' },
+          el('span', { class: 'price' }, fmt(l.rent), el('small', { text: ' /mo' })),
+          el('span', { class: 'layout', text: layoutLine(l) })))),
+    el('div', { class: 'stamp keep', text: 'Keep' }),
+    el('div', { class: 'stamp pass', text: 'Pass' }),
     el('div', { class: 'body' },
       facts,
-      l.listing ? el('a', { class: 'open', href: l.listing, target: '_blank', rel: 'noopener noreferrer', text: isTour(l) ? 'Open 3D tour ↗' : 'Open listing ↗' }) : null));
+      l.listing ? el('a', { class: 'open', href: l.listing, target: '_blank', rel: 'noopener noreferrer', text: isTour(l) ? 'Open the 3D tour →' : 'Open the listing →' }) : null));
   showSlide(c, l, photoIdx.get(l.id) || 0);
   return c;
 }
@@ -451,8 +452,8 @@ async function main() {
     listings = data.listings || [];
     const rents = listings.map((l) => l.rent).filter((n) => n != null);
     if (rents.length) rentBounds = [Math.floor(Math.min(...rents) / 100) * 100, Math.ceil(Math.max(...rents) / 100) * 100];
-    const when = data.updated ? new Date(data.updated).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
-    $('#meta').textContent = `${listings.length} places from the shortlist${when ? ` · data from ${when}` : ''}`;
+    const when = data.updated ? new Date(data.updated).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+    $('#meta').textContent = `San Francisco · ${listings.length} places${when ? ` · ${when}` : ''}`;
   } catch (err) {
     $('#meta').textContent = 'Could not load listings.json';
   }
