@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Apartment swipe</title>
+  <meta name="theme-color" content="#f8f6fc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16121f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%235b36c9'/%3E%3Cpath d='M16 34 32 20l16 14v14H16z' fill='none' stroke='white' stroke-width='5' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="preload" href="../fonts/fraunces-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="title-row">
+      <h1 class="serif">Apartment swipe</h1>
+      <button id="filter-toggle" class="ghost" aria-expanded="false" aria-controls="filters">Filters</button>
+    </div>
+    <p id="meta" class="mono muted"></p>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-view="swipe" aria-selected="true">Swipe</button>
+      <button role="tab" data-view="keep" aria-selected="false">Kept <span id="count-keep">0</span></button>
+      <button role="tab" data-view="pass" aria-selected="false">Passed <span id="count-pass">0</span></button>
+    </nav>
+  </header>
+
+  <section id="filters" class="filters" hidden>
+    <fieldset>
+      <legend>Status</legend>
+      <div id="f-status" class="chips"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Max rent <output id="f-rent-out"></output></legend>
+      <input id="f-rent" type="range" step="50">
+    </fieldset>
+    <fieldset>
+      <legend>Bedrooms</legend>
+      <div id="f-beds" class="seg">
+        <button data-v="0">Any</button><button data-v="1">1+</button><button data-v="2">2+</button><button data-v="3">3+</button>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Dogs</legend>
+      <div id="f-dogs" class="seg">
+        <button data-v="any">Any</button><button data-v="yes">Allowed</button><button data-v="notno">Allowed or unclear</button>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Neighborhood <button id="f-hood-all" class="link">all</button> <button id="f-hood-none" class="link">none</button></legend>
+      <div id="f-hood" class="chips"></div>
+    </fieldset>
+    <label class="check"><input id="f-seen" type="checkbox"> Show places I already swiped</label>
+    <div class="filter-foot">
+      <button id="f-reset" class="ghost">Reset filters</button>
+      <button id="f-done">Done</button>
+    </div>
+  </section>
+
+  <main>
+    <section id="view-swipe" class="view">
+      <p id="left" class="mono muted center"></p>
+      <div id="stack" class="stack" aria-live="polite"></div>
+      <div class="actions">
+        <button id="btn-pass" class="round pass" aria-label="Pass (left arrow)" title="Pass (←)">✕</button>
+        <button id="btn-undo" class="round undo" aria-label="Undo (Z)" title="Undo (Z)">↺</button>
+        <button id="btn-keep" class="round keep" aria-label="Keep (right arrow)" title="Keep (→)">♥</button>
+      </div>
+      <p class="mono muted center hint">Drag the card, tap the buttons, or use ← → and Z.</p>
+    </section>
+
+    <section id="view-list" class="view" hidden>
+      <div class="list-head">
+        <p id="list-empty" class="muted"></p>
+        <button id="btn-copy" class="ghost">Copy list</button>
+      </div>
+      <ol id="list" class="list"></ol>
+      <button id="btn-clear" class="link danger">Clear all swipes</button>
+    </section>
+  </main>
+
+  <footer class="mono muted">
+    Listing facts as of the date above; confirm with each listing. Swipes stay in this browser only.
+    Map tiles © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

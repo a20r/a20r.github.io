@@ -1,0 +1,43 @@
+name: Apartments data sync
+
+# Rebuilds apartments/listings.json from the Notion Shortlist database.
+# Needs a NOTION_TOKEN repo secret from a Notion integration that has access
+# to the "SF apartment hunting" page.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apartments-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build listings.json from Notion
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+        run: |
+          if [ -z "$NOTION_TOKEN" ]; then
+            echo "::error::Add a NOTION_TOKEN repository secret first."
+            exit 1
+          fi
+          python3 apartments/tools/build_listings.py --notion
+
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- apartments/listings.json; then
+            echo "No listing changes."
+            exit 0
+          fi
+          git add apartments/listings.json
+          git commit -m "apartments: refresh listings from Notion"
+          git push
