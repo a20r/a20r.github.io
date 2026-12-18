@@ -301,3 +301,5 @@ input[type="range"] { clear: both; display: block; width: 100%; margin: 4px 0; a
 @media (prefers-reduced-motion: reduce) {
   .card, .sheet, .filters, .scrim { transition: none; animation: none; }
 }
+.card.details .gallery { visibility: hidden; transition: visibility 0s 0.34s; }
+.card.no-photos .gallery::after { height: 38%; }
