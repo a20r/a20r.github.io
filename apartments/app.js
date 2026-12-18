@@ -199,7 +199,7 @@ function card(l) {
         el('h2', { class: 'addr', text: l.address }),
         el('div', { class: 'price-row' },
           el('span', { class: 'price' }, fmt(l.rent), el('small', { text: '/mo' })),
-          el('span', { class: 'layout', text: [layoutLine(l), hoodOf(l)].filter(Boolean).join(' · ') })))),
+          el('span', { class: 'layout', text: [layoutLine(l), l.neighborhood].filter(Boolean).join(' · ') })))),
     el('div', { class: 'stamp keep', text: 'KEEP' }),
     el('div', { class: 'stamp pass', text: 'PASS' }),
     el('div', { class: 'body' },
