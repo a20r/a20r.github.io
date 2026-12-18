@@ -195,7 +195,9 @@ function stepSlide(c, l, dir) {
 function toggleDetails(c, open) {
   const show = open == null ? !c.classList.contains('details') : open;
   c.classList.toggle('details', show);
-  c.querySelector('.sheet').setAttribute('aria-hidden', String(!show));
+  const sheet = c.querySelector('.sheet');
+  sheet.setAttribute('aria-hidden', String(!show));
+  sheet.inert = !show;
   if (show) c.querySelector('.sheet').scrollTop = 0;
 }
 
@@ -213,6 +215,7 @@ function card(l) {
     l.status && l.status !== 'To contact' ? el('span', { class: `pill ${STATUS_CLASS[l.status] || ''}`, text: l.status }) : null,
     decided ? el('span', { class: 'pill', text: decided.d === 'keep' ? 'Kept' : 'Passed' }) : null,
     isTour(l) ? el('span', { class: 'pill', text: '3D tour' }) : null,
+    !photosOf(l).length ? el('span', { class: 'pill', text: 'No photos yet' }) : null,
   ].filter(Boolean);
   const more = el('button', { class: 'more', 'aria-label': 'Details' }, icon('up'));
   const close = el('button', { class: 'close', 'aria-label': 'Back to photos' }, icon('down'));
@@ -241,6 +244,7 @@ function card(l) {
       rows.children.length ? rows : null,
       l.lat != null ? el('div', { class: 'sheet-map' }, mapFor(l)) : null,
       l.listing ? el('a', { class: 'cta', href: l.listing, target: '_blank', rel: 'noopener noreferrer' }, isTour(l) ? 'Open the 3D tour' : 'Open the listing', icon('out')) : null));
+  c.querySelector('.sheet').inert = true;
   more.addEventListener('click', () => toggleDetails(c, true));
   close.addEventListener('click', () => toggleDetails(c, false));
   showSlide(c, l, photoIdx.get(l.id) || 0);
@@ -430,7 +434,7 @@ function renderFilters() {
   const r = $('#f-rent');
   r.min = rentBounds[0]; r.max = rentBounds[1];
   r.value = f.maxRent == null ? rentBounds[1] : f.maxRent;
-  $('#f-rent-out').textContent = f.maxRent == null ? 'any' : `${fmt(f.maxRent)}`;
+  $('#f-rent-out').textContent = f.maxRent == null ? 'Any' : `${fmt(f.maxRent)}`;
 
   document.querySelectorAll('#f-beds button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === f.minBeds)));
   document.querySelectorAll('#f-dogs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === f.dogs)));
