@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Apartment swipe</title>
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111'/%3E%3Cpath d='M16 34 32 20l16 14v14H16z' fill='none' stroke='white' stroke-width='5' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css?v=9">
+</head>
+<body>
+  <div class="app">
+    <header class="bar">
+      <nav class="seg" role="tablist" aria-label="View">
+        <button role="tab" data-view="swipe" aria-selected="true">Swipe <span id="count-left" class="n"></span></button>
+        <button role="tab" data-view="keep" aria-selected="false">Kept <span id="count-keep" class="n">0</span></button>
+        <button role="tab" data-view="pass" aria-selected="false">Passed <span id="count-pass" class="n">0</span></button>
+      </nav>
+      <button id="filter-toggle" class="ibtn filter-btn" aria-label="Filters" aria-expanded="false" aria-controls="filters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
+    </header>
+
+    <main>
+      <section id="view-swipe" class="view swipe">
+        <div id="stack" class="stack" aria-live="polite"></div>
+        <div class="actions">
+          <button id="btn-pass" class="act pass" aria-label="Pass (left arrow)" title="Pass (←)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+          <button id="btn-undo" class="act undo" aria-label="Undo (Z)" title="Undo (Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H5V3M5.6 7A8 8 0 1 1 4 13"/></svg></button>
+          <button id="btn-keep" class="act keep" aria-label="Keep (right arrow)" title="Keep (→)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.4A4.3 4.3 0 0 1 12 7.4a4.3 4.3 0 0 1 7.5 2.7c0 5.8-7.5 10.4-7.5 10.4z"/></svg></button>
+        </div>
+      </section>
+
+      <section id="view-list" class="view list-view" hidden>
+        <div class="list-head">
+          <p id="list-empty"></p>
+          <button id="btn-copy" class="text-btn">Copy</button>
+        </div>
+        <ol id="list" class="list"></ol>
+        <button id="btn-clear" class="text-btn danger">Clear all swipes</button>
+      </section>
+    </main>
+  </div>
+
+  <div id="scrim" class="scrim" hidden></div>
+  <section id="filters" class="filters" role="dialog" aria-label="Filters" hidden>
+    <div class="grabber" aria-hidden="true"></div>
+    <div class="f-head">
+      <div><h2>Filters</h2><p id="meta"></p></div>
+      <button id="f-done" class="text-btn strong">Done</button>
+    </div>
+    <fieldset>
+      <legend>Status</legend>
+      <div id="f-status" class="chips"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Max rent <output id="f-rent-out"></output></legend>
+      <input id="f-rent" type="range" step="50">
+    </fieldset>
+    <fieldset>
+      <legend>Bedrooms</legend>
+      <div id="f-beds" class="chips">
+        <button data-v="0">Any</button><button data-v="1">1+</button><button data-v="2">2+</button><button data-v="3">3+</button>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Dogs</legend>
+      <div id="f-dogs" class="chips">
+        <button data-v="any">Any</button><button data-v="yes">Allowed</button><button data-v="notno">Allowed or unclear</button>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Neighborhood <span class="legend-acts"><button id="f-hood-all" class="text-btn">All</button><button id="f-hood-none" class="text-btn">None</button></span></legend>
+      <div id="f-hood" class="chips"></div>
+    </fieldset>
+    <label class="toggle"><span>Show places I already swiped</span><input id="f-seen" type="checkbox" role="switch"></label>
+    <button id="f-reset" class="text-btn reset">Reset filters</button>
+  </section>
+
+  <script src="app.js?v=9"></script>
+</body>
+</html>
