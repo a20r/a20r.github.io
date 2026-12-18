@@ -7,6 +7,8 @@ Two sources:
 
 The repo is public, so only listing facts are kept. Notes, Notion page URLs,
 scam rows and sentences about the household are dropped on purpose.
+Each listing's "photos" (image links from its own listing page) carry over
+from the previous snapshot while its listing link is unchanged.
 """
 import argparse
 import hashlib
@@ -199,6 +201,8 @@ def main():
         old = previous.get(item["id"])
         if item["lat"] is None and old and old.get("lat") is not None:
             item["lat"], item["lng"] = old["lat"], old["lng"]
+        # Photo links are gathered from each listing page, not Notion; keep them while the link is the same.
+        item["photos"] = old.get("photos", []) if old and old.get("listing") == item["listing"] else []
         # The same listing is sometimes saved twice; keep the more active row.
         link = item["listing"]
         if link and link in seen_links:

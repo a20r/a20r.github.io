@@ -116,28 +116,96 @@ function layoutLine(l) {
   return bits.length ? bits.join(' · ') : l.layout;
 }
 
+// Photos are hotlinked from each listing site; links that fail to load are skipped.
+const photoIdx = new Map();
+const badPhotos = new Set();
+function photosOf(l) { return (l.photos || []).filter((u) => !badPhotos.has(u)); }
+function isTour(l) { return /matterport\.com/.test(l.listing || ''); }
+function slideCount(l) { return photosOf(l).length + 1; } // last slide is the map
+
+function photoImg(src, eager) {
+  return el('img', {
+    class: 'photo', referrerpolicy: 'no-referrer', alt: '', draggable: 'false', decoding: 'async',
+    loading: eager ? 'eager' : 'lazy', src,
+  });
+}
+
+function preload(src) {
+  const i = new Image();
+  i.referrerPolicy = 'no-referrer';
+  i.onerror = () => badPhotos.add(src);
+  i.src = src;
+}
+
+function showSlide(c, l, idx) {
+  const photos = photosOf(l);
+  const n = photos.length + 1;
+  idx = Math.max(0, Math.min(n - 1, idx));
+  photoIdx.set(l.id, idx);
+  const frame = c.querySelector('.frame');
+  if (idx < photos.length) {
+    const img = photoImg(photos[idx], true);
+    img.addEventListener('error', () => {
+      badPhotos.add(photos[idx]);
+      showSlide(c, l, Math.min(idx, photosOf(l).length));
+    });
+    frame.replaceChildren(img);
+    if (photos[idx + 1]) preload(photos[idx + 1]);
+  } else {
+    frame.replaceChildren(mapFor(l));
+  }
+  c.querySelectorAll('.bars i').forEach((b, i) => b.classList.toggle('on', i === idx));
+  const bars = c.querySelector('.bars');
+  if (bars.children.length !== n) bars.replaceChildren(...Array.from({ length: n }, (_, i) => el('i', { class: i === idx ? 'on' : '' })));
+  c.querySelector('.count').textContent = idx < photos.length ? `${idx + 1} / ${photos.length}` : (photos.length ? 'Map' : 'No photos · map');
+  c.classList.toggle('on-map', idx >= photos.length);
+}
+
+function stepSlide(c, l, dir) {
+  const n = slideCount(l);
+  const cur = photoIdx.get(l.id) || 0;
+  const next = cur + dir;
+  if (next < 0 || next >= n) {
+    c.classList.remove('nudge-l', 'nudge-r');
+    void c.offsetWidth;
+    c.classList.add(dir > 0 ? 'nudge-r' : 'nudge-l');
+    return;
+  }
+  showSlide(c, l, next);
+}
+
 function card(l) {
   const facts = el('dl', { class: 'facts' });
   for (const [label, key] of [['Available', 'available'], ['Dogs', 'dogs'], ['Parking', 'parking'], ['Outdoor', 'outdoor'], ['Bikes', 'bikes'], ['Open house', 'openHouse']]) {
     if (l[key]) facts.append(el('dt', { text: label }), el('dd', { text: l[key], title: l[key] }));
   }
   const decided = state.decisions[l.id];
+  const n = slideCount(l);
   const c = el('article', { class: 'card', 'data-id': l.id, 'aria-label': l.address },
-    mapFor(l),
+    el('div', { class: 'gallery' },
+      el('div', { class: 'frame' }),
+      el('div', { class: 'bars', 'aria-hidden': 'true' }, Array.from({ length: n }, () => el('i'))),
+      el('div', { class: 'chips-top' },
+        el('span', { class: 'count' }),
+        isTour(l) ? el('span', { class: 'tour', text: '3D tour' }) : null),
+      el('button', { class: 'tap prev', 'aria-label': 'Previous photo', tabindex: '-1' }, el('span', { text: '‹' })),
+      el('button', { class: 'tap next', 'aria-label': 'Next photo', tabindex: '-1' }, el('span', { text: '›' })),
+      el('div', { class: 'shade', 'aria-hidden': 'true' }),
+      el('div', { class: 'overlay' },
+        el('div', { class: 'badges' },
+          el('span', { class: `badge ${STATUS_CLASS[l.status] || ''}`, text: l.status }),
+          l.rank != null ? el('span', { class: 'badge', text: `Rank ${l.rank}` }) : null,
+          decided ? el('span', { class: `badge decided-${decided.d}`, text: decided.d === 'keep' ? 'Kept' : 'Passed' }) : null),
+        el('h2', { class: 'addr', text: l.address }),
+        el('div', { class: 'price-row' },
+          el('span', { class: 'price' }, fmt(l.rent), el('small', { text: '/mo' })),
+          el('span', { class: 'layout', text: [layoutLine(l), hoodOf(l)].filter(Boolean).join(' · ') })))),
     el('div', { class: 'stamp keep', text: 'KEEP' }),
     el('div', { class: 'stamp pass', text: 'PASS' }),
     el('div', { class: 'body' },
-      el('div', { class: 'badges' },
-        el('span', { class: `badge ${STATUS_CLASS[l.status] || ''}`, text: l.status }),
-        l.rank != null ? el('span', { class: 'badge', text: `Rank ${l.rank}` }) : null,
-        el('span', { class: 'badge', text: hoodOf(l) }),
-        decided ? el('span', { class: `badge decided-${decided.d}`, text: decided.d === 'keep' ? 'Kept' : 'Passed' }) : null),
-      el('h2', { class: 'addr', text: l.address }),
-      el('div', { class: 'price-row' },
-        el('span', { class: 'price' }, fmt(l.rent), el('small', { text: ' /mo' })),
-        el('span', { class: 'layout', text: layoutLine(l) })),
       facts,
-      l.listing ? el('a', { class: 'open', href: l.listing, target: '_blank', rel: 'noopener noreferrer', text: 'Open listing ↗' }) : null));
+      l.listing ? el('a', { class: 'open', href: l.listing, target: '_blank', rel: 'noopener noreferrer', text: isTour(l) ? 'Open 3D tour ↗' : 'Open listing ↗' }) : null));
+  showSlide(c, l, photoIdx.get(l.id) || 0);
   return c;
 }
 
@@ -154,7 +222,7 @@ function renderStack() {
       el('strong', { text: anyMatch ? 'All caught up' : 'Nothing matches' }),
       el('span', { text: anyMatch ? 'You have swiped every place that fits your filters.' : 'Loosen the filters to see more places.' }),
       el('br'),
-      el('button', { class: 'ghost', text: anyMatch ? 'See what you kept' : 'Open filters', onclick: () => (anyMatch ? setView('keep') : toggleFilters(true)) }))));
+      el('button', { class: 'pill grad', text: anyMatch ? 'See what you kept' : 'Open filters', onclick: () => (anyMatch ? setView('keep') : toggleFilters(true)) }))));
     return;
   }
   d.slice(0, 3).reverse().forEach((l, i, arr) => {
@@ -199,11 +267,12 @@ function undo() {
 }
 
 function attachDrag(c, l) {
-  let start = null, last = null;
+  let start = null, last = null, downOn = null;
   const keep = c.querySelector('.stamp.keep'), pass = c.querySelector('.stamp.pass');
   c.addEventListener('pointerdown', (e) => {
     if (e.target.closest('a') || e.button > 0) return;
     start = last = { x: e.clientX, y: e.clientY, t: performance.now() };
+    downOn = e.target;
     c.setPointerCapture(e.pointerId);
     c.classList.add('dragging');
   });
@@ -220,8 +289,13 @@ function attachDrag(c, l) {
     const dx = e.clientX - start.x;
     const dt = Math.max(1, performance.now() - start.t);
     const fast = Math.abs(dx) > 40 && Math.abs(dx) / dt > 0.6;
+    const moved = Math.hypot(dx, e.clientY - start.y);
     start = null;
     if (Math.abs(dx) > SWIPE_AT || fast) { fling(c, l, Math.sign(dx)); return; }
+    if (moved < 8 && dt < 500 && downOn && downOn.closest('.gallery')) {
+      const r = c.getBoundingClientRect();
+      stepSlide(c, l, e.clientX - r.left < r.width * 0.4 ? -1 : 1);
+    }
     c.classList.remove('dragging');
     c.style.transform = '';
     keep.style.opacity = pass.style.opacity = '0';
@@ -252,7 +326,9 @@ function renderList() {
   $('#btn-copy').hidden = !items.length;
   for (const l of items) {
     const other = view === 'keep' ? 'pass' : 'keep';
+    const thumb = photosOf(l)[0];
     ol.append(el('li', {},
+      thumb ? el('img', { class: 'l-thumb', referrerpolicy: 'no-referrer', alt: '', loading: 'lazy', src: thumb, onerror: (e) => e.target.remove() }) : el('div', { class: 'l-thumb none', text: '⌂' }),
       el('div', { class: 'l-top' }, el('span', { class: 'l-addr', text: l.address }), el('span', { class: 'l-price', text: fmt(l.rent) })),
       el('div', { class: 'l-sub', text: [hoodOf(l), layoutLine(l), l.status].filter(Boolean).join(' · ') }),
       el('div', { class: 'l-act' },
@@ -360,6 +436,12 @@ async function main() {
     if (e.key === 'ArrowRight') swipeTop(1);
     else if (e.key === 'ArrowLeft') swipeTop(-1);
     else if (e.key === 'z' || e.key === 'Backspace') undo();
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === ' ') {
+      const c = $('#stack .card.top');
+      if (!c) return;
+      e.preventDefault();
+      stepSlide(c, listings.find((x) => x.id === c.dataset.id), e.key === 'ArrowUp' ? -1 : 1);
+    }
   });
 
   try {
