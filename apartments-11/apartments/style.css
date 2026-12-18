@@ -260,6 +260,11 @@ input[type="range"] { width: 100%; accent-color: var(--brand-a); }
   background: var(--g-brand);
   border: 4px solid #fff;
 }
+.map .osm {
+  position: absolute; top: 2.6rem; left: 0.75rem; z-index: 3;
+  font-size: 0.62rem; color: #fff; text-decoration: none;
+  padding: 0.05rem 0.4rem; border-radius: 999px; background: rgba(17, 18, 28, 0.45);
+}
 .map .nomap {
   position: absolute; inset: 0; display: grid; place-items: center;
   font-size: 1.1rem; font-weight: 700; color: #fff;
@@ -336,5 +341,4 @@ input[type="range"] { width: 100%; accent-color: var(--brand-a); }
 .list .l-act a { text-decoration: none; color: var(--brand-a); }
 #btn-clear { display: block; margin: 1.2rem auto 0; }
 
-footer { margin-top: 1.6rem; text-align: center; line-height: 1.6; }
-footer a { color: var(--muted); }
+main { padding-bottom: 1rem; }

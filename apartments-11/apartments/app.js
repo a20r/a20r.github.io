@@ -103,7 +103,8 @@ function mapFor(l) {
       tiles.append(img);
     }
   }
-  box.append(tiles, el('div', { class: 'pin', 'aria-hidden': 'true' }));
+  box.append(tiles, el('div', { class: 'pin', 'aria-hidden': 'true' }),
+    el('a', { class: 'osm', href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener', text: '© OpenStreetMap' }));
   return box;
 }
 
