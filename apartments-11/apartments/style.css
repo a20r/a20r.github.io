@@ -125,8 +125,8 @@ input[type="range"] { width: 100%; accent-color: var(--orange); }
 #left { margin: 1rem 0 0.6rem; }
 .stack {
   position: relative;
-  height: min(660px, calc(100dvh - 14.5rem));
-  min-height: 470px;
+  height: min(640px, calc(100dvh - 17rem));
+  min-height: 440px;
 }
 .card {
   position: absolute; inset: 0;
