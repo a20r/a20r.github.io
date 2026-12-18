@@ -122,7 +122,26 @@ const photoIdx = new Map();
 const badPhotos = new Set();
 function photosOf(l) { return (l.photos || []).filter((u) => !badPhotos.has(u)); }
 function isTour(l) { return /matterport\.com/.test(l.listing || ''); }
-function slideCount(l) { return photosOf(l).length + 1; } // last slide is the map
+function slideCount(l) { return Math.max(1, photosOf(l).length); }
+
+const ICON = {
+  x: 'M6 6l12 12M18 6 6 18',
+  heart: 'M12 20.5s-7.5-4.6-7.5-10.4A4.3 4.3 0 0 1 12 7.4a4.3 4.3 0 0 1 7.5 2.7c0 5.8-7.5 10.4-7.5 10.4z',
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6',
+  swap: 'M7 7h11l-3-3M17 17H6l3 3',
+  redo: 'M9 7H5V3M5.6 7A8 8 0 1 1 4 13',
+  out: 'M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4',
+};
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', ICON[name]);
+  s.append(p);
+  return s;
+}
 
 function photoImg(src, eager) {
   return el('img', {
@@ -140,32 +159,30 @@ function preload(src) {
 
 function showSlide(c, l, idx) {
   const photos = photosOf(l);
-  const n = photos.length + 1;
-  idx = Math.max(0, Math.min(n - 1, idx));
-  photoIdx.set(l.id, idx);
   const frame = c.querySelector('.frame');
-  if (idx < photos.length) {
-    const img = photoImg(photos[idx], true);
-    img.addEventListener('error', () => {
-      badPhotos.add(photos[idx]);
-      showSlide(c, l, Math.min(idx, photosOf(l).length));
-    });
-    frame.replaceChildren(img);
-    if (photos[idx + 1]) preload(photos[idx + 1]);
-  } else {
-    frame.replaceChildren(mapFor(l));
-  }
-  c.querySelectorAll('.bars i').forEach((b, i) => b.classList.toggle('on', i === idx));
   const bars = c.querySelector('.bars');
-  if (bars.children.length !== n) bars.replaceChildren(...Array.from({ length: n }, (_, i) => el('i', { class: i === idx ? 'on' : '' })));
-  c.querySelector('.count').textContent = idx < photos.length ? `${idx + 1} / ${photos.length}` : (photos.length ? 'Map' : 'No photos');
-  c.classList.toggle('on-map', idx >= photos.length);
+  if (!photos.length) {
+    frame.replaceChildren(mapFor(l));
+    bars.replaceChildren();
+    c.classList.add('no-photos');
+    return;
+  }
+  idx = Math.max(0, Math.min(photos.length - 1, idx));
+  photoIdx.set(l.id, idx);
+  const img = photoImg(photos[idx], true);
+  img.addEventListener('error', () => {
+    badPhotos.add(photos[idx]);
+    showSlide(c, l, idx);
+  });
+  frame.replaceChildren(img);
+  if (photos[idx + 1]) preload(photos[idx + 1]);
+  if (bars.children.length !== photos.length) bars.replaceChildren(...photos.map(() => el('i')));
+  [...bars.children].forEach((b, i) => b.classList.toggle('on', i === idx));
 }
 
 function stepSlide(c, l, dir) {
   const n = slideCount(l);
-  const cur = photoIdx.get(l.id) || 0;
-  const next = cur + dir;
+  const next = (photoIdx.get(l.id) || 0) + dir;
   if (next < 0 || next >= n) {
     c.classList.remove('nudge-l', 'nudge-r');
     void c.offsetWidth;
@@ -175,38 +192,57 @@ function stepSlide(c, l, dir) {
   showSlide(c, l, next);
 }
 
+function toggleDetails(c, open) {
+  const show = open == null ? !c.classList.contains('details') : open;
+  c.classList.toggle('details', show);
+  c.querySelector('.sheet').setAttribute('aria-hidden', String(!show));
+  if (show) c.querySelector('.sheet').scrollTop = 0;
+}
+
+function subLine(l) {
+  return [layoutLine(l), l.neighborhood].filter(Boolean).join(' · ');
+}
+
 function card(l) {
-  const facts = el('dl', { class: 'facts' });
-  for (const [label, key] of [['Available', 'available'], ['Dogs', 'dogs'], ['Parking', 'parking'], ['Outdoor', 'outdoor'], ['Bikes', 'bikes'], ['Open house', 'openHouse']]) {
-    if (l[key]) facts.append(el('div', { class: 'fact' }, el('dt', { text: label }), el('dd', { text: l[key], title: l[key] })));
+  const rows = el('div', { class: 'rows' });
+  for (const [label, key] of [['Available', 'available'], ['Dogs', 'dogs'], ['Parking', 'parking'], ['Outdoor space', 'outdoor'], ['Bikes', 'bikes'], ['Open house', 'openHouse']]) {
+    if (l[key]) rows.append(el('div', { class: 'row' }, el('span', { class: 'k', text: label }), el('span', { class: 'v', text: l[key] })));
   }
   const decided = state.decisions[l.id];
-  const n = slideCount(l);
-  const eyebrow = [l.neighborhood, l.rank != null ? `Rank ${l.rank}` : null].filter(Boolean).join(' · ');
+  const pills = [
+    l.status && l.status !== 'To contact' ? el('span', { class: `pill ${STATUS_CLASS[l.status] || ''}`, text: l.status }) : null,
+    decided ? el('span', { class: 'pill', text: decided.d === 'keep' ? 'Kept' : 'Passed' }) : null,
+    isTour(l) ? el('span', { class: 'pill', text: '3D tour' }) : null,
+  ].filter(Boolean);
+  const more = el('button', { class: 'more', 'aria-label': 'Details' }, icon('up'));
+  const close = el('button', { class: 'close', 'aria-label': 'Back to photos' }, icon('down'));
   const c = el('article', { class: 'card', 'data-id': l.id, 'aria-label': l.address },
     el('div', { class: 'gallery' },
       el('div', { class: 'frame' }),
-      el('div', { class: 'bars', 'aria-hidden': 'true' }, Array.from({ length: n }, () => el('i'))),
-      el('div', { class: 'chips-top' },
-        el('span', { class: `status ${STATUS_CLASS[l.status] || ''}`, text: l.status }),
-        decided ? el('span', { class: `status decided-${decided.d}`, text: decided.d === 'keep' ? 'Kept' : 'Passed' }) : null,
-        el('span', { class: 'spacer' }),
-        isTour(l) ? el('span', { class: 'tag', text: '3D tour' }) : null,
-        el('span', { class: 'count tag' })),
-      el('button', { class: 'tap prev', 'aria-label': 'Previous photo', tabindex: '-1' }, el('span', { text: '‹' })),
-      el('button', { class: 'tap next', 'aria-label': 'Next photo', tabindex: '-1' }, el('span', { text: '›' })),
-      el('div', { class: 'shade', 'aria-hidden': 'true' }),
-      el('div', { class: 'overlay' },
-        eyebrow ? el('p', { class: 'eyebrow', text: eyebrow }) : null,
-        el('h2', { class: 'addr', text: l.address }),
-        el('p', { class: 'price-row' },
-          el('span', { class: 'price' }, fmt(l.rent), el('small', { text: ' /mo' })),
-          el('span', { class: 'layout', text: layoutLine(l) })))),
-    el('div', { class: 'stamp keep', text: 'Keep' }),
-    el('div', { class: 'stamp pass', text: 'Pass' }),
-    el('div', { class: 'body' },
-      facts,
-      l.listing ? el('a', { class: 'open', href: l.listing, target: '_blank', rel: 'noopener noreferrer', text: isTour(l) ? 'Open the 3D tour →' : 'Open the listing →' }) : null));
+      el('div', { class: 'bars', 'aria-hidden': 'true' }),
+      pills.length ? el('div', { class: 'pills' }, pills) : null,
+      el('button', { class: 'tap prev', 'aria-label': 'Previous photo', tabindex: '-1' }),
+      el('button', { class: 'tap next', 'aria-label': 'Next photo', tabindex: '-1' }),
+      el('div', { class: 'info' },
+        el('div', { class: 'info-text' },
+          el('p', { class: 'price' }, fmt(l.rent), el('span', { text: '/mo' })),
+          el('h2', { class: 'addr', text: l.address }),
+          el('p', { class: 'sub', text: subLine(l) })),
+        more)),
+    el('div', { class: 'stamp keep', 'aria-hidden': 'true' }, icon('heart')),
+    el('div', { class: 'stamp pass', 'aria-hidden': 'true' }, icon('x')),
+    el('div', { class: 'sheet', 'aria-hidden': 'true' },
+      el('div', { class: 'sheet-head' },
+        el('div', {},
+          el('p', { class: 'price' }, fmt(l.rent), el('span', { text: '/mo' })),
+          el('h3', { text: l.address }),
+          el('p', { class: 'sub', text: subLine(l) })),
+        close),
+      rows.children.length ? rows : null,
+      l.lat != null ? el('div', { class: 'sheet-map' }, mapFor(l)) : null,
+      l.listing ? el('a', { class: 'cta', href: l.listing, target: '_blank', rel: 'noopener noreferrer' }, isTour(l) ? 'Open the 3D tour' : 'Open the listing', icon('out')) : null));
+  more.addEventListener('click', () => toggleDetails(c, true));
+  close.addEventListener('click', () => toggleDetails(c, false));
   showSlide(c, l, photoIdx.get(l.id) || 0);
   return c;
 }
@@ -215,23 +251,21 @@ function renderStack() {
   const stack = $('#stack');
   stack.replaceChildren();
   const d = deck();
-  $('#left').textContent = d.length === 1 ? '1 place left' : `${d.length} places left`;
+  $('#count-left').textContent = d.length;
   $('#btn-keep').disabled = $('#btn-pass').disabled = d.length === 0;
   $('#btn-undo').disabled = state.history.length === 0;
   if (!d.length) {
     const anyMatch = listings.some((l) => passesFilters(l, true));
-    stack.append(el('div', { class: 'empty' }, el('div', {},
-      el('strong', { text: anyMatch ? 'All caught up' : 'Nothing matches' }),
-      el('span', { text: anyMatch ? 'You have swiped every place that fits your filters.' : 'Loosen the filters to see more places.' }),
-      el('br'),
-      el('button', { class: 'pill grad', text: anyMatch ? 'See what you kept' : 'Open filters', onclick: () => (anyMatch ? setView('keep') : toggleFilters(true)) }))));
+    stack.append(el('div', { class: 'empty' },
+      el('strong', { text: anyMatch ? 'You’re all caught up' : 'Nothing matches' }),
+      el('span', { text: anyMatch ? 'Every place that fits your filters has been swiped.' : 'Loosen the filters to see more places.' }),
+      el('button', { class: 'btn', text: anyMatch ? 'See what you kept' : 'Open filters', onclick: () => (anyMatch ? setView('keep') : toggleFilters(true)) })));
     return;
   }
-  d.slice(0, 3).reverse().forEach((l, i, arr) => {
-    const depth = arr.length - 1 - i;
+  d.slice(0, 2).reverse().forEach((l, i, arr) => {
     const c = card(l);
-    if (depth === 0) { c.classList.add('top'); attachDrag(c, l); }
-    else c.classList.add(`under-${depth}`);
+    if (i === arr.length - 1) { c.classList.add('top'); attachDrag(c, l); }
+    else c.classList.add('under');
     stack.append(c);
   });
 }
@@ -245,11 +279,14 @@ function decide(l, d) {
 
 function fling(c, l, dir) {
   c.classList.remove('dragging');
-  c.style.transform = `translate(${dir * window.innerWidth}px, 40px) rotate(${dir * 30}deg)`;
-  c.style.opacity = '0';
+  c.classList.add('flung');
+  c.querySelector(dir > 0 ? '.stamp.keep' : '.stamp.pass').style.opacity = '1';
+  c.style.transform = `translate(${dir * window.innerWidth * 1.1}px, 30px) rotate(${dir * 18}deg)`;
+  const under = $('#stack .card.under');
+  if (under) under.classList.add('rise');
   decide(l, dir > 0 ? 'keep' : 'pass');
   updateCounts();
-  setTimeout(renderStack, 220);
+  setTimeout(renderStack, 260);
 }
 
 function swipeTop(dir) {
@@ -269,11 +306,12 @@ function undo() {
 }
 
 function attachDrag(c, l) {
-  let start = null, last = null, downOn = null;
+  let start = null, downOn = null;
   const keep = c.querySelector('.stamp.keep'), pass = c.querySelector('.stamp.pass');
+  const under = () => $('#stack .card.under');
   c.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('a') || e.button > 0) return;
-    start = last = { x: e.clientX, y: e.clientY, t: performance.now() };
+    if (e.button > 0 || e.target.closest('a, .sheet, .more')) return;
+    start = { x: e.clientX, y: e.clientY, t: performance.now() };
     downOn = e.target;
     c.setPointerCapture(e.pointerId);
     c.classList.add('dragging');
@@ -281,10 +319,11 @@ function attachDrag(c, l) {
   c.addEventListener('pointermove', (e) => {
     if (!start) return;
     const dx = e.clientX - start.x, dy = e.clientY - start.y;
-    last = { x: e.clientX, y: e.clientY, t: performance.now(), dx };
-    c.style.transform = `translate(${dx}px, ${dy * 0.35}px) rotate(${dx / 18}deg)`;
+    c.style.transform = `translate(${dx}px, ${dy * 0.25}px) rotate(${dx / 22}deg)`;
     keep.style.opacity = Math.max(0, Math.min(1, dx / SWIPE_AT));
     pass.style.opacity = Math.max(0, Math.min(1, -dx / SWIPE_AT));
+    const u = under();
+    if (u) u.style.setProperty('--lift', Math.min(1, Math.abs(dx) / SWIPE_AT));
   });
   const end = (e) => {
     if (!start) return;
@@ -301,6 +340,8 @@ function attachDrag(c, l) {
     c.classList.remove('dragging');
     c.style.transform = '';
     keep.style.opacity = pass.style.opacity = '0';
+    const u = under();
+    if (u) u.style.removeProperty('--lift');
   };
   c.addEventListener('pointerup', end);
   c.addEventListener('pointercancel', end);
@@ -324,33 +365,38 @@ function renderList() {
   const items = listed(view);
   const ol = $('#list');
   ol.replaceChildren();
-  $('#list-empty').textContent = items.length ? `${items.length} ${view === 'keep' ? 'kept' : 'passed'}, cheapest first` : `Nothing ${view === 'keep' ? 'kept' : 'passed'} yet.`;
+  $('#list-empty').textContent = items.length
+    ? `${items.length} ${items.length === 1 ? 'place' : 'places'}, cheapest first`
+    : `Nothing ${view === 'keep' ? 'kept' : 'passed'} yet. Swipe ${view === 'keep' ? 'right' : 'left'} on a place to add it here.`;
   $('#btn-copy').hidden = !items.length;
+  ol.hidden = !items.length;
   for (const l of items) {
     const other = view === 'keep' ? 'pass' : 'keep';
     const thumb = photosOf(l)[0];
+    const main = [
+      thumb ? el('img', { class: 'thumb', referrerpolicy: 'no-referrer', alt: '', loading: 'lazy', src: thumb, onerror: (e) => e.target.replaceWith(el('span', { class: 'thumb none' })) }) : el('span', { class: 'thumb none' }),
+      el('span', { class: 'r-text' },
+        el('span', { class: 'r-addr', text: l.address }),
+        el('span', { class: 'r-sub', text: [fmt(l.rent), layoutLine(l), l.neighborhood].filter(Boolean).join(' · ') })),
+    ];
     ol.append(el('li', {},
-      thumb ? el('img', { class: 'l-thumb', referrerpolicy: 'no-referrer', alt: '', loading: 'lazy', src: thumb, onerror: (e) => e.target.remove() }) : el('div', { class: 'l-thumb none', text: '⌂' }),
-      el('div', { class: 'l-top' }, el('span', { class: 'l-addr', text: l.address }), el('span', { class: 'l-price', text: fmt(l.rent) })),
-      el('div', { class: 'l-sub', text: [l.neighborhood, layoutLine(l), l.status].filter(Boolean).join(' · ') }),
-      el('div', { class: 'l-act' },
-        l.listing ? el('a', { href: l.listing, target: '_blank', rel: 'noopener noreferrer', text: 'Listing ↗' }) : null,
-        el('button', { class: 'link', text: other === 'keep' ? 'Move to kept' : 'Move to passed', onclick: () => { decide(l, other); updateCounts(); renderList(); } }),
-        el('button', { class: 'link', text: 'Swipe again', onclick: () => { delete state.decisions[l.id]; state.history = state.history.filter((id) => id !== l.id); save(); updateCounts(); renderList(); } }))));
+      l.listing ? el('a', { class: 'r-main', href: l.listing, target: '_blank', rel: 'noopener noreferrer' }, main) : el('div', { class: 'r-main' }, main),
+      el('div', { class: 'r-acts' },
+        el('button', { class: 'ibtn', 'aria-label': other === 'keep' ? 'Move to kept' : 'Move to passed', title: other === 'keep' ? 'Move to kept' : 'Move to passed', onclick: () => { decide(l, other); updateCounts(); renderList(); } }, icon('swap')),
+        el('button', { class: 'ibtn', 'aria-label': 'Swipe again', title: 'Swipe again', onclick: () => { delete state.decisions[l.id]; state.history = state.history.filter((id) => id !== l.id); save(); updateCounts(); renderList(); } }, icon('redo')))));
   }
 }
-
 async function copyList() {
   const text = listed(view).map((l) => `${l.address}, ${fmt(l.rent)}/mo, ${[layoutLine(l), l.neighborhood].filter(Boolean).join(', ')}${l.listing ? `\n${l.listing}` : ''}`).join('\n\n');
   const btn = $('#btn-copy');
   try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; }
   catch (_) { btn.textContent = 'Copy failed'; }
-  setTimeout(() => (btn.textContent = 'Copy list'), 1500);
+  setTimeout(() => (btn.textContent = 'Copy'), 1500);
 }
 
 function setView(v) {
   view = v;
-  document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === v)));
+  document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === v)));
   $('#view-swipe').hidden = v !== 'swipe';
   $('#view-list').hidden = v === 'swipe';
   if (v === 'swipe') renderStack(); else renderList();
@@ -361,6 +407,8 @@ function toggleFilters(open) {
   const f = $('#filters');
   const show = open == null ? f.hidden : open;
   f.hidden = !show;
+  $('#scrim').hidden = !show;
+  document.body.classList.toggle('sheet-open', show);
   $('#filter-toggle').setAttribute('aria-expanded', String(show));
   if (show) renderFilters();
 }
@@ -398,8 +446,15 @@ function renderFilters() {
   $('#f-seen').checked = f.showSeen;
 }
 
+function filtersActive() {
+  const f = state.filters, d = defaults().filters;
+  return f.maxRent != null || f.minBeds !== d.minBeds || f.dogs !== d.dogs || f.hoods != null || f.showSeen
+    || f.statuses.length !== d.statuses.length || f.statuses.some((x) => !d.statuses.includes(x));
+}
+
 function changed() {
   save();
+  $('#filter-toggle').classList.toggle('active', filtersActive());
   renderFilters();
   if (view === 'swipe') renderStack();
 }
@@ -407,6 +462,7 @@ function changed() {
 function wireFilters() {
   $('#filter-toggle').addEventListener('click', () => toggleFilters());
   $('#f-done').addEventListener('click', () => toggleFilters(false));
+  $('#scrim').addEventListener('click', () => toggleFilters(false));
   $('#f-rent').addEventListener('input', (e) => {
     const v = Number(e.target.value);
     state.filters.maxRent = v >= rentBounds[1] ? null : v;
@@ -423,7 +479,7 @@ function wireFilters() {
 // ── Boot ──
 async function main() {
   wireFilters();
-  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
   $('#btn-keep').addEventListener('click', () => swipeTop(1));
   $('#btn-pass').addEventListener('click', () => swipeTop(-1));
   $('#btn-undo').addEventListener('click', undo);
@@ -434,7 +490,14 @@ async function main() {
   });
   document.addEventListener('keydown', (e) => {
     const typing = e.target instanceof Element && e.target.closest('input, textarea, select');
+    if (e.key === 'Escape' && !$('#filters').hidden) { toggleFilters(false); return; }
     if (view !== 'swipe' || typing || e.metaKey || e.ctrlKey || e.altKey) return;
+    const top = $('#stack .card.top');
+    if (top && (e.key === 'i' || e.key === 'Enter' || (e.key === 'Escape' && top.classList.contains('details')))) {
+      e.preventDefault();
+      toggleDetails(top, e.key === 'Escape' ? false : undefined);
+      return;
+    }
     if (e.key === 'ArrowRight') swipeTop(1);
     else if (e.key === 'ArrowLeft') swipeTop(-1);
     else if (e.key === 'z' || e.key === 'Backspace') undo();
@@ -453,10 +516,11 @@ async function main() {
     const rents = listings.map((l) => l.rent).filter((n) => n != null);
     if (rents.length) rentBounds = [Math.floor(Math.min(...rents) / 100) * 100, Math.ceil(Math.max(...rents) / 100) * 100];
     const when = data.updated ? new Date(data.updated).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
-    $('#meta').textContent = `San Francisco · ${listings.length} places${when ? ` · ${when}` : ''}`;
+    $('#meta').textContent = `${listings.length} places${when ? `, updated ${when}` : ''}`;
   } catch (err) {
-    $('#meta').textContent = 'Could not load listings.json';
+    $('#meta').textContent = 'Could not load the listings.';
   }
+  $('#filter-toggle').classList.toggle('active', filtersActive());
   updateCounts();
   setView('swipe');
 }
