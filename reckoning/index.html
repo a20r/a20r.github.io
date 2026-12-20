@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0a0f15">
+<meta name="description" content="You get two numbers. You say where on Earth they are.">
+<title>Dead Reckoning</title>
+<link rel="preload" href="fonts/ibm-plex-mono-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="pkg/reckoning_engine.js">
+<script type="module" src="app.js"></script>
+</head>
+<body data-phase="loading">
+
+<!-- Chart furniture: the blank sheet behind start and guessing. It is not a map. -->
+<div class="chart" aria-hidden="true">
+    <svg class="rose" viewBox="-300 -300 600 600" aria-hidden="true" focusable="false">
+      <path class="rose__rhumb" d="M29.3 -147.1L3901.8 -19615.7M83.3 -124.7L11111.4 -16629.4M124.7 -83.3L16629.4 -11111.4M147.1 -29.3L19615.7 -3901.8M147.1 29.3L19615.7 3901.8M124.7 83.3L16629.4 11111.4M83.3 124.7L11111.4 16629.4M29.3 147.1L3901.8 19615.7M-29.3 147.1L-3901.8 19615.7M-83.3 124.7L-11111.4 16629.4M-124.7 83.3L-16629.4 11111.4M-147.1 29.3L-19615.7 3901.8M-147.1 -29.3L-19615.7 -3901.8M-124.7 -83.3L-16629.4 -11111.4M-83.3 -124.7L-11111.4 -16629.4M-29.3 -147.1L-3901.8 -19615.7"/>
+      <path class="rose__rhumb rose__rhumb--main" d="M0 0L0 -20000M57.4 -138.6L7653.7 -18477.6M0 0L14142.1 -14142.1M138.6 -57.4L18477.6 -7653.7M0 0L20000 0M138.6 57.4L18477.6 7653.7M0 0L14142.1 14142.1M57.4 138.6L7653.7 18477.6M0 0L0 20000M-57.4 138.6L-7653.7 18477.6M0 0L-14142.1 14142.1M-138.6 57.4L-18477.6 7653.7M0 0L-20000 0M-138.6 -57.4L-18477.6 -7653.7M0 0L-14142.1 -14142.1M-57.4 -138.6L-7653.7 -18477.6"/>
+      <circle class="rose__ring" r="260"/><circle class="rose__ring" r="244"/><circle class="rose__ring" r="150"/>
+      <path class="rose__tick" d="M21.3 -243.1L22.7 -259M42.4 -240.3L45.1 -256.1M83.5 -229.3L88.9 -244.3M103.1 -221.1L109.9 -235.6M140 -199.9L149.1 -213M156.8 -186.9L167.1 -199.2M186.9 -156.8L199.2 -167.1M199.9 -140L213 -149.1M221.1 -103.1L235.6 -109.9M229.3 -83.5L244.3 -88.9M240.3 -42.4L256.1 -45.1M243.1 -21.3L259 -22.7M243.1 21.3L259 22.7M240.3 42.4L256.1 45.1M229.3 83.5L244.3 88.9M221.1 103.1L235.6 109.9M199.9 140L213 149.1M186.9 156.8L199.2 167.1M156.8 186.9L167.1 199.2M140 199.9L149.1 213M103.1 221.1L109.9 235.6M83.5 229.3L88.9 244.3M42.4 240.3L45.1 256.1M21.3 243.1L22.7 259M-21.3 243.1L-22.7 259M-42.4 240.3L-45.1 256.1M-83.5 229.3L-88.9 244.3M-103.1 221.1L-109.9 235.6M-140 199.9L-149.1 213M-156.8 186.9L-167.1 199.2M-186.9 156.8L-199.2 167.1M-199.9 140L-213 149.1M-221.1 103.1L-235.6 109.9M-229.3 83.5L-244.3 88.9M-240.3 42.4L-256.1 45.1M-243.1 21.3L-259 22.7M-243.1 -21.3L-259 -22.7M-240.3 -42.4L-256.1 -45.1M-229.3 -83.5L-244.3 -88.9M-221.1 -103.1L-235.6 -109.9M-199.9 -140L-213 -149.1M-186.9 -156.8L-199.2 -167.1M-156.8 -186.9L-167.1 -199.2M-140 -199.9L-149.1 -213M-103.1 -221.1L-109.9 -235.6M-83.5 -229.3L-88.9 -244.3M-42.4 -240.3L-45.1 -256.1M-21.3 -243.1L-22.7 -259"/>
+      <path class="rose__tick rose__tick--long" d="M0 -236L0 -260M61.1 -228L67.3 -251.1M118 -204.4L130 -225.2M166.9 -166.9L183.8 -183.8M204.4 -118L225.2 -130M228 -61.1L251.1 -67.3M236 0L260 0M228 61.1L251.1 67.3M204.4 118L225.2 130M166.9 166.9L183.8 183.8M118 204.4L130 225.2M61.1 228L67.3 251.1M0 236L0 260M-61.1 228L-67.3 251.1M-118 204.4L-130 225.2M-166.9 166.9L-183.8 183.8M-204.4 118L-225.2 130M-228 61.1L-251.1 67.3M-236 0L-260 0M-228 -61.1L-251.1 -67.3M-204.4 -118L-225.2 -130M-166.9 -166.9L-183.8 -183.8M-118 -204.4L-130 -225.2M-61.1 -228L-67.3 -251.1"/>
+      <path class="rose__open" d="M0 0L0 -232L32.5 -32.5ZM0 0L232 0L32.5 32.5ZM0 0L0 232L-32.5 32.5ZM0 0L-232 0L-32.5 -32.5ZM0 0L106.1 -106.1L27.7 -11.5ZM0 0L106.1 106.1L11.5 27.7ZM0 0L-106.1 106.1L-27.7 11.5ZM0 0L-106.1 -106.1L-11.5 -27.7Z"/>
+      <path class="rose__fill" d="M0 0L0 -232L-32.5 -32.5ZM0 0L232 0L32.5 -32.5ZM0 0L0 232L32.5 32.5ZM0 0L-232 0L-32.5 32.5ZM0 0L106.1 -106.1L11.5 -27.7ZM0 0L106.1 106.1L27.7 11.5ZM0 0L-106.1 106.1L-11.5 27.7ZM0 0L-106.1 -106.1L-27.7 -11.5Z"/>
+      <circle class="rose__hub" r="5"/>
+      <text class="rose__n" x="0" y="-270" text-anchor="middle">N</text>
+    </svg>
+</div>
+
+<!-- The globe. It carries hidden in start and guessing, and the renderer is inactive then. -->
+<canvas class="globe" id="globe" data-testid="globe" role="img" hidden aria-label="Globe. Drag to rotate, scroll or pinch to zoom." data-s-aria="labels.globe"></canvas>
+<div class="vignette" aria-hidden="true"></div>
+<div class="globe-labels" id="globe-labels" aria-hidden="true" hidden></div>
+<div class="globe-frame" id="globe-frame" aria-hidden="true"></div>
+
+<!-- HUD: guessing and reveal -->
+<div class="hud" data-view="guessing reveal">
+  <header class="plate" id="plate">
+    <p class="plate__round label"><span data-testid="round"></span><span class="pips" id="pips" aria-hidden="true"><i class="pip"></i><i class="pip"></i><i class="pip"></i><i class="pip"></i><i class="pip"></i></span></p>
+    <p class="plate__total"><span class="label" data-s="labels.total">Total</span><output data-testid="total">0</output></p>
+    <button type="button" class="btn-text" data-testid="quit" data-s="buttons.quit">Quit</button>
+    <p class="coords" data-testid="coords"></p>
+    <p class="plate__daily label" id="daily-label" hidden></p>
+    <div class="scale" aria-hidden="true"></div>
+  </header>
+
+  <!-- The log entry. aria-busy is the interpreting flag. -->
+  <form class="entry" id="entry" data-view="guessing" novalidate>
+    <div class="entry__head">
+      <label class="entry__label" for="answer" data-s="prompt">Where on Earth is this?</label>
+      <span class="counter" id="counter" hidden></span>
+    </div>
+    <div class="entry__line">
+      <span class="entry__n" id="entry-n" aria-hidden="true"></span>
+      <input class="entry__input" id="answer" data-testid="answer" type="text" maxlength="200" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="send" aria-describedby="answer-help interp-status">
+    </div>
+    <div class="entry__foot">
+      <div class="entry__status">
+        <div class="entry__msg">
+          <p class="helper" id="answer-help" data-s="helper">You get one answer per round. Be specific. There is more than one Georgia.</p>
+          <p class="note" id="interp-status" data-testid="interp-status" role="status" aria-live="polite"></p>
+          <span class="walker" aria-hidden="true"></span>
+        </div>
+      </div>
+      <button type="submit" class="btn btn--primary" data-testid="submit" id="submit" data-s="buttons.submit" disabled>Submit answer</button>
+    </div>
+    <div class="entry__recover" id="recover">
+      <button type="button" class="btn btn--secondary" data-testid="retry" data-s="buttons.retry">Try again</button>
+      <button type="button" class="btn btn--secondary" data-testid="use-offline" data-s="buttons.useOffline">Use offline reader</button>
+    </div>
+  </form>
+
+  <section class="reveal" id="reveal" data-view="reveal" aria-label="Result" data-s-aria="labels.result">
+    <div class="scale" aria-hidden="true"></div>
+    <button type="button" class="btn-text reveal__toggle" id="reveal-toggle" data-testid="reveal-toggle" aria-expanded="true" aria-controls="reveal" data-s="buttons.hideDetails">Hide details</button>
+    <div class="reveal__answer">
+      <div class="said">
+        <p class="label" data-s="labels.youSaid">You said</p>
+        <blockquote class="quote"><span data-testid="your-answer"></span></blockquote>
+      </div>
+      <p class="read"><span class="label" data-s="labels.readAs">Read as</span> <span data-testid="read-as"></span></p>
+    </div>
+    <dl class="reveal__figures">
+      <div><dt class="label" data-s="labels.distance">Distance</dt><dd data-testid="distance"></dd></div>
+      <div><dt class="label" data-s="labels.points">Points</dt><dd class="is-points" data-testid="points"></dd></div>
+    </dl>
+    <p class="precision" data-testid="precision"></p>
+    <div class="reveal__place">
+      <h2 class="place" data-testid="place"></h2>
+      <p class="place-detail" data-testid="place-detail"></p>
+      <p class="verdict" data-testid="verdict"></p>
+    </div>
+    <div class="reveal__notes">
+      <p class="remark" data-testid="remark"><span class="label" data-s="labels.navigator">Navigator:</span> <span id="remark-text"></span></p>
+      <p class="reader-notice label" data-testid="reader-notice" data-s="notices.readOffline">Read by the offline reader, which knows countries, cities and major regions.</p>
+    </div>
+    <div class="reveal__action">
+      <button type="button" class="btn btn--primary" data-testid="next" data-s="buttons.next">Next round</button>
+    </div>
+  </section>
+</div>
+
+<!-- Start -->
+<main class="sheet" data-view="start">
+  <div class="sheet__inner">
+    <div class="sheet__body">
+      <h1 class="title" data-s="title">Dead Reckoning</h1>
+      <p class="tagline" data-s="tagline">You get two numbers. You say where on Earth they are.</p>
+
+      <ol class="howto" aria-label="How to play" data-s-aria="howtoLabel">
+        <li><span data-s="howto.0">Each round gives you a latitude and a longitude. There is no map.</span></li>
+        <li><span data-s="howto.1">Say where on Earth that is, in your own words. A city, a region, a stretch of coast or a patch of ocean will do.</span></li>
+        <li><span data-s="howto.2">A navigator reads your answer without knowing the target. The closer and the more specific you are, the more points you get, up to 5,000 a round.</span></li>
+      </ol>
+
+      <fieldset class="field">
+        <legend class="label" data-s="labels.mode">Mode</legend>
+        <div class="seg">
+          <label class="seg__opt"><input type="radio" name="mode" value="landfall" data-testid="mode-landfall" aria-describedby="mode-desc" checked><span data-s="modes.landfall.name">Landfall</span></label>
+          <label class="seg__opt"><input type="radio" name="mode" value="ports" data-testid="mode-ports" aria-describedby="mode-desc"><span data-s="modes.ports.name">Ports of Call</span></label>
+          <label class="seg__opt"><input type="radio" name="mode" value="open" data-testid="mode-open" aria-describedby="mode-desc"><span data-s="modes.open.name">Open Water</span></label>
+        </div>
+        <p class="field__desc" id="mode-desc" data-s="modes.landfall.desc">Random points on land. Antarctica is excused.</p>
+      </fieldset>
+
+      <p class="best" id="start-best-row"><span class="label" data-s="labels.best">Best</span><output data-testid="start-best" class="num"></output></p>
+
+      <!-- Exactly one of the two lines is in the page: the AI notice with the proxy reader, the reader status with the offline reader. -->
+      <div class="notice">
+        <p data-testid="ai-notice" id="ai-notice" data-s="notices.ai">The navigator is an AI model. Your typed answers are sent to it. The target is not.</p>
+        <p data-testid="reader-status" id="reader-status" data-s="notices.offline">No navigator is connected. Answers are read by the offline reader, which knows countries, cities and major regions, and follows only simple wording.</p>
+      </div>
+    </div>
+    <div class="sheet__actions">
+      <div class="actions">
+        <button type="button" class="btn btn--primary" data-testid="start" data-s="buttons.start">Cast off</button>
+        <button type="button" class="btn btn--secondary" data-testid="daily" id="daily-btn" data-s="buttons.daily">Daily challenge</button>
+        <p class="actions__extra helper" id="daily-helper" data-s="notices.dailyHelper" hidden>A new set arrives at 00:00 UTC.</p>
+      </div>
+    </div>
+    <footer class="sheet__foot">
+      <p class="attribution" data-s="attribution">Map data is from Natural Earth and is in the public domain.</p>
+    </footer>
+  </div>
+</main>
+
+<!-- Summary -->
+<main class="sheet sheet--summary" data-view="summary">
+  <div class="sheet__inner">
+    <div class="scale sheet__horizon" aria-hidden="true"></div>
+    <div class="sheet__body">
+      <p class="label" id="summary-kicker"></p>
+      <p class="final"><output data-testid="final-total"></output><span class="final__of" data-s="labels.outOf">/ 25,000</span></p>
+      <h1 class="rank" data-testid="rank"></h1>
+      <p class="rank-line" data-testid="rank-line"></p>
+      <p class="best" id="best-row"><span class="label" data-s="labels.best">Best</span><output data-testid="best" class="num"></output><strong class="new-best" id="new-best" data-s="labels.newBest">New best.</strong></p>
+
+      <table class="rounds" role="table" aria-label="Rounds" data-s-aria="labels.rounds">
+        <thead class="visually-hidden" role="rowgroup">
+          <tr role="row"><th role="columnheader" data-s="columns.0">Round</th><th role="columnheader" data-s="columns.1">Place</th><th role="columnheader" data-s="columns.2">Points</th><th role="columnheader" data-s="columns.3">Coordinates</th><th role="columnheader" data-s="columns.4">Distance</th><th role="columnheader" data-s="columns.5">You said</th><th role="columnheader" data-s="columns.6">Read as</th></tr>
+        </thead>
+        <tbody role="rowgroup" id="ledger"></tbody>
+      </table>
+      <p class="label ledger-note" id="ledger-note" data-s="notices.ledgerOffline" hidden>Some answers were read by the offline reader.</p>
+
+      <p class="summary__share"><button type="button" class="btn-text" data-testid="copy-result" data-s="buttons.copyResult">Copy result</button></p>
+    </div>
+    <div class="sheet__actions">
+      <div class="actions">
+        <button type="button" class="btn btn--primary" data-testid="play-again" data-s="buttons.playAgain">Play again</button>
+        <button type="button" class="btn btn--secondary" data-testid="change-settings" data-s="buttons.changeSettings">Change settings</button>
+      </div>
+    </div>
+    <footer class="sheet__foot">
+      <p class="attribution" data-s="attribution">Map data is from Natural Earth and is in the public domain.</p>
+    </footer>
+  </div>
+</main>
+
+<!-- Spoken only: the new coordinates at round start and the result at reveal. -->
+<p class="visually-hidden" id="announce" role="status" aria-live="polite"></p>
+<div class="toast" role="status" id="toast" data-s="notices.copied" hidden>Copied.</div>
+<div class="status" role="status" id="status" data-s="system.loading">Loading the charts.</div>
+</body>
+</html>

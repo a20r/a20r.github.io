@@ -1,0 +1,31 @@
+name = "dead-reckoning-interpreter"
+main = "src/index.mjs"
+compatibility_date = "2026-06-01"
+
+[vars]
+# Comma-separated list of page origins that may call the Worker.
+ALLOWED_ORIGINS = "https://a20r.github.io"
+# "1" also allows http://localhost and http://127.0.0.1 on any port. Leave it at "0" for a deployed Worker.
+ALLOW_LOCALHOST = "0"
+
+# The Anthropic key is a secret, never a var: npx wrangler secret put ANTHROPIC_API_KEY
+
+# Rate limits are counted per Cloudflare location and are approximate. The handler skips a binding that is absent.
+# Each namespace_id must be unique within the Cloudflare account.
+[[ratelimits]]
+name = "RATE_LIMIT_CLIENT"
+namespace_id = "7301"
+
+  [ratelimits.simple]
+  # Calls per client address per minute. A game is five answers plus retries.
+  limit = 20
+  period = 60
+
+[[ratelimits]]
+name = "RATE_LIMIT_GLOBAL"
+namespace_id = "7302"
+
+  [ratelimits.simple]
+  # Calls from everyone per location per minute. This bounds the spend rate of the API key.
+  limit = 120
+  period = 60
