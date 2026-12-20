@@ -1,0 +1,23 @@
+{
+  "name": "dead-reckoning-interpreter",
+  "description": "Cloudflare Worker that reads Dead Reckoning answers with Claude.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "dev": "node dev-server.mjs",
+    "mock": "node mock-anthropic.mjs",
+    "eval": "node eval.mjs",
+    "deploy": "wrangler deploy",
+    "check": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.176.0"
+  }
+}

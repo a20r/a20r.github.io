@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Game harness</title>
+<style>body { background: #05080f; color: #cfd6e4; font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; }</style>
+</head>
+<body>
+<pre id="out">Loading.</pre>
+<script type="module">
+// Game API harness without the renderer. Owner: Engineer B.
+// Params: seed=<u32>  mode=landfall|ports|open  text=<answer for the offline reader, used for every round>
+//         offset=<degrees added to the target latitude to make the guess when no text is given>  radius=<km>
+//         read=<answer> (repeatable): offline readings listed under "readings"
+import init, * as engine from '../pkg/reckoning_engine.js';
+const params = new URLSearchParams(location.search);
+await init();
+const world = new engine.World(new Uint8Array(await (await fetch('../data/world.bin')).arrayBuffer()));
+const modes = { landfall: engine.Mode.Landfall, ports: engine.Mode.Ports, open: engine.Mode.OpenWater };
+const mode = modes[params.get('mode')] ?? engine.Mode.Landfall;
+const seed = Number(params.get('seed') ?? 1) >>> 0;
+const statusName = ['ok', 'unclear', 'coordinates'];
+const read = (text) => {
+  const r = engine.read_offline(world, text).toJSON();
+  return { ...r, status: statusName[r.status] };
+};
+const game = new engine.Game(world, seed, mode);
+const reading = params.has('text') ? read(params.get('text')) : null;
+const rounds = [];
+for (let i = 0; i < game.rounds(); i += 1) {
+  const t = game.target(i).toJSON();
+  const guess = reading && reading.status === 'ok'
+    ? reading
+    : { lat: Math.max(-90, Math.min(90, t.lat + Number(params.get('offset') ?? 3))), lon: t.lon, radius_km: Number(params.get('radius') ?? 30) };
+  rounds.push({ coords: engine.format_coords(t.lat, t.lon), ...game.score(i, guess.lat, guess.lon, guess.radius_km).toJSON() });
+}
+
+// The wasm build must agree with the native tests: a few rows of each PRD table and the pinned targets.
+const targetsOf = (s, m) => {
+  const g = new engine.Game(world, s, m);
+  return Array.from({ length: g.rounds() }, (_, i) => g.target(i).toJSON()).map((t) => [Math.round(t.lat * 100), Math.round(t.lon * 100)]);
+};
+const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+const fresh = new engine.Game(world, seed, mode);
+const checks = {
+  points: [[0, 5, 5000], [30, 30, 4979], [100, 150, 4756], [350, 640, 3994], [1000, 1000, 2895], [3000, 5000, 718], [0, 9000, 1451], [5000, 2, 416], [20015, 5000, 0]]
+    .every(([km, r, want]) => engine.points_for(km, r) === want),
+  distance: [[0, 0, 0, 90, 10007.54], [0, 0, 0, 180, 20015.09], [51.51, -0.13, 48.86, 2.35, 343.47], [10, 179.5, 10, -179.5, 109.51]]
+    .every(([a, b, c, d, want]) => Math.abs(engine.distance_km(a, b, c, d) - want) < 0.01),
+  coords: engine.format_coords(47.92, 106.92) === '47.92° N, 106.92° E' && engine.format_coords(-0.004, -0.004) === '0.00° N, 0.00° E'
+    && engine.format_coords(0, 180) === '0.00° N, 180.00° E' && engine.format_coords(0, -180) === '0.00° N, 180.00° W',
+  ranks: [[25000, 0], [23000, 0], [22999, 1], [20000, 1], [16500, 2], [12500, 3], [7500, 4], [7499, 5], [0, 5]].every(([t, want]) => engine.rank_for(t) === want),
+  daily: engine.daily_seed(2026, 12, 20) === 20261220,
+  golden: JSON.stringify(targetsOf(1, engine.Mode.Landfall)) === '[[6202,9656],[6649,-10092],[-417,2444],[-2651,12558],[452,10166]]'
+    && JSON.stringify(targetsOf(7, engine.Mode.Ports)) === '[[3523,11545],[3543,13960],[1562,3248],[2501,12147],[3370,7317]]'
+    && JSON.stringify(targetsOf(7, engine.Mode.OpenWater)) === '[[-2103,14715],[3215,781],[6123,-15291],[5865,3992],[-3056,-5408]]',
+  deterministic: JSON.stringify(targetsOf(seed, mode)) === JSON.stringify(targetsOf(seed, mode)),
+  order: throws(() => fresh.score(1, 0, 0, 30)) && throws(() => fresh.result(0)) && throws(() => fresh.target(5))
+    && throws(() => game.score(5, 0, 0, 30)) && throws(() => fresh.score(0, NaN, 0, 30)) && fresh.rounds_done() === 0,
+  reader: read('tokyo').label === 'Tokyo, Japan' && read('Sao Paulo').label === 'São Paulo, Brazil' && read('42N 123W').status === 'coordinates'
+    && read('asdf').status === 'unclear' && read('Mongolia').radius_km > 500 && read('Mongolia').radius_km < 900 && read('Tokyo').remark === ''
+    && read('northern British Columbia').label === 'Northern British Columbia, Canada' && read('New South Wales').label === 'New South Wales, Australia'
+    && read('Paris, Texas').label === 'Texas, United States' && read('reading').status === 'unclear' && read('US').label === 'United States',
+};
+const readings = params.getAll('read').map((text) => ({ text, ...read(text) }));
+const summary = { seed: game.seed(), mode: game.mode(), reading, total: game.total(), rank: game.rank(), ok: Object.values(checks).every(Boolean), checks, readings, rounds };
+document.getElementById('out').textContent = JSON.stringify(summary, null, 2);
+// Test hook: the whole module, the world, the reader and a finished game, for shot.js expressions.
+window.__game = { engine, world, read, summary };
+</script>
+</body>
+</html>

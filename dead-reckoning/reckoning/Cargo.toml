@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["world", "core", "engine", "tools/geodata"]
+
+# Size matters more than speed: the wasm is committed and served without a build step.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
