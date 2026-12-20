@@ -1,0 +1,10 @@
+[package]
+name = "geodata"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+reckoning-core = { path = "../../core" }
+reckoning-world = { path = "../../world" }
+serde_json = "1"

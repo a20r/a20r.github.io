@@ -1,0 +1,2202 @@
+/* Dead Reckoning. Night chart table: ink, paper, one brass accent. */
+
+/* ---------- Fonts (self-hosted, OFL 1.1, latin subset) ---------- */
+@font-face { font-family: "Libre Caslon Text"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/libre-caslon-text-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Libre Caslon Text"; font-style: italic; font-weight: 400; font-display: swap; src: url("fonts/libre-caslon-text-latin-400-italic.woff2") format("woff2"); }
+@font-face { font-family: "Libre Caslon Text"; font-style: normal; font-weight: 700; font-display: swap; src: url("fonts/libre-caslon-text-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); }
+
+/* ---------- Tokens ---------- */
+:root {
+  color-scheme: dark;
+
+  /* Ink: surfaces. */
+  --c-ink: #0a0f15;
+  --c-ink-deep: #05080c;
+  --c-panel: #111922;
+  --c-raised: #1a2531;
+  --c-rule: #30363b;
+  --c-edge: #6b6c6a;
+
+  /* Paper: text. */
+  --c-paper: #f1e9d6;
+  --c-paper-2: #b9b19e;
+  --c-paper-3: #8e8979;
+
+  /* Brass: the one accent. Primary action, current round, hemisphere letters, points won. */
+  --c-brass: #e0a64e;
+  --c-brass-hi: #edbb6c;
+  --c-brass-lo: #c48d3a;
+  --c-on-brass: #17110a;
+
+  /* Signal: the true position only (target marker, error hint rule). */
+  --c-signal: #e5553b;
+
+  --c-focus: #fff6dc;
+
+  /* Type. */
+  --font-serif: "Libre Caslon Text", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --fs-coords: clamp(1.25rem, calc((100vw - 3.25rem) / 11.6), 3.5rem);
+  --fs-display: clamp(2.375rem, 1.55rem + 3.6vw, 4rem);
+  --fs-figure-xl: clamp(3rem, 2.2rem + 3.4vw, 4.5rem);
+  --fs-figure: clamp(1.5rem, 1.1rem + 2vw, 2.25rem);
+  --fs-title: clamp(1.5rem, 1.3rem + 0.9vw, 2rem);
+  --fs-lead: 1.125rem;
+  --fs-body: 0.9375rem;
+  --fs-small: 0.8125rem;
+  --fs-label: 0.75rem;
+
+  --lh-tight: 1.1;
+  --lh-snug: 1.3;
+  --lh-body: 1.5;
+  --track-label: 0.06em;
+
+  /* Space: 4 px base. */
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.5rem;
+  --sp-6: 2rem;
+  --sp-7: 3rem;
+  --sp-8: 4rem;
+
+  --r-1: 2px;
+  --r-2: 4px;
+  --r-3: 6px;
+
+  --shadow-plate: 0 10px 28px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(241, 233, 214, 0.05) inset;
+  --shadow-raise: 0 2px 6px rgba(0, 0, 0, 0.45);
+
+  --z-globe: 0;
+  --z-vignette: 1;
+  --z-hud: 10;
+  --z-sheet: 20;
+  --z-toast: 30;
+  --z-status: 40;
+
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 320ms;
+  --dur-camera: 900ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --tap: 2.75rem;
+
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+
+  /* Layout. The shell overwrites the --h-* values with measured heights. */
+  --gutter: 0.5rem;
+  --band: min(40vh, 19rem);
+  --col-x: 3rem;
+  --col-w: 25rem;
+  --h-plate: 6.25rem;
+  --h-reveal: 17rem;
+}
+
+@media (min-width: 45em) {
+  :root {
+    --fs-body: 1rem;
+    --gutter: 1rem;
+  }
+}
+
+@media (min-width: 75em) {
+  :root {
+    --col-x: 5.5rem;
+    --col-w: 29rem;
+    --gutter: 1.5rem;
+  }
+}
+
+/* ---------- Base ---------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  height: 100%;
+  /* Two quick taps on Next round must not zoom the page on phones. Pinch zoom stays available. */
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--c-ink);
+  color: var(--c-paper);
+  font-family: var(--font-serif);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+p,
+ol,
+dl,
+dd,
+blockquote,
+form,
+fieldset,
+legend,
+table,
+th,
+td {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+}
+
+ol {
+  list-style: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One focus ring for every control except the log entry. Ink, paper, ink, so it reads over land, ocean and panels. */
+:focus {
+  outline: none;
+}
+
+:focus-visible,
+.seg__opt input:focus-visible + span {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px var(--c-ink);
+}
+
+/* Small tracked mono caption used for every field name. */
+.label {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 400;
+  letter-spacing: var(--track-label);
+  line-height: 1.33;
+  color: var(--c-paper-3);
+}
+
+.num {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Phase switching ---------- */
+body[data-phase="start"] [data-view]:not([data-view~="start"]),
+body[data-phase="guessing"] [data-view]:not([data-view~="guessing"]),
+body[data-phase="reveal"] [data-view]:not([data-view~="reveal"]),
+body[data-phase="summary"] [data-view]:not([data-view~="summary"]) {
+  display: none;
+}
+
+/* ---------- Globe layers ---------- */
+/* The globe exists only in reveal and summary. Elsewhere the canvas carries the hidden attribute
+   (it is not displayed, not merely covered) and the renderer is inactive. */
+.globe {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-globe);
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--c-ink);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+
+.globe:active {
+  cursor: grabbing;
+}
+
+.globe[hidden],
+body[data-phase="start"] .globe,
+body[data-phase="guessing"] .globe {
+  display: none;
+}
+
+/* The lamp comes up: the canvas and its labels fade in from ink when the shell removes hidden. */
+body[data-phase="reveal"] .globe,
+body[data-phase="summary"] .globe,
+body[data-phase="reveal"] .globe-labels,
+body[data-phase="summary"] .globe-labels {
+  animation: lamp-up 400ms var(--ease-out) both;
+}
+
+/* The shell sets this on the body for 300 ms before the next round or a return to start. */
+body.is-leaving .globe,
+body.is-leaving .globe-labels {
+  animation: lamp-down 250ms var(--ease-in-out) both;
+}
+
+body.is-leaving .reveal {
+  animation: sink 150ms linear both;
+}
+
+/* Lamp pool. Sits above the canvas so the renderer only has to clear to flat ink. */
+.vignette {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-vignette);
+  pointer-events: none;
+  background: radial-gradient(ellipse 85% 75% at 50% 48%, rgba(5, 8, 12, 0) 55%, rgba(5, 8, 12, 0.62) 100%);
+}
+
+/* Degree labels: DOM text the engine positions each frame. Above the vignette, under the HUD. */
+.globe-labels {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-vignette) + 1);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+body:not([data-phase="reveal"]):not([data-phase="summary"]) .globe-labels {
+  display: none;
+}
+
+.globe-label {
+  position: absolute;
+  translate: -50% -50%;
+  padding: 0.125rem 0.25rem;
+  border-radius: var(--r-1);
+  background: rgba(10, 15, 21, 0.78);
+  color: var(--c-paper-2);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+/* The target's own latitude and longitude, on its cross-lines. */
+.globe-label--target {
+  color: var(--c-paper);
+  box-shadow: inset 0 -1px 0 var(--c-signal);
+}
+
+/* The rectangle the globe must fit inside. CSS owns it, the shell reads its box and tells the renderer. */
+.globe-frame {
+  position: fixed;
+  z-index: var(--z-globe);
+  visibility: hidden;
+  pointer-events: none;
+  top: calc(var(--safe-t) + var(--gutter) + var(--h-plate) + 0.75rem);
+  right: calc(var(--safe-r) + 0.5rem);
+  bottom: calc(var(--safe-b) + var(--gutter) + var(--h-reveal) + 0.75rem);
+  left: calc(var(--safe-l) + 0.5rem);
+}
+
+/* Summary on phones: the globe keeps a band at the top and the ledger scrolls up over it. */
+body[data-phase="summary"] .globe-frame {
+  top: calc(var(--safe-t) + 0.5rem);
+  bottom: auto;
+  height: calc(var(--band) - 1rem);
+}
+
+/* ---------- Chart furniture: the blank chart behind start and guessing. No map, only the sheet. ---------- */
+.chart {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-globe);
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--c-rule);
+  transition: opacity var(--dur-2) linear;
+}
+
+body[data-phase="reveal"] .chart,
+body[data-phase="summary"] .chart {
+  opacity: 0;
+}
+
+.rose {
+  --rose-d: 19rem;
+  --rose-x: 50%;
+  --rose-y: -4.75rem;
+  position: absolute;
+  left: var(--rose-x);
+  top: var(--rose-y);
+  width: var(--rose-d);
+  height: var(--rose-d);
+  translate: -50% -50%;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  transition: left 600ms var(--ease-in-out), top 600ms var(--ease-in-out), width 600ms var(--ease-in-out), height 600ms var(--ease-in-out);
+}
+
+.rose path,
+.rose circle {
+  vector-effect: non-scaling-stroke;
+}
+
+.rose__rhumb {
+  opacity: 0.45;
+}
+
+.rose__rhumb--main {
+  opacity: 1;
+}
+
+.rose__ring,
+.rose__tick,
+.rose__open {
+  stroke: var(--c-edge);
+}
+
+.rose__tick {
+  opacity: 0.6;
+}
+
+.rose__tick--long {
+  opacity: 1;
+}
+
+.rose__open {
+  fill: var(--c-ink);
+}
+
+.rose__fill {
+  fill: var(--c-rule);
+  stroke: var(--c-edge);
+}
+
+.rose__hub {
+  fill: var(--c-ink);
+  stroke: var(--c-paper-3);
+}
+
+.rose__n {
+  fill: var(--c-paper-3);
+  stroke: none;
+  font-family: var(--font-serif);
+  font-size: 22px;
+}
+
+/* While the player writes, the rose steps back into a corner, as roses sit in open water on a chart. */
+/* Fallback if the summary globe is cut: the shell sets data-globe="off" on the body, the canvas stays
+   hidden and the rose returns where it stood on the start screen. */
+body[data-phase="summary"][data-globe="off"] .globe,
+body[data-phase="summary"][data-globe="off"] .globe-labels {
+  display: none;
+}
+
+body[data-phase="summary"][data-globe="off"] .chart {
+  opacity: 1;
+}
+
+@media (max-width: 59.99em) {
+  body[data-phase="summary"][data-globe="off"] .sheet--summary {
+    padding-top: calc(var(--safe-t) + 4.25rem);
+  }
+}
+
+body[data-phase="guessing"] .rose,
+body[data-phase="reveal"] .rose,
+body[data-phase="summary"]:not([data-globe="off"]) .rose {
+  --rose-d: 11rem;
+  --rose-x: calc(100% - 3rem);
+  --rose-y: calc(100% - 3rem);
+}
+
+/* ---------- Buttons ---------- */
+.btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  min-width: var(--tap);
+  padding: 0 var(--sp-5);
+  border: 1px solid transparent;
+  border-radius: var(--r-2);
+  font-family: var(--font-serif);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color var(--dur-1) linear, border-color var(--dur-1) linear, color var(--dur-1) linear, transform var(--dur-1) var(--ease-out);
+}
+
+.btn--primary {
+  background: var(--c-brass);
+  color: var(--c-on-brass);
+  box-shadow: var(--shadow-raise), 0 1px 0 rgba(255, 246, 220, 0.35) inset;
+}
+
+@media (hover: hover) {
+  .btn--primary:hover {
+    background: var(--c-brass-hi);
+  }
+}
+
+.btn--primary:active {
+  background: var(--c-brass-lo);
+  transform: translateY(1px);
+}
+
+.btn--secondary {
+  background: var(--c-panel);
+  border-color: var(--c-edge);
+  color: var(--c-paper);
+  font-weight: 400;
+}
+
+@media (hover: hover) {
+  .btn--secondary:hover {
+    background: var(--c-raised);
+    border-color: var(--c-paper-2);
+  }
+}
+
+.btn--secondary:active {
+  background: var(--c-ink);
+  transform: translateY(1px);
+}
+
+.btn:disabled,
+.btn[aria-disabled="true"] {
+  background: var(--c-panel);
+  border-color: var(--c-rule);
+  color: var(--c-paper-3);
+  box-shadow: none;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.btn:focus-visible {
+  box-shadow: 0 0 0 6px var(--c-ink);
+}
+
+/* Quiet text button: Quit, Copy result, the reveal fold. The hit area is 44 px even though the text is small. */
+.btn-text {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--r-2);
+  background: none;
+  color: var(--c-paper-2);
+  font-family: var(--font-serif);
+  font-size: var(--fs-small);
+  text-decoration: underline;
+  text-decoration-color: var(--c-edge);
+  text-underline-offset: 0.25em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-1) linear;
+}
+
+@media (hover: hover) {
+  .btn-text:hover {
+    color: var(--c-paper);
+    text-decoration-color: currentColor;
+  }
+}
+
+.btn-text:active {
+  color: var(--c-brass);
+}
+
+/* ---------- Chart scale bar: the one ornament on the plates. Borrowed from the neatline of a printed chart. ---------- */
+.scale {
+  height: 5px;
+  border-block: 1px solid var(--c-edge);
+  background: repeating-linear-gradient(90deg, var(--c-edge) 0 1rem, transparent 1rem 2rem);
+  opacity: 0.7;
+}
+
+/* ---------- HUD ---------- */
+.hud {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-hud);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(var(--safe-t) + var(--gutter)) calc(var(--safe-r) + var(--gutter)) calc(var(--safe-b) + var(--gutter)) calc(var(--safe-l) + var(--gutter));
+  pointer-events: none;
+}
+
+/* Plate: the instrument. Caption row on top, the coordinates as the readout. */
+.plate {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  grid-template-areas:
+    "round total quit"
+    "coords coords coords"
+    "daily daily daily"
+    "scale scale scale";
+  align-items: center;
+  column-gap: var(--sp-3);
+  width: 100%;
+  max-width: 44rem;
+  padding: 0 var(--sp-1) 0 var(--sp-4);
+  overflow: hidden;
+  background: var(--c-panel);
+  border: 1px solid var(--c-rule);
+  border-radius: var(--r-3);
+  box-shadow: var(--shadow-plate);
+  pointer-events: auto;
+}
+
+.plate__round {
+  grid-area: round;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.plate__total {
+  grid-area: total;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  white-space: nowrap;
+}
+
+.plate__total output {
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--c-paper);
+}
+
+.plate .btn-text {
+  grid-area: quit;
+}
+
+/* The plate clips its children, so Quit keeps its ring inside. */
+.plate .btn-text:focus-visible {
+  outline-offset: -4px;
+  box-shadow: none;
+}
+
+.plate__daily {
+  grid-area: daily;
+  padding: 0 var(--sp-3) var(--sp-2) 0;
+  text-align: center;
+}
+
+.plate .scale {
+  grid-area: scale;
+  margin: 0 calc(var(--sp-1) * -1) 0 calc(var(--sp-4) * -1);
+  border-bottom: 0;
+}
+
+.pips {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.pip {
+  width: 0.375rem;
+  height: 0.375rem;
+  border: 1px solid var(--c-edge);
+  border-radius: 50%;
+}
+
+.pip--done {
+  background: var(--c-paper-2);
+  border-color: var(--c-paper-2);
+}
+
+.pip--current {
+  background: var(--c-brass);
+  border-color: var(--c-brass);
+  box-shadow: 0 0 0 2px var(--c-panel), 0 0 0 3px var(--c-brass);
+}
+
+/* Coordinates: the hero. Real text, one line at every width, sized from the viewport so 19 characters always fit. */
+.coords {
+  grid-area: coords;
+  padding: 0 var(--sp-3) var(--sp-3) 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-coords);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-tight);
+  letter-spacing: -0.01em;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--c-paper);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.coords__hemi {
+  color: var(--c-brass);
+}
+
+/* ---------- Log entry: the answer field. Written on a ruled line, not typed into a box. ---------- */
+.entry {
+  flex: none;
+  width: 100%;
+  max-width: 44rem;
+  margin-top: var(--sp-3);
+  padding: 0 var(--sp-4);
+  pointer-events: auto;
+  animation: fade var(--dur-2) linear both;
+}
+
+/* The prompt on the left, the character count on the right once it is needed. */
+.entry__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+/* The prompt is the question of the round, so it speaks in the text face, not the label face. */
+.entry__label {
+  display: block;
+  color: var(--c-paper-2);
+  font-size: var(--fs-body);
+  line-height: 1.3;
+}
+
+.entry__line {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  align-items: baseline;
+  border-bottom: 1px solid var(--c-edge);
+  transition: border-color var(--dur-1) linear, box-shadow var(--dur-1) linear;
+}
+
+/* Focus shows on the ruled line itself: it turns brass and doubles in weight. */
+.entry__line:focus-within {
+  border-bottom-color: var(--c-brass);
+  box-shadow: 0 1px 0 var(--c-brass);
+}
+
+.entry__n {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--c-paper-3);
+}
+
+.entry__input {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--c-paper);
+  caret-color: var(--c-brass);
+  font-family: var(--font-serif);
+  font-size: 1.125rem;
+  font-style: italic;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+}
+
+.entry__input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* An example that does not fit ends in an ellipsis rather than a hard clip. */
+.entry__input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+
+.entry__input::placeholder {
+  color: var(--c-paper-3);
+  opacity: 1;
+}
+
+.entry__input:disabled {
+  color: var(--c-paper-2);
+  -webkit-text-fill-color: var(--c-paper-2);
+  opacity: 1;
+}
+
+.entry__line:has(:disabled) {
+  border-bottom-style: dashed;
+  border-bottom-color: var(--c-rule);
+}
+
+.entry__foot {
+  display: grid;
+  gap: var(--sp-2);
+  padding-top: var(--sp-2);
+}
+
+/* One slot under the line for everything the game says back. Its height is reserved so nothing jumps. */
+.entry__status {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: 3.5rem;
+  padding-left: 1.5rem;
+}
+
+.entry .btn {
+  width: 100%;
+}
+
+.entry__msg {
+  display: grid;
+  gap: 0.6875rem;
+  min-width: 0;
+}
+
+.entry .helper {
+  line-height: 1.35;
+}
+
+/* The status line. It stays in the page as a live region and takes no room while empty. */
+.note {
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--c-brass);
+  color: var(--c-paper);
+  font-size: var(--fs-small);
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+.note:empty {
+  padding: 0;
+  border: 0;
+}
+
+/* While the navigator reads there is nothing to correct, so the line loses its rule and goes quiet. */
+.entry[aria-busy="true"] .note {
+  padding-left: 0;
+  border-left: 0;
+  color: var(--c-paper-2);
+  font-style: italic;
+}
+
+.entry:not([aria-busy="true"]) .walker {
+  display: none;
+}
+
+/* After a backend failure: two ways on, under the submit button so nothing above them moves. */
+.entry__recover {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+  padding-top: var(--sp-2);
+}
+
+.entry__recover .btn {
+  width: auto;
+  min-width: 0;
+  min-height: var(--tap);
+  padding-inline: var(--sp-2);
+  font-size: var(--fs-body);
+}
+
+/* Shown from 160 characters. It sits in the head row so nothing below the line moves. */
+.counter {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  color: var(--c-paper-3);
+}
+
+.counter.is-full {
+  color: var(--c-paper);
+}
+
+/* Interpreting: dividers step along the scale. The full bar is the 12 s limit, so the mark is honest. */
+.walker {
+  position: relative;
+  display: block;
+  width: 16rem;
+  max-width: 100%;
+  height: 5px;
+  border-block: 1px solid var(--c-edge);
+  background: repeating-linear-gradient(90deg, var(--c-edge) 0 1rem, transparent 1rem 2rem);
+}
+
+/* The stretch already stepped off. */
+.walker::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 100%;
+  background: repeating-linear-gradient(90deg, var(--c-paper) 0 1rem, var(--c-panel) 1rem 2rem);
+  clip-path: inset(0 100% 0 0);
+  animation: step-off 12s steps(16, end) forwards;
+}
+
+/* The dividers: two legs standing on the bar. */
+.walker::after {
+  content: "";
+  position: absolute;
+  left: -0.25rem;
+  bottom: 100%;
+  width: 1.5rem;
+  height: 0.5625rem;
+  background: var(--c-paper);
+  clip-path: polygon(50% 0, 100% 100%, 91% 100%, 50% 22%, 9% 100%, 0 100%);
+  animation: walk 12s steps(16, end) forwards;
+}
+
+/* ---------- Reveal card: the answer plate. Mirrors the readout plate across the globe. ---------- */
+.reveal {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "scale"
+    "answer"
+    "figures"
+    "precision"
+    "place"
+    "notes"
+    "action";
+  width: 100%;
+  max-width: 26rem;
+  max-height: calc(100% - var(--h-plate) - 34vh);
+  max-height: calc(100% - var(--h-plate) - 34dvh);
+  margin-top: auto;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background: var(--c-panel);
+  border: 1px solid var(--c-rule);
+  border-radius: var(--r-3);
+  box-shadow: var(--shadow-plate);
+  pointer-events: auto;
+  animation: rise var(--dur-3) var(--ease-out) both;
+}
+
+.reveal .scale {
+  grid-area: scale;
+  border-top: 0;
+}
+
+/* Phones only: folds the card down to figures, place and the button so the globe can be explored. */
+.reveal__toggle {
+  position: absolute;
+  top: -3px;
+  right: 0;
+  z-index: 1;
+}
+
+.reveal__answer {
+  grid-area: answer;
+  padding: var(--sp-2) var(--sp-4) 0;
+}
+
+.said .label {
+  display: block;
+  padding-right: 5.5rem;
+}
+
+/* The player's own words, clamped to two lines. The quote marks are drawn, so the text stays exactly as typed. */
+.quote {
+  display: -webkit-box;
+  margin-top: 0.125rem;
+  overflow: hidden;
+  font-style: italic;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.quote span::before {
+  content: "\201C";
+}
+
+.quote span::after {
+  content: "\201D";
+}
+
+.read {
+  margin-top: var(--sp-2);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.read .label,
+.remark .label {
+  margin-right: var(--sp-1);
+}
+
+.precision {
+  grid-area: precision;
+  padding: var(--sp-1) var(--sp-4) 0;
+  color: var(--c-paper-2);
+  font-size: var(--fs-small);
+  line-height: 1.4;
+}
+
+.reveal__notes {
+  grid-area: notes;
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-4) 0;
+}
+
+.remark {
+  color: var(--c-paper-2);
+  font-size: var(--fs-small);
+  font-style: italic;
+  line-height: 1.4;
+}
+
+.remark .label {
+  font-style: normal;
+}
+
+.reader-notice {
+  line-height: 1.4;
+}
+
+.reveal__figures {
+  grid-area: figures;
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: var(--sp-4);
+  padding: var(--sp-2) var(--sp-4) 0;
+}
+
+.reveal__figures dd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-figure);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-tight);
+  white-space: nowrap;
+}
+
+.reveal__figures dd.is-points {
+  color: var(--c-brass);
+}
+
+.reveal__place {
+  grid-area: place;
+  padding: var(--sp-2) var(--sp-4) 0;
+}
+
+.place {
+  font-size: var(--fs-lead);
+  font-weight: 700;
+  line-height: var(--lh-snug);
+  text-wrap: balance;
+}
+
+.place-detail {
+  margin-top: 0.125rem;
+  color: var(--c-paper-2);
+  font-size: var(--fs-small);
+}
+
+.verdict {
+  margin-top: var(--sp-1);
+  font-style: italic;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+/* Error hint: same slot as the verdict, upright and ruled in signal so it reads as a correction. */
+.verdict.is-hint {
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--c-signal);
+  font-style: normal;
+}
+
+/* Pinned to the foot of the card so the primary button never scrolls away. */
+.reveal__action {
+  grid-area: action;
+  position: sticky;
+  bottom: 0;
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
+  background: var(--c-panel);
+  border-top: 1px solid var(--c-rule);
+}
+
+.reveal__action .btn {
+  width: 100%;
+}
+
+/* Folded: the reading, the two figures, the true place and the button. The reading never hides. */
+.reveal.is-collapsed .said,
+.reveal.is-collapsed .precision,
+.reveal.is-collapsed .place-detail,
+.reveal.is-collapsed .verdict,
+.reveal.is-collapsed .reveal__notes {
+  display: none;
+}
+
+.reveal.is-collapsed .read {
+  margin-top: 0;
+  padding-right: 5.5rem;
+}
+
+.reveal.is-collapsed .read,
+.reveal.is-collapsed .place {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Sheets: start and summary ---------- */
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sheet);
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 6rem;
+  padding-top: var(--safe-t);
+  pointer-events: none;
+}
+
+.sheet--summary {
+  padding-top: calc(var(--safe-t) + var(--band));
+}
+
+.sheet__inner {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+}
+
+.sheet--summary .sheet__inner {
+  background: var(--c-ink);
+}
+
+.sheet__body {
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: 34rem;
+  margin-inline: auto;
+  padding: var(--sp-6) calc(var(--safe-r) + var(--sp-4)) var(--sp-4) calc(var(--safe-l) + var(--sp-4));
+}
+
+.sheet--summary .sheet__body {
+  padding-top: var(--sp-4);
+}
+
+.sheet__actions {
+  order: 3;
+  position: sticky;
+  bottom: 0;
+  background: var(--c-ink);
+  border-top: 1px solid var(--c-rule);
+  padding: var(--sp-3) calc(var(--safe-r) + var(--sp-4)) calc(var(--safe-b) + var(--sp-3)) calc(var(--safe-l) + var(--sp-4));
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+  width: 100%;
+  max-width: 32rem;
+  margin-inline: auto;
+}
+
+.actions .btn {
+  padding-inline: var(--sp-2);
+}
+
+.actions__extra {
+  grid-column: 1 / -1;
+  text-align: right;
+}
+
+.summary__share {
+  margin: var(--sp-1) 0 0 calc(var(--sp-3) * -1);
+}
+
+.helper {
+  color: var(--c-paper-2);
+  font-size: var(--fs-small);
+}
+
+.title {
+  font-size: var(--fs-display);
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: -0.015em;
+}
+
+.tagline {
+  margin-top: var(--sp-2);
+  color: var(--c-paper-2);
+  font-size: 1rem;
+  font-style: italic;
+  line-height: var(--lh-snug);
+}
+
+/* How to play: three numbered lines. */
+.howto {
+  display: grid;
+  gap: var(--sp-2);
+  margin-top: var(--sp-5);
+  line-height: 1.4;
+  counter-reset: step;
+}
+
+.howto li {
+  display: grid;
+  grid-template-columns: 1.5rem 1fr;
+  counter-increment: step;
+}
+
+.howto li::before {
+  content: counter(step);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: 1.75;
+  color: var(--c-paper-3);
+}
+
+.field {
+  margin-top: var(--sp-5);
+  min-width: 0;
+}
+
+.field legend,
+.field > .label {
+  display: block;
+  margin-bottom: var(--sp-2);
+}
+
+.field__desc {
+  margin-top: var(--sp-2);
+  min-height: 2.5em;
+  color: var(--c-paper-2);
+  font-size: var(--fs-small);
+  line-height: 1.25;
+}
+
+/* Segmented control: native radios stretched over each option so clicks, keys and tests hit the input itself. */
+.seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--c-edge);
+  border-radius: var(--r-2);
+  background: var(--c-panel);
+}
+
+.seg__opt {
+  position: relative;
+  display: block;
+  min-height: var(--tap);
+}
+
+.seg__opt input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.seg__opt span {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: calc(var(--tap) - 6px);
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-1);
+  color: var(--c-paper-2);
+  font-size: 0.9375rem;
+  line-height: 1.1;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: background-color var(--dur-1) linear, color var(--dur-1) linear;
+}
+
+@media (hover: hover) {
+  .seg__opt input:hover + span {
+    background: var(--c-raised);
+    color: var(--c-paper);
+  }
+}
+
+.seg__opt input:active + span {
+  background: var(--c-ink);
+}
+
+.seg__opt input:checked + span {
+  background: var(--c-paper);
+  color: var(--c-ink);
+  font-weight: 700;
+}
+
+.seg__opt input:focus-visible + span {
+  z-index: 1;
+}
+
+.seg__opt input:disabled + span {
+  color: var(--c-paper-3);
+  opacity: 0.6;
+}
+
+.seg__opt input:disabled {
+  cursor: not-allowed;
+}
+
+/* Reader notice: says plainly who reads the answers. One block, never a banner. */
+.notice {
+  margin-top: var(--sp-4);
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--c-edge);
+  color: var(--c-paper-2);
+  font-size: var(--fs-small);
+  line-height: 1.4;
+}
+
+.best {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+  min-height: 1.5rem;
+}
+
+.best output {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.new-best {
+  color: var(--c-brass);
+  font-style: italic;
+  font-weight: 400;
+}
+
+.sheet__foot {
+  order: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  width: 100%;
+  max-width: 34rem;
+  margin-inline: auto;
+  padding: 0 calc(var(--safe-r) + var(--sp-4)) var(--sp-3) calc(var(--safe-l) + var(--sp-4));
+}
+
+.attribution {
+  color: var(--c-paper-3);
+  font-size: var(--fs-label);
+  line-height: 1.4;
+}
+
+/* ---------- Summary ---------- */
+.final {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: var(--sp-3);
+  margin-top: var(--sp-1);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.final output {
+  font-size: var(--fs-figure-xl);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.final__of {
+  color: var(--c-paper-3);
+  font-size: var(--fs-lead);
+}
+
+.rank {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-title);
+  font-weight: 400;
+  line-height: var(--lh-tight);
+}
+
+.rank-line {
+  margin-top: var(--sp-1);
+  color: var(--c-paper-2);
+  font-style: italic;
+}
+
+/* Rounds ledger: the finished log. Four short lines per round, with a rule that fills in proportion to the points. */
+.rounds {
+  display: block;
+  width: 100%;
+  margin-top: var(--sp-4);
+  border-top: 1px solid var(--c-rule);
+}
+
+.rounds tbody {
+  display: block;
+}
+
+.rounds tr {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  grid-template-areas:
+    "n place points"
+    "n coords distance"
+    "n answer answer"
+    "n read read";
+  column-gap: var(--sp-2);
+  align-items: baseline;
+  padding: 0.4375rem 0 0.5rem;
+  border-bottom: 1px solid var(--c-rule);
+}
+
+.rounds tr::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: calc(var(--p, 0) * 100%);
+  height: 1px;
+  background: var(--c-paper-2);
+}
+
+.rounds th {
+  grid-area: n;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 400;
+  text-align: left;
+  color: var(--c-paper-3);
+}
+
+.rounds .c-place {
+  grid-area: place;
+  min-width: 0;
+  line-height: var(--lh-snug);
+}
+
+.rounds .c-points {
+  grid-area: points;
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.rounds .c-coords,
+.rounds .c-distance {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+  color: var(--c-paper-3);
+  white-space: nowrap;
+}
+
+.rounds .c-coords {
+  grid-area: coords;
+}
+
+.rounds .c-distance {
+  grid-area: distance;
+  text-align: right;
+}
+
+.rounds .c-answer,
+.rounds .c-read {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rounds .c-answer {
+  grid-area: answer;
+  margin-top: 0.1875rem;
+  color: var(--c-paper-2);
+  font-style: italic;
+}
+
+.rounds .c-answer::before {
+  content: "\201C";
+}
+
+.rounds .c-answer::after {
+  content: "\201D";
+}
+
+.rounds .c-read {
+  grid-area: read;
+  color: var(--c-paper-2);
+}
+
+.ledger-note {
+  margin-top: var(--sp-3);
+}
+
+.rounds .c-read .label {
+  margin-right: var(--sp-1);
+}
+
+/* ---------- Toast and system status ---------- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--safe-b) + 6rem);
+  z-index: var(--z-toast);
+  max-width: calc(100% - 2rem);
+  padding: var(--sp-2) var(--sp-4);
+  transform: translateX(-50%);
+  background: var(--c-paper);
+  color: var(--c-ink);
+  border-radius: var(--r-2);
+  box-shadow: var(--shadow-plate);
+  font-size: var(--fs-small);
+  font-weight: 700;
+  pointer-events: none;
+  animation: rise var(--dur-2) var(--ease-out) both;
+}
+
+.status {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-status);
+  display: grid;
+  place-content: center;
+  padding: var(--sp-5);
+  background: var(--c-ink);
+  color: var(--c-paper-2);
+  font-style: italic;
+  text-align: center;
+}
+
+.status.is-error {
+  color: var(--c-paper);
+  font-style: normal;
+}
+
+/* ---------- Motion ---------- */
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 1rem;
+  }
+}
+
+@keyframes sink {
+  to {
+    opacity: 0;
+    translate: 0 1rem;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The lamp comes up on the chart. Opacity only: the canvas is full-bleed, so scaling it would show its edges. */
+@keyframes lamp-up {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes lamp-down {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes step-off {
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes walk {
+  to {
+    translate: 16rem 0;
+  }
+}
+
+/* Reveal: the card rises at once at its full height, showing the player's words and the reading, so the
+   globe frame never moves during the sequence. Each later line fades into the room already kept for it. */
+.reveal__figures dd {
+  animation: fade 80ms linear 1500ms both;
+}
+
+.reveal__figures dd.is-points {
+  animation-delay: 1750ms;
+}
+
+.reveal .precision {
+  animation: fade var(--dur-2) linear 2000ms both;
+}
+
+.reveal .place,
+.reveal .place-detail {
+  animation: fade var(--dur-2) linear 2150ms both;
+}
+
+.reveal .verdict,
+.reveal .remark {
+  animation: fade var(--dur-2) linear 2300ms both;
+}
+
+/* Skip: the shell sets this when the player presses the primary key during the reveal. */
+.reveal.is-settled,
+.reveal.is-settled * {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .btn:active {
+    transform: none;
+  }
+
+  /* No stepping. The words carry the wait on their own. */
+  .walker {
+    display: none;
+  }
+}
+
+/* ---------- Narrower than the 360 px floor: drop the pips so the caption row still fits ---------- */
+@media (max-width: 21.9em) {
+  .pips {
+    display: none;
+  }
+}
+
+/* ---------- Phones: the rose is a band along the top of the start screen, and gone once the keyboard is up ---------- */
+@media (max-width: 59.99em) {
+  .rose__rhumb {
+    display: none;
+  }
+
+  body[data-phase="start"] .sheet {
+    padding-top: calc(var(--safe-t) + 4.25rem);
+  }
+}
+
+/* Portrait tablets: the rose stands whole in the lower half of the start sheet. */
+@media (min-width: 45em) and (max-width: 59.99em) and (min-height: 50em) {
+  body[data-phase="start"] .rose {
+    --rose-d: 18rem;
+    --rose-y: 75.5%;
+  }
+
+  body[data-phase="start"] .rose__rhumb {
+    display: inline;
+  }
+
+  body[data-phase="start"] .sheet {
+    padding-top: calc(var(--safe-t) + 3rem);
+  }
+}
+
+/* Short phones: the band goes, so the notice and the buttons stay in the first screen. */
+@media (max-width: 59.99em) and (max-height: 43.74em) {
+  body[data-phase="start"] .rose {
+    opacity: 0;
+  }
+
+  body[data-phase="start"] .sheet {
+    padding-top: calc(var(--safe-t) + var(--sp-5));
+  }
+}
+
+@media (max-width: 44.99em) {
+  body[data-phase="guessing"] .rose,
+  body[data-phase="reveal"] .rose,
+  body[data-phase="summary"]:not([data-globe="off"]) .rose {
+    opacity: 0;
+  }
+
+  /* The examples are long. They are set smaller than the answer so they fit at 360 px. */
+  .entry__input::placeholder {
+    font-size: 0.8125rem;
+  }
+}
+
+/* ---------- Wider than a phone: the foot of the entry becomes one row ---------- */
+@media (min-width: 35em) {
+  .entry__foot {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--sp-4);
+  }
+
+  .entry .btn {
+    width: auto;
+    min-width: 11rem;
+  }
+}
+
+/* ---------- Tablet and up: 720 px ---------- */
+@media (min-width: 45em) {
+  /* Neatline: the printed border of the sheet. */
+  .chart::before {
+    content: "";
+    position: absolute;
+    inset: 0.625rem;
+    border: 1px solid var(--c-rule);
+  }
+
+  .plate {
+    width: auto;
+    padding: 0 var(--sp-2) 0 var(--sp-5);
+    column-gap: var(--sp-4);
+  }
+
+  .plate .scale {
+    margin: 0 calc(var(--sp-2) * -1) 0 calc(var(--sp-5) * -1);
+  }
+
+  .coords {
+    padding: var(--sp-1) var(--sp-6) var(--sp-4) var(--sp-3);
+  }
+
+  .plate__total output {
+    font-size: var(--fs-body);
+  }
+
+  .plate .label {
+    font-size: var(--fs-small);
+  }
+
+  .pips {
+    gap: 0.375rem;
+  }
+
+  .pip {
+    width: 0.4375rem;
+    height: 0.4375rem;
+  }
+
+  .entry {
+    margin-top: var(--sp-6);
+    padding: 0 var(--sp-5);
+  }
+
+  .entry__label {
+    font-size: var(--fs-lead);
+  }
+
+  .entry__line {
+    grid-template-columns: 2rem minmax(0, 1fr);
+  }
+
+  .entry__input {
+    min-height: 3.75rem;
+    font-size: 1.625rem;
+  }
+
+  .entry__foot {
+    padding-top: var(--sp-3);
+  }
+
+  .entry__status {
+    min-height: 3rem;
+    padding-left: 2rem;
+  }
+
+  .note {
+    font-size: var(--fs-body);
+  }
+
+  .entry__recover {
+    display: flex;
+    padding-left: 2rem;
+  }
+
+  .entry__recover .btn {
+    padding-inline: var(--sp-4);
+  }
+
+  .tagline {
+    font-size: var(--fs-lead);
+  }
+
+  .globe-frame {
+    top: calc(var(--safe-t) + var(--gutter) + var(--h-plate) + 1.25rem);
+    bottom: calc(var(--safe-b) + var(--gutter) + var(--h-reveal) + 1.25rem);
+  }
+
+  /* Reveal goes wide and low so the globe keeps its height. The middle column stacks the answer over the truth. */
+  .reveal {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "scale scale scale"
+      "figures answer action"
+      "figures precision action"
+      "figures place action"
+      "figures notes action";
+    max-width: 46rem;
+    max-height: none;
+    overflow: hidden;
+  }
+
+  .reveal__toggle {
+    display: none;
+  }
+
+  .said .label {
+    padding-right: 0;
+  }
+
+  .precision {
+    padding: var(--sp-2) var(--sp-5) 0;
+  }
+
+  .reveal__notes {
+    padding: 0 var(--sp-5) var(--sp-5);
+  }
+
+  .reveal__figures {
+    grid-template-columns: 1fr;
+    align-content: start;
+    gap: var(--sp-3);
+    min-width: 11rem;
+    padding: var(--sp-4) var(--sp-5) var(--sp-5);
+    border-right: 1px solid var(--c-rule);
+  }
+
+  .reveal__answer {
+    padding: var(--sp-4) var(--sp-5) 0;
+  }
+
+  .reveal__place {
+    padding: var(--sp-3) var(--sp-5) var(--sp-2);
+  }
+
+  .place {
+    font-size: 1.25rem;
+  }
+
+  .reveal__action {
+    position: static;
+    display: flex;
+    align-items: flex-end;
+    margin-top: 0;
+    padding: var(--sp-4) var(--sp-5) var(--sp-5) 0;
+    background: none;
+    border-top: 0;
+  }
+
+  .verdict {
+    margin-top: var(--sp-2);
+  }
+
+  .reveal__action .btn {
+    width: auto;
+    min-width: 9.5rem;
+  }
+
+  .sheet__body {
+    padding-top: var(--sp-7);
+  }
+}
+
+/* ---------- Wide: 960 px. Start and summary become a left column, the reveal card gains a fourth column. ---------- */
+@media (min-width: 60em) {
+  .reveal {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-areas:
+      "scale scale scale scale"
+      "figures answer place action"
+      "figures precision place action"
+      "figures notes place action";
+    max-width: 62rem;
+  }
+
+  .reveal__notes {
+    padding-top: var(--sp-2);
+  }
+
+  .reveal__place {
+    border-left: 1px solid var(--c-rule);
+  }
+
+  .reveal__place {
+    padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  }
+
+  .sheet,
+  .sheet--summary {
+    right: auto;
+    width: calc(var(--col-x) + var(--col-w) + 1.5rem);
+    padding: var(--sp-5) 0 var(--sp-5) var(--col-x);
+  }
+
+  .sheet__inner,
+  .sheet--summary .sheet__inner {
+    flex: 0 0 auto;
+    width: var(--col-w);
+    margin-block: auto;
+    background: none;
+  }
+
+  .sheet__body,
+  .sheet--summary .sheet__body {
+    max-width: none;
+    padding: 0;
+  }
+
+  .sheet__actions {
+    order: 2;
+    position: static;
+    margin-top: var(--sp-5);
+    padding: 0;
+    border-top: 0;
+    background: none;
+  }
+
+  /* The ledger is taller than a 768 px window, so the summary keeps its buttons pinned. */
+  .sheet--summary .sheet__actions {
+    position: sticky;
+    bottom: 0;
+    margin-top: var(--sp-3);
+    padding-block: var(--sp-3);
+    border-top: 1px solid var(--c-rule);
+    background: var(--c-ink);
+  }
+
+  .sheet--summary {
+    padding-bottom: 0;
+  }
+
+  .sheet--summary .sheet__foot {
+    padding-bottom: var(--sp-5);
+  }
+
+  .actions {
+    max-width: none;
+  }
+
+  .sheet__horizon {
+    display: none;
+  }
+
+  .sheet__foot {
+    order: 3;
+    max-width: none;
+    margin-inline: 0;
+    padding: var(--sp-4) 0 0;
+  }
+
+  .field__desc {
+    min-height: 1.25em;
+  }
+
+  /* Start: the rose takes the open half of the sheet. */
+  body[data-phase="start"] .rose,
+  body[data-phase="summary"][data-globe="off"] .rose {
+    --rose-d: min(72vh, 46vw);
+    --rose-x: calc((100% + var(--col-x) + var(--col-w)) / 2 + 1rem);
+    --rose-y: 50%;
+  }
+
+  /* Summary: the whole globe, uncropped, in the open half so it can be explored. */
+  body[data-phase="summary"] .globe-frame {
+    top: 1.5rem;
+    right: 1.5rem;
+    bottom: 1.5rem;
+    left: calc(var(--col-x) + var(--col-w) + 3rem);
+    height: auto;
+  }
+}
+
+/* ---------- Short landscape (phones on their side): readout stays, everything else tightens ---------- */
+@media (max-height: 30em) and (min-width: 35em) {
+  :root {
+    --fs-coords: 1.5rem;
+    --band: 0px;
+  }
+
+  .plate {
+    grid-template-columns: auto 1fr auto auto;
+    grid-template-areas:
+      "round coords total quit"
+      "daily daily daily daily"
+      "scale scale scale scale";
+    width: 100%;
+    max-width: none;
+  }
+
+  .coords {
+    padding: 0;
+  }
+
+  .pips {
+    display: none;
+  }
+
+  .entry {
+    max-width: none;
+    margin-top: var(--sp-2);
+  }
+
+  .entry__input {
+    min-height: 2.75rem;
+    font-size: 1.25rem;
+  }
+
+  body[data-phase="guessing"] .rose,
+  body[data-phase="reveal"] .rose,
+  body[data-phase="summary"]:not([data-globe="off"]) .rose {
+    opacity: 0;
+  }
+
+  /* Reveal docks to the right edge and scrolls if the copy is long. */
+  .hud {
+    align-items: flex-end;
+  }
+
+  .reveal {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      "scale"
+      "answer"
+      "figures"
+      "precision"
+      "place"
+      "notes"
+      "action";
+    width: 19rem;
+    max-width: none;
+    max-height: calc(100% - var(--h-plate) - var(--sp-2));
+    overflow: hidden auto;
+  }
+
+  .reveal__figures {
+    grid-template-columns: 1.15fr 1fr;
+    min-width: 0;
+    padding: var(--sp-2) var(--sp-4) 0;
+    border-right: 0;
+  }
+
+  .reveal__figures dd {
+    font-size: 1.375rem;
+  }
+
+  .reveal__answer,
+  .reveal__place,
+  .precision,
+  .reveal__notes {
+    padding: var(--sp-2) var(--sp-4) 0;
+    border: 0;
+  }
+
+  .reveal__action {
+    position: sticky;
+    display: block;
+    margin-top: var(--sp-2);
+    padding: var(--sp-2) var(--sp-4) var(--sp-3);
+    background: var(--c-panel);
+    border-top: 1px solid var(--c-rule);
+  }
+
+  .reveal__action .btn {
+    width: 100%;
+    min-height: var(--tap);
+  }
+
+  body[data-phase="reveal"] .globe-frame {
+    right: calc(var(--safe-r) + 20.5rem);
+    bottom: calc(var(--safe-b) + 0.5rem);
+  }
+
+  /* Summary: the globe takes the left half and the sheet the right. */
+  .sheet--summary {
+    right: 0;
+    left: auto;
+    width: 55%;
+    padding-top: var(--safe-t);
+  }
+
+  body[data-phase="summary"] .globe-frame {
+    top: 0.5rem;
+    right: 56%;
+    bottom: 0.5rem;
+    left: 0.5rem;
+    height: auto;
+  }
+}
+
+/* ---------- Shell additions (not in the mock) ---------- */
+/* Before the engine has loaded no view is shown, only the status line. */
+body[data-phase="loading"] [data-view] {
+  display: none;
+}
+
+/* Count-ups: the element keeps its final text for tests and screen readers while the running figure is painted. */
+[data-shown] {
+  position: relative;
+  -webkit-text-fill-color: transparent;
+}
+
+[data-shown]::after {
+  content: attr(data-shown);
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+  -webkit-text-fill-color: currentColor;
+}
+
+.plate__total [data-shown]::after {
+  right: 0;
+  left: auto;
+}
+
+/* Phones open the keyboard only for a focus made inside the tap, so on Next round and Play again the field takes
+   focus at once, unseen, and keeps it while the globe goes dark. */
+body.is-leaving.is-priming .entry {
+  display: block;
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  animation: none;
+}
+
+/* From the summary the whole HUD is out of the page, so it comes back unseen for those 300 ms. */
+body[data-phase="summary"].is-leaving.is-priming .hud {
+  display: flex;
+  visibility: hidden;
+}
+
+body[data-phase="summary"].is-leaving.is-priming .entry {
+  visibility: visible;
+}
+
+/* A ledger row turns the summary globe to its leg. */
+body[data-phase="summary"]:not([data-globe="off"]) #ledger tr {
+  cursor: pointer;
+}
+
+/* Chromium culls the strip of canvas under an opaque full-width bar from the wrong edge, because WebGL layers are stored
+   bottom-up, which leaves a gap as tall as the bar at the top. A bar just short of opaque is not culled against. */
+body[data-phase="summary"] .sheet--summary .sheet__actions {
+  background: color-mix(in srgb, var(--c-ink) 99.6%, transparent);
+}
+
+/* Before the engine has loaded the chart furniture stays out too, so the rose does not swoop in on every load. */
+body[data-phase="loading"] .chart {
+  display: none;
+}
+
+/* The dynamic viewport is the one a phone really shows. Custom properties cannot fall back by declaration order. */
+@supports (height: 1dvh) {
+  :root {
+    --band: min(40dvh, 19rem);
+  }
+
+  @media (max-height: 30em) and (min-width: 35em) {
+    :root {
+      --band: 0px;
+    }
+  }
+
+  @media (min-width: 60em) {
+    body[data-phase="start"] .rose,
+    body[data-phase="summary"][data-globe="off"] .rose {
+      --rose-d: min(72dvh, 46vw);
+    }
+  }
+}
+
+/* Selected answer text in the brass of the page, not the browser's blue. */
+.entry__input::selection {
+  background: rgba(224, 166, 78, 0.35);
+  color: var(--c-paper);
+}
+
+/* A reading is untrusted text: one unbroken word must wrap inside the card, never push across the button. */
+.reveal .precision,
+.reveal .place,
+.reveal .place-detail,
+.reveal .verdict,
+.reveal .remark,
+.reveal .reader-notice {
+  overflow-wrap: anywhere;
+}

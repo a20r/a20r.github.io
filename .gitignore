@@ -1,0 +1,7 @@
+# Dead Reckoning: Rust build output, downloaded Natural Earth sources, the renderer-only dev build and Worker tooling.
+reckoning/target/
+reckoning/tools/cache/
+reckoning/dev/pkg/
+reckoning/worker/node_modules/
+reckoning/worker/.wrangler/
+reckoning/worker/.dev.vars

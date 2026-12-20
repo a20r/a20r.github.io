@@ -1,0 +1,35 @@
+[package]
+name = "reckoning-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# Each owner's half builds alone, so one engineer's broken tree never blocks the other.
+[features]
+default = ["globe", "game"]
+globe = ["dep:earcut"]
+game = ["dep:reckoning-core"]
+
+[dependencies]
+reckoning-world = { path = "../world" }
+reckoning-core = { path = "../core", optional = true }
+earcut = { version = "=0.4.12", default-features = false, optional = true }
+# The wasm-bindgen crate must match the wasm-bindgen CLI exactly; build.sh checks this.
+wasm-bindgen = "=0.2.100"
+js-sys = "=0.3.77"
+
+[dependencies.web-sys]
+version = "=0.3.77"
+features = [
+  "console",
+  "HtmlCanvasElement",
+  "WebGl2RenderingContext",
+  "WebGlBuffer",
+  "WebGlProgram",
+  "WebGlShader",
+  "WebGlUniformLocation",
+  "WebGlVertexArrayObject",
+]
