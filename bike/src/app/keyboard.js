@@ -89,6 +89,9 @@ export function createKeyboard({ sim, app }) {
       if (e.shiftKey || !app.trail) app.reset();
     } else if (MODE_KEYS[code]) {
       app.setMode(MODE_KEYS[code]);
+    } else if (code === 'KeyF') {
+      // on the trail the key is the trail's (scene-ui.js); here it shows and hides her in the studio
+      if (!app.trail && app.fiona) app.fiona.show(!app.fiona.shown);
     } else if (code === 'KeyP') {
       app.set('paused', !app.settings.paused);
     } else if (code === 'Escape') {

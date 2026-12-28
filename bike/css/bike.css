@@ -216,6 +216,7 @@ noscript { position: fixed; inset: 0; display: grid; place-items: center; paddin
 }
 .seg > button:active { background: var(--control-hover); }
 .seg > button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.seg > button:disabled { opacity: 0.45; cursor: default; }
 .seg .lbl-short { display: none; }
 #ui[data-touch] .seg > button { min-height: var(--hit); min-width: 44px; }
 

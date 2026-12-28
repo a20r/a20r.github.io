@@ -23,6 +23,7 @@ export function createControlsPane({ kit }) {
         column('Fork', add(kit.forkPressure()), add(kit.forkRebound()), add(kit.forkCompression()), add(kit.forkLockout())),
         column('Shock', add(kit.shockPressure()), add(kit.shockRebound()), add(kit.shockCompression()), add(kit.shockLockout())))),
     group('Rider', add(kit.riderMass()), add(kit.showRider())),
+    group('Fiona', add(kit.fionaShow()), column('Look at', add(kit.fionaLook())), column('Pace', add(kit.fionaPace()))),
     group('Tires', add(kit.tirePressure())),
     group('Dropper', buttons(add(kit.dropperHold()), add(kit.dropperToggle())), add(kit.dropperHeight())),
     group('Actions',

@@ -20,6 +20,7 @@ import { createQuality } from './quality.js';
 import { createSceneTerrain } from './scene-terrain.js';
 import { createSpace } from './space.js';
 import { createScenes } from './scenes.js';
+import { createFiona } from './fiona.js';
 
 const MODES = ['stand', 'upright', 'free'];
 const TOOLS = ['drag', 'pin', 'impulse', 'orbit'];
@@ -114,6 +115,7 @@ let actions = null;
 let quality = null;
 let terrainView = null;
 let scenes = null;
+let fiona = null; // the dog's switch for both scenes, and Fiona in the studio once she is shown (fiona.js)
 let sink = null; // where the keyboard reports the ride keys, when a scene listens
 let hud = null;
 let canvas = null;
@@ -186,6 +188,7 @@ function select(part, detail = null) {
 // Frame one part with the camera and keep following it. A falsy id goes back to the whole bike.
 function focusPart(part) {
   if (!parts) return false;
+  if (fiona) fiona.bikeTaken();
   if (!part || !parts.worldBox(part, box) || box.isEmpty()) {
     follow.body = 'frame';
     follow.local = HOME.slice();
@@ -204,6 +207,7 @@ function focusPart(part) {
 
 function view(name) {
   if (!rig || !rig.views.includes(name)) return false;
+  if (fiona) fiona.bikeTaken();
   follow.body = 'frame';
   follow.local = HOME.slice();
   rig.retarget();
@@ -371,7 +375,11 @@ function present(dtReal, now) {
   // the scene places the bike in the world and may hand back a state posed for the picture only
   app.bike.apply(scene ? scene.pose(state, dtReal) : state);
 
+  // Fiona lives on the simulation's clock, so a pause and slow motion are hers too
+  if (fiona) fiona.present(state.dt);
   space.toWorld(anchor.fromArray(sim.pointWorld(follow.body, follow.local, w3)));
+  // while the owner looks at her, the orbit is centred on her face
+  if (fiona) fiona.subject(anchor);
   if (!scene || !scene.camera(dtReal, anchor)) rig.update(dtReal, anchor);
   terrainView.update(sim.base.p[0], sim.base.p[2]);
   stage.follow(space.toWorld(centre.fromArray(sim.pointWorld('frame', HOME, w3))));
@@ -488,12 +496,14 @@ function contextRestored() {
   }
   const scene = scenes ? scenes.current : null;
   if (scene && scene.restored) scene.restored();
+  if (fiona) fiona.restored();
 }
 
 // The scene on screen lets its own objects go while the old context is gone, where deleting them is silent.
 function contextLost() {
   const scene = scenes ? scenes.current : null;
   if (scene && scene.lost) scene.lost();
+  if (fiona) fiona.lost();
 }
 
 async function boot() {
@@ -560,6 +570,15 @@ async function boot() {
   actions = createActions({ sim, toGround: () => sim.mode === 'stand' && setMode('upright'), pedalTorque, emit });
   Object.assign(app.actions, { drop: actions.drop, push: actions.push, hop: actions.hop, spinCranks: actions.spinCranks, spinWheel: actions.spinWheel, bounce: actions.bounce });
   keyboard = createKeyboard({ sim, app });
+  // made before the scenes, which tell her when the studio is left and entered; nothing of hers is fetched until she is shown
+  fiona = createFiona({
+    stage, rig, emit,
+    asked: query.has('fiona') ? query.get('fiona') !== '0' : null,
+    tier: query.get('tier'),
+    toBike: () => focusPart(null),
+    quiet: () => quality.rest(),
+  });
+  app.fiona = fiona;
   scenes = createScenes({
     app, sim, ground, studioTerrain, stage, rig, bike, parts, overlays, interaction, keyboard, quality, space, settings, emit, applyTheme, fit, terrainView,
   });
@@ -611,6 +630,7 @@ export const app = {
   camera: null,
   parts: null,
   scenes: null,
+  fiona: null,
   space,
   settings,
   stats,
@@ -635,7 +655,8 @@ export const app = {
 window.bikeApp = app;
 app.ready = boot();
 // The scene the address asks for. Asked first, it is entered after the interface has laid out the studio it will come back to.
-app.ready.then(() => scenes.fromAddress().catch((err) => console.error(err)), () => {});
+// Fiona is built for the studio only once it is known to be the scene that stands: an address for the trail builds her there alone.
+app.ready.then(() => scenes.fromAddress().catch((err) => console.error(err)).then(() => scenes.current.name === 'studio' && fiona.enter()), () => {});
 app.ready.catch((err) => {
   if (err && err.code === 'no-webgl') {
     showMessage('This page needs WebGL 2, which is not available in this browser.');

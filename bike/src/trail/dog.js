@@ -476,6 +476,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   const dog = {
     group, shade: shade.mesh, shadow, fur, pelt, coat, materials: [...figure.materials, fur.material, pelt.material], view, state, follow, gait, pose, skeleton,
     update, restart, frame, show, release, leave, dispose,
+    figure, // studio: the studio poses her itself, on the spot (src/app/studio-dog.js)
     // whether the sun casts her outline this frame: without it the shade under her is darker
     set cast(on) { alone = !on || !shadow; },
     get cast() { return !alone; },
