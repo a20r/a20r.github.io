@@ -902,7 +902,9 @@ export function createTrailScene(ctx) {
       dog.restart(dogBike, camera);
     }
     dog.frame(cameras.slot);
-    dog.update(dt, dogBike, camera);
+    // her coat sways by the clock the foliage sways by; the plain look has none and she keeps her own
+    const air = scenery.env.atmosphere;
+    dog.update(dt, dogBike, camera, air ? air.uniforms.uTime.value : undefined);
   }
 
   // The point of bone k's sphere (BODY) or of the eye (k = -1) in the world, into out at o: through the solved pose and the drawn matrix,

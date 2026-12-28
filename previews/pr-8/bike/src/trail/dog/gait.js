@@ -72,7 +72,7 @@ export const GAIT = {
   tail: { run: [-0.4, -0.2, -0.15], stand: [-0.42, -0.22, -0.14], wag: [0.26, 0.38, 0.42, 0.8], rate: [2.8, 4, 5.2, 1.2], kick: 2.2, spring: [11, 0.3], hips: 0.045, drift: [0.14, 0.1], burst: [0.45, 0, 0.25, 0.3], stride: [0.16, 0.12, 0.3, 0.14] },
   // mouth: how far open standing and running, more with joy; pant: its swing and beats per s at rest; tongue: rad to one side, kick and spring of its bounce
   // drift: how far its opening wanders; grin: more open in a grin; side: s between two changes of the side the tongue hangs on; rate: share the panting quickens and slows
-  mouth: { open: [0.6, 0.82, 0.18], pant: [0.08, 3.2], spring: [18, 0.8], tongue: [0.22, 9, 22, 0.25, 0.35], swallow: [7, 13, 0.4], drift: 0.07, grin: 0.22, side: [5, 12], rate: 0.3 },
+  mouth: { open: [0.6, 0.82, 0.18], pant: [0.08, 3.2], spring: [18, 0.8], tongue: [0.12, 9, 22, 0.25, 0.35], swallow: [7, 13, 0.4], drift: 0.07, grin: 0.22, side: [5, 12], rate: 0.3 },
   joy: { taps: [5, 10, 3] }, // s between two fits of tapping her front paws while she waits sitting, and how many taps
   dash: { time: 0.5, more: 0.25, neck: 0.1, ears: 0.3 }, // a dash to catch up: s it lasts, how much more she rocks and bends, rad her neck stretches down, how much further back her ears lie
   // at rest: rad her chest turns and rolls as her weight shifts, m her hips sway standing; rad her head nods with each breath; look: how much more her head wanders
@@ -942,7 +942,7 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     }
     SG[TONGUE_P] = 0;
     SV[TONGUE_P] -= T.mouth.tongue[1] * mem[DVE];
-    SG[TONGUE_S] = T.mouth.tongue[0] * tongueSide;
+    SG[TONGUE_S] = 0.85 * T.mouth.tongue[0] * tongueSide;
     // the mouth: open and panting, wider with joy and at a run; shut for a moment when she swallows at rest
     mem[PANT] += h * TAU * T.mouth.pant[1] * (1 + va * T.mouth.rate * wave[N_PANT]);
     if (mem[PANT] > 1e4) mem[PANT] -= TAU * Math.floor(mem[PANT] / TAU);
@@ -1010,9 +1010,10 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     Q.q[o + 2] = Math.sin(-0.5 * dims.jawOpen * jaw);
     Q.q[o + 3] = Math.cos(-0.5 * dims.jawOpen * jaw);
     Q.tongue[0] = (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max((jaw - 0.12) / (0.45 - 0.12), 0), 1)));
-    E[0] = SX[TONGUE_S];
+    // no further to a side than her lower teeth let it lie
+    E[0] = Math.min(Math.max(SX[TONGUE_S], -T.mouth.tongue[0]), T.mouth.tongue[0]);
     E[1] = Math.min(Math.max(SX[TONGUE_P], -T.mouth.tongue[4]), T.mouth.tongue[4]);
-    E[2] = 0.6 * SX[TONGUE_S];
+    E[2] = 0.6 * E[0];
     turns(E, Q.q, ix.tongue * 4);
     // ---- her face: she blinks by her own clock, whether or not the figure has lids to show it
     if (mem[BLINK] > 0) mem[BLINK] -= h;

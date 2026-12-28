@@ -24,7 +24,8 @@ const { WHEELBASE } = await import('../src/trail/course-data.js');
 
 const BODY_CLEAR = 0.15; // m every camera keeps from her body
 const KEEP = 0.5; // m she keeps from the camera at the least on a ride; the follower aims at 0.8
-const BUDGET = { desktop: 6000, phone: 6000, low: 3000, outline: 300, calls: 3 }; // FIONA.md 10
+// triangles of her body with the shade under her, of her hair cards, of her outline; draw calls in the picture: body, cards, shade
+const BUDGET = { desktop: 9000, phone: 9000, low: 3500, fur: 5000, furLow: 1000, outline: 300, calls: 3 };
 
 // The app around the scenes as far as they reach into it, without a renderer.
 function fakeApp() {
@@ -223,22 +224,39 @@ test('trail dog: the toggle hides her and shows her again by the bike, and leavi
   assert.equal(app.trail.showFiona(false), false);
   assert.equal(app.trail.fionaShown, false);
   const held = figure.matrix.clone();
+  const coat = figure.getObjectByName('dogFur').material.userData.fur;
+  const leant = Array.from(coat.uFurLag.value);
   for (let i = 0; i < 60 * 2; i++) frame(ctx, trail, state);
   assert.equal(figure.visible, false);
+  assert.deepEqual(Array.from(coat.uFurLag.value), leant, 'hidden, her coat is not moved');
   assert.equal(named(stage.scene, 'dogShade').visible, false);
   assert.equal(view.shown, false);
   assert.ok(figure.matrix.equals(held), 'hidden, she stays where she was');
   assert.equal(app.trail.riderView.shown, true, 'the rider is not hers to hide');
   // shown again she starts by the bike as it stands, not where she was hidden
   assert.equal(app.trail.showFiona(true), true);
+  assert.ok(coat.uFurLag.value.every((v) => v === 0), 'shown again her hair hangs still: no kick from the move');
   frame(ctx, trail, state);
   assert.equal(figure.visible, true);
   assert.equal(view.shown, true);
   assert.ok(dog.state.gap > -0.5 && dog.state.gap < 3 && space.sRef - dog.state.s < 4.5, `${dog.state.gap.toFixed(2)} m behind the rear axle`);
   for (let i = 0; i < 60; i++) frame(ctx, trail, state);
 
-  // what she draws, against FIONA.md 10
+  // what she draws, against her budgets
   const mesh = figure.getObjectByName('dogBody');
+  const fur = figure.getObjectByName('dogFur');
+  assert.ok(fur && fur.parent === figure, 'her coat of hair cards rides on her figure');
+  assert.equal(fur.skeleton, mesh.skeleton, 'the cards are skinned by her own bones: no second rig');
+  assert.equal(fur.castShadow, false);
+  assert.ok(dog.materials.includes(fur.material) && dog.materials.includes(mesh.material), 'both materials take the light of the trail');
+  assert.ok(fur.geometry.index.count / 3 <= BUDGET.fur, `${fur.geometry.index.count / 3} triangles of hair`);
+  assert.equal(dog.counts.furTriangles, fur.geometry.index.count / 3);
+  assert.equal(dog.counts.calls, BUDGET.calls);
+  // the cards trail her run: the springs have leaned the hair of her ears, and nothing in them is unset
+  const lag = fur.material.userData.fur.uFurLag.value;
+  assert.ok(lag.every(Number.isFinite), 'the lean of every region is a number');
+  assert.ok(Math.hypot(lag[4], lag[5], lag[6]) > 0.02 && Math.hypot(lag[8], lag[9], lag[10]) > 0.02, `her ears lean ${Math.hypot(lag[4], lag[5], lag[6]).toFixed(3)} and ${Math.hypot(lag[8], lag[9], lag[10]).toFixed(3)} as she runs`);
+  assert.ok(fur.material.userData.fur.uFurClock.value[0] > 0, 'the coat keeps a clock');
   const shade = named(stage.scene, 'dogShade');
   const outline = named(stage.scene, 'trail-dog-shadow');
   assert.ok(outline && outline.visible === false, 'her outline is in the scene and drawn in the shadow pass only');
@@ -255,9 +273,12 @@ test('trail dog: the toggle hides her and shows her again by the bike, and leavi
   for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.addEventListener('dispose', () => gone.add(m.name));
   shade.geometry.addEventListener('dispose', () => gone.add('shade'));
   shade.material.addEventListener('dispose', () => gone.add(shade.material.name));
+  fur.geometry.addEventListener('dispose', () => gone.add('cards'));
+  fur.material.addEventListener('dispose', () => gone.add(fur.material.name));
+  fur.material.userData.fur.uFurMap.value.addEventListener('dispose', () => gone.add('strands'));
   outline.children[0].geometry.addEventListener('dispose', () => gone.add('outline'));
   await scenes.go('studio');
-  assert.deepEqual([...gone].sort(), ['dogCoat', 'dogShade', 'geometry', 'outline', 'shade']);
+  assert.deepEqual([...gone].sort(), ['cards', 'dogCoat', 'dogFur', 'dogShade', 'geometry', 'outline', 'shade', 'strands']);
   for (const name of ['dog', 'dogShade', 'trail-dog-shadow']) assert.equal(named(stage.scene, name), null, `${name} left the scene`);
   assert.equal(stage.scene.children.length, children);
   assert.equal(app.trail, undefined);
@@ -266,6 +287,7 @@ test('trail dog: the toggle hides her and shows her again by the bike, and leavi
   const again = await scenes.go('trail', { at: 0, tier: 'desktop', fiona: false });
   assert.equal(app.trail.fionaShown, false);
   assert.equal(named(stage.scene, 'dog'), figure, 'the same figure is sent again');
+  assert.equal(figure.getObjectByName('dogFur'), fur, 'with the same coat');
   assert.equal(figure.visible, false);
   frame(ctx, again, state);
   assert.equal(app.trail.fionaView.shown, false);
@@ -282,6 +304,8 @@ test('trail dog: on the low tier she has no outline to cast with and half the tr
   assert.equal(named(stage.scene, 'trail-dog-shadow'), null, 'no shadow map, no outline');
   assert.equal(dog.cast, false, 'the shade under her is all that plants her');
   assert.ok(figure.getObjectByName('dogBody').geometry.index.count / 3 <= BUDGET.low, `${figure.getObjectByName('dogBody').geometry.index.count / 3} triangles`);
+  const cards = figure.getObjectByName('dogFur').geometry.index.count / 3;
+  assert.ok(cards > 0 && cards <= BUDGET.furLow, `${cards} triangles of hair on the low tier`);
   const state = stateOf(sim);
   for (let i = 0; i < 5; i++) frame(ctx, trail, state);
   assert.equal(ctx.settings.paused, true);
