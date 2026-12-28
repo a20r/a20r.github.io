@@ -1,0 +1,312 @@
+// Owner: fiona wire. Fiona in the trail scene: her figure, the follower that runs her behind the bike and the gait that poses her each frame,
+// her shadow and the shade under her, and what the cameras read of her.
+
+import { BufferAttribute, BufferGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
+import { createSkeleton, createPose } from './dog/skeleton.js';
+import { figureSteps } from './dog/figure.js';
+import { createFollow } from './dog/follow.js';
+import { createGait, FOLLOW } from './dog/gait.js';
+import { createRiderShadow } from './bike-shadow.js';
+
+const KEEP = 0.8; // m she keeps from the active camera
+const SHARE = 0.85; // of her progress line: the figure and its outline; the follower's ground takes the rest
+// her trunk as spheres for the cameras to keep out of: bone, centre in the bone's space and radius, all in withers heights
+const BODY = [['pelvis', [-0.03, -0.2, 0], 0.47], ['chest', [0.24, -0.24, 0], 0.5]];
+const HEAD = 0.34; // withers heights, the sphere round the point between her eyes
+const ROWS = 50; // rows of the follower's ground filled between two looks at the clock
+// the shade under her: half length and half width in body lengths, darkening with a shadow map and without one, m over the ground, m off the ground at which it is gone
+const SHADE = { along: 1.05, across: 0.5, cast: 0.42, alone: 0.6, lift: 0.015, gone: 0.4, segments: 16 };
+// places in view.at
+const X = 0, Y = 1, Z = 2, HEADING = 3, S = 4, D = 5, SPEED = 6, SIDE = 7;
+
+// What the cameras read of her, filled every frame she is drawn: her trunk and head as spheres (x, y, z, r), a sphere round all of it, the point
+// between her eyes, and in `at` her middle on the ground (x, y, z), heading, s, d, speed and the side of the trail she is on (1 right, -1 left).
+export function createDogView() {
+  return { shown: false, spheres: new Float64Array((BODY.length + 1) * 4), centre: new Float64Array(3), radius: 0, eye: new Float64Array(3), at: new Float64Array(8) };
+}
+
+// A soft dark ellipse on the ground under her: the sun's shadow is lost in canopy shade, and without it she floats.
+function createShade(length) {
+  const n = SHADE.segments;
+  const position = new Float32Array((1 + 2 * n) * 3);
+  const colour = new Float32Array((1 + 2 * n) * 4);
+  const index = [];
+  colour[3] = 1;
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * 2 * Math.PI;
+    const next = (k + 1) % n;
+    for (let ring = 0; ring < 2; ring++) {
+      const v = 1 + ring * n + k;
+      const r = ring ? 1 : 0.5;
+      position[v * 3] = r * Math.cos(a);
+      position[v * 3 + 2] = r * Math.sin(a);
+      colour[v * 4 + 3] = ring ? 0 : 0.5;
+    }
+    index.push(0, 1 + next, 1 + k, 1 + k, 1 + next, 1 + n + next, 1 + k, 1 + n + next, 1 + n + k);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(position, 3));
+  geometry.setAttribute('color', new BufferAttribute(colour, 4));
+  geometry.setIndex(index);
+  const material = new MeshBasicMaterial({ name: 'dogShade', color: 0x000000, vertexColors: true, transparent: true, opacity: SHADE.cast, depthWrite: false, fog: false, toneMapped: false });
+  // drawn just over the ground it darkens
+  material.polygonOffset = true;
+  material.polygonOffsetFactor = -2;
+  material.polygonOffsetUnits = -2;
+  const mesh = new Mesh(geometry, material);
+  mesh.name = 'dogShade';
+  mesh.matrixAutoUpdate = false;
+  // placed every frame; its bounds in its own space say nothing
+  mesh.frustumCulled = false;
+  return { mesh, geometry, material, along: SHADE.along * length, across: SHADE.across * length };
+}
+
+// The follower with the gait's strides. Its lanes past every trunk and stone are made here in one piece, and so is the drawn section of the wheel line,
+// which the ground's data makes for the whole course when her first row asks for it: 20 to 30 ms in the page, so the caller gives the page a frame after it.
+export function dogFollow({ course, scatter = null }) {
+  const follow = createFollow({ course, scatter, tune: FOLLOW });
+  follow.prepare(1).next();
+  return follow;
+}
+
+// Builds her in steps for the trail's pacer: yields her progress 0..1, returns the dog.
+// course, scatter: the trail's; tier: 'desktop' | 'phone' | 'low'; view: createDogView(), which the cameras were given; follow: dogFollow(), made here if not given.
+export function* dogSteps({ course, scatter = null, tier = 'desktop', view = createDogView(), follow = dogFollow({ course, scatter }) }) {
+  const skeleton = createSkeleton();
+  // the low tier has no shadow map: no outline to cast with
+  const casts = tier !== 'low';
+  const steps = figureSteps({ skeleton, tier, outline: casts });
+  let figure = null;
+  let pass = 0;
+  let before = 0;
+  for (;;) {
+    const step = steps.next();
+    if (step.done) {
+      figure = step.value;
+      break;
+    }
+    // the figure's surfaces count up from 0, then its outline does again
+    const done = +step.value || 0;
+    if (done < before) pass++;
+    before = done;
+    yield SHARE * (casts ? (Math.min(pass, 1) + done) / 2 : done);
+  }
+  yield SHARE;
+  for (const done of follow.prepare(ROWS)) yield SHARE + (1 - SHARE) * (+done || 0);
+  const gait = createGait({ skeleton, surface: follow.surface, course, seed: course.seed });
+  const pose = createPose(skeleton);
+  const shadow = figure.outline ? createRiderShadow({ outline: figure.outline, skeleton: figure.skeleton, name: 'trail-dog-shadow' }) : null;
+  const height = skeleton.dims.height;
+  const shade = createShade(skeleton.dims.length);
+  const state = follow.state;
+  const avoid = follow.avoid;
+  const group = figure.group;
+  const bodyBone = BODY.map(([name]) => skeleton.index[name] * 4);
+  const bodyAt = Float64Array.from(BODY.flatMap(([, p]) => p.map((v) => v * height)));
+  const chain = ['loin', 'chest'].map((name) => skeleton.index[name] * 4);
+  const offsets = Float64Array.from(['loin', 'chest'].flatMap((name) => skeleton.rest[name].offset));
+  for (let k = 0; k < BODY.length; k++) view.spheres[k * 4 + 3] = BODY[k][2] * height;
+  view.spheres[BODY.length * 4 + 3] = HEAD * height;
+  // a point and a turn handed from step to step: numbers passed between functions would be boxed
+  const mem = new Float64Array(10);
+  const PX = 0, PY = 1, PZ = 2, QX = 3, QY = 4, QZ = 5, QW = 6, VX = 7, VY = 8, VZ = 9;
+  let slot = null; // the slot the follower was last given
+  let alone = !casts; // no shadow map is drawn: the shade is all that ties her to the ground
+
+  // mem's point moved by v turned by mem's turn; v is taken from `from` at o
+  function reach(from, o) {
+    const vx = from[o], vy = from[o + 1], vz = from[o + 2];
+    const qx = mem[QX], qy = mem[QY], qz = mem[QZ], qw = mem[QW];
+    const tx = 2 * (qy * vz - qz * vy), ty = 2 * (qz * vx - qx * vz), tz = 2 * (qx * vy - qy * vx);
+    mem[VX] = mem[PX] + vx + qw * tx + (qy * tz - qz * ty);
+    mem[VY] = mem[PY] + vy + qw * ty + (qz * tx - qx * tz);
+    mem[VZ] = mem[PZ] + vz + qw * tz + (qx * ty - qy * tx);
+  }
+
+  // mem's turn times the local turn of the bone whose quaternion starts at b
+  function turned(b) {
+    const q = pose.q;
+    const ax = mem[QX], ay = mem[QY], az = mem[QZ], aw = mem[QW];
+    const bx = q[b], by = q[b + 1], bz = q[b + 2], bw = q[b + 3];
+    mem[QX] = aw * bx + ax * bw + ay * bz - az * by;
+    mem[QY] = aw * by - ax * bz + ay * bw + az * bx;
+    mem[QZ] = aw * bz + ax * by - ay * bx + az * bw;
+    mem[QW] = aw * bw - ax * bx - ay * by - az * bz;
+  }
+
+  // sphere k of the view from mem's reach, through the figure's place in the world
+  function sphere(k) {
+    const m = gait.world;
+    const x = mem[VX], y = mem[VY], z = mem[VZ];
+    const sp = view.spheres;
+    sp[k * 4] = m[0] * x + m[4] * y + m[8] * z + m[12];
+    sp[k * 4 + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+    sp[k * 4 + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+  }
+
+  // Where she is in the world this frame, for the cameras: pelvis, loin and chest by hand from the pose, the head from the gait's eye point.
+  function seen() {
+    const q = pose.q;
+    const p = bodyBone[0];
+    mem[PX] = pose.p[0];
+    mem[PY] = pose.p[1];
+    mem[PZ] = pose.p[2];
+    mem[QX] = q[p];
+    mem[QY] = q[p + 1];
+    mem[QZ] = q[p + 2];
+    mem[QW] = q[p + 3];
+    reach(bodyAt, 0);
+    sphere(0);
+    for (let k = 0; k < chain.length; k++) {
+      reach(offsets, k * 3);
+      mem[PX] = mem[VX];
+      mem[PY] = mem[VY];
+      mem[PZ] = mem[VZ];
+      turned(chain[k]);
+    }
+    reach(bodyAt, 3);
+    sphere(1);
+    const sp = view.spheres;
+    const eye = gait.eye;
+    const h = BODY.length * 4;
+    sp[h] = view.eye[0] = eye[0];
+    sp[h + 1] = view.eye[1] = eye[1];
+    sp[h + 2] = view.eye[2] = eye[2];
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let k = 0; k < sp.length; k += 4) {
+      const r = sp[k + 3];
+      x0 = Math.min(x0, sp[k] - r);
+      x1 = Math.max(x1, sp[k] + r);
+      y0 = Math.min(y0, sp[k + 1] - r);
+      y1 = Math.max(y1, sp[k + 1] + r);
+      z0 = Math.min(z0, sp[k + 2] - r);
+      z1 = Math.max(z1, sp[k + 2] + r);
+    }
+    view.centre[0] = 0.5 * (x0 + x1);
+    view.centre[1] = 0.5 * (y0 + y1);
+    view.centre[2] = 0.5 * (z0 + z1);
+    view.radius = 0.5 * Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0));
+    const at = view.at;
+    at[X] = state.x;
+    at[Y] = state.y;
+    at[Z] = state.z;
+    at[HEADING] = state.heading;
+    at[S] = state.s;
+    at[D] = state.d;
+    at[SPEED] = state.speed;
+    at[SIDE] = state.side;
+  }
+
+  // The shade lies on the ground under her middle, along her heading, tipped with the slope and the bank; in a leap it thins with her height.
+  function shaded() {
+    const e = shade.mesh.matrix.elements;
+    const c = Math.cos(state.heading), s = Math.sin(state.heading);
+    const rise = Math.tan(state.slope), tip = Math.tan(state.bank);
+    const fl = 1 / Math.sqrt(1 + rise * rise);
+    const fx = c * fl, fy = rise * fl, fz = -s * fl;
+    // up is square to the way she runs and to the way across the trail
+    let ux = tip * fz - c * fy, uy = c * fx - s * fz, uz = s * fy - tip * fx;
+    const ul = 1 / Math.sqrt(ux * ux + uy * uy + uz * uz);
+    ux *= ul;
+    uy *= ul;
+    uz *= ul;
+    const rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;
+    e[0] = fx * shade.along;
+    e[1] = fy * shade.along;
+    e[2] = fz * shade.along;
+    e[4] = ux;
+    e[5] = uy;
+    e[6] = uz;
+    e[8] = rx * shade.across;
+    e[9] = ry * shade.across;
+    e[10] = rz * shade.across;
+    e[12] = state.x + ux * SHADE.lift;
+    e[13] = state.ground + uy * SHADE.lift;
+    e[14] = state.z + uz * SHADE.lift;
+    shade.mesh.matrixWorldNeedsUpdate = true;
+    const up = Math.min(Math.max((state.y - state.ground) / SHADE.gone, 0), 1);
+    shade.material.opacity = (alone ? SHADE.alone : SHADE.cast) * (1 - up * up * (3 - 2 * up));
+  }
+
+  // One frame. dt: s of the sim; bike: { s, speed, phase, lean, air } of the drawn bike; camera: the place the picture was last taken from (x, y, z).
+  function update(dt, bike, camera) {
+    // she keeps clear of the camera, sits on its side of the bike and glances at it
+    avoid[0] = camera.x;
+    avoid[1] = camera.y;
+    avoid[2] = camera.z;
+    avoid[3] = KEEP;
+    follow.update(dt, bike);
+    gait.update(dt, state, pose);
+    figure.setPose(pose, gait.world);
+    seen();
+    shaded();
+  }
+
+  // By the bike as it stands, with her seed and clocks from the start: after a spawn, and when she is shown again. camera: as for update; at a stop she sits on its side.
+  function restart(bike, camera) {
+    follow.reset(null);
+    if (slot) follow.setSlot(slot);
+    avoid[0] = camera.x;
+    avoid[1] = camera.y;
+    avoid[2] = camera.z;
+    avoid[3] = KEEP;
+    follow.place(bike);
+    gait.reset();
+  }
+
+  // The slot the shot on screen wants her in ({ gap, side, wander } of shots.js); she runs to a new one within her limits.
+  function frame(next) {
+    if (next === slot) return;
+    slot = next;
+    follow.setSlot(next || undefined);
+  }
+
+  function show(on) {
+    group.visible = !!on;
+    shade.mesh.visible = !!on;
+    view.shown = !!on;
+  }
+
+  // Hands the renderer her buffers, programs and bone texture back; they are sent again when she is next drawn.
+  function release() {
+    figure.release();
+    if (shadow) shadow.release();
+    shade.geometry.dispose();
+    shade.material.dispose();
+  }
+
+  // Out of the scene with her buffers, programs and bone texture; the same objects are sent again at the next entry.
+  function leave() {
+    figure.dispose();
+    if (shadow) {
+      if (shadow.group.parent) shadow.group.parent.remove(shadow.group);
+      shadow.release();
+    }
+    if (shade.mesh.parent) shade.mesh.parent.remove(shade.mesh);
+    shade.geometry.dispose();
+    shade.material.dispose();
+    view.shown = false;
+  }
+
+  function dispose() {
+    leave();
+    if (shadow) shadow.dispose();
+  }
+
+  const dog = {
+    group, shade: shade.mesh, shadow, materials: figure.materials, view, state, follow, gait, pose, skeleton,
+    update, restart, frame, show, release, leave, dispose,
+    // whether the sun casts her outline this frame: without it the shade under her is darker
+    set cast(on) { alone = !on || !shadow; },
+    get cast() { return !alone; },
+    counts: {
+      triangles: figure.counts.triangles + shade.geometry.index.count / 3,
+      shadowTriangles: shadow ? shadow.triangles : 0,
+      calls: 2,
+      shadowCalls: shadow ? 1 : 0,
+      bones: figure.counts.bones,
+    },
+  };
+  show(false);
+  return dog;
+}

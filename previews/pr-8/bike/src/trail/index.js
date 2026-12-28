@@ -19,6 +19,7 @@ import { createSolver } from './rider/solver.js';
 import { figureSteps } from './rider/figure.js';
 import { buildShapeSteps } from './rider/shape.js';
 import { createMotion } from './rider/motion.js';
+import { dogFollow, dogSteps, createDogView } from './dog.js';
 
 const RIDER_MASS = 80; // kg, the rider nobody sees
 const FLOOR = 0.25; // m the camera floor lies above the ground
@@ -33,9 +34,13 @@ const STRETCH_MS = 250; // ms a slice may then take, at most
 const SCATTER_SHARE = 0.1; // of the progress line: planting the forest, before the scenery builds
 const RIDER_SHARE = 0.06; // of the progress line: the rider, after the scenery
 const OUTLINE_SHARE = 0.2; // of the rider's share: the outline that casts its shadow
+const DOG_SHARE = 0.05; // of the progress line: Fiona, after the rider
+const FIONA_SHOWN = false; // Fiona is hidden by default while she is built; the switch, the key F and fiona=1 show her
+const DOG_PLACED = 2; // frames after a spawn in which she is put by the bike again: the camera she sits toward has moved there by the second
 const TURNED = ['steer', 'forkLower', 'frontWheel']; // the bodies the bars carry
 const COMPILE_LIMIT = 30000; // ms the shaders get behind the veil; after that the first frames compile what is left
 const COUNT_EVERY = 30; // frames between two readings of what the layers say they draw
+const FREEZE_REST = 3; // s a still past the finish line gives Fiona to come up and sit
 const STILL_FRAMES = 3; // frames drawn after a freeze before the still counts as on the canvas
 const HAUL_SPEED = 1; // m/s backwards, the most a force left on the bike may drag it at
 const HAUL_TIME = 0.5; // s of that before the force lets go
@@ -182,6 +187,11 @@ export function createTrailScene(ctx) {
     showHead: (on) => figure && figure.showHead(on),
   };
   for (let k = 0; k < BODY.length; k++) riderView.spheres[k * 4 + 3] = BODY[k][2];
+  let dog = null; // Fiona: dog.js, built once with the trail and sent to the renderer at each entry
+  let dogShown = FIONA_SHOWN;
+  let dogFresh = 0; // frames left in which she is put by the bike as it stands
+  const dogView = createDogView(); // for the cameras, filled every frame she is drawn
+  const dogBike = { s: 0, speed: 0, phase: 'settling', lean: 0, air: false }; // what she follows: the drawn bike
   // ms: all of prepare() by the clock and the building in it, its longest stretch without a frame (and on a page too slow to animate, where slices are longer),
   // the longest single step of a building generator and whose it was, the parts that cannot be cut, the last enter() and its shader compile; slices and late are counts
   const timings = { prepare: 0, work: 0, slice: 0, stretched: 0, slices: 0, late: 0, step: [0, ''], blocks: {}, enter: 0, compile: 0, own: 0 };
@@ -239,6 +249,7 @@ export function createTrailScene(ctx) {
         rail = NaN;
         // the rider starts again from the bike as it stands
         if (motion) motion.reset();
+        dogFresh = DOG_PLACED;
         riderInput.crash = '';
         riderInput.side = 0;
         if (outside) return;
@@ -246,13 +257,14 @@ export function createTrailScene(ctx) {
         if (ctx.interaction) ctx.interaction.forget();
         if (ctx.emit) ctx.emit('reset', { mode: sim.mode, x: e.station });
       });
-      await inSlices('scenery', scenery.prepare(), (done) => onProgress(SCATTER_SHARE + (1 - SCATTER_SHARE - RIDER_SHARE) * done));
+      await inSlices('scenery', scenery.prepare(), (done) => onProgress(SCATTER_SHARE + (1 - SCATTER_SHARE - RIDER_SHARE - DOG_SHARE) * done));
       // the scenery times its own steps and knows which layer each belongs to
       const longest = scenery.timings ? scenery.timings.longest : [0, ''];
       if (longest[0] >= timings.step[0] - 0.5) timings.step = [longest[0], longest[1]];
       // from where the scenery's line ended, to the last digit, so the progress never falls
-      const from = SCATTER_SHARE + (1 - SCATTER_SHARE - RIDER_SHARE);
-      await dressRider(inSlices, (done) => onProgress(Math.min(from + (1 - from) * done, 1)));
+      const from = SCATTER_SHARE + (1 - SCATTER_SHARE - RIDER_SHARE - DOG_SHARE);
+      await dressRider(inSlices, (done) => onProgress(Math.min(from + RIDER_SHARE * done, 1 - DOG_SHARE)));
+      await dressDog(block, inSlices, (done) => onProgress(Math.min(1 - DOG_SHARE + DOG_SHARE * done, 1)));
     } catch (error) {
       scrap();
       throw error;
@@ -295,9 +307,20 @@ export function createTrailScene(ctx) {
     }
   }
 
+  // Fiona, after the rider and in the same slices. A dog that cannot be made is told of once and the trail is ridden without her.
+  async function dressDog(block, inSlices, report) {
+    try {
+      const follow = await block('fiona', () => dogFollow({ course, scatter: built.scatter }));
+      dog = await inSlices('fiona', dogSteps({ course, tier: built.tier, view: dogView, follow }), report);
+    } catch (error) {
+      console.error(error);
+      dog = null;
+    }
+  }
+
   // A preparation that failed leaves nothing half built behind: the next try on this scene starts from the tables again.
   function scrap() {
-    for (const thing of [debug, scenery, proxy, figure, riderShadow]) {
+    for (const thing of [debug, scenery, proxy, figure, riderShadow, dog]) {
       try {
         if (thing) thing.dispose();
       } catch (error) {
@@ -305,13 +328,13 @@ export function createTrailScene(ctx) {
       }
     }
     course = terrain = rider = session = pose = scenery = cameras = ladder = stats = debug = proxy = built = null;
-    figure = motion = solver = riderPose = riderShadow = null;
+    figure = motion = solver = riderPose = riderShadow = dog = null;
   }
 
   // The scenery with what hangs on it, the cameras and the overlay: at the first entry, and again after an exit that gave it up.
   function dress() {
     scenery = createScenery({ renderer: stage.renderer, scene: stage.scene, camera: stage.camera, course, scatter: built.scatter, tier: built.tier, layers: built.layers, plain: built.plain });
-    cameras = createCameras({ camera: stage.camera, rig, course, scenery, sim, parts: () => ctx.parts, rider: riderView });
+    cameras = createCameras({ camera: stage.camera, rig, course, scenery, sim, parts: () => ctx.parts, rider: riderView, dog: dogView });
     debug = createDebug({ trail: { course, session, rider, cameras, stats }, scenery, stage, bike, app });
   }
 
@@ -327,6 +350,8 @@ export function createTrailScene(ctx) {
     }
     if (renderer && app.stats) app.stats.pixelRatio = ratio;
     const casts = state.shadow > 0 && state.casters !== 'none';
+    // where the sun casts no shadow of her, the shade under her is all that plants her
+    if (dog) dog.cast = casts;
     if (sun.castShadow !== casts) {
       sun.castShadow = casts;
       relight();
@@ -397,9 +422,14 @@ export function createTrailScene(ctx) {
         riderShadow.update();
         riderShadow.show(true);
       }
+      if (dog && dog.shadow && dogView.shown) {
+        dog.shadow.update();
+        dog.shadow.show(true);
+      }
       pass.call(this, lights, scene, camera);
       proxy.show(false);
       if (riderShadow) riderShadow.show(false);
+      if (dog && dog.shadow) dog.shadow.show(false);
       // switched off while the debug overlay counts the layers one by one
       if (!this.autoUpdate) return;
       stats.shadowCalls = counted.calls;
@@ -417,8 +447,8 @@ export function createTrailScene(ctx) {
     scenery.update(0, now, camera);
     try {
       // the renderer compiles hidden objects too: the studio's own ground is left out, and the shadow proxy, which only the depth material draws;
-      // a hidden rider is compiled all the same, so showing it later needs no program
-      const roots = scene.children.filter((o) => o !== proxy.group && (o.visible || (figure && o === figure.group)));
+      // a hidden rider is compiled all the same, so showing it later needs no program; so is Fiona with the shade under her
+      const roots = scene.children.filter((o) => o !== proxy.group && (o.visible || (figure && o === figure.group) || (dog && (o === dog.group || o === dog.shade))));
       const all = async () => {
         // off the main thread where the browser can; elsewhere the programs are made here and the first frame waits for the driver
         if (renderer.extensions.has('KHR_parallel_shader_compile')) await Promise.race([Promise.all(roots.map((o) => renderer.compileAsync(o, camera, scene))), new Promise((resolve) => setTimeout(resolve, COMPILE_LIMIT))]);
@@ -485,7 +515,9 @@ export function createTrailScene(ctx) {
   // Rides from the station before `at` up to it without drawing, then pauses there: the same still from the same address.
   function freeze(at) {
     spawn({ at: Math.max(at - FREEZE_LEAD, 0) });
-    for (let t = 0; t < FREEZE_LIMIT && now.sRef < at && session.phase !== 'finished'; t += FREEZE_STEP) {
+    // a still asked for past the finish line with Fiona shown waits while she comes up to the stopped bike and sits
+    let rest = dog && dogShown ? FREEZE_REST : 0;
+    for (let t = 0; t < FREEZE_LIMIT && now.sRef < at && (session.phase !== 'finished' || (rest -= FREEZE_STEP) > 0); t += FREEZE_STEP) {
       beforeStep(FREEZE_STEP);
       sim.settle(FREEZE_STEP);
       now = pose.update(FREEZE_STEP, false);
@@ -497,6 +529,7 @@ export function createTrailScene(ctx) {
         pose.turned(sim.poses, frozenPoses);
         ride(FREEZE_STEP, frozenPoses);
       }
+      if (dog && dogShown) run(FREEZE_STEP);
       // the camera and the scenery ride along: the still has the clock, the light and the trees of a ride to this place
       cameras.update(FREEZE_STEP, now, session);
       scenery.update(FREEZE_STEP, now, stage.camera);
@@ -533,6 +566,15 @@ export function createTrailScene(ctx) {
       for (const material of figure.materials) scenery.attach(material);
       if (options.rider !== undefined) riderShown = options.rider !== false;
       figure.group.visible = riderShown;
+      riderClock = sim.time;
+    }
+    if (dog) {
+      stage.scene.add(dog.group);
+      stage.scene.add(dog.shade);
+      if (dog.shadow) stage.scene.add(dog.shadow.group);
+      for (const material of dog.materials) scenery.attach(material);
+      if (options.fiona !== undefined) dogShown = options.fiona !== false;
+      dog.show(dogShown);
       riderClock = sim.time;
     }
     sunCast = stage.sun.castShadow;
@@ -585,6 +627,12 @@ export function createTrailScene(ctx) {
       get riderShown() { return !!figure && riderShown; },
       showRider,
       riderView,
+      // Fiona, who runs behind the bike; hidden, the ride is drawn and framed as before it had her
+      get fionaShown() { return !!dog && dogShown; },
+      showFiona,
+      fionaView: dogView,
+      // for tools and tests: dog.js, with her follower's state and what she draws
+      get fiona() { return dog; },
       replay,
       // for tools: the bike put at `at` metres as the address parameter does it, optionally under another camera
       freeze(at, cam) {
@@ -651,6 +699,7 @@ export function createTrailScene(ctx) {
     // the rider's buffers and bone texture too: let go at exit they would be deleted in the new context, which warns
     if (figure) figure.release();
     if (riderShadow) riderShadow.release();
+    if (dog) dog.release();
     lostOn = true;
   }
 
@@ -688,6 +737,11 @@ export function createTrailScene(ctx) {
         riderShadow.release();
       }
       riderView.shown = false;
+    }
+    if (dog) {
+      for (const material of dog.materials) scenery.detach(material);
+      // out of the scene like the rider; hidden for the cameras until the next entry shows her
+      dog.leave();
     }
     for (const [mesh, was] of flags) mesh.castShadow = was;
     flags.clear();
@@ -781,6 +835,7 @@ export function createTrailScene(ctx) {
       seen(matrix);
     }
     riderView.shown = on;
+    if (dog && dogShown) run(dt);
     drawnMatrix = matrix;
     // the drawn saddle on the drawn dropper and the pedals turned under the soles; the sim's own while no rider is drawn
     if (on) {
@@ -831,6 +886,23 @@ export function createTrailScene(ctx) {
     motion.update(dt, input);
     solver.solve(motion.targets, riderPose);
     motion.drawn(poses, sim.q, riderDrawn);
+  }
+
+  // One frame of Fiona: she follows the bike as it is drawn, keeps clear of where the camera stood last frame and runs in the slot of its shot.
+  function run(dt) {
+    const tyre = sim.telemetry.tyre;
+    dogBike.s = now.sRef;
+    dogBike.speed = now.speed;
+    dogBike.phase = session.phase;
+    dogBike.lean = now.lean;
+    dogBike.air = !tyre.front.active && !tyre.rear.active;
+    const camera = stage.camera.position;
+    if (dogFresh > 0) {
+      dogFresh--;
+      dog.restart(dogBike, camera);
+    }
+    dog.frame(cameras.slot);
+    dog.update(dt, dogBike, camera);
   }
 
   // The point of bone k's sphere (BODY) or of the eye (k = -1) in the world, into out at o: through the solved pose and the drawn matrix,
@@ -893,6 +965,15 @@ export function createTrailScene(ctx) {
     riderShown = want;
     if (figure) figure.group.visible = want;
     return !!figure && riderShown;
+  }
+
+  // Shows or hides Fiona; shown again she starts by the bike as it stands. Returns what is shown.
+  function showFiona(on) {
+    const want = !!on;
+    if (dog && want && !dogShown) dogFresh = DOG_PLACED;
+    dogShown = want;
+    if (dog) dog.show(want);
+    return !!dog && dogShown;
   }
 
   // An impulse from the owner's tools. The physics keeps the bike upright, so a blow across the trail that would put it down is the

@@ -228,9 +228,10 @@ export function createBikeShadow({ bike }) {
 // The rider in the shadow pass: one mesh of the outline (shape.js at its 'shadow' level, made in the same bind pose as the figure),
 // skinned on the CPU from the bones the renderer has just posed, so the pass draws it with the depth program every plain caster shares.
 // outline: { position, skinIndex, skinWeight, index }; skeleton: the figure's Skeleton, whose boneMatrices take bind space to world.
-export function createRiderShadow({ outline, skeleton }) {
+// name: of the group, and with -body of its mesh; Fiona's outline casts by the same means under her own.
+export function createRiderShadow({ outline, skeleton, name = 'trail-rider-shadow' }) {
   const group = new Group();
-  group.name = 'trail-rider-shadow';
+  group.name = name;
   group.visible = false;
   const material = new MeshBasicMaterial({ color: 0x000000 });
   const bind = outline.position;
@@ -243,7 +244,7 @@ export function createRiderShadow({ outline, skeleton }) {
   geometry.setAttribute('position', position);
   geometry.setIndex(new BufferAttribute(outline.index, 1));
   const mesh = new Mesh(geometry, material);
-  mesh.name = 'trail-rider-shadow-body';
+  mesh.name = `${name}-body`;
   mesh.castShadow = true;
   mesh.matrixAutoUpdate = false;
   // its vertices are in the world already and move every frame
