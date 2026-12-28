@@ -6,6 +6,7 @@ import { createSkeleton, createPose } from './dog/skeleton.js';
 import { figureSteps } from './dog/figure.js';
 import { ATLAS } from './dog/atlas.js';
 import { furSteps } from './dog/fur.js';
+import { peltSteps } from './dog/pelt.js'; // pelt
 import { createFollow } from './dog/follow.js';
 import { createGait, FOLLOW } from './dog/gait.js';
 import { createRiderShadow } from './bike-shadow.js';
@@ -197,6 +198,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   const casts = tier !== 'low';
   let figure = null;
   let coat = null;
+  let pelt = null;
   let fur = null;
   let made = false;
   try {
@@ -219,7 +221,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
     // the baked coat is asked for when she is first shown, not here: a dog that is built and never seen fetches and decodes nothing
     coat = createDogCoat(figure, tier);
     // her coat of hair cards, grown on the figure just made and skinned by its bones
-    const growing = furSteps({ figure, tier, seed: course.seed });
+    const growing = furSteps({ figure, tier, seed: course.seed, pelt: true }); // pelt: no short cards where the pelt is
     for (let n = 1; ; n++) {
       const step = growing.next();
       if (step.done) {
@@ -229,11 +231,22 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
       yield SHARE + COAT * Math.min(n / COAT_STEPS, 1);
     }
     yield SHARE + COAT;
+    // pelt: her short coat in layers over the skin (pelt.js), leaning with the springs and the air of the cards just grown
+    const layering = peltSteps({ figure, fur, tier });
+    for (;;) {
+      const step = layering.next();
+      if (step.done) {
+        pelt = step.value;
+        break;
+      }
+      yield SHARE + COAT;
+    }
     for (const done of follow.prepare(ROWS)) yield SHARE + COAT + (1 - SHARE - COAT) * (+done || 0);
     made = true;
   } finally {
     // a build that is given up half way (the trail was left while she was made) hands back what it had made
     if (!made) {
+      if (pelt) pelt.dispose();
       if (fur) fur.dispose();
       if (coat) coat.dispose();
       if (figure) figure.dispose();
@@ -428,6 +441,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   function release() {
     figure.release();
     fur.release();
+    pelt.release(); // pelt
     coat.release();
     if (shadow) shadow.release();
     shade.geometry.dispose();
@@ -439,6 +453,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
     figure.dispose();
     // the cards stay on her: the same coat is sent again at the next entry, and so is the baked one
     fur.release();
+    pelt.release(); // pelt
     coat.release();
     if (shadow) {
       if (shadow.group.parent) shadow.group.parent.remove(shadow.group);
@@ -453,12 +468,13 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   function dispose() {
     leave();
     fur.dispose();
+    pelt.dispose(); // pelt
     coat.dispose();
     if (shadow) shadow.dispose();
   }
 
   const dog = {
-    group, shade: shade.mesh, shadow, fur, coat, materials: [...figure.materials, fur.material], view, state, follow, gait, pose, skeleton,
+    group, shade: shade.mesh, shadow, fur, pelt, coat, materials: [...figure.materials, fur.material, pelt.material], view, state, follow, gait, pose, skeleton,
     update, restart, frame, show, release, leave, dispose,
     // whether the sun casts her outline this frame: without it the shade under her is darker
     set cast(on) { alone = !on || !shadow; },
@@ -466,8 +482,10 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
     counts: {
       triangles: figure.counts.triangles + shade.geometry.index.count / 3,
       furTriangles: fur.counts.triangles,
+      // pelt: the most the pelt draws (its tier's layers, all of them only close to the lens), and its one call
+      peltTriangles: pelt.counts.triangles,
       shadowTriangles: shadow ? shadow.triangles : 0,
-      calls: 3,
+      calls: 4,
       shadowCalls: shadow ? 1 : 0,
       bones: figure.counts.bones,
     },

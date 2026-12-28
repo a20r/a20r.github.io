@@ -25,7 +25,8 @@ const { WHEELBASE } = await import('../src/trail/course-data.js');
 const BODY_CLEAR = 0.15; // m every camera keeps from her body
 const KEEP = 0.5; // m she keeps from the camera at the least on a ride; the follower aims at 0.8
 // triangles of her body with the shade under her, of her hair cards, of her outline; draw calls in the picture: body, cards, shade
-const BUDGET = { desktop: 9000, phone: 9000, low: 3500, fur: 5000, furLow: 1000, outline: 300, calls: 3 };
+// pelt: one call more for the layers of her short coat, and the most triangles they may be on each tier (FIONA4.md 4: the room in the frame budget)
+const BUDGET = { desktop: 9000, phone: 9000, low: 3500, fur: 5000, furLow: 1000, outline: 300, calls: 4, pelt: { desktop: 23000, phone: 144000, low: 17375 } };
 
 // The app around the scenes as far as they reach into it, without a renderer.
 function fakeApp() {
@@ -252,6 +253,13 @@ test('trail dog: the toggle hides her and shows her again by the bike, and leavi
   assert.ok(fur.geometry.index.count / 3 <= BUDGET.fur, `${fur.geometry.index.count / 3} triangles of hair`);
   assert.equal(dog.counts.furTriangles, fur.geometry.index.count / 3);
   assert.equal(dog.counts.calls, BUDGET.calls);
+  // pelt: her short coat in layers rides on the same bones, takes the trail's light, and stays inside the tier's room
+  const pelt = figure.getObjectByName('dogPelt');
+  assert.ok(pelt && pelt.parent === figure && pelt.skeleton === mesh.skeleton, 'the pelt is skinned by her own bones');
+  assert.equal(pelt.castShadow, false);
+  assert.ok(dog.materials.includes(pelt.material), 'the pelt takes the light of the trail');
+  assert.ok(dog.counts.peltTriangles > 0 && dog.counts.peltTriangles <= BUDGET.pelt.desktop, `${dog.counts.peltTriangles} triangles of pelt at most`);
+  assert.equal(dog.counts.peltTriangles, (pelt.geometry.index.count / 3) * dog.pelt.counts.layers);
   // the cards trail her run: the springs have leaned the hair of her ears, and nothing in them is unset
   const lag = fur.material.userData.fur.uFurLag.value;
   assert.ok(lag.every(Number.isFinite), 'the lean of every region is a number');
@@ -276,9 +284,11 @@ test('trail dog: the toggle hides her and shows her again by the bike, and leavi
   fur.geometry.addEventListener('dispose', () => gone.add('cards'));
   fur.material.addEventListener('dispose', () => gone.add(fur.material.name));
   fur.material.userData.fur.uFurMap.value.addEventListener('dispose', () => gone.add('strands'));
+  pelt.geometry.addEventListener('dispose', () => gone.add('layers'));
+  pelt.material.addEventListener('dispose', () => gone.add(pelt.material.name));
   outline.children[0].geometry.addEventListener('dispose', () => gone.add('outline'));
   await scenes.go('studio');
-  assert.deepEqual([...gone].sort(), ['cards', 'dogCoat', 'dogFur', 'dogShade', 'geometry', 'outline', 'shade', 'strands']);
+  assert.deepEqual([...gone].sort(), ['cards', 'dogCoat', 'dogFur', 'dogPelt', 'dogShade', 'geometry', 'layers', 'outline', 'shade', 'strands']);
   for (const name of ['dog', 'dogShade', 'trail-dog-shadow']) assert.equal(named(stage.scene, name), null, `${name} left the scene`);
   assert.equal(stage.scene.children.length, children);
   assert.equal(app.trail, undefined);

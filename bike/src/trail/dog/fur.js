@@ -91,6 +91,8 @@ const STYLE = {
   tail: { n: [40, 0], segs: [1, 1], len: [0.6, 1], half: 0.008, lift: 0.3, droop: 0.3, flex: 0.5, sway: 0, yaw: 0.35, fin: 0.7, tiles: ['wisp', 'fuzz'] },
   plume: { n: [76, 32], segs: [3, 2], len: [0.2, 0.32], half: 0.0055, lift: 0.2, droop: 0.9, flex: 1, sway: 0.1, yaw: 0.35, fin: 0.3, tiles: ['lock', 'wave'] },
 };
+// pelt: the zones whose short hair is the pelt's when there is one (the tail keeps its cards: without them its root is a thin rod)
+export const PELTED = ['body', 'face', 'crown', 'hock', 'paw'];
 // whiskers are placed, not scattered: so many a side on the whole coat and on the low tier, their length (m)
 // how far an ear's hair may lie past the leather's front and rear edges and past its outer face [m]: the centre lines of locks 12 mm wide
 const EAR_PAST = [0.001, 0.002];
@@ -546,7 +548,7 @@ function tone(coat, root, fx, fy, fz, out) {
 }
 
 // The region of every bone: its own, or the nearest named bone above it.
-function boneRegions(skeleton) {
+export function boneRegions(skeleton) { // pelt: exported for pelt.js
   const out = new Uint8Array(skeleton.bones.length);
   for (const b of skeleton.bones) {
     let at = b;
@@ -557,7 +559,7 @@ function boneRegions(skeleton) {
 }
 
 // The cards as plain arrays, the same for a seed: roots scattered evenly over each zone of the coat, a hair grown from each.
-function* cardSteps({ figure, tier, seed }) {
+function* cardSteps({ figure, tier, seed, pelt = false }) {
   const low = tier === 'low' ? 1 : 0;
   const { skeleton, coat } = figure.source;
   const g = figure.mesh.geometry;
@@ -726,7 +728,8 @@ function* cardSteps({ figure, tier, seed }) {
     const style = STYLE[name];
     const list = lists[z];
     zones[name] = 0;
-    if (!style || !style.n[low] || !list.tris.length) continue;
+    // pelt: where the pelt of pelt.js carries the short coat, the short cards that stood for it at the outline are not grown
+    if (!style || !style.n[low] || !list.tris.length || (pelt && PELTED.includes(name))) continue;
     const rnd = lcg(seed * 7919 + z * 104729 + 1);
     const first = cards.length;
     const side = [0, 0, 0];
@@ -1232,7 +1235,8 @@ function createSprings(skeleton) {
 // ------------------------------------------------------------------ the fur
 // The coat in steps, for the trail's pacer: yields between a few ms of building, returns what createFur returns.
 // figure: what figureSteps of figure.js returns; tier: 'desktop' | 'phone' | 'low'; seed: the same seed grows the same coat.
-export function* furSteps({ figure, tier = 'desktop', seed = 1 }) {
+// pelt: true when pelt.js carries her short coat (the zones of PELTED get no cards)
+export function* furSteps({ figure, tier = 'desktop', seed = 1, pelt = false }) {
   const t0 = performance.now();
   let longest = 0;
   let mark = t0;
@@ -1253,7 +1257,7 @@ export function* furSteps({ figure, tier = 'desktop', seed = 1 }) {
     yield 0;
     mark = performance.now();
   }
-  const grown = cardSteps({ figure, tier, seed });
+  const grown = cardSteps({ figure, tier, seed, pelt });
   let cards;
   let zones;
   for (;;) {
