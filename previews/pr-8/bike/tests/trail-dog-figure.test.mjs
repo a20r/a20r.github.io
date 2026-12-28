@@ -12,11 +12,12 @@ register(`data:text/javascript,${encodeURIComponent(`const V = ${JSON.stringify(
 
 const { Group, Matrix4, SkinnedMesh, Vector3 } = await import('three');
 const { BONES, DIMS, HEAD_SCALE, POSES, createSkeleton, createPose, pointsFor, poseWorld, restWorld, setPose } = await import('../src/trail/dog/skeleton.js');
-const { COLLAR, EYE, FRINGE, HAIR, PART, TONES, LIN, ZONES, bindPose, buildShape, coatAt, collarAt, collarRing, compileCoat, eyeAt, eyeBall, eyeFrame, fringeAt, hairAt, surfacesOf } = await import('../src/trail/dog/shape.js');
+const { COLLAR, EYE, FRINGE, HAIR, NOSTRIL, PART, TONES, LIN, ZONES, bindPose, buildShape, coatAt, collarAt, collarRing, compileCoat, eyeAt, eyeBall, eyeFrame, fringeAt, hairAt, surfacesOf } = await import('../src/trail/dog/shape.js');
 const { createFigure, figureSteps } = await import('../src/trail/dog/figure.js');
 const { compile, field } = await import('../src/trail/rider/sdf.js');
 
-const BUDGET = { desktop: 6000, phone: 6000, low: 3000 }; // FIONA.md 10
+// FIONA.md 10, and the bare parts of the open mouth on top of it: a tongue with a blade that hangs and six lower front teeth
+const BUDGET = { desktop: 6400, phone: 6400, low: 3150 };
 const OUTLINE = 300;
 const HOLE_PIXELS = 0; // lines of sight of a view of 128 by 128 over 0.18 m that may see the inside of her head
 const HOLE_DEPTH = 0.005; // m: a drawn surface this close behind the back of a triangle is a fold of the skin, not a view of the inside
@@ -53,9 +54,12 @@ const pose = (fig, table) => {
   return out;
 };
 
-test('the skeleton: 26 bones, parents first, sides that mirror, paws on the ground', () => {
-  assert.equal(BONES.length, 26);
-  assert.equal(skeleton.count, 26);
+test('the skeleton: 27 bones, parents first, sides that mirror, paws on the ground', () => {
+  // the twenty-six of the first figure in their order, and the blade of the tongue appended after them
+  assert.equal(BONES.length, 27);
+  assert.equal(skeleton.count, 27);
+  assert.equal(BONES[26].name, 'tongue2');
+  assert.equal(BONES[25].name, 'hindPawR');
   for (const b of skeleton.bones) assert.ok(b.parentIndex < b.index, `${b.name} comes after its parent`);
   for (const b of skeleton.bones) {
     if (!/R$/.test(b.name)) continue;
@@ -84,7 +88,7 @@ test('each tier is one skinned mesh in one material inside its budget', () => {
     assert.equal(meshes, 1, 'one draw call');
     assert.equal(fig.materials.length, 1);
     assert.equal(fig.counts.materials, 1);
-    assert.equal(fig.bones.length, 26);
+    assert.equal(fig.bones.length, 27);
     assert.equal(fig.mesh.castShadow, false);
     assert.equal(fig.mesh.frustumCulled, false);
     // the head and the ears keep their share on the low tier
@@ -120,11 +124,11 @@ test('no bad numbers, weights that sum to one, every bone holding skin', () => {
     }
     const si = g.attributes.skinIndex.array;
     const sw = g.attributes.skinWeight.array;
-    const most = new Float64Array(26);
+    const most = new Float64Array(27);
     for (let i = 0; i < sw.length / 4; i++) {
       let sum = 0;
       for (let k = 0; k < 4; k++) {
-        assert.ok(si[i * 4 + k] < 26 && sw[i * 4 + k] >= 0);
+        assert.ok(si[i * 4 + k] < 27 && sw[i * 4 + k] >= 0);
         sum += sw[i * 4 + k];
         most[si[i * 4 + k]] = Math.max(most[si[i * 4 + k]], sw[i * 4 + k]);
       }
@@ -188,8 +192,8 @@ test('named points lie on the coat', () => {
   };
   for (const n of ['eyeL', 'eyeR']) assert.ok(nearest(n, PART.eye) < 0.0025, `${n} cap ${nearest(n, PART.eye)}`);
   for (const n of ['earTipL', 'earTipR']) assert.ok(nearest(n, PART.ear) < 0.02, `${n} ${nearest(n, PART.ear)}`);
-  // the tongue's tip, in the tongue bone's own space: the mesh is made with the jaw dropped
-  const tb = skeleton.index.tongue;
+  // the tongue's tip, in the space of the bone that carries the blade: the mesh is made with the jaw dropped and the blade hanging
+  const tb = skeleton.index.tongue2;
   const inv = fig.skeleton.boneInverses[tb];
   const si = fig.mesh.geometry.attributes.skinIndex.array;
   const sw = fig.mesh.geometry.attributes.skinWeight.array;
@@ -757,7 +761,7 @@ test('the mouth: teeth in both jaws, black lips round a dark pink inside, the to
   const lum = (n) => 0.2126 * LIN[n][0] + 0.7152 * LIN[n][1] + 0.0722 * LIN[n][2];
   assert.ok(lum('lip') < 0.01 && lum('tooth') > 0.6, 'black lips, pale teeth');
   assert.ok(LIN.mouth[0] > LIN.mouth[2] && lum('mouth') > 0.03 && lum('mouth') < lum('tongue'), 'the inside is dark pink, darker than the tongue');
-  // the tongue stays inside: its tip is behind the nose and above the chin with the mouth open as the mesh is made
+  // the body of the tongue lies in the lower jaw: its front is behind the nose with the mouth open as the mesh is made (its blade hangs)
   const fig = figures.desktop;
   pose(fig, POSES.happy);
   const v = new Vector3();
@@ -767,6 +771,68 @@ test('the mouth: teeth in both jaws, black lips round a dark pink inside, the to
   for (const i of heldBy(fig, 'head', 0.5)) nose = Math.max(nose, skinned(fig, i, v).x);
   assert.ok(front < nose - 0.004 && front > nose - 0.04, `the tongue's tip ${front.toFixed(3)} behind the nose ${nose.toFixed(3)}`);
   pose(fig, POSES.stand);
+});
+
+test('the happy face: the mouth open wide and deep, the blade of the tongue over the lower lip, nostrils that are openings', (ctx) => {
+  const hj = rest.head;
+  const k = 0.001 * HEAD_SCALE;
+  // a place given in the head bone's frame at the design size, millimetres, as the forms of the head are written
+  const at = (x, y, z) => [hj[0] + x * k, hj[1] + y * k, z * k];
+  const made = surfacesOf(skeleton);
+  const F = compile(made.skin, skeleton, bindPose(skeleton), null, 0).F;
+  const air = (x, y, z) => field(F, ...at(x, y, z), null) > 0;
+  // the mesh is made with the jaw dropped by DIMS.jawOpen: at that angle the hollow is wide from cheek to cheek, deep from the lips
+  // back toward the throat, and the lips stand far apart in front
+  // measured above the edge of the upper lips, where the flews wall the hollow in
+  let wide = 0;
+  while (wide < 40 && air(100, -33, wide + 1) && air(100, -33, -wide - 1)) wide++;
+  assert.ok(2 * wide * HEAD_SCALE >= 30 && wide < 40, `the open mouth is ${(2 * wide * HEAD_SCALE).toFixed(0)} mm wide inside`);
+  let deep = 0;
+  while (deep < 80 && air(124 - deep - 1, -42, 0)) deep++;
+  assert.ok(deep * HEAD_SCALE >= 34, `the open mouth is ${(deep * HEAD_SCALE).toFixed(0)} mm deep`);
+  let gap = 0;
+  while (gap < 80 && air(113, -36 - gap - 1, 0)) gap++;
+  assert.ok(gap * HEAD_SCALE >= 20, `the lips stand ${(gap * HEAD_SCALE).toFixed(0)} mm apart in front`);
+  // a nostril is an opening in the leather, with leather round it
+  for (const s of [1, -1]) {
+    assert.ok(air(NOSTRIL.c[0] - 2.5, NOSTRIL.c[1], s * NOSTRIL.c[2]), 'a nostril is open 2.5 mm into the leather');
+    assert.ok(!air(NOSTRIL.c[0] - 9, NOSTRIL.c[1], s * NOSTRIL.c[2]) && !air(NOSTRIL.c[0] - 4.5, NOSTRIL.c[1] + NOSTRIL.r[1] + 3.5, s * NOSTRIL.c[2]), 'leather behind and above a nostril');
+  }
+  // panting at a trot's opening the blade of the tongue lies over the lower lip and hangs below its rim
+  const fig = figures.desktop;
+  pose(fig, { mouth: 0.6, tongueOut: 1 });
+  const v = new Vector3();
+  let tipY = Infinity, tipX = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const i of heldBy(fig, 'tongue2', 0.6)) {
+    skinned(fig, i, v);
+    if (v.y < tipY) { tipY = v.y; tipX = v.x; }
+    z0 = Math.min(z0, v.z);
+    z1 = Math.max(z1, v.z);
+  }
+  let lipX = -Infinity;
+  for (const i of heldBy(fig, 'jaw', 0.9)) lipX = Math.max(lipX, skinned(fig, i, v).x);
+  let rimY = -Infinity;
+  for (const i of heldBy(fig, 'jaw', 0.9)) if (Math.abs(skinned(fig, i, v).z) < 0.006 && v.x > lipX - 0.008) rimY = Math.max(rimY, v.y);
+  assert.ok(tipX > lipX - 0.001, `the tongue's tip ${tipX.toFixed(4)} reaches the front of the lower lip ${lipX.toFixed(4)}`);
+  assert.ok(tipY < rimY - 0.01, `the tongue hangs ${((rimY - tipY) * 1000).toFixed(1)} mm below the lip's rim`);
+  assert.ok(z1 - z0 > 0.018, `the blade is ${((z1 - z0) * 1000).toFixed(1)} mm wide`);
+  ctx.diagnostic(`open mouth ${(2 * wide * HEAD_SCALE).toFixed(0)} mm wide, ${(deep * HEAD_SCALE).toFixed(0)} mm deep, lips ${(gap * HEAD_SCALE).toFixed(0)} mm apart; tongue ${((rimY - tipY) * 1000).toFixed(1)} mm below the rim, ${((tipX - lipX) * 1000).toFixed(1)} mm past the lip, ${((z1 - z0) * 1000).toFixed(1)} mm wide`);
+  pose(fig, POSES.stand);
+});
+
+test('her look: the iris shows whole with a corner each side, the inner corner drawn out; no leg wears the freckles of another', () => {
+  assert.ok(EYE.inner > EYE.open[0] + 0.0005, 'the opening is drawn out toward the nose');
+  assert.ok(EYE.iris < EYE.open[0] - 0.001 && EYE.iris < EYE.inner - 0.002 && EYE.iris <= EYE.open[2], 'the iris is smaller than the opening: a corner shows each side of it');
+  assert.ok(EYE.pupil < 0.6 * EYE.iris, 'a ring of brown round the pupil');
+  const coat = compileCoat(skeleton);
+  const out = new Array(8).fill(0);
+  const lum = (x, y, z) => {
+    coatAt(coat, x, y, z, PART.fur, out);
+    return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
+  };
+  // a freckle of the right foreleg and one of the left: dark where it is, pale at the same place of the other leg
+  assert.ok(lum(0.134, 0.138, 0.046) < 0.1 && lum(0.134, 0.138, -0.046) > 0.3, 'a freckle of the right foreleg is not on the left');
+  assert.ok(lum(0.129, 0.117, -0.062) < 0.1 && lum(0.129, 0.117, 0.062) > 0.3, 'a freckle of the left foreleg is not on the right');
 });
 
 test('no hole in her head: from twenty-one directions round her face nothing is seen of the inside of the skin', (ctx) => {
