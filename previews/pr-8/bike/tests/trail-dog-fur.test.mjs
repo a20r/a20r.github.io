@@ -10,7 +10,7 @@ import { getHeapStatistics } from 'node:v8';
 const vendor = new URL('../vendor/', import.meta.url).href;
 register(`data:text/javascript,${encodeURIComponent(`const V = ${JSON.stringify(vendor)}; export async function resolve(s, c, n) { if (s === 'three') return { url: V + 'three.module.js', shortCircuit: true }; if (s.startsWith('three/addons/')) return { url: V + s.slice(6), shortCircuit: true }; return n(s, c); }`)}`);
 
-const { Matrix4, ShaderLib, SkinnedMesh } = await import('three');
+const { CustomBlending, Matrix4, OneFactor, ShaderLib, SkinnedMesh, ZeroFactor } = await import('three');
 const { LIMITS, POSES, createSkeleton, createPose, setPose } = await import('../src/trail/dog/skeleton.js');
 const { PART, ZONES, hairAt } = await import('../src/trail/dog/shape.js');
 const { createFigure } = await import('../src/trail/dog/figure.js');
@@ -27,6 +27,8 @@ for (const tier of TIERS) {
   furs[tier] = createFur({ figure: figures[tier], tier, seed: 1 });
 }
 const IDENT = new Matrix4().elements;
+const HEAD_HAIR_OFF = 0.008; // m: how far a vertex of a card of her head may stand outside her skin at rest
+const WHISKER_OFF = 0.028; // m: the same for a whisker
 const attr = (fur, name) => fur.mesh.geometry.attributes[name].array;
 const uniforms = (fur) => fur.material.userData.fur;
 const finite = (a) => a.every((x) => x - x === 0);
@@ -68,6 +70,11 @@ test('one mesh, one material, one pattern, inside the budget on every tier', (ct
     assert.ok(g.index.array.every((i) => i < g.attributes.position.count));
     assert.deepEqual([fur.texture.image.width, fur.texture.image.height], [512, 512]);
     assert.equal(fur.texture.image.data.length, 512 * 512 * 4);
+    // every card knows its root's place in the figure's texture layout, its shade and its frost; the checks are in trail-dog-atlas.test.mjs
+    assert.equal(g.attributes.furCoat.itemSize, 4);
+    assert.equal(g.attributes.furCoat.count, g.attributes.position.count);
+    assert.equal(fur.roots.tri.length, fur.counts.cards);
+    assert.equal(fur.roots.uv.length, fur.counts.cards * 2);
     // the figure's own rig: nothing of it is made twice
     assert.equal(fur.mesh.skeleton, figures[tier].skeleton);
     assert.equal(fur.mesh.parent, figures[tier].group);
@@ -153,7 +160,8 @@ test('every hair is rooted on her coat and carried by the bones under it', () =>
       // a hair starts a millimetre off the skin, so that its root never fights the skin for the pixel
       if (card[v * 4] === 0) assert.ok(reach < 0.0011, `vertex ${v} starts ${reach} m off its root`);
       assert.ok(reach <= bend[v * 3 + 1] * 1.001 + 0.0011, `vertex ${v} reaches ${reach} of ${bend[v * 3 + 1]}`);
-      assert.ok(bend[v * 3 + 1] > 0.004 && bend[v * 3 + 1] < 0.13, `a hair of ${bend[v * 3 + 1]} m`);
+      // the shortest hair is the fuzz of her muzzle, 3 to 5 mm
+      assert.ok(bend[v * 3 + 1] > 0.003 && bend[v * 3 + 1] < 0.13, `a hair of ${bend[v * 3 + 1]} m`);
       if (card[v * 4] !== 0 || card[v * 4 + 1] > 0) continue;
       // the root lies on a triangle of her skin, on coat, and shares a bone with it
       const x = root[v * 3];
@@ -224,6 +232,72 @@ function wild(rnd, out) {
   out.p.set([rnd() * 0.2 - 0.1, 0.2 + rnd() * 0.3, rnd() * 0.2 - 0.1]);
   return out;
 }
+
+test('the hair of her head lies on her head: no card of the face, the crown or the muzzle stands far off the skin', (ctx) => {
+  // a card that stands off the skull reads as a flat blade beside the lips or a comb over the brow; the ears' hair hangs and is not held to this
+  for (const tier of ['desktop', 'low']) {
+    const fur = furs[tier];
+    const fig = figures[tier];
+    const P = fig.mesh.geometry.attributes.position.array;
+    const I = fig.mesh.geometry.index.array;
+    const pos = attr(fur, 'position');
+    const card = attr(fur, 'furCard');
+    const n = pos.length / 3;
+    // her head's triangles alone: the ones near the hair
+    const near = [];
+    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let v = 0; v < n; v++) {
+      if (card[v * 4 + 2] !== region('head')) continue;
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], pos[v * 3 + k]);
+        hi[k] = Math.max(hi[k], pos[v * 3 + k]);
+      }
+    }
+    for (let t = 0; t < I.length; t += 3) {
+      let inside = false;
+      for (let c = 0; c < 3 && !inside; c++) {
+        const i = I[t + c];
+        inside = [0, 1, 2].every((k) => P[i * 3 + k] > lo[k] - 0.02 && P[i * 3 + k] < hi[k] + 0.02);
+      }
+      if (inside) near.push(t);
+    }
+    let worst = 0;
+    let whisker = 0;
+    let count = 0;
+    let where = '';
+    const root = attr(fur, 'furRoot');
+    for (let v = 0; v < n; v++) {
+      if (card[v * 4 + 2] !== region('head')) continue;
+      let best = Infinity;
+      let at = -1;
+      for (const t of near) {
+        const d = toTriangle(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2], P, I[t], I[t + 1], I[t + 2]);
+        if (d < best) {
+          best = d;
+          at = t;
+        }
+      }
+      // under the skin it is not seen: only what stands outside counts
+      const a = I[at] * 3, b = I[at + 1] * 3, c = I[at + 2] * 3;
+      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+      const wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
+      const out = (uy * wz - uz * wy) * (pos[v * 3] - P[a]) + (uz * wx - ux * wz) * (pos[v * 3 + 1] - P[a + 1]) + (ux * wy - uy * wx) * (pos[v * 3 + 2] - P[a + 2]);
+      if (out < 0) best = 0;
+      // a whisker is a hair's width and stands out by design
+      if (Math.abs(card[v * 4 + 1]) < 0.001) whisker = Math.max(whisker, best);
+      else {
+        if (best > worst) where = [root[v * 3], root[v * 3 + 1], root[v * 3 + 2]].map((q) => (q * 1000).toFixed(0)).join(', ');
+        if (process.env.DOG_CARDS && best > 0.007 && card[v * 4] === 1) console.log('far', (best * 1000).toFixed(1), [root[v * 3], root[v * 3 + 1], root[v * 3 + 2]].map((q) => (q * 1000).toFixed(0)).join(' '));
+        worst = Math.max(worst, best);
+        count++;
+      }
+    }
+    assert.ok(count > 100, `${tier}: ${count} vertices of head hair`);
+    assert.ok(worst < HEAD_HAIR_OFF, `${tier}: a card of her head stands ${(worst * 1000).toFixed(1)} mm off the skin, rooted at ${where} mm`);
+    assert.ok(whisker < WHISKER_OFF, `${tier}: a whisker stands ${(whisker * 1000).toFixed(1)} mm off the skin`);
+    ctx.diagnostic(`${tier}: head hair at most ${(worst * 1000).toFixed(1)} mm off the skin, whiskers ${(whisker * 1000).toFixed(1)} mm`);
+  }
+});
 
 test('finite through every pose, any air and any step of time, and never longer than it grew', () => {
   const fur = furs.desktop;
@@ -436,6 +510,11 @@ test('the material: the trail can hang its light and fog on it, and the hooks fo
   fur.material.onBeforeCompile(shader);
   for (const name of ['uFurMap', 'uFurLag', 'uFurAir', 'uFurClock']) assert.equal(shader.uniforms[name], uniforms(fur)[name], name);
   assert.equal(uniforms(fur).uFurMap.value, fur.texture);
+  // a hair's edge is cover for the samples, never alpha in the picture: the canvas has an alpha channel and the page would show through
+  assert.equal(fur.material.transparent, false);
+  assert.equal(fur.material.alphaToCoverage, true);
+  assert.equal(fur.material.blending, CustomBlending);
+  assert.deepEqual([fur.material.blendSrc, fur.material.blendDst, fur.material.blendSrcAlpha, fur.material.blendDstAlpha], [OneFactor, ZeroFactor, ZeroFactor, OneFactor]);
   assert.equal(uniforms(fur).uFurLag.value.length, REGIONS.length * 4);
   assert.ok(shader.vertexShader.includes('uFurLag[ ' + REGIONS.length + ' ]'));
   assert.ok(!shader.vertexShader.includes('#include <project_vertex>'), 'the ribbon is widened where the vertex is projected');
@@ -444,11 +523,22 @@ test('the material: the trail can hang its light and fog on it, and the hooks fo
   assert.ok(!shader.fragmentShader.includes('#include <map_fragment>'), 'the strands cut the card');
   assert.ok(!shader.fragmentShader.includes('#include <normal_fragment_begin>'));
   assert.ok(shader.fragmentShader.includes('uFurMap'));
+  // the baked coat: the figure's own uniform, read once a vertex at the card's root, and the strands shade what it gives
+  assert.equal(shader.uniforms.uDogAtlas, figures.desktop.atlas.uniform);
+  assert.equal(uniforms(fur).uDogAtlas, figures.desktop.atlas.uniform);
+  assert.ok(shader.vertexShader.includes('textureLod( uDogAtlas, furCoat.xy'));
+  assert.ok(!shader.fragmentShader.includes('uDogAtlas'), 'no texture read a pixel for the baked coat');
+  assert.ok(shader.vertexShader.indexOf('vColor.rgb += ( mix( furA.rgb') > shader.vertexShader.indexOf('#include <color_vertex>'), 'the baked colour takes the painted colour\'s place after it is set');
   // what the trail's own hooks look for is still there
   assert.ok(shader.vertexShader.includes('#include <common>') && shader.fragmentShader.includes('#include <common>'));
   assert.ok(shader.fragmentShader.includes('#include <lights_fragment_begin>'));
   assert.ok(shader.fragmentShader.includes('#include <fog_fragment>') && shader.fragmentShader.includes('#include <tonemapping_fragment>'));
-  assert.ok(shader.fragmentShader.includes('#include <alphatest_fragment>'));
+  // the hair's edge is the coat's own: a soft one where the canvas is multisampled, a cut where it is not; the stock alpha test would sharpen it again
+  assert.ok(!shader.fragmentShader.includes('#include <alphatest_fragment>'));
+  assert.ok(shader.fragmentShader.includes('#define FUR_SAMPLES') && shader.fragmentShader.includes('#ifdef FUR_SAMPLES'));
+  const cut = { vertexShader: ShaderLib.standard.vertexShader, fragmentShader: ShaderLib.standard.fragmentShader, uniforms: {} };
+  fur.material.onBeforeCompile(cut, { getContextAttributes: () => ({ antialias: false }) });
+  assert.ok(!cut.fragmentShader.includes('#define FUR_SAMPLES') && cut.fragmentShader.includes('diffuseColor.a < 0.5'));
   // the same hook on every tier: one program however many coats
   assert.equal(String(furs.low.material.onBeforeCompile), String(fur.material.onBeforeCompile));
 });

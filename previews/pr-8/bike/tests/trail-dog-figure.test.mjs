@@ -11,13 +11,15 @@ const vendor = new URL('../vendor/', import.meta.url).href;
 register(`data:text/javascript,${encodeURIComponent(`const V = ${JSON.stringify(vendor)}; export async function resolve(s, c, n) { if (s === 'three') return { url: V + 'three.module.js', shortCircuit: true }; if (s.startsWith('three/addons/')) return { url: V + s.slice(6), shortCircuit: true }; return n(s, c); }`)}`);
 
 const { Group, Matrix4, SkinnedMesh, Vector3 } = await import('three');
-const { BONES, DIMS, POSES, createSkeleton, createPose, pointsFor, poseWorld, restWorld, setPose } = await import('../src/trail/dog/skeleton.js');
+const { BONES, DIMS, HEAD_SCALE, POSES, createSkeleton, createPose, pointsFor, poseWorld, restWorld, setPose } = await import('../src/trail/dog/skeleton.js');
 const { COLLAR, EYE, FRINGE, HAIR, PART, TONES, LIN, ZONES, bindPose, buildShape, coatAt, collarAt, collarRing, compileCoat, eyeAt, eyeBall, eyeFrame, fringeAt, hairAt, surfacesOf } = await import('../src/trail/dog/shape.js');
 const { createFigure, figureSteps } = await import('../src/trail/dog/figure.js');
 const { compile, field } = await import('../src/trail/rider/sdf.js');
 
 const BUDGET = { desktop: 6000, phone: 6000, low: 3000 }; // FIONA.md 10
 const OUTLINE = 300;
+const HOLE_PIXELS = 0; // lines of sight of a view of 128 by 128 over 0.18 m that may see the inside of her head
+const HOLE_DEPTH = 0.005; // m: a drawn surface this close behind the back of a triangle is a fold of the skin, not a view of the inside
 const SLICE_MS = 8; // the trail's pacer; a step that starts late may run to 12
 const skeleton = createSkeleton();
 const P = pointsFor(skeleton.dims);
@@ -88,7 +90,8 @@ test('each tier is one skinned mesh in one material inside its budget', () => {
     // the head and the ears keep their share on the low tier
     const parts = fig.counts.parts;
     assert.ok((parts.head + parts.ear) / fig.counts.triangles > 0.5, `${tier}: head and ears ${parts.head + parts.ear}`);
-    assert.equal(parts.eye, tier === 'low' ? 72 : 196);
+    // twenty segments round each eye where the budget allows: the ball and the lids' edge show no corners from the side
+    assert.equal(parts.eye, tier === 'low' ? 72 : 280);
     assert.ok(parts.teeth > 50, `${tier}: teeth ${parts.teeth}`);
   }
   assert.equal(figures.phone.counts.triangles, figures.desktop.counts.triangles);
@@ -142,7 +145,7 @@ test('the same build every time', () => {
   for (const k of ['position', 'normal', 'color', 'look', 'flow', 'skinIndex', 'skinWeight', 'index']) assert.deepEqual(a[k], b[k], k);
 });
 
-test('her size: paws on the ground, the crown at 0.41 m, nose to tail tip 0.70 m, ears the widest part', () => {
+test('her size: paws on the ground, the crown at 0.40 m, nose to tail tip 0.66 m, ribs and ears the widest parts', () => {
   for (const tier of ['desktop', 'low']) {
     const p = figures[tier].mesh.geometry.attributes.position.array;
     const lo = [Infinity, Infinity, Infinity];
@@ -153,9 +156,9 @@ test('her size: paws on the ground, the crown at 0.41 m, nose to tail tip 0.70 m
     }
     assert.ok(Math.abs(lo[1]) < 0.004, `${tier}: lowest ${lo[1]}`);
     assert.ok(hi[1] > 0.395 && hi[1] < 0.42, `${tier}: highest ${hi[1]}`);
-    assert.ok(hi[0] > 0.325 && hi[0] < 0.345, `${tier}: nose at ${hi[0]}`);
+    assert.ok(hi[0] > 0.285 && hi[0] < 0.305, `${tier}: nose at ${hi[0]}`);
     assert.ok(lo[0] < -0.35 && lo[0] > -0.385, `${tier}: tail tip at ${lo[0]}`);
-    assert.ok(hi[2] > 0.09 && hi[2] < 0.115 && Math.abs(hi[2] + lo[2]) < 0.004, `${tier}: half width ${hi[2]}`);
+    assert.ok(hi[2] > 0.07 && hi[2] < 0.09 && Math.abs(hi[2] + lo[2]) < 0.004, `${tier}: half width ${hi[2]}`);
   }
 });
 
@@ -165,7 +168,8 @@ test('named points lie on the coat', () => {
   const { F } = compile(made.skin, skeleton, bind, null, 0);
   const f = (n) => field(F, ...at(n), null);
   // the bind pose has the mouth open: nothing here is on the jaw
-  for (const n of ['eyeL', 'eyeR']) assert.ok(Math.abs(f(n)) < 0.0015, `${n} ${f(n)}`);
+  // an eye point lies on the ball, under the lids by their thickness
+  for (const n of ['eyeL', 'eyeR']) assert.ok(Math.abs(f(n) + EYE.lid) < 0.0015, `${n} ${f(n)}`);
   for (const n of ['nose', 'crown', 'withers', 'tailTip', 'frontPadL', 'frontPadR', 'hindPadL', 'hindPadR']) assert.ok(Math.abs(f(n)) < 0.004, `${n} ${f(n)}`);
   // joints and the collar's centre are inside her
   for (const n of ['shoulderL', 'shoulderR', 'hipL', 'hipR', 'collar', 'sitL', 'sitR']) assert.ok(f(n) < -0.008, `${n} ${f(n)}`);
@@ -199,7 +203,7 @@ test('named points lie on the coat', () => {
   assert.ok(tip < 0.006, `the tongue's tip ${tip}`);
   // eyes forward and wide, level, low on the skull; ears set above them and hanging past the jaw
   const eye = at('eyeR');
-  assert.ok(eye[2] > 0.028 && eye[2] < 0.04);
+  assert.ok(eye[2] > 0.028 * HEAD_SCALE && eye[2] < 0.04 * HEAD_SCALE);
   const pe = fig.mesh.geometry.attributes.position.array;
   let earLow = Infinity;
   let earHigh = -Infinity;
@@ -209,7 +213,7 @@ test('named points lie on the coat', () => {
   }
   assert.ok(earHigh > eye[1] + 0.01 && earHigh < at('crown')[1], `ear set at ${earHigh}`);
   assert.ok(earLow < at('mouth')[1] - 0.02, `ear hangs to ${earLow}`);
-  assert.ok(earHigh - earLow > 0.11 && earHigh - earLow < 0.16, `ear length ${earHigh - earLow}`);
+  assert.ok(earHigh - earLow > 0.11 * HEAD_SCALE && earHigh - earLow < 0.16 * HEAD_SCALE, `ear length ${earHigh - earLow}`);
 });
 
 test('the coat: black saddle, skull and ears; white muzzle, bib, legs and tail tip; tan behind the thighs', () => {
@@ -220,8 +224,8 @@ test('the coat: black saddle, skull and ears; white muzzle, bib, legs and tail t
     return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
   };
   const hj = rest.head;
-  const dark = [[0, 0.335, 0, 'back'], [-0.1, 0.33, 0.03, 'croup'], [0.05, 0.25, 0.086, 'flank'], [hj[0] + 0.03, hj[1] + 0.07, 0, 'skull'], [-0.22, 0.3, 0, 'tail root'], [at('nose')[0] - 0.004, at('nose')[1], 0, 'nose']];
-  const light = [[0.2, 0.2, 0, 'bib'], [0.12, 0.08, 0.058, 'foreleg'], [0.13, 0.01, 0.058, 'paw'], [-0.36, 0.345, 0, 'tail tip'], [0.02, 0.15, 0, 'belly'], [hj[0] + 0.15, hj[1] - 0.02, 0.015, 'muzzle']];
+  const dark = [[0, 0.335, 0, 'back'], [-0.1, 0.33, 0.03, 'croup'], [0.05, 0.25, 0.086, 'flank'], [hj[0] + 0.03 * HEAD_SCALE, hj[1] + 0.07 * HEAD_SCALE, 0, 'skull'], [-0.22, 0.3, 0, 'tail root'], [at('nose')[0] - 0.004, at('nose')[1], 0, 'nose']];
+  const light = [[0.2, 0.2, 0, 'bib'], [0.12, 0.08, 0.058, 'foreleg'], [0.13, 0.01, 0.058, 'paw'], [-0.36, 0.345, 0, 'tail tip'], [0.02, 0.15, 0, 'belly'], [hj[0] + 0.15 * HEAD_SCALE, hj[1] - 0.02 * HEAD_SCALE, 0.015 * HEAD_SCALE, 'muzzle']];
   for (const [x, y, z, n] of dark) assert.ok(luma(x, y, z) < 0.03, `${n} is dark: ${luma(x, y, z)}`);
   for (const [x, y, z, n] of light) assert.ok(luma(x, y, z) > 0.45, `${n} is white: ${luma(x, y, z)}`);
   assert.ok(luma(0.2, 0.25, 0.09, PART.ear) < 0.03, 'an ear is black whatever lies under it');
@@ -632,7 +636,8 @@ test('her face: no orange anywhere on it, frost in the black of the brows, a pal
   const mean = (x, y, z, r = 0.004) => {
     const m = [0, 0, 0];
     for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
-      coatAt(coat, hj[0] + x, hj[1] + y + (i * r) / 2, z + (j * r) / 2, PART.fur, out);
+      // places on the head are given at the size the head is written at
+      coatAt(coat, hj[0] + x * HEAD_SCALE, hj[1] + (y + (i * r) / 2) * HEAD_SCALE, (z + (j * r) / 2) * HEAD_SCALE, PART.fur, out);
       for (let k = 0; k < 3; k++) m[k] += out[k] / 25;
     }
     return m;
@@ -643,7 +648,7 @@ test('her face: no orange anywhere on it, frost in the black of the brows, a pal
   for (let i = 0; i < g.position.count; i++) {
     if (g.dogLook.getX(i) > PART.fur + 0.5) continue;
     const [x, y, z] = [g.position.getX(i), g.position.getY(i), g.position.getZ(i)];
-    if (x < hj[0] - 0.01 || y < hj[1] - 0.06) continue;
+    if (x < hj[0] - 0.01 * HEAD_SCALE || y < hj[1] - 0.06 * HEAD_SCALE) continue;
     coatAt(coat, x, y, z, PART.fur, out);
     seen++;
     assert.ok(out[0] < 0.12 || out[0] < out[2] * 2.6 || out[1] < out[2], `orange at ${[x, y, z].map((v) => v.toFixed(3))}: ${out.slice(0, 3).map((v) => v.toFixed(3))}`);
@@ -683,6 +688,46 @@ test('her eyes: dark brown under lids that close, a dark rim, a catch light, the
   // lids: [upper, lower] as shares of the opening; shut, nothing of the eye shows
   assert.ok(at(0, 0.001, [0, 0])[5] < 0.05 && at(0, -0.001, [0, 0])[5] < 0.05, 'shut');
   assert.ok(at(0, -EYE.open[2] * 0.8, [1, 0.4])[5] < 0.05 && at(0, -EYE.open[2] * 0.8, [1, 1])[5] > 0.5, 'a squint lifts the lower lid');
+  // a lid that has closed is her short black coat, plain: the mean colour of a shut eye is close to the coat round it and is not
+  // the eye's own brown, with one thin line where the lashes meet. The figure's shader mixes the same numbers in the same order.
+  const long = (du, dv, lids) => {
+    const w = Math.sqrt(R * R - du * du - dv * dv);
+    return eyeAt(skeleton, c[0] + n[0] * w + a[0] * du + u[0] * dv, c[1] + n[1] * w + a[1] * du + u[1] * dv, c[2] + n[2] * w + a[2] * du + u[2] * dv, new Array(9).fill(0), lids);
+  };
+  const mean = [0, 0, 0];
+  let count = 0, covered = 0;
+  for (let i = -10; i <= 10; i++) {
+    for (let j = -10; j <= 10; j++) {
+      const du = (i / 10) * EYE.open[0], dv = (j / 10) * Math.max(EYE.open[1], EYE.open[2]);
+      const e = long(du, dv, [0, 0]);
+      if (e[7] < 0.5) continue;
+      assert.ok(e[5] < 0.05, 'nothing of the eye shows through a shut lid');
+      for (let k = 0; k < 3; k++) mean[k] += EYE.shut[k] + (LIN.lid[k] - EYE.shut[k]) * e[8];
+      covered += e[8];
+      count++;
+    }
+  }
+  for (let k = 0; k < 3; k++) mean[k] /= count;
+  assert.ok(count > 150, `${count} samples under the shut lids`);
+  // the coat round the eye: the black of her mask beside the cap at the bind pose, which is the darker half of twelve points round
+  // it (toward the blaze the painted coat is frosted with grey)
+  const ring = [0, 0, 0];
+  const coat = compileCoat(skeleton);
+  const round = [];
+  for (let k = 0; k < 12; k++) {
+    const phi = (k / 12) * 2 * Math.PI, r = EYE.cap * 1.25, w = Math.sqrt(Math.max(0, R * R - r * r));
+    round.push(coatAt(coat, c[0] + n[0] * w + (a[0] * Math.cos(phi) + u[0] * Math.sin(phi)) * r, c[1] + n[1] * w + (a[1] * Math.cos(phi) + u[1] * Math.sin(phi)) * r, c[2] + n[2] * w + (a[2] * Math.cos(phi) + u[2] * Math.sin(phi)) * r, PART.fur, new Float64Array(5)));
+  }
+  round.sort((p, q) => p[0] + p[1] + p[2] - q[0] - q[1] - q[2]);
+  for (const p of round.slice(0, 6)) for (let q = 0; q < 3; q++) ring[q] += p[q] / 6;
+  for (let k = 0; k < 3; k++) assert.ok(Math.abs(mean[k] - ring[k]) < 0.02, `a shut eye ${mean.map((v) => v.toFixed(4))} against the coat round it ${ring.map((v) => v.toFixed(4))}`);
+  // red leads in her iris by more than two to one over blue; in a lid it does not lead
+  assert.ok(mean[0] < 1.2 * mean[2] && LIN.eye[0] > 2 * LIN.eye[2], `a shut eye is not brown: ${mean.map((v) => v.toFixed(4))}, her iris ${LIN.eye.map((v) => v.toFixed(4))}`);
+  assert.ok(long(0, 0.0001, [0, 0])[8] > 0.9 && long(0, 4 * EYE.lash, [0, 0])[8] < 0.01, 'one thin line where the lashes meet');
+  assert.ok(covered / count < 0.25, `the lash line is thin: ${(100 * covered / count).toFixed(0)} % of the shut eye`);
+  assert.ok(long(0, 0.001, [1, 1])[7] < 0.01 && long(0, 0.001, [1, 1])[8] < 0.01, 'an open eye has no lid over it');
+  const half = long(0, EYE.open[1] * 0.8, [0.5, 0.5]);
+  assert.ok(half[7] > 0.9 && half[8] < 0.01, 'a half shut lid covers the top of the eye in plain coat, without a lash line across it');
   // the figure closes them from pose.face: [blink, squint]; an open mouth narrows them a little
   const fig = figures.low;
   const lids = fig.materials[0].userData.dog.lids.value;
@@ -700,7 +745,8 @@ test('her eyes: dark brown under lids that close, a dark rim, a catch light, the
   p.face[1] = 0;
   setPose(skeleton, POSES.happy, p);
   fig.setPose(p);
-  assert.ok(lids.y < 1 && lids.y > 0.6, `the open mouth narrows them ${lids.y}`);
+  // more than a little: with the mouth wide open the lower lid stands over a third to two thirds of its half of the opening
+  assert.ok(lids.y < 0.7 && lids.y > 0.35 && lids.x < 0.85 && lids.x > lids.y, `the open mouth narrows them ${lids.x} ${lids.y}`);
   pose(fig, POSES.stand);
 });
 
@@ -721,6 +767,186 @@ test('the mouth: teeth in both jaws, black lips round a dark pink inside, the to
   for (const i of heldBy(fig, 'head', 0.5)) nose = Math.max(nose, skinned(fig, i, v).x);
   assert.ok(front < nose - 0.004 && front > nose - 0.04, `the tongue's tip ${front.toFixed(3)} behind the nose ${nose.toFixed(3)}`);
   pose(fig, POSES.stand);
+});
+
+test('no hole in her head: from twenty-one directions round her face nothing is seen of the inside of the skin', (ctx) => {
+  // the skin is drawn one sided, so the back of a triangle is not drawn: where a line of sight meets the back of a triangle of her
+  // head and nothing drawn lies close behind it, the eye looks into her head and sees through it
+  const fig = figures.desktop;
+  const I = fig.mesh.geometry.index.array;
+  const n = fig.mesh.geometry.attributes.position.count;
+  const SI = fig.mesh.geometry.attributes.skinIndex.array;
+  const SW = fig.mesh.geometry.attributes.skinWeight.array;
+  const face = new Uint8Array(n);
+  for (const name of ['head', 'jaw', 'tongue']) for (const i of heldBy(fig, name, 0.5)) face[i] = 1;
+  // the ears are leaves with a root inside the skull: their own edges are not the skin of her head
+  const LOOK = fig.mesh.geometry.attributes.dogLook.array;
+  for (let i = 0; i < n; i++) if (LOOK[i * 4] === PART.ear) face[i] = 0;
+  assert.ok(SI.length === n * 4 && SW.length === n * 4);
+  const S = 128;
+  const HALF = 0.09;
+  const depth = new Float64Array(S * S);
+  const inside = new Float64Array(S * S);
+  const any = new Uint8Array(S * S);
+  const P = new Float64Array(n * 3);
+  const v = new Vector3();
+  let worst = 0;
+  let seen = 0;
+  for (const name of ['stand', 'happy']) {
+    pose(fig, POSES[name]);
+    let cx = 0, cy = 0, cz = 0, m = 0;
+    for (let i = 0; i < n; i++) {
+      skinned(fig, i, v);
+      P[i * 3] = v.x;
+      P[i * 3 + 1] = v.y;
+      P[i * 3 + 2] = v.z;
+      if (!face[i]) continue;
+      cx += v.x;
+      cy += v.y;
+      cz += v.z;
+      m++;
+    }
+    cx /= m;
+    cy /= m;
+    cz /= m;
+    for (const yaw of [-100, -65, -30, 0, 30, 65, 100]) {
+      for (const pitch of [-30, 0, 30]) {
+        const a = (yaw * Math.PI) / 180, b = (pitch * Math.PI) / 180;
+        // toward the eye, to its right and up
+        const d = [Math.cos(b) * Math.cos(a), Math.sin(b), Math.cos(b) * Math.sin(a)];
+        const r = [-Math.sin(a), 0, Math.cos(a)];
+        const u = [d[1] * r[2] - d[2] * r[1], d[2] * r[0] - d[0] * r[2], d[0] * r[1] - d[1] * r[0]];
+        depth.fill(-Infinity);
+        inside.fill(-Infinity);
+        any.fill(0);
+        const px = (i, e) => (((P[i * 3] - cx) * e[0] + (P[i * 3 + 1] - cy) * e[1] + (P[i * 3 + 2] - cz) * e[2]) / HALF) * 0.5 * S + 0.5 * S;
+        const dz = (i) => (P[i * 3] - cx) * d[0] + (P[i * 3 + 1] - cy) * d[1] + (P[i * 3 + 2] - cz) * d[2];
+        for (let t = 0; t < I.length; t += 3) {
+          const ia = I[t], ib = I[t + 1], ic = I[t + 2];
+          const ax = px(ia, r), ay = px(ia, u), bx = px(ib, r), by = px(ib, u), qx = px(ic, r), qy = px(ic, u);
+          const area = (bx - ax) * (qy - ay) - (by - ay) * (qx - ax);
+          if (area === 0) continue;
+          const za = dz(ia), zb = dz(ib), zc = dz(ic);
+          const x0 = Math.max(0, Math.floor(Math.min(ax, bx, qx))), x1 = Math.min(S - 1, Math.ceil(Math.max(ax, bx, qx)));
+          const y0 = Math.max(0, Math.floor(Math.min(ay, by, qy))), y1 = Math.min(S - 1, Math.ceil(Math.max(ay, by, qy)));
+          // the nearest drawn surface, and the nearest back of a triangle of her face
+          const into = area > 0 ? depth : face[ia] && face[ib] && face[ic] ? inside : null;
+          for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+            const fx = x + 0.5, fy = y + 0.5;
+            const w0 = ((bx - fx) * (qy - fy) - (by - fy) * (qx - fx)) / area;
+            const w1 = ((qx - fx) * (ay - fy) - (qy - fy) * (ax - fx)) / area;
+            const w2 = 1 - w0 - w1;
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            const z = w0 * za + w1 * zb + w2 * zc;
+            any[y * S + x] = 1;
+            if (into && z > into[y * S + x]) into[y * S + x] = z;
+          }
+        }
+        let holes = 0;
+        for (let k = 0; k < S * S; k++) {
+          if (depth[k] > -Infinity) seen++;
+          if (!(inside[k] > depth[k] + HOLE_DEPTH)) continue;
+          // the rim of a piece that shows past her outline is not drawn and takes nothing from her: a hole has her all round it
+          const x = k % S, y = (k - x) / S;
+          let ringed = x > 0 && y > 0 && x < S - 1 && y < S - 1;
+          for (let j = 0; j < 9 && ringed; j++) ringed = any[(y + Math.floor(j / 3) - 1) * S + x + (j % 3) - 1] === 1;
+          if (ringed) holes++;
+        }
+        worst = Math.max(worst, holes);
+        assert.ok(holes <= HOLE_PIXELS, `${name}, from ${yaw} deg round and ${pitch} deg up: ${holes} of ${S * S} lines of sight look into her head`);
+      }
+    }
+  }
+  pose(fig, POSES.stand);
+  assert.ok(seen > 42 * S * S * 0.2, 'the views are on her head');
+  ctx.diagnostic(`worst view: ${worst} lines of sight on the inside of the skin`);
+});
+
+test('a shut mouth is shut: from sixty-six directions no line of sight reaches the tongue, a tooth or the inside of the mouth', (ctx) => {
+  // with the mouth at 0 the upper lip lies over the lower one; what is seen between them is lip, never the dark pink inside, a tooth or the tongue
+  const fig = figures.desktop;
+  const g = fig.mesh.geometry;
+  const I = g.index.array;
+  const n = g.attributes.position.count;
+  const B = g.attributes.position.array;
+  const LOOK = g.attributes.dogLook.array;
+  const coat = compileCoat(skeleton);
+  const paint = [0, 0, 0, 0, 0];
+  // the plain parts of her head are the tongue and the teeth; the collar's buckle is plain as well and hangs on her neck
+  const face = new Uint8Array(n);
+  for (const name of ['head', 'jaw', 'tongue']) for (const i of heldBy(fig, name, 0.5)) face[i] = 1;
+  const S = 160;
+  const HALF = 0.06;
+  const depth = new Float64Array(S * S);
+  const kind = new Uint8Array(S * S);
+  const P = new Float64Array(n * 3);
+  const v = new Vector3();
+  pose(fig, POSES.stand);
+  for (let i = 0; i < n; i++) {
+    skinned(fig, i, v);
+    P[i * 3] = v.x;
+    P[i * 3 + 1] = v.y;
+    P[i * 3 + 2] = v.z;
+  }
+  // the views turn about the front of the muzzle
+  const lips = at('mouth');
+  const cx = lips[0], cy = lips[1], cz = 0;
+  let worst = 0;
+  let where = '';
+  let seen = 0;
+  for (const yaw of [-100, -80, -60, -40, -20, 0, 20, 40, 60, 80, 100]) {
+    for (const pitch of [-45, -30, -15, 0, 15, 30]) {
+      const a = (yaw * Math.PI) / 180, b = (pitch * Math.PI) / 180;
+      const d = [Math.cos(b) * Math.cos(a), Math.sin(b), Math.cos(b) * Math.sin(a)];
+      const r = [-Math.sin(a), 0, Math.cos(a)];
+      const u = [d[1] * r[2] - d[2] * r[1], d[2] * r[0] - d[0] * r[2], d[0] * r[1] - d[1] * r[0]];
+      depth.fill(-Infinity);
+      kind.fill(0);
+      const px = (i, e) => (((P[i * 3] - cx) * e[0] + (P[i * 3 + 1] - cy) * e[1] + (P[i * 3 + 2] - cz) * e[2]) / HALF) * 0.5 * S + 0.5 * S;
+      const dz = (i) => (P[i * 3] - cx) * d[0] + (P[i * 3 + 1] - cy) * d[1] + (P[i * 3 + 2] - cz) * d[2];
+      for (let t = 0; t < I.length; t += 3) {
+        const ia = I[t], ib = I[t + 1], ic = I[t + 2];
+        const ax = px(ia, r), ay = px(ia, u), bx = px(ib, r), by = px(ib, u), qx = px(ic, r), qy = px(ic, u);
+        const area = (bx - ax) * (qy - ay) - (by - ay) * (qx - ax);
+        // the skin is drawn one sided
+        if (area <= 0) continue;
+        const za = dz(ia), zb = dz(ib), zc = dz(ic);
+        const part = Math.round(LOOK[ia * 4]);
+        const x0 = Math.max(0, Math.floor(Math.min(ax, bx, qx))), x1 = Math.min(S - 1, Math.ceil(Math.max(ax, bx, qx)));
+        const y0 = Math.max(0, Math.floor(Math.min(ay, by, qy))), y1 = Math.min(S - 1, Math.ceil(Math.max(ay, by, qy)));
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const fx = x + 0.5, fy = y + 0.5;
+          const w0 = ((bx - fx) * (qy - fy) - (by - fy) * (qx - fx)) / area;
+          const w1 = ((qx - fx) * (ay - fy) - (qy - fy) * (ax - fx)) / area;
+          const w2 = 1 - w0 - w1;
+          if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+          const z = w0 * za + w1 * zb + w2 * zc;
+          if (z <= depth[y * S + x]) continue;
+          depth[y * S + x] = z;
+          // 1 coat, lip or leather; 2 the tongue or a tooth; 3 the inside of the mouth
+          let k = 1;
+          if (part === PART.plain) k = face[ia] ? 2 : 1;
+          else if (part === PART.fur) {
+            coatAt(coat, w0 * B[ia * 3] + w1 * B[ib * 3] + w2 * B[ic * 3], w0 * B[ia * 3 + 1] + w1 * B[ib * 3 + 1] + w2 * B[ic * 3 + 1], w0 * B[ia * 3 + 2] + w1 * B[ib * 3 + 2] + w2 * B[ic * 3 + 2], part, paint);
+            if (paint[4] < 0.5 && paint[0] > 0.5 * LIN.mouth[0] && paint[0] > 2 * paint[1]) k = 3;
+          }
+          kind[y * S + x] = k;
+        }
+      }
+      let inside = 0;
+      for (let k = 0; k < S * S; k++) {
+        if (kind[k]) seen++;
+        if (kind[k] > 1) inside++;
+      }
+      if (inside > worst) {
+        worst = inside;
+        where = `${yaw} deg round and ${pitch} deg up`;
+      }
+    }
+  }
+  assert.ok(seen > 66 * S * S * 0.2, 'the views are on her muzzle');
+  assert.equal(worst, 0, `from ${where}: ${worst} of ${S * S} lines of sight reach the inside of her shut mouth`);
+  ctx.diagnostic(`shut mouth: ${worst} lines of sight on the tongue, a tooth or the inside, of ${seen} on her`);
 });
 
 test('the sit is compact and upright: a rounded back, the hips close behind forelegs that stand straight under the chest', () => {
@@ -752,7 +978,7 @@ test('hair for the fur layer: a zone, a length, a wave and frost at every point 
     zones.add(ZONES[h[3]]);
   }
   for (const z of ['body', 'muzzle', 'crown', 'ear', 'bib', 'paw', 'plume']) assert.ok(zones.has(z), z);
-  const muzzle = at(hj[0] + 0.15, hj[1] - 0.02, 0.016);
+  const muzzle = at(hj[0] + 0.15 * HEAD_SCALE, hj[1] - 0.02 * HEAD_SCALE, 0.016 * HEAD_SCALE);
   const bib = at(0.172, 0.212, 0);
   const back = at(0, 0.3, 0);
   assert.equal(ZONES[muzzle[3]], 'muzzle');
