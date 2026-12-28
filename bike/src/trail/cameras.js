@@ -34,6 +34,7 @@ const CRASH_ROOM = 0.6; // m of the picture kept round the bike and round the ri
 const CRASH_WIDEST = 80; // degrees, the widest the crash view's lens opens to keep both in the picture
 const BIKE_HALF = 1.1; // m from the middle of the bike to past the end of either tyre
 const CRASH_BLOCKED = 0.3; // s a trunk may stand between the crash view and the crash before the view moves round it
+const SLOT_LEAD = 10; // m before a cut of the director from which Fiona is sent to her slot under the shot to come
 
 // filter states and timers live in one array: a number kept in a closure variable is boxed at every write
 const LAST_S = 0, LAST_V = 1, SPEED = 2, RUSH = 3, LEAN = 4, SLOPE = 5, OFF_X = 6, OFF_Z = 7, HELD = 8, AIR = 9, CLOCK = 10, TIME = 11, IDLE = 12, CRASHED = 13, RISE = 14, RISE_EL = 15, LENS = 16, SIDE_X = 17, SIDE_Z = 18, CRASH_FOV = 19, HOLD_X = 20, HOLD_Y = 21, HOLD_Z = 22, BLOCKED = 23;
@@ -42,7 +43,8 @@ const number = (x) => (x - x === 0 ? x : 0);
 
 // sim: optional, for the tyres' contact (a cut waits while both are in the air). parts: optional, the parts module or a function that returns it once it is there (a selected part hands the camera to the owner).
 // rider: optional, the rider's view of index.js (shown, spheres, centre, radius, eye, forward, up, showHead): the bar camera becomes its eyes, every other camera keeps out of its body and the crash view keeps it in the picture.
-export function createCameras({ camera, rig, course, scenery, sim = null, parts = null, rider = null }) {
+// dog: optional, Fiona's view of dog.js (shown, spheres, centre, radius, eye, at): the shots are taken as they are with her, the director takes its shot of her, and every camera keeps out of her body.
+export function createCameras({ camera, rig, course, scenery, sim = null, parts = null, rider = null, dog = null }) {
   const shot = { position: [0, 0, 0], target: [0, 0, 0], fov: camera.fov, up: [0, 1, 0], subject: [0, 0, 0], shot: '', from: 0, to: 0 };
   // the pose the shots are given: the speed low-passed, and for the bar camera the lean and the slope
   const view = { sRef: 0, speed: 0, heading: 0, slope: 0, lean: 0, steer: 0, place: null, matrix: null };
@@ -73,6 +75,7 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
   let driven = false; // the last update ran the rig from here
   let row = null; // the director's row on screen
   let on = ''; // id of the shot on screen, 'orbit' while the rig has the camera
+  let next = ''; // id of the director's shot to come, from SLOT_LEAD m before its cut
   let fresh = true; // the next shot placed is a cut: nothing eases into it
   let crashed = false;
   let saved = null; // the owner's view while the crash view has the camera
@@ -187,7 +190,16 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
       }
     }
     mem[HELD] += tick;
-    return rider && rider.shown ? row.ridden : row.shot;
+    // the row after this one, once the bike is near its cut
+    const soon = directorRow(s + SLOT_LEAD);
+    next = soon !== row && soon.from > row.from ? shotOf(soon) : '';
+    return shotOf(row);
+  }
+
+  // A row's shot as the ride is shown: Fiona's where the row has one and she is shown, else the one for a ridden bike, else the plain one.
+  function shotOf(r) {
+    if (dog && dog.shown && r.dog) return r.dog;
+    return rider && rider.shown ? r.ridden : r.shot;
   }
 
   // Moves a wanted camera place out of trunks and boulders and off the ground, in place. hold: the picture stands, and so does the way out.
@@ -223,14 +235,19 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
     if (p.y < floor) p.y = floor;
   }
 
-  // Moves a camera place out of the rider's body, in place: straight out of every sphere of it the place is in. The eye view stands in the head by design.
+  // Moves a camera place out of the rider's body and out of Fiona's, in place. The eye view stands in the rider's head by design.
   function keepOff(p) {
-    if (!rider || !rider.shown || looking) return;
-    const c = rider.centre;
-    const reach = rider.radius + BODY_CLEAR;
+    if (rider && rider.shown && !looking) outOf(p, rider);
+    if (dog && dog.shown) outOf(p, dog);
+  }
+
+  // Straight out of every sphere of a body the place is in.
+  function outOf(p, body) {
+    const c = body.centre;
+    const reach = body.radius + BODY_CLEAR;
     const cx = p.x - c[0], cy = p.y - c[1], cz = p.z - c[2];
     if (!(cx * cx + cy * cy + cz * cz < reach * reach)) return;
-    const sp = rider.spheres;
+    const sp = body.spheres;
     // spheres overlap, so out of one can be into the next: a few rounds
     for (let round = 0; round < 4; round++) {
       let moved = false;
@@ -514,6 +531,7 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
     mem[LAST_V] = v;
     phase = now;
     driven = !!(rig && anchor);
+    next = '';
 
     if (jumped) {
       mem[SPEED] = v;
@@ -595,7 +613,7 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
     if (looking) {
       follow(tick);
       eyeView(rider.eye, ahead, above, camera.aspect, shot);
-    } else evaluate(id, view, course, camera.aspect, mem[TIME], shot);
+    } else evaluate(id, view, course, camera.aspect, mem[TIME], shot, dog);
     spot.set(shot.position[0], shot.position[1], shot.position[2]);
     if (id === 'crash') {
       // the crash view stands where it first stood and turns with the bike: riding along beside it, it would pass behind trunks
@@ -660,6 +678,11 @@ export function createCameras({ camera, rig, course, scenery, sim = null, parts 
     get shot() { return on; },
     // true while the owner has the camera and the director waits to take it back
     get paused() { return free && chosen === 'director'; },
+    // where Fiona runs under the shot on screen, or under the director's next one just before its cut: SHOTS[id].slot; null leaves her to her own slot
+    get slot() {
+      const shown = SHOTS[drone ? next || on : withoutDrone(next || on)];
+      return shown ? shown.slot : null;
+    },
     set, cycle, update, takeOver, resume, crashView, apply,
   };
 }

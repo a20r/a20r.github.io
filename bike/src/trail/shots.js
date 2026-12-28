@@ -13,6 +13,8 @@ const LANE_JOIN = 8; // m of riding over which a side camera held by name comes 
 const BESIDE_GRID = 0.25; // m between the cached heights of the ground beside the tread
 const FIXED_HOLD = 0.5; // share of the half width of the picture that a locked-off camera lets the bike run ahead of its pan
 const BIKE_REACH = 1.1; // m from the middle of the bike to past the end of either tyre
+const DOG_REACH = 3; // m at the most a rail camera falls back behind its place to keep Fiona in the picture
+const DOG_EYE = 0.3; // m over the ground: her head, where a shot of her looks while no view of her is given
 
 // Distances in m, lenses in degrees of vertical field of view, times in s; portrait: what changes when the view is taller than wide; rush: degrees the lens opens at speed
 export const SHOTS = {
@@ -49,29 +51,60 @@ CAMERAS.forEach((c, spot) => {
   // portrait: the bike at the top of the lower 40 percent, so a camera near the ground is tipped up into the sky 3 degrees less
   SHOTS[c.id] = { kind: 'fixed', spot, lag: 0.15, fov: c.fov, rush: 0, portrait: { fov: c.fov + 15, frame: c.frame || 0.35 } };
 });
+// dog: beside the rear wheel, `ahead` of the rear axle and `out` on the side Fiona does not run on, `up` above the tread; looks back at her coming on, the tyre in the edge of a wide picture
+SHOTS.fiona = { kind: 'dog', ahead: 0.1, out: 0.62, up: 0.4, fov: 42, rush: 0, portrait: { fov: 54, frame: 0.42 } };
 // portrait.frame: how far up the picture the subject sits in portrait, the same for every shot that does not say
 for (const id in SHOTS) if (!(SHOTS[id].portrait.frame > 0)) SHOTS[id].portrait.frame = PORTRAIT_FRAME;
+
+// With Fiona shown. slot: where she runs under a shot, `gap` m behind the rear axle and `side` m off the centre line (positive to the right; `wander` false keeps her on that side).
+// The rest replaces the shot's own values: a rail camera stands back and looks down far enough to have her whole in the picture over the controls at its bottom edge,
+// and at least `behind` m behind her wherever she runs; a tall picture from the side is too narrow for bike and dog, so it looks `aim` m along the trail from the bike (she is behind it) through a wider lens.
+const SLOT = { gap: 1, side: 0.5, wander: true };
+const WITH_DOG = {
+  // by the wheel at the start she is at the edge of a tall picture: it looks `toward` her, this share of the way from the bike, through a wider lens
+  opening: { slot: { gap: 1.2, side: 0.6, wander: false }, portrait: { frame: 0.44, toward: 0.5, fov: 58 } },
+  chase: { slot: SLOT, back: 3.3, up: 2.3, ahead: 1.5, look: 0.6, behind: 3, portrait: { back: 3.3, up: 2.3, frame: 0.4, behind: 3 } },
+  chaseLow: { slot: { gap: 1.6, side: 0.5, wander: false }, portrait: { frame: 0.36 } },
+  fiona: { slot: { gap: 1.9, side: 0.5, wander: false } },
+  wheel: { slot: { gap: 1.2, side: 0.7, wander: false }, portrait: { frame: 0.42 } },
+  side: { slot: { gap: 1, side: 0.5, wander: false }, portrait: { aim: -0.7, fov: 60 } },
+  sideUphill: { slot: { gap: 1, side: -0.5, wander: false }, portrait: { aim: -0.7, fov: 60 } },
+};
+// the locked-off cameras see her on their own side of the bike
+CAMERAS.forEach((c) => {
+  WITH_DOG[c.id] = { slot: { gap: 1.2, side: c.d < 0 ? -0.5 : 0.5, wander: false }, portrait: { aim: -0.7, fov: c.fov + 29 } };
+});
+// shot.dog: the shot as it is taken with her shown, whole, so the camera math reads one object; shot.slot: her slot under it
+for (const id in SHOTS) {
+  const shot = SHOTS[id];
+  const { slot = SLOT, portrait = null, ...wide } = WITH_DOG[id] || {};
+  shot.slot = slot;
+  shot.dog = { ...shot, ...wide, portrait: { ...shot.portrait, ...portrait } };
+}
 
 // chase and bar: the lens opens by `rush` degrees between these speeds, and the camera shakes by up to `amplitude` m at `hz`
 export const MOTION = { from: 5, to: 9, amplitude: 0.004, hz: 9 };
 
 // where the director cuts to each moving shot, m along the course; no row is shorter than 2.5 s at cruise 9
 // a third name: the shot while the rider is shown, where the eye view would show neither its hands nor the bar
+// a fourth: the shot while Fiona is shown, where the picture is hers
 const MOVES = [
   [-Infinity, 'opening'], [SHOTS.opening.until, 'chase'], [40, 'side'], [75, 'chaseLow'], [137, 'bar', 'chaseLow'], [190, 'drone'], [266, 'chase'], [315, 'wheel'], [338, 'chase'],
-  [394, 'bar', 'chaseHigh'], [460, 'chase'], [494, 'chaseHigh'], [555, 'chase'], [600, 'sideUphill'], [638, 'chase'],
+  [394, 'bar', 'chaseHigh'], [460, 'chase', '', 'fiona'], [494, 'chaseHigh'], [555, 'chase'], [600, 'sideUphill'], [638, 'chase'],
 ];
-// rows of { from, to, shot, ridden } in rising order: the shot is on from `from` up to `to`, `ridden` in its place with the rider shown
-export const DIRECTOR = [...MOVES.map(([from, shot, ridden]) => ({ from, shot, ridden: ridden || shot })), ...CAMERAS.map((c) => ({ from: c.from, shot: c.id, ridden: c.id }))]
+// rows of { from, to, shot, ridden, dog } in rising order: the shot is on from `from` up to `to`, `ridden` in its place with the rider shown, `dog` (where a row has one) with Fiona shown
+export const DIRECTOR = [...MOVES.map(([from, shot, ridden, dog]) => ({ from, shot, ridden: ridden || shot, dog: dog || '' })), ...CAMERAS.map((c) => ({ from: c.from, shot: c.id, ridden: c.id, dog: '' }))]
   .sort((a, b) => a.from - b.from)
-  .map((row, i, rows) => ({ from: row.from, to: i + 1 < rows.length ? rows[i + 1].from : Infinity, shot: row.shot, ridden: row.ridden }));
+  .map((row, i, rows) => ({ from: row.from, to: i + 1 < rows.length ? rows[i + 1].from : Infinity, shot: row.shot, ridden: row.ridden, dog: row.dog }));
 
 // Every number that passes between the functions below lives in this array: a number handed to a function or returned by one is boxed on the heap.
-const mem = new Float64Array(16);
+const mem = new Float64Array(20);
 // the pose and the view, set by evaluate
 const S = 0, V = 1, LEAN = 2, SLOPE = 3, ASPECT = 4, FRAME = 5;
 // AT is the station sample() reads; the rest is what it finds there
-const AT = 6, SX = 7, SZ = 8, PSI = 9, KAPPA = 10, RAIL = 11, TREAD = 12, GRADE = 13;
+const AT = 6, SX = 7, SZ = 8, PSI = 9, KAPPA = 10, RAIL = 11, TREAD = 12, GRADE = 13, BANK = 14;
+// Fiona's station, NaN while no view of her is given, and the point between her eyes
+const DOG_S = 15, DOG_X = 16, DOG_Y = 17, DOG_Z = 18;
 
 function rowAt() {
   const s = mem[S];
@@ -116,6 +149,7 @@ function sample(course) {
   mem[RAIL] = t.gradeLine[i] + (t.gradeLine[i + 1] - t.gradeLine[i]) * f - drop;
   mem[TREAD] = t.smooth[i] + (t.smooth[i + 1] - t.smooth[i]) * f - drop;
   mem[GRADE] = (t.gradeLine[i] - t.gradeLine[i + 1]) / course.ds;
+  mem[BANK] = t.bank[i] + (t.bank[i + 1] - t.bank[i]) * f;
 }
 
 function rail(shot, tall, course, out) {
@@ -123,6 +157,8 @@ function rail(shot, tall, course, out) {
   const p = out.position;
   const q = out.target;
   mem[AT] = mem[S] - view.back - shot.lag * mem[V];
+  // with Fiona behind her slot the camera falls back with her, so far and no further
+  if (view.behind > 0 && mem[DOG_S] === mem[DOG_S]) mem[AT] = Math.max(Math.min(mem[AT], mem[DOG_S] - view.behind), mem[AT] - DOG_REACH);
   sample(course);
   // kappa is positive in a left bend, whose outside is the right
   const d = shot.out * Math.min(Math.max(mem[KAPPA] * TIGHT, -1), 1);
@@ -164,6 +200,10 @@ function pass(shot, tall, course, out) {
   q[0] = b[0];
   q[1] = b[1];
   q[2] = b[2];
+  if (view.toward > 0 && mem[DOG_S] === mem[DOG_S]) {
+    q[0] += (mem[DOG_X] - q[0]) * view.toward;
+    q[2] += (mem[DOG_Z] - q[2]) * view.toward;
+  }
   out.fov = view.fov;
 }
 
@@ -298,7 +338,8 @@ function side(shot, tall, course, out) {
   const q = out.target;
   const b = out.subject;
   const s = mem[S];
-  let at = s + shot.ahead;
+  const aim = (tall ? shot.portrait.aim : shot.aim) || 0;
+  let at = s + shot.ahead + aim;
   let reach = shot.out;
   // in a lane the camera keeps inside it by the clearance the scatter leaves around a camera
   for (let k = 0; k < MASKS.lanes.length; k++) {
@@ -324,6 +365,12 @@ function side(shot, tall, course, out) {
   q[0] = b[0];
   q[1] = b[1];
   q[2] = b[2];
+  if (aim !== 0) {
+    mem[AT] = s + aim;
+    sample(course);
+    q[0] = mem[SX];
+    q[2] = mem[SZ];
+  }
   out.fov = tall ? shot.portrait.fov : shot.fov;
 }
 
@@ -352,7 +399,7 @@ function fixed(shot, tall, course, out) {
   p[1] = at[shot.spot * 3 + 1];
   p[2] = at[shot.spot * 3 + 2];
   // the pan trails the bike by `lag` seconds of travel, but never lets it out of the middle of the picture, nor a tyre out of the picture where the whole bike fits
-  mem[AT] = mem[S] - shot.lag * mem[V];
+  mem[AT] = mem[S] - shot.lag * mem[V] + ((tall ? shot.portrait.aim : shot.aim) || 0);
   sample(course);
   const lx = mem[SX] - p[0];
   const lz = mem[SZ] - p[2];
@@ -371,6 +418,36 @@ function fixed(shot, tall, course, out) {
   q[1] = mem[RAIL] + SUBJECT;
   q[2] = p[2] + flat * Math.sin(toBike + turn);
   out.fov = fov;
+}
+
+// The shot of Fiona: the camera rides with the bike, beside its rear wheel on the side she does not run on, and looks at her; with no view of her given, at where her slot is.
+function fiona(shot, tall, course, out) {
+  const p = out.position;
+  const q = out.target;
+  const b = out.subject;
+  const far = shot.slot.side < 0 ? 1 : -1;
+  mem[AT] = mem[S] - WHEELBASE / 2 + shot.ahead;
+  sample(course);
+  const d = far * shot.out;
+  p[0] = mem[SX] + d * Math.sin(mem[PSI]);
+  p[1] = mem[TREAD] + d * Math.tan(mem[BANK]) + shot.up;
+  p[2] = mem[SZ] + d * Math.cos(mem[PSI]);
+  if (mem[DOG_S] === mem[DOG_S]) {
+    q[0] = mem[DOG_X];
+    q[1] = mem[DOG_Y];
+    q[2] = mem[DOG_Z];
+  } else {
+    mem[AT] = mem[S] - WHEELBASE / 2 - shot.slot.gap;
+    sample(course);
+    q[0] = mem[SX] + shot.slot.side * Math.sin(mem[PSI]);
+    q[1] = mem[TREAD] + shot.slot.side * Math.tan(mem[BANK]) + DOG_EYE;
+    q[2] = mem[SZ] + shot.slot.side * Math.cos(mem[PSI]);
+  }
+  // this shot frames her, not the bike
+  b[0] = q[0];
+  b[1] = q[1];
+  b[2] = q[2];
+  out.fov = tall ? shot.portrait.fov : shot.fov;
 }
 
 // Tilts the view up in portrait until the subject sits mem[FRAME] of the way up the picture; the heading of the view stays.
@@ -398,7 +475,8 @@ function frameLow(out) {
 const number = (x) => (x - x === 0 ? x : 0);
 
 // id: a key of SHOTS or 'director' (the table's shot at pose.sRef), else the chase; aspect: width over height; t is for shake() only. out: position, target, up and subject as world [x, y, z], fov, and the shot with its span from and to.
-export function evaluate(id, pose, course, aspect, t, out = { position: [0, 0, 0], target: [0, 0, 0], fov: 0 }) {
+// dog: optional, Fiona's view (dog.js createDogView); while she is shown the shot is taken as SHOTS[id].dog has it.
+export function evaluate(id, pose, course, aspect, t, out = { position: [0, 0, 0], target: [0, 0, 0], fov: 0 }, dog = null) {
   mem[S] = number(pose.sRef);
   mem[V] = Math.min(Math.max(number(pose.speed), 0), 15);
   mem[LEAN] = number(pose.lean);
@@ -416,6 +494,14 @@ export function evaluate(id, pose, course, aspect, t, out = { position: [0, 0, 0
   if (!shot) {
     id = 'chase';
     shot = SHOTS.chase;
+  }
+  mem[DOG_S] = NaN;
+  if (dog && dog.shown) {
+    shot = shot.dog;
+    mem[DOG_S] = dog.at[4];
+    mem[DOG_X] = dog.eye[0];
+    mem[DOG_Y] = dog.eye[1];
+    mem[DOG_Z] = dog.eye[2];
   }
   if (!out.up) out.up = [0, 1, 0];
   if (!out.subject) out.subject = [0, 0, 0];
@@ -438,6 +524,7 @@ export function evaluate(id, pose, course, aspect, t, out = { position: [0, 0, 0
   else if (kind === 'bar') bar(shot, tall, course, out);
   else if (kind === 'wheel') wheel(shot, tall, course, out);
   else if (kind === 'side') side(shot, tall, course, out);
+  else if (kind === 'dog') fiona(shot, tall, course, out);
   else fixed(shot, tall, course, out);
   if (tall && kind !== 'bar') {
     mem[FRAME] = shot.portrait.frame;

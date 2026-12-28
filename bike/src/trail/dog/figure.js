@@ -2,7 +2,7 @@
 // per pixel from where each point lay in the bind pose, so the patches keep soft hairy edges at any size and stay put as she moves.
 
 import { Bone, BufferAttribute, BufferGeometry, Group, MeshStandardMaterial, Skeleton, SkinnedMesh } from 'three';
-import { buildShapeSteps, eyeBall, eyeFrame, EYE, LIN, PART, TONES } from './shape.js';
+import { buildShapeSteps, collarRing, eyeBall, eyeFrame, COLLAR, EYE, FRINGE, LIN, PART, TONES } from './shape.js';
 
 const HIDDEN = 1e-4; // the tongue's scale when it is drawn in: its triangles fold to a point inside the mouth
 
@@ -37,7 +37,7 @@ float dogHeight( vec3 p, vec3 f, float fine, float lock, float wave ) {
 	float sleek = dogNoise( q * 240.0 + f * s * 30.0 );
 	// long hair hangs, so its crimp runs level; each strand keeps its own place in the wave, so the crimp breaks into curls
 	float strand = dogNoise( q * 150.0 + 7.0 );
-	float wavy = dogNoise( q * 120.0 + f * s * 26.0 + bend ) + 0.45 * wave * sleek * sin( p.y * 480.0 + 16.0 * bend + 11.0 * strand );
+	float wavy = dogNoise( q * 120.0 + f * s * 26.0 + bend ) + 0.3 * wave * sleek * sin( p.y * 680.0 + 26.0 * bend + 19.0 * strand );
 	return fine * 0.0004 * dogNoise( q * 1100.0 + f * s * 90.0 ) + lock * mix( 0.0012 * sleek, 0.0024 * wavy, wave );
 }
 float dogCatch = 0.0;
@@ -99,20 +99,57 @@ function eyeText(skeleton) {
 		float eyeIris = 1.0 - smoothstep( ${f(EYE.iris)} - eyeA, ${f(EYE.iris)} + eyeA, eyeR );
 		float eyePupil = 1.0 - smoothstep( ${f(EYE.pupil)} - eyeA, ${f(EYE.pupil)} + eyeA, eyeR );
 		float eyeGlow = smoothstep( ${f(-EYE.iris)}, ${f(EYE.iris * 0.6)}, - eyeV ) * ( 1.0 - eyePupil );
-		vec3 eyeC = mix( vec3( 0.05, 0.035, 0.03 ), mix( ${v3(LIN.eye)}, ${v3(LIN.amber)}, eyeGlow ), eyeIris );
+		float eyeLimb = 1.0 - 0.75 * smoothstep( ${f(EYE.iris * 0.62)}, ${f(EYE.iris)}, eyeR );
+		vec3 eyeC = mix( vec3( 0.05, 0.035, 0.03 ), mix( ${v3(LIN.eye)}, ${v3(LIN.amber)}, eyeGlow ) * eyeLimb, eyeIris );
 		eyeC *= 1.0 - 0.92 * eyePupil;
 		eyeC *= 0.45 + 0.55 * smoothstep( - 0.9, 0.3, - eyeV / ${f(o[1])} );
 		dogC = mix( ${v3(LIN.lid)}, eyeC, eyeOpen );
 		dogRough = mix( ${f(TONES.lid.r)}, ${f(TONES.eye.r)}, eyeOpen );
 		dogFur = 0.0;
-		dogCatch = eyeOpen * ( 1.0 - smoothstep( ${f(g[2] * 0.6)}, ${f(g[2])} + eyeA, length( vec2( eyeU + eyeS * ${f(g[0])}, eyeV - ${f(g[1])} ) ) ) );
+		dogCatch = eyeOpen * ( 1.0 - smoothstep( ${f(g[2] * 0.3)}, ${f(g[2])} + eyeA, length( vec2( eyeU + eyeS * ${f(g[0])}, eyeV - ${f(g[1])} ) ) ) );
 `;
 }
 
-// The colour of every pixel: fur wears the coat, shaded in its creases; an ear is black; an eye is drawn; the rest keep their own.
+// The collar's band round its ring: black webbing at the edges, a pale ribbon, a row of suns, each a golden disc in a wheel of twelve
+// curling flames; smaller than a few pixels a sun goes to a warm dot. shape.js collarAt is its twin.
+function collarText(skeleton) {
+  const ring = collarRing(skeleton);
+  const k = COLLAR;
+  const turn = (2 * Math.PI) / k.count;
+  return `
+		vec3 colQ = dogP - ${v3(ring.c)};
+		float colH = dot( colQ, ${v3(ring.a)} );
+		float colB = dot( colQ, ${v3(ring.b)} );
+		float colS = atan( dogP.z, colB ) / ${f(turn)};
+		float colX = ( colS - floor( colS + 0.5 ) ) * ${f(turn)} * length( vec2( colB, dogP.z ) );
+		float colRho = length( vec2( colX, colH ) ) / ${f(k.emblem)};
+		float colE = dogPx / ${f(k.emblem)};
+		float colCurl = cos( 12.0 * atan( colH, colX ) + 5.0 * ( colRho - 0.34 ) );
+		float colThr = - 0.5 + clamp( ( colRho - 0.34 ) / 0.66, 0.0, 1.0 );
+		float colWheel = 1.0 - smoothstep( 0.92 - colE, 1.0 + colE, colRho );
+		float colFlame = colWheel * smoothstep( colThr - 0.06 - 4.0 * colE, colThr + 0.06 + 4.0 * colE, colCurl );
+		float colInner = colWheel * smoothstep( colThr + 0.34 - 4.0 * colE, colThr + 0.46 + 4.0 * colE, colCurl );
+		float colDisc = 1.0 - smoothstep( 0.34 - colE, 0.34 + colE, colRho );
+		float colRim = colDisc * smoothstep( 0.26 - colE, 0.3 + colE, colRho );
+		vec3 colC = mix( ${v3(LIN.collar)}, ${v3(LIN.line)}, colFlame );
+		colC = mix( colC, mix( ${v3(LIN.scroll)}, ${v3(LIN.flame)}, 1.0 - smoothstep( 0.4, 0.7, colRho ) ), colInner );
+		colC = mix( colC, ${v3(LIN.sun)}, colDisc );
+		colC = mix( colC, ${v3(LIN.line)}, colRim );
+		vec3 colFar = mix( ${v3(LIN.collar)}, ${v3(LIN.sun.map((c, i) => c * 0.6 + LIN.flame[i] * 0.4))}, 0.62 * ( 1.0 - smoothstep( 0.55, 1.05, colRho ) ) );
+		colC = mix( colFar, colC, 1.0 - smoothstep( 0.2, 0.55, colE ) );
+		dogC = mix( colC, ${v3(LIN.web)}, smoothstep( ${f(k.ribbon)} - dogPx, ${f(k.ribbon)} + dogPx, abs( colH ) ) ) * vDogLook.w;
+		dogRough = ${f(TONES.collar.r)};
+		dogFur = 0.0;
+`;
+}
+
+// The colour of every pixel: fur wears the coat, shaded in its creases; an ear is black; an eye is drawn; the collar's band is drawn; the
+// rest keep their own. The long hair of a fringe ends where its strands do.
 const colourText = (coat, skeleton) => `
 ${coatText(coat)}
-	if ( vDogLook.x > ${f(PART.eye + 0.5)} ) {
+	if ( vDogLook.x > ${f(PART.plain + 0.5)} ) {
+${collarText(skeleton)}
+	} else if ( vDogLook.x > ${f(PART.eye + 0.5)} ) {
 		dogC = vColor.rgb;
 		dogRough = vDogLook.z;
 		dogFur = 0.0;
@@ -124,11 +161,18 @@ ${eyeText(skeleton)}
 			dogRough = ${f(TONES.black.r)};
 			dogFur = 1.0;
 		}
-		// strands: the coat is never one flat tone, and the long black hair of the ears carries silver wisps
+		// a fringe: locks of unequal length, and strands within them while they are wider than a pixel
+		if ( vDogLook.z > 0.02 ) {
+			float dogReach = ${f(FRINGE.base)} + ${f(FRINGE.locks)} * dogNoise( furQ * ${f(FRINGE.lock)} + vec3( 3.0, 0.0, 0.0 ) )
+				+ ${f(FRINGE.strands)} * mix( dogNoise( furQ * ${f(FRINGE.strand)} + vec3( 11.0, 0.0, 0.0 ) ), 0.5, smoothstep( ${f(0.6 / FRINGE.strand)}, ${f(2.4 / FRINGE.strand)}, dogPx ) );
+			if ( vDogLook.z > dogReach ) discard;
+		}
+		// strands: the coat is never one flat tone, less so where it is pale; the long black hair of the ears carries a few silver wisps
 		float dogLocks = dogNoise( furQ * 150.0 + furF * furS * 22.0 );
 		float dogSeen = 1.0 - smoothstep( 0.002, 0.008, dogPx );
-		dogC *= 1.0 + dogSeen * dogFur * 0.5 * ( dogLocks - 0.5 );
-		dogC += ${v3(LIN.grey)} * 0.16 * dogSeen * vDogLook.y * smoothstep( 0.6, 0.85, dogLocks ) * step( 0.5, vDogLook.x );
+		float dogPale = smoothstep( 0.15, 0.6, dot( dogC, vec3( 0.3333 ) ) );
+		dogC *= 1.0 + dogSeen * dogFur * mix( 0.5, 0.2, dogPale ) * ( dogLocks - 0.5 );
+		dogC += ${v3(LIN.grey)} * 0.07 * dogSeen * vDogLook.y * smoothstep( 0.6, 0.85, dogLocks ) * step( 0.5, vDogLook.x );
 		dogC *= vDogLook.w;
 	}
 	diffuseColor.rgb = dogC;
@@ -138,8 +182,9 @@ ${eyeText(skeleton)}
 // locks where the coat is long. Each fades out before it is finer than a pixel.
 const FUR = `
 	float furWave = vDogLook.y * dogFur;
-	float furFine = dogFur * ( 1.0 - smoothstep( 0.0005, 0.0018, dogPx ) );
-	float furLock = dogFur * ( 0.3 + 0.7 * furWave ) * ( 1.0 - smoothstep( 0.002, 0.007, dogPx ) );
+	float furPale = smoothstep( 0.15, 0.6, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
+	float furFine = dogFur * mix( 1.0, 0.5, furPale ) * ( 1.0 - smoothstep( 0.0005, 0.0018, dogPx ) );
+	float furLock = dogFur * mix( 1.0, 0.55, furPale ) * ( 0.3 + 0.7 * furWave ) * ( 1.0 - smoothstep( 0.002, 0.007, dogPx ) );
 	if ( furFine + furLock > 0.01 ) {
 		// the height one pixel across and one pixel down, each asked for itself: derivatives of noise come in blocks of four pixels
 		float furH = dogHeight( dogP, furF, furFine, furLock, furWave );
@@ -160,11 +205,13 @@ const RIM = `
 	totalEmissiveRadiance += diffuseColor.rgb * dogFur * ( 0.12 + 0.3 * vDogLook.y ) * dogRim * dogRim * dogRim;
 	totalEmissiveRadiance += vec3( 0.42 ) * dogCatch * ( 1.0 - smoothstep( 0.0008, 0.0025, dogPx ) );
 `;
-// Hair scatters what a smooth coat would mirror: the black keeps a soft sheen, the white almost none.
+// Hair scatters what a smooth coat would mirror. Black hair gives back little of a warm sun and that little is cool, so it stays
+// black in full light and never turns brown; the nose's leather likewise.
 const MATTE = `
-	float dogMatte = mix( 1.0, 0.28, dogFur );
-	reflectedLight.directSpecular *= dogMatte;
-	reflectedLight.indirectSpecular *= dogMatte;
+	float dogDark = 1.0 - smoothstep( 0.01, 0.1, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
+	vec3 dogSheen = mix( mix( 1.0, 0.45, dogDark ), mix( 0.28, 0.15, dogDark ), dogFur ) * mix( vec3( 1.0 ), vec3( 0.45, 0.64, 1.0 ), dogDark );
+	reflectedLight.directSpecular *= dogSheen;
+	reflectedLight.indirectSpecular *= dogSheen;
 `;
 
 function lookOf(shader) {

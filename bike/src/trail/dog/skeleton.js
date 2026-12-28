@@ -43,23 +43,23 @@ export const DIMS = {
   head: [0.178, 0.334], // back of the skull
   jaw: [0.027, -0.007], // the jaw's hinge, head space
   tongue: [0.052, -0.017], // the tongue's root on the floor of the mouth, jaw space
-  ear: [0.03, 0.042, 0.047], // where an ear hangs from, head space
+  ear: [0.03, 0.042, 0.043], // where an ear hangs from, head space
   earMid: [0.002, -0.06, 0.012], // ear root to the ear's second bone
   earTip: [0.002, -0.066, 0.01], // from there to the tip of the leather
   tail: [-0.192, 0.287], // tail root
   tailStep: [[-0.06, 0.004], [-0.058, 0.018]], // tail1 to tail2, tail2 to tail3
   tailTip: [-0.058, 0.04], // tail3 to the end of the plume
-  shoulder: [0.162, 0.238, 0.052], // shoulder joint: the upper arm turns here
-  elbow: [0.112, 0.162, 0.058],
-  wrist: [0.118, 0.052, 0.058], // the carpus: the front paw bone turns here
-  frontPad: [0.128, 0, 0.058], // middle of the front pad on the ground
-  hip: [-0.124, 0.243, 0.048],
-  stifle: [-0.084, 0.158, 0.06], // the knee
-  hock: [-0.154, 0.078, 0.058], // the hind paw bone (metatarsus and paw) turns here
-  hindPad: [-0.142, 0, 0.058],
+  shoulder: [0.162, 0.238, 0.046], // shoulder joint: the upper arm turns here
+  elbow: [0.112, 0.162, 0.05],
+  wrist: [0.118, 0.052, 0.05], // the carpus: the front paw bone turns here
+  frontPad: [0.128, 0, 0.05], // middle of the front pad on the ground
+  hip: [-0.124, 0.243, 0.042],
+  stifle: [-0.084, 0.158, 0.047], // the knee
+  hock: [-0.154, 0.078, 0.05], // the hind paw bone (metatarsus and paw) turns here
+  hindPad: [-0.142, 0, 0.05],
   padRadius: 0.025, // half the width of a paw on the ground
-  eye: [0.0859, 0.0178, 0.034], // centre of an eye's opening on the skin, head space
-  nose: [0.158, 0.007], // tip of the nose, head space
+  eye: [0.0872, 0.0176, 0.0347], // centre of an eye's opening on the skin, head space
+  nose: [0.1557, -0.0036], // tip of the nose, head space
   mouth: [0.146, -0.027], // between the lips at the front, head space
   crown: [0.04, 0.0735], // top of the skull's coat, head space
   collar: [0.03, 0.02], // centre of the collar's ring round the neck, neck space
@@ -188,7 +188,7 @@ export const POSES = {
   stand: { mouth: 0, tongueOut: 0 },
   happy: { mouth: 1, tongueOut: 1, neck: [0, 0, 8], head: [0, 0, 4], tail1: [0, 0, -12], tail2: [0, 0, -8], tail3: [0, 0, -6] },
   sit: {
-    mouth: 1, tongueOut: 1, move: [0.012, -0.167, 0], pelvis: [0, 0, 34], loin: [0, 0, 3], chest: [0, 0, 2], neck: [0, 0, -14], head: [0, 0, -13],
+    mouth: 1, tongueOut: 1, move: [0.012, -0.169, 0], pelvis: [0, 0, 34], loin: [0, 0, 3], chest: [0, 0, 2], neck: [0, 0, -14], head: [0, 0, -13],
     thighR: [0, -14, 34], shankR: [0, 0, -90], hindPawR: [0, 0, 108],
     upperArmR: [0, 0, -33], forearmR: [0, 0, -4], frontPawR: [0, 0, 0],
     tail1: [0, 0, -12], tail2: [0, 0, -8], tail3: [0, 0, -6],

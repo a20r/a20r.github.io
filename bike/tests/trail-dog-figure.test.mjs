@@ -12,7 +12,7 @@ register(`data:text/javascript,${encodeURIComponent(`const V = ${JSON.stringify(
 
 const { Group, Matrix4, SkinnedMesh, Vector3 } = await import('three');
 const { BONES, DIMS, POSES, createSkeleton, createPose, pointsFor, poseWorld, restWorld, setPose } = await import('../src/trail/dog/skeleton.js');
-const { PART, TONES, LIN, bindPose, buildShape, coatAt, compileCoat, surfacesOf } = await import('../src/trail/dog/shape.js');
+const { COLLAR, FRINGE, PART, TONES, LIN, bindPose, buildShape, coatAt, collarAt, collarRing, compileCoat, fringeAt, surfacesOf } = await import('../src/trail/dog/shape.js');
 const { createFigure, figureSteps } = await import('../src/trail/dog/figure.js');
 const { compile, field } = await import('../src/trail/rider/sdf.js');
 
@@ -97,6 +97,14 @@ test('each tier is one skinned mesh in one material inside its budget', () => {
   assert.equal(figures.low.outline, null);
   // what the trail's shadow caster reads
   for (const k of ['position', 'skinIndex', 'skinWeight', 'index']) assert.ok(outline[k].length > 0, `outline ${k}`);
+  // her shadow keeps what is thin: the tail to its tip, the four legs to the ground
+  let back = Infinity;
+  let low = Infinity;
+  for (let i = 0; i < outline.position.length; i += 3) {
+    back = Math.min(back, outline.position[i]);
+    low = Math.min(low, outline.position[i + 1]);
+  }
+  assert.ok(back < -0.33 && low < 0.02, `the outline reaches back to ${back.toFixed(3)} and down to ${low.toFixed(3)}`);
 });
 
 test('no bad numbers, weights that sum to one, every bone holding skin', () => {
@@ -223,6 +231,149 @@ test('the coat: black saddle, skull and ears; white muzzle, bib, legs and tail t
   coatAt(coat, -0.185, 0.15, 0.05, PART.fur, out);
   assert.ok(out[0] > out[2] * 1.5 && out[0] > 0.15 && out[0] < 0.7, `tan ${out.slice(0, 3)}`);
   for (const t of Object.keys(TONES)) assert.ok(LIN[t].every((v) => v >= 0 && v <= 1), t);
+});
+
+// measured on the skin at rest, leaving out the hair of a fringe beyond its mean reach
+function restSkin(fig) {
+  const pos = fig.mesh.geometry.attributes.position.array;
+  const look = fig.mesh.geometry.attributes.dogLook.array;
+  const si = fig.mesh.geometry.attributes.skinIndex.array;
+  const sw = fig.mesh.geometry.attributes.skinWeight.array;
+  const out = [];
+  for (let i = 0; i < pos.length / 3; i++) {
+    let m = 0;
+    for (let k = 1; k < 4; k++) if (sw[i * 4 + k] > sw[i * 4 + m]) m = k;
+    const fringe = look[i * 4] < 1.5 ? look[i * 4 + 2] : 0;
+    if (fringe > 0.65) continue;
+    out.push({ x: pos[i * 3], y: pos[i * 3 + 1], z: pos[i * 3 + 2], bone: skeleton.bones[si[i * 4 + m]].name, part: Math.round(look[i * 4]) });
+  }
+  return out;
+}
+
+test('she is trim: ribs the widest of the trunk, a waist, a belly that tucks up, slim legs, a thin tail, a neck narrower than the skull', () => {
+  for (const tier of ['desktop', 'low']) {
+    const skin = restSkin(figures[tier]);
+    const H = DIMS.height;
+    const trunk = (v) => ['chest', 'loin', 'pelvis'].includes(v.bone);
+    const most = (f, k = 'z') => Math.max(...skin.filter(f).map((v) => Math.abs(v[k])));
+    const least = (f) => Math.min(...skin.filter(f).map((v) => v.y));
+    const ribs = 2 * most((v) => trunk(v) && v.x > 0.02 && v.x < 0.1);
+    const waist = 2 * most((v) => trunk(v) && v.x > -0.075 && v.x < -0.045);
+    const hips = 2 * most((v) => /thigh|pelvis/.test(v.bone) && v.x < -0.08 && v.y > 0.15);
+    assert.ok(ribs / H > 0.4 && ribs / H < 0.5, `${tier}: ribs ${(ribs / H).toFixed(2)} H`);
+    assert.ok(hips < ribs, `${tier}: hips ${(hips / H).toFixed(2)} H under ribs ${(ribs / H).toFixed(2)} H`);
+    assert.ok(waist < ribs * 0.86, `${tier}: waist ${(waist / H).toFixed(2)} H`);
+    // the belly line rises from the brisket to the loin by a tenth of her height
+    const mid = (v) => trunk(v) && Math.abs(v.z) < 0.035;
+    const brisket = least((v) => mid(v) && v.x > 0.06 && v.x < 0.12);
+    const loin = least((v) => mid(v) && v.x > -0.08 && v.x < -0.03);
+    assert.ok(loin - brisket > 0.08 * H && loin - brisket < 0.18 * H, `${tier}: tuck ${((loin - brisket) / H).toFixed(2)} H`);
+    assert.ok(brisket / H > 0.34 && brisket / H < 0.45, `${tier}: clearance ${(brisket / H).toFixed(2)} H`);
+    const span = (bone, y0, y1, k) => {
+      const a = skin.filter((v) => v.bone === bone && v.y >= y0 && v.y < y1).map((v) => v[k]);
+      return Math.max(...a) - Math.min(...a);
+    };
+    assert.ok(span('forearmR', 0.09, 0.125, 'x') < 0.15 * H, `${tier}: forearm ${(span('forearmR', 0.09, 0.125, 'x') / H).toFixed(2)} H from the side`);
+    assert.ok(span('forearmR', 0.09, 0.125, 'z') < 0.12 * H, `${tier}: forearm ${(span('forearmR', 0.09, 0.125, 'z') / H).toFixed(2)} H from the front`);
+    assert.ok(span('hindPawR', 0.04, 0.065, 'x') < 0.13 * H, `${tier}: metatarsus ${(span('hindPawR', 0.04, 0.065, 'x') / H).toFixed(2)} H`);
+    const root = skin.filter((v) => /tail/.test(v.bone) && v.x < -0.22 && v.x > -0.25).map((v) => v.y);
+    assert.ok(Math.max(...root) - Math.min(...root) < 0.1 * H, `${tier}: tail root ${((Math.max(...root) - Math.min(...root)) / H).toFixed(2)} H thick`);
+    const skull = 2 * most((v) => (v.bone === 'head') && v.part === PART.fur && v.y > 0.34);
+    const neck = 2 * most((v) => v.bone === 'neck' && v.part === PART.fur);
+    assert.ok(neck < skull && skull / H < 0.36, `${tier}: neck ${(neck / H).toFixed(2)} H, skull ${(skull / H).toFixed(2)} H`);
+  }
+});
+
+test('long hair is a fringe on the outline: marked per vertex from 0 at the body to 1 at its reach, on the legs, belly, tail and ears only', () => {
+  const fig = figures.desktop;
+  const pos = fig.mesh.geometry.attributes.position.array;
+  const look = fig.mesh.geometry.attributes.dogLook.array;
+  const zones = { foreleg: 0, belly: 0, breeches: 0, tail: 0, ear: 0 };
+  for (let i = 0; i < look.length / 4; i++) {
+    const part = Math.round(look[i * 4]);
+    if (part !== PART.fur && part !== PART.ear) continue;
+    const f = look[i * 4 + 2];
+    assert.ok(f >= 0 && f <= 1, `fringe ${f}`);
+    if (f < 0.3) continue;
+    const x = pos[i * 3];
+    const y = pos[i * 3 + 1];
+    if (part === PART.ear) zones.ear++;
+    else if (x < -0.2 && y > 0.24) zones.tail++;
+    else if (x < -0.13 && y > 0.12) zones.breeches++;
+    else if (x > 0.07 && x < 0.13 && y < 0.17 && Math.abs(pos[i * 3 + 2]) > 0.03) zones.foreleg++;
+    else if (x > -0.08 && x < 0.15 && y < 0.2) zones.belly++;
+    else assert.fail(`a fringe at ${x.toFixed(3)}, ${y.toFixed(3)}, ${pos[i * 3 + 2].toFixed(3)}`);
+  }
+  for (const [n, c] of Object.entries(zones)) assert.ok(c >= 6, `${n}: ${c} vertices of fringe`);
+  // the hair's reach: between the least and the most of the rule, different from lock to lock
+  const seen = new Set();
+  for (let k = 0; k < 40; k++) {
+    const r = fringeAt(0.01 * k, 0.15, 0.02, 0, -1, 0);
+    assert.ok(r >= FRINGE.base && r <= FRINGE.base + FRINGE.locks + FRINGE.strands);
+    seen.add(r.toFixed(2));
+  }
+  assert.ok(seen.size > 8);
+});
+
+test('the collar: a band flat round the neck, a pale ribbon between dark edges, a row of suns, a buckle on her left', () => {
+  const fig = figures.desktop;
+  const pos = fig.mesh.geometry.attributes.position.array;
+  const look = fig.mesh.geometry.attributes.dogLook.array;
+  const ring = collarRing(skeleton);
+  let band = 0;
+  let buckle = 0;
+  for (let i = 0; i < look.length / 4; i++) {
+    if (Math.round(look[i * 4]) !== PART.band) continue;
+    const q = [pos[i * 3] - ring.c[0], pos[i * 3 + 1] - ring.c[1], pos[i * 3 + 2]];
+    assert.ok(Math.abs(q[0] * ring.a[0] + q[1] * ring.a[1]) < COLLAR.half + 0.002, 'the band keeps to its width');
+    // what is left of its ends inside the neck is nearer the middle; the face of the band is on the ring
+    const r = Math.hypot(q[0] * ring.b[0] + q[1] * ring.b[1], q[2]);
+    assert.ok(r < COLLAR.rx + 0.004, `the band stays in the ring: ${r}`);
+    if (r > COLLAR.rz - 0.006) band++;
+  }
+  assert.ok(band > 20, `${band} vertices on the face of the band`);
+  for (const i of heldBy(fig, 'neck', 0.99)) if (Math.round(look[i * 4]) === PART.plain && pos[i * 3 + 2] < -COLLAR.rz + 0.004) buckle++;
+  assert.ok(buckle > 3, `${buckle} vertices of buckle on her left`);
+  // the coat does not stand through the band: the skin under it is inside the ring
+  const made = surfacesOf(skeleton);
+  const { F } = compile(made.skin, skeleton, bindPose(skeleton), null, 0);
+  for (const deg of [70, 90, 120, 150, 180, 210, 240, 270, 290]) {
+    const a = (deg * Math.PI) / 180;
+    const r = [COLLAR.rx * Math.cos(a), COLLAR.rz * Math.sin(a)];
+    const f = field(F, ring.c[0] + ring.b[0] * r[0], ring.c[1] + ring.b[1] * r[0], r[1], null);
+    assert.ok(f > 0 && f < 0.012, `the ring is ${f.toFixed(4)} m off the coat at ${deg} degrees`);
+  }
+  // the pattern, at the nape where an emblem is centred, between two emblems, and at the edge
+  const at2 = (turns, h) => {
+    const a = Math.PI + (turns * 2 * Math.PI) / COLLAR.count;
+    const r = COLLAR.rx;
+    return collarAt(ring, ring.c[0] + ring.b[0] * r * Math.cos(a) + ring.a[0] * h, ring.c[1] + ring.b[1] * r * Math.cos(a) + ring.a[1] * h, r * Math.sin(a), 0, [0, 0, 0]);
+  };
+  const near = (c, t) => Math.hypot(c[0] - LIN[t][0], c[1] - LIN[t][1], c[2] - LIN[t][2]) < 0.02;
+  assert.ok(near(at2(0, 0), 'sun'), 'a golden disc at the centre of an emblem');
+  assert.ok(near(at2(0.5, 0), 'collar'), 'the pale ribbon between two emblems');
+  assert.ok(near(at2(0.5, COLLAR.half - 0.0005), 'web') && near(at2(0, -COLLAR.half + 0.0005), 'web'), 'dark webbing at both edges');
+  // far off, an emblem is one warm dot on the ribbon
+  const far = collarAt(ring, ring.c[0] - ring.b[0] * COLLAR.rx, ring.c[1] - ring.b[1] * COLLAR.rx, 0, 0.01, [0, 0, 0]);
+  assert.ok(far[0] > far[2] * 2 && far[1] > far[2], `a warm dot ${far}`);
+  assert.ok(LIN.collar[0] > 0.6 && LIN.collar[1] > 0.6 && LIN.collar[2] < 0.25, 'the ribbon is a pale yellow');
+});
+
+test('the hindquarters: black to the stifle, tan behind the thighs and hocks, a pale-centred ring on her left hip, a black patch at her right hock', () => {
+  const coat = compileCoat(skeleton);
+  const out = [0, 0, 0, 0, 0];
+  const c = (x, y, z) => coatAt(coat, x, y, z, PART.fur, out).slice(0, 3);
+  const luma = (x, y, z) => { const v = c(x, y, z); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  for (const s of [1, -1]) {
+    assert.ok(luma(-0.075, 0.17, 0.07 * s) < 0.03, 'black at the stifle');
+    assert.ok(luma(-0.14, 0.03, 0.05 * s) > 0.45, 'white on the lower hind leg');
+    const t = c(-0.185, 0.15, 0.04 * s);
+    assert.ok(t[0] > t[2] * 2 && t[0] > 0.2, `tan behind the thigh ${t}`);
+  }
+  assert.ok(luma(-0.19, 0.214, -0.04) > luma(-0.19, 0.214, 0.04) + 0.25, 'the pale centre of the ring is on her left only');
+  assert.ok(luma(-0.158, 0.088, 0.062) < 0.03 && luma(-0.158, 0.088, -0.062) > 0.1, 'the black patch is at her right hock only');
+  // round black spots on the forelegs: dark at a spot, white beside it
+  assert.ok(luma(0.134, 0.138, 0.046) < 0.2 && luma(0.134, 0.125, 0.046) > 0.45, 'a spot on the foreleg');
 });
 
 test('the material draws the coat per pixel from the bind pose in one program', () => {
