@@ -135,7 +135,9 @@ const BEND = `
 	vec3 furSee = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( - ( modelViewMatrix * vec4( furBase, 1.0 ) ).xyz );
 	furShow = 1.0 - step( 0.01, furBend.z ) * smoothstep( 1.1 - 0.9 * furBend.z, 1.45 - 0.9 * furBend.z, abs( dot( normalize( transformedNormal ), furSee ) ) );
 	transformed = furBase + furBent * furShow;
-	vNormal = normalize( vNormal + viewMatrix[ 1 ].xyz * ( 0.6 * step( ${f(FUR.limp)}, furBend.x ) ) );
+	vNormal = normalize( vNormal + viewMatrix[ 1 ].xyz * ( 0.1 * step( ${f(FUR.limp)}, furBend.x ) * smoothstep( 0.03, 0.3, dot( color.rgb, vec3( 0.3333 ) ) ) ) );
+	// a mass of hanging hair is lit as one face turned to the lens: lit lock by lock from the skin it grows on, it glitters
+	vNormal = normalize( mix( vNormal, furSee, 0.6 * step( ${f(FUR.limp)}, furBend.x ) ) );
 `;
 // a ribbon has no side of its own: it is widened across the line of sight, and a hair that points at the lens has no side to show
 const PROJECT = `
@@ -161,15 +163,23 @@ vec4 furTex;
 // strands while they are wider than a pixel, the lock they make once they are not; paler toward the tip, where the hair is thin
 const STRANDS = `
 	furTex = texture2D( uFurMap, vFurUv );
-	float furFar = smoothstep( 0.9, 2.6, fwidth( vFurUv.x ) * ${f(SIZE)} );
-	diffuseColor.a *= mix( furTex.r, furTex.a, furFar ) * smoothstep( 0.0, 0.6, vFurT.z );
-	diffuseColor.rgb *= mix( 0.62, 1.06, mix( furTex.g, 0.72, furFar ) ) * mix( mix( 0.8, 1.05, vFurT.x ), 0.95, furFar );
+	float furPx = fwidth( vFurUv.x ) * ${f(SIZE)};
+	float furFar = smoothstep( 0.9, 2.6, furPx );
+	// a lock a few pixels wide is a blade of its own shape, since a pattern that small flickers; the sparse tiles (fine hairs, whiskers) are gone by then
+	float furBlade = min( 1.0, 1.7 * ( 1.0 - vFurT.y * vFurT.y ) * ( 1.0 - vFurT.x * vFurT.x * vFurT.x ) ) * ( 1.0 - step( ${f(T.sparse.col * TILE_W / SIZE)}, vFurUv.x ) * step( ${f(T.sparse.at * T.sparse.h / SIZE)}, vFurUv.y ) );
+	diffuseColor.a *= mix( mix( furTex.r, furTex.a, furFar ), furBlade, smoothstep( 5.0, 11.0, furPx ) ) * smoothstep( 0.0, 0.6, vFurT.z );
+	diffuseColor.rgb *= mix( 0.62, 1.0, mix( furTex.g, 0.85, furFar ) ) * mix( mix( 0.82, 1.0, vFurT.x ), 0.97, furFar );
+	// hair stands in more light than the coat under it
+	diffuseColor.rgb *= 0.86;
 	furTex.a = 1.0 - furFar;
 `;
 // the skin's normal at the root, rounded across the lock and tipped along it by its waves: the sheen follows the strands
 const NORMAL = `
 	float faceDirection = 1.0;
 	vec3 normal = normalize( vNormal );
+	// a ribbon is seen from both sides: hair rooted on skin that faces away is lit as the hair beside it
+	vec3 furToLens = normalize( vViewPosition );
+	normal -= 2.0 * min( 0.0, dot( normal, furToLens ) ) * furToLens;
 	vec3 furAcross = normalize( vFurW );
 	normal = normalize( normal + ( furAcross * ( 0.3 * vFurT.y ) + cross( normalize( vViewPosition ), furAcross ) * ( 1.1 * ( furTex.b - 0.5 ) ) ) * furTex.a );
 	vec3 nonPerturbedNormal = normal;
@@ -177,13 +187,21 @@ const NORMAL = `
 // as the coat under it (figure.js): light at grazing angles, and black hair that stays black in a warm sun
 const RIM = `
 	float furRim = 1.0 - abs( dot( normalize( vViewPosition ), normal ) );
-	totalEmissiveRadiance += diffuseColor.rgb * 0.3 * furRim * furRim * furRim;
+	totalEmissiveRadiance += diffuseColor.rgb * 0.07 * furRim * furRim * furRim;
 `;
 const MATTE = `
 	float furDark = 1.0 - smoothstep( 0.01, 0.1, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
-	vec3 furSheen = mix( 0.3, 0.42, furDark ) * mix( vec3( 1.0 ), vec3( 0.6, 0.75, 1.0 ), furDark ) * mix( 1.0, mix( 0.4, 1.8, furTex.g ), furTex.a );
+	vec3 furSheen = mix( 0.28, 0.36, furDark ) * mix( vec3( 1.0 ), vec3( 0.6, 0.75, 1.0 ), furDark ) * mix( 0.5, mix( 0.4, 1.8, furTex.g ), furTex.a );
 	reflectedLight.directSpecular *= furSheen;
 	reflectedLight.indirectSpecular *= furSheen;
+#if NUM_DIR_LIGHTS > 0
+	// hair scatters the sun: no lock is lit harder than a coat a third turned to it, so in a fleck of sun white hair keeps its strands
+	vec3 furSun = directionalLights[ 0 ].color;
+	#if NUM_DIR_LIGHTS > 1
+	furSun = max( furSun, directionalLights[ 1 ].color );
+	#endif
+	reflectedLight.directDiffuse = min( reflectedLight.directDiffuse, furSun * diffuseColor.rgb * 0.1 );
+#endif
 `;
 
 function furLook(shader) {
@@ -572,6 +590,8 @@ function* cardSteps({ figure, tier, seed }) {
         draw(list, rnd);
         // the face of an ear that lies against her cheek grows nothing that would be seen
         if (name === 'ear' && root.n[2] * Math.sign(root.p[2]) < -0.15) continue;
+        // the side of her neck lies under an ear: a lock grown there would stand through the flap
+        if (name === 'ruff' && Math.abs(root.p[2]) > 0.03 && root.p[1] > coat.ear[1]) continue;
         let near = Infinity;
         for (let k = first; k < cards.length; k++) {
           const o = cards[k].p;
