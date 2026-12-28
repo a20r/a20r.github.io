@@ -165,9 +165,10 @@ const STRANDS = `
 	furTex = texture2D( uFurMap, vFurUv );
 	float furPx = fwidth( vFurUv.x ) * ${f(SIZE)};
 	float furFar = smoothstep( 0.9, 2.6, furPx );
-	// a lock a few pixels wide is a blade of its own shape, since a pattern that small flickers; the sparse tiles (fine hairs, whiskers) are gone by then
-	float furBlade = min( 1.0, 1.7 * ( 1.0 - vFurT.y * vFurT.y ) * ( 1.0 - vFurT.x * vFurT.x * vFurT.x ) ) * ( 1.0 - step( ${f(T.sparse.col * TILE_W / SIZE)}, vFurUv.x ) * step( ${f(T.sparse.at * T.sparse.h / SIZE)}, vFurUv.y ) );
-	diffuseColor.a *= mix( mix( furTex.r, furTex.a, furFar ), furBlade, smoothstep( 5.0, 11.0, furPx ) ) * smoothstep( 0.0, 0.6, vFurT.z );
+	// a lock a few pixels wide is a blade of its own shape, since a pattern that small flickers; the sparse tiles (fine hairs, whiskers) thin out instead
+	float furSparse = step( ${f(T.sparse.col * TILE_W / SIZE)}, vFurUv.x ) * step( ${f(T.sparse.at * T.sparse.h / SIZE)}, vFurUv.y );
+	float furBlade = min( 1.0, 1.7 * ( 1.0 - vFurT.y * vFurT.y ) * ( 1.0 - vFurT.x * vFurT.x * vFurT.x ) );
+	diffuseColor.a *= mix( mix( furTex.r, furTex.a, furFar * ( 1.0 - furSparse ) ), furBlade, smoothstep( 5.0, 11.0, furPx ) * ( 1.0 - furSparse ) ) * ( 1.0 - furSparse * smoothstep( 12.0, 22.0, furPx ) ) * smoothstep( 0.0, 0.6, vFurT.z );
 	diffuseColor.rgb *= mix( 0.62, 1.0, mix( furTex.g, 0.85, furFar ) ) * mix( mix( 0.82, 1.0, vFurT.x ), 0.97, furFar );
 	// hair stands in more light than the coat under it
 	diffuseColor.rgb *= 0.86;
