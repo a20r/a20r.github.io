@@ -1,15 +1,18 @@
 // Owner: fiona look. Fiona as one skinned mesh in one material: the bones of skeleton.js, the surfaces of shape.js, her coat painted
 // per pixel from where each point lay in the bind pose, so the patches keep soft hairy edges at any size and stay put as she moves.
 
-import { Bone, BufferAttribute, BufferGeometry, Group, MeshStandardMaterial, Skeleton, SkinnedMesh } from 'three';
-import { buildShapeSteps, collarRing, eyeBall, eyeFrame, COLLAR, EYE, FRINGE, LIN, PART, TONES } from './shape.js';
+import { Bone, BufferAttribute, BufferGeometry, Group, MeshStandardMaterial, Skeleton, SkinnedMesh, Vector2 } from 'three';
+import { buildShapeSteps, collarRing, eyeBall, eyeFrame, COLLAR, EYE, FRINGE, LIN, PART, STREAK, TONES } from './shape.js';
 
 const HIDDEN = 1e-4; // the tongue's scale when it is drawn in: its triangles fold to a point inside the mouth
+// how far a full squint closes the upper and the lower lid, and how much of one an open mouth brings with it: she narrows her eyes when she pants
+const SQUINT = { upper: 0.3, lower: 0.6, mouth: 0.3 };
 
 const f = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(+x.toFixed(6)));
 const v3 = (a) => `vec3( ${a.map(f).join(', ')} )`;
 
 const PARS = `
+uniform vec2 uDogLids;
 varying vec4 vDogLook;
 varying vec3 vDogBind;
 varying vec3 vDogFlow;
@@ -75,38 +78,44 @@ function coatText(coat) {
       const mean = 1 / (1 + Math.exp((l.speck[1] - 0.5) / 0.1));
       text += `\tdogK *= mix( smoothstep( ${f(l.speck[1])}, ${f(l.speck[1] + 0.07)}, dogNoise( dogP * ${f(l.speck[0])} ) ), ${f(mean)}, smoothstep( ${f(0.4 / l.speck[0])}, ${f(1.6 / l.speck[0])}, dogPx ) );\n`;
     }
+    // single hairs: noise drawn out along the way the hair lies there
+    if (l.streak) {
+      const k = l.streak;
+      const mean = 1 / (1 + Math.exp((k[2] + STREAK / 2 - 0.5) / 0.1));
+      text += `\tdogK *= mix( smoothstep( ${f(k[2])}, ${f(k[2] + STREAK)}, dogNoise( dogP * ${f(k[0])} + ${v3(k.slice(3, 6))} * ( dot( dogP, ${v3(k.slice(3, 6))} ) * ${f(k[1] - k[0])} ) ) ), ${f(mean)}, smoothstep( ${f(0.4 / k[0])}, ${f(1.6 / k[0])}, dogPx ) );\n`;
+    }
     if (l.a !== 1) text += `\tdogK *= ${f(l.a)};\n`;
     text += `\tdogC = mix( dogC, ${v3(LIN[l.tone])}, dogK );\n\tdogRough = mix( dogRough, ${f(t.r)}, dogK );\n\tdogFur = mix( dogFur, ${f(t.f)}, dogK );\n`;
   }
   return text;
 }
 
-// The eye on its cap: the lids' opening, the iris lit from below, the pupil, the upper lid's shade, a catch light.
+// The eye on its cap: the lids' opening, the iris with its lighter ring, the pupil, the upper lid's shade, the dark rim of the lids, a catch light.
+// shape.js eyeAt is its twin. It leaves eyeOpen, eyeRim and eyeC for the coat to be laid under.
 function eyeText(skeleton) {
   const c = eyeBall(skeleton);
   const { a, u } = eyeFrame();
   const o = EYE.open;
   const g = EYE.light;
   return `
-		float eyeS = dogP.z < 0.0 ? - 1.0 : 1.0;
-		vec3 eyeQ = dogM - ${v3(c)};
-		float eyeU = dot( eyeQ, ${v3(a)} );
-		float eyeV = dot( eyeQ, ${v3(u)} );
-		float eyeLid = length( vec2( eyeU / ${f(o[0])}, eyeV / ( eyeV > 0.0 ? ${f(o[1])} : ${f(o[2])} ) ) ) - 1.0;
-		float eyeOpen = 1.0 - smoothstep( - 0.08, 0.08, eyeLid );
-		float eyeR = length( vec2( eyeU, eyeV ) );
-		float eyeA = dogPx + 0.0003;
-		float eyeIris = 1.0 - smoothstep( ${f(EYE.iris)} - eyeA, ${f(EYE.iris)} + eyeA, eyeR );
-		float eyePupil = 1.0 - smoothstep( ${f(EYE.pupil)} - eyeA, ${f(EYE.pupil)} + eyeA, eyeR );
-		float eyeGlow = smoothstep( ${f(-EYE.iris)}, ${f(EYE.iris * 0.6)}, - eyeV ) * ( 1.0 - eyePupil );
-		float eyeLimb = 1.0 - 0.75 * smoothstep( ${f(EYE.iris * 0.62)}, ${f(EYE.iris)}, eyeR );
-		vec3 eyeC = mix( vec3( 0.05, 0.035, 0.03 ), mix( ${v3(LIN.eye)}, ${v3(LIN.amber)}, eyeGlow ) * eyeLimb, eyeIris );
-		eyeC *= 1.0 - 0.92 * eyePupil;
-		eyeC *= 0.45 + 0.55 * smoothstep( - 0.9, 0.3, - eyeV / ${f(o[1])} );
-		dogC = mix( ${v3(LIN.lid)}, eyeC, eyeOpen );
-		dogRough = mix( ${f(TONES.lid.r)}, ${f(TONES.eye.r)}, eyeOpen );
-		dogFur = 0.0;
-		dogCatch = eyeOpen * ( 1.0 - smoothstep( ${f(g[2] * 0.3)}, ${f(g[2])} + eyeA, length( vec2( eyeU + eyeS * ${f(g[0])}, eyeV - ${f(g[1])} ) ) ) );
+			float eyeS = dogP.z < 0.0 ? - 1.0 : 1.0;
+			vec3 eyeQ = dogM - ${v3(c)};
+			float eyeU = dot( eyeQ, ${v3(a)} );
+			float eyeV = dot( eyeQ, ${v3(u)} );
+			float eyeVs = eyeV - ${f(EYE.slant)} * eyeU;
+			float eyeHu = max( 1e-5, ${f(o[1])} * uDogLids.x );
+			float eyeHd = max( 1e-5, ${f(o[2])} * uDogLids.y );
+			float eyeLid = length( vec2( eyeU / ${f(o[0])}, eyeVs / ( eyeVs > 0.0 ? eyeHu : eyeHd ) ) ) - 1.0;
+			float eyeW = dogPx / ${f(o[0])};
+			float eyeOpen = 1.0 - smoothstep( - 0.1 - eyeW, 0.05 + eyeW, eyeLid );
+			float eyeR = length( vec2( eyeU, eyeV ) );
+			float eyeIris = 1.0 - smoothstep( ${f(EYE.iris - 0.0005)} - dogPx, ${f(EYE.iris + 0.0005)} + dogPx, eyeR );
+			float eyePupil = 1.0 - smoothstep( ${f(EYE.pupil - 0.0006)} - dogPx, ${f(EYE.pupil + 0.0006)} + dogPx, eyeR );
+			float eyeRing = smoothstep( ${f(EYE.pupil)}, ${f(EYE.iris * 0.72)}, eyeR ) * ( 1.0 - smoothstep( ${f(EYE.iris * 0.72)}, ${f(EYE.iris)}, eyeR ) ) * ( 0.45 + 0.55 * smoothstep( ${f(-EYE.iris)}, ${f(EYE.iris)}, - eyeV ) );
+			vec3 eyeC = mix( ${v3(EYE.white)}, mix( ${v3(LIN.eye)}, ${v3(LIN.amber)}, eyeRing ), eyeIris );
+			eyeC *= ( 1.0 - 0.94 * eyePupil ) * ( 0.5 + 0.5 * smoothstep( - 1.0, 0.15, - eyeVs / eyeHu ) );
+			float eyeRim = ( 1.0 - smoothstep( ${f(EYE.rim * 0.5)}, ${f(EYE.rim)} + eyeW, eyeLid ) ) * ( 1.0 - eyeOpen );
+			dogCatch = eyeOpen * ( 1.0 - smoothstep( ${f(g[2] * 0.35)}, ${f(g[2])} + dogPx, length( vec2( eyeU + eyeS * ${f(g[0])}, eyeV - ${f(g[1])} ) ) ) );
 `;
 }
 
@@ -143,8 +152,8 @@ function collarText(skeleton) {
 `;
 }
 
-// The colour of every pixel: fur wears the coat, shaded in its creases; an ear is black; an eye is drawn; the collar's band is drawn; the
-// rest keep their own. The long hair of a fringe ends where its strands do.
+// The colour of every pixel: fur wears the coat, shaded in its creases; an ear is black; an eye's cap wears the coat too and the eye is drawn
+// on it between the lids; the collar's band is drawn; the rest keep their own. The long hair of a fringe ends where its strands do.
 const colourText = (coat, skeleton) => `
 ${coatText(coat)}
 	if ( vDogLook.x > ${f(PART.plain + 0.5)} ) {
@@ -153,16 +162,15 @@ ${collarText(skeleton)}
 		dogC = vColor.rgb;
 		dogRough = vDogLook.z;
 		dogFur = 0.0;
-	} else if ( vDogLook.x > ${f(PART.ear + 0.5)} ) {
-${eyeText(skeleton)}
 	} else {
-		if ( vDogLook.x > 0.5 ) {
+		bool dogEye = vDogLook.x > ${f(PART.ear + 0.5)};
+		if ( vDogLook.x > 0.5 && ! dogEye ) {
 			dogC = ${v3(LIN.black)};
 			dogRough = ${f(TONES.black.r)};
 			dogFur = 1.0;
 		}
 		// a fringe: locks of unequal length, and strands within them while they are wider than a pixel
-		if ( vDogLook.z > 0.02 ) {
+		if ( vDogLook.z > 0.02 && ! dogEye ) {
 			float dogReach = ${f(FRINGE.base)} + ${f(FRINGE.locks)} * dogNoise( furQ * ${f(FRINGE.lock)} + vec3( 3.0, 0.0, 0.0 ) )
 				+ ${f(FRINGE.strands)} * mix( dogNoise( furQ * ${f(FRINGE.strand)} + vec3( 11.0, 0.0, 0.0 ) ), 0.5, smoothstep( ${f(0.6 / FRINGE.strand)}, ${f(2.4 / FRINGE.strand)}, dogPx ) );
 			if ( vDogLook.z > dogReach ) discard;
@@ -172,8 +180,14 @@ ${eyeText(skeleton)}
 		float dogSeen = 1.0 - smoothstep( 0.002, 0.008, dogPx );
 		float dogPale = smoothstep( 0.15, 0.6, dot( dogC, vec3( 0.3333 ) ) );
 		dogC *= 1.0 + dogSeen * dogFur * mix( 0.5, 0.2, dogPale ) * ( dogLocks - 0.5 );
-		dogC += ${v3(LIN.grey)} * 0.07 * dogSeen * vDogLook.y * smoothstep( 0.6, 0.85, dogLocks ) * step( 0.5, vDogLook.x );
+		dogC += ${v3(LIN.grey)} * 0.07 * dogSeen * vDogLook.y * smoothstep( 0.6, 0.85, dogLocks ) * ( dogEye ? 0.0 : step( 0.5, vDogLook.x ) );
 		dogC *= vDogLook.w;
+		if ( dogEye ) {
+${eyeText(skeleton)}
+			dogC = mix( mix( dogC, ${v3(LIN.lid)}, eyeRim ), eyeC, eyeOpen );
+			dogRough = mix( dogRough, ${f(TONES.eye.r)}, eyeOpen );
+			dogFur *= ( 1.0 - eyeOpen ) * ( 1.0 - eyeRim );
+		}
 	}
 	diffuseColor.rgb = dogC;
 `;
@@ -215,7 +229,8 @@ const MATTE = `
 `;
 
 function lookOf(shader) {
-  const { coat, skeleton } = this.userData.dog;
+  const { coat, skeleton, lids } = this.userData.dog;
+  shader.uniforms.uDogLids = lids;
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nattribute vec4 dogLook;\nattribute vec3 dogFlow;\nvarying vec4 vDogLook;\nvarying vec3 vDogBind;\nvarying vec3 vDogFlow;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvDogLook = dogLook;\n\tvDogBind = position;\n\tvDogFlow = dogFlow;');
@@ -252,7 +267,8 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   yield 1;
   const geometry = skinnedGeometry(shape);
   const material = new MeshStandardMaterial({ name: 'dogCoat', vertexColors: true, roughness: 0.9, metalness: 0 });
-  material.userData.dog = { coat: shape.coat, skeleton };
+  const lids = { value: new Vector2(1, 1) };
+  material.userData.dog = { coat: shape.coat, skeleton, lids };
   material.onBeforeCompile = lookOf;
   const group = new Group();
   group.name = 'dog';
@@ -280,6 +296,8 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   group.updateMatrixWorld(true);
   const pelvis = bones[skeleton.index.pelvis];
   const tongueScale = bones[skeleton.index.tongue].scale;
+  const jawZ = skeleton.index.jaw * 4 + 2;
+  const jawOpen = skeleton.dims.jawOpen;
   const m = group.matrix.elements;
 
   // Copies a pose (skeleton.js createPose) into the bones. world: where the figure's space sits in the scene (a Matrix4 or 16 numbers,
@@ -293,6 +311,12 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
     tongueScale.x = t;
     tongueScale.y = t;
     tongueScale.z = t;
+    // the lids: a blink shuts them, a squint narrows them from below; out.face is [blink, squint, ...], each 0 to 1
+    const face = out.face;
+    const blink = face ? Math.min(1, Math.max(0, face[0])) : 0;
+    const squint = Math.min(1, (face ? Math.max(0, face[1]) : 0) + SQUINT.mouth * Math.min(1, Math.max(0, (-2 * q[jawZ]) / jawOpen)));
+    lids.value.x = (1 - blink) * (1 - SQUINT.upper * squint);
+    lids.value.y = (1 - blink) * (1 - SQUINT.lower * squint);
     const src = world ? world.elements || world : null;
     if (src) {
       for (let k = 0; k < 16; k++) m[k] = src[k];
@@ -323,7 +347,8 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
     shapeMs: shape.counts.ms + (shadow ? shadow.counts.ms : 0),
     longestStep: Math.max(shape.counts.longestStep, shadow ? shadow.counts.longestStep : 0),
   };
-  return { group, mesh, bones, skeleton: rig, materials: [material], outline: shadow, setPose, release, dispose, counts };
+  // source: what she was made from, for the fur layer: the plain skeleton of skeleton.js and the compiled coat for coatAt and hairAt
+  return { group, mesh, bones, skeleton: rig, materials: [material], outline: shadow, source: { skeleton, coat: shape.coat }, setPose, release, dispose, counts };
 }
 
 // The same in one go.

@@ -81,7 +81,8 @@ function meter(dog) {
     for (const k of ['s', 'd', 'x', 'y', 'z', 'ground', 'heading', 'speed', 'accel', 'turn', 'modeTime', 'phase', 'stride', 'cadence', 'travel', 'slope', 'bank', 'excitement', 'gap', 'side', 'landed']) assert.ok(Number.isFinite(st[k]), `${k} is ${st[k]} at ${time.toFixed(2)} s`);
     assert.ok(st.look.every(Number.isFinite), 'the look target is finite');
     assert.ok(MODES.includes(st.mode) && GOALS.includes(st.goal) && LOOKS.includes(st.lookAt) && EVENTS.includes(st.event));
-    assert.ok(st.phase >= 0 && st.phase < 1 && st.stride >= 0.29 && st.stride < 2.1, `phase ${st.phase}, stride ${st.stride}`);
+    // a stride is its gait's length give or take a fifth, and a short step at a walk is shorter still
+    assert.ok(st.phase >= 0 && st.phase < 1 && st.stride >= 0.16 && st.stride < 2.3, `phase ${st.phase}, stride ${st.stride}`);
     assert.ok(st.excitement >= 0.3 && st.excitement <= 1, `excitement ${st.excitement}`);
     dog.lane(st.s, lane);
     // the bike comes first: beside a leaning bike she may be pushed past her lane, which no ride here does
@@ -208,8 +209,14 @@ const ramped = (t, from, span) => {
   const x = t - from;
   return x <= 0 ? 0 : x <= span ? 0.5 * x * x : 0.5 * span * span + span * (x - span);
 };
-// her whims off, where a test is about her slot: a sprint to the wheel is a change of slot
-const PLAIN = { joy: { every: [1e9, 1e9] } };
+// her wander off, where a test is about where her slot is or how long her stride: she moves about it, and no two strides are alike
+const STEADY = { vary: { amount: 0 } };
+// and her whims too: a sprint to the wheel is a change of slot
+const PLAIN = { joy: { every: [1e9, 1e9] }, ...STEADY };
+// how far she moves about her slot: along the trail, across it and toward the woods she looks at; and the share a stride differs from its gait's length
+const ALONG = TUNE.vary.gap[0];
+const ACROSS = TUNE.vary.side[0] + TUNE.vary.woods;
+const VARIES = TUNE.vary.stride[0] + TUNE.vary.stride[1];
 // Index of the first number two long lists differ at, or -1: a deep comparison would print them both.
 const differs = (a, b) => {
   if (a.length !== b.length) return Math.min(a.length, b.length);
@@ -227,7 +234,7 @@ test('trail dog follow: pure logic with the course and the drawn ground only, an
   assert.ok(!/\u2014|Math\.random|Date\.now|performance\.now/.test(source), 'nothing that makes two runs differ, no long dash');
   assert.deepEqual(MODES, ['sit', 'stand', 'walk', 'trot', 'gallop', 'leap']);
   assert.deepEqual(GOALS, ['follow', 'heel', 'wait']);
-  assert.deepEqual(LOOKS, ['bike', 'rider', 'camera']);
+  assert.deepEqual(LOOKS, ['bike', 'rider', 'camera', 'ahead', 'aside']);
   assert.equal(AVOID, 4);
   const dog = createFollow({ course });
   assert.deepEqual(Object.keys(dog).sort(), ['avoid', 'lane', 'place', 'prepare', 'reset', 'setAvoid', 'setSlot', 'state', 'surface', 'tune', 'update']);
@@ -279,7 +286,7 @@ test('trail dog follow: from the start line she sits by the rear wheel, springs 
   assert.ok(Math.abs(w.st.d - TUNE.sit.side) < 0.02 && Math.abs(w.st.gap - TUNE.sit.back) < 0.1, `sits ${w.st.d.toFixed(2)} m out, ${w.st.gap.toFixed(2)} m behind the rear axle`);
   w.until(() => w.bike.speed > 0.6, 3, 'the bike moves off');
   assert.notEqual(w.st.mode, 'sit', 'she is up as the bike moves');
-  w.until(() => w.st.mode === 'gallop' && Math.abs(w.st.gap - TUNE.gap) < 0.15 && Math.abs(Math.abs(w.st.d) - TUNE.side) < 0.05, 8, 'in her slot at a gallop');
+  w.until(() => w.st.mode === 'gallop' && Math.abs(w.st.gap - TUNE.gap) < 0.15 + ALONG && Math.abs(Math.abs(w.st.d) - TUNE.side) < 0.05 + ACROSS, 8, 'in her slot at a gallop');
   assert.equal(w.m.names(), 'sit>stand stand>walk walk>trot trot>gallop');
   const settled = w.time;
   let wide = 0;
@@ -289,7 +296,8 @@ test('trail dog follow: from the start line she sits by the rear wheel, springs 
   }, 14, 'riding to 80 m');
   assert.ok(wide < 1.3, `she holds her slot within ${wide.toFixed(2)} m, a sprint to the wheel included`);
   assert.equal(w.st.mode, 'gallop');
-  assert.ok(w.st.cadence > 4 && w.st.cadence < 5.6 && Math.abs(w.st.stride - (0.55 + 0.1214 * w.st.speed)) < 0.08, `stride ${w.st.stride.toFixed(2)} m at ${w.st.speed.toFixed(1)} m/s`);
+  const usual = 0.55 + 0.1214 * w.st.speed;
+  assert.ok(w.st.cadence > 4 / (1 + VARIES) && w.st.cadence < 5.6 / (1 - VARIES) && Math.abs(w.st.stride - usual) < 0.08 + VARIES * usual, `stride ${w.st.stride.toFixed(2)} m at ${w.st.speed.toFixed(1)} m/s`);
   w.check('the first 80 m');
   assert.equal(w.st.placed, 1);
   t.diagnostic(`in her slot ${settled.toFixed(1)} s after the spawn; least ${w.bikeLeast.toFixed(2)} m to the bike, ${w.treeLeast.toFixed(2)} m to a trunk, ${w.camLeast.toFixed(2)} m to the camera; ${w.m.down.toFixed(1)} to ${w.m.up.toFixed(1)} m/s^2`);
@@ -311,8 +319,15 @@ test('trail dog follow: the bike is braked to a stop and she comes up to the rea
   const sat = w.time - stopped;
   const near = w.toBike;
   w.run(1.5);
-  assert.ok(['rider', 'camera'].includes(w.st.lookAt), 'sitting, she looks up at the rider or at the camera');
-  assert.ok(w.st.look[1] > w.st.y + 0.9);
+  // sitting, she looks up at the rider or at the camera most of the time, and round her in between
+  const looks = {};
+  w.run(20, () => {
+    looks[w.st.lookAt] = (looks[w.st.lookAt] || 0) + DT;
+    if (w.st.lookAt === 'rider') assert.ok(w.st.look[1] > w.st.y + 0.9);
+  });
+  assert.ok((looks.rider || 0) + (looks.camera || 0) > 10 && looks.rider > 4, `sitting, she looks up at the rider or at the camera: ${JSON.stringify(looks)}`);
+  assert.ok(Object.keys(looks).length >= 3, `and round her: ${Object.keys(looks)}`);
+  assert.equal(w.st.mode, 'sit');
   const where = w.st.s;
   w.intent.brake = false;
   w.until(() => w.bike.speed > 0.6, 3, 'the bike moves off');
@@ -367,7 +382,7 @@ test('trail dog follow: she leaps down the ledge behind the bike, hind paws push
 });
 
 test('trail dog follow: beside the rear wheel she falls in behind for a rock garden and comes back out after it', (t) => {
-  const w = rig({ at: 284 });
+  const w = rig({ at: 284, tune: STEADY });
   w.dog.setSlot({ gap: 0.5, side: 0.7, wander: false });
   w.until(() => w.bike.s > 305, 10, 'riding to 305 m');
   assert.ok(w.st.gap < 0.75 && Math.abs(w.st.d - 0.7) < 0.06, `beside the wheel: ${w.st.gap.toFixed(2)} m behind the axle, ${w.st.d.toFixed(2)} m out`);
@@ -436,13 +451,15 @@ test('trail dog follow: gaits change at their speeds with hysteresis, hold for a
   }
 
   // a bike that swings across both thresholds every 5 s: one change up and one down a swing, never two in a moment
-  const swing = scripted((t) => ({ s: 560 + 3 * t - (0.9 / 1.2566) * (Math.cos(1.2566 * t) - 1), speed: 3 + 0.9 * Math.sin(1.2566 * t) }));
+  const swing = scripted((t) => ({ s: 560 + 3 * t - (0.9 / 1.2566) * (Math.cos(1.2566 * t) - 1), speed: 3 + 0.9 * Math.sin(1.2566 * t) }), { tune: STEADY });
+  // on one side, as above: she may cross behind the bike at any speed now
+  swing.dog.setSlot({ wander: false });
   swing.run(25);
   assert.ok(swing.m.changes.length >= 8 && swing.m.changes.length <= 11, swing.m.names());
   for (const c of swing.m.changes) assert.ok(c.after >= TUNE.dwell - 1e-9, `${c.from}>${c.to} after ${c.after.toFixed(3)} s`);
 
   // walking pace: she heels at a walk, and the walk holds between its two speeds
-  const stroll = scripted(steady(600, 0.9));
+  const stroll = scripted(steady(600, 0.9), { tune: STEADY });
   stroll.run(8);
   assert.equal(stroll.st.goal, 'heel');
   assert.equal(stroll.st.mode, 'walk');
@@ -576,8 +593,12 @@ test('trail dog follow: she goes round a point she is to keep clear of, and sits
     dog.place(bike);
     assert.equal(Math.sign(dog.state.d), side);
     assert.equal(dog.state.mode, 'sit');
-    for (let i = 0; i < 400; i++) dog.update(DT, bike);
-    assert.ok(dog.state.lookAt === 'rider' || dog.state.lookAt === 'camera');
+    let up = 0;
+    for (let i = 0; i < 1200; i++) {
+      dog.update(DT, bike);
+      if (dog.state.lookAt === 'rider' || dog.state.lookAt === 'camera') up++;
+    }
+    assert.ok(up > 600, `she looks up at the rider or at the camera ${up} frames of 1200`);
   }
 });
 
@@ -648,6 +669,87 @@ test('trail dog follow: the ground under her is the drawn ground, the planks on 
   }
   assert.ok(steps > 5);
   assert.equal(other.surface(326.3, 0.05, [0, 0, 0])[0], createFollow({ course }).surface(326.3, 0.05, [0, 0, 0])[0]);
+});
+
+// ------------------------------------------------------------------ no two strides alike
+
+const spread = (a) => {
+  const mean = a.reduce((s, v) => s + v, 0) / a.length;
+  const sd = Math.sqrt(a.reduce((s, v) => s + (v - mean) ** 2, 0) / a.length);
+  let near = 0, ab = 0;
+  for (let i = 1; i < a.length; i++) {
+    near += Math.abs(a[i] - a[i - 1]) / (a.length - 1);
+    ab += ((a[i] - mean) * (a[i - 1] - mean)) / (a.length - 1);
+  }
+  return { mean, sd, cv: sd / mean, near: near / mean, next: ab / (sd * sd || 1), range: Math.max(...a) - Math.min(...a) };
+};
+
+test('trail dog follow: no two strides are alike: each has its own length, near its neighbours, and her slot and her pace wander, all by her seed', (t) => {
+  // a steady bike on the open trail before the rock garden, so what changes is hers: the ground each stride covers, how far behind she runs and how far to the side
+  const ride = (seed, tune = null) => {
+    const w = scripted(steady(100, 7), { seed, tune, withScatter: true });
+    if (tune) w.dog.setSlot({ wander: false });
+    w.run(6);
+    const strides = [], gaps = [], out = [], speeds = [];
+    let last = w.st.phase, from = w.st.travel;
+    w.run(24, () => {
+      if (w.st.phase < last - 0.5) {
+        strides.push(w.st.travel - from);
+        from = w.st.travel;
+      }
+      last = w.st.phase;
+      gaps.push(w.st.gap);
+      out.push(Math.abs(w.st.d));
+      speeds.push(w.st.speed);
+    });
+    return { strides, gaps, out, speeds };
+  };
+  const runs = [1, 2, 3].map((seed) => ride(seed));
+  for (const [i, r] of runs.entries()) {
+    const s = spread(r.strides), g = spread(r.gaps), o = spread(r.out), v = spread(r.speeds);
+    // a spread of 6 to 12 % is the aim
+    assert.ok(s.cv > 0.04 && s.cv < 0.14, `seed ${i + 1}: strides spread ${(100 * s.cv).toFixed(1)} % about ${s.mean.toFixed(2)} m`);
+    assert.ok(s.near > 0.02, `seed ${i + 1}: neighbouring strides differ ${(100 * s.near).toFixed(1)} %`);
+    assert.ok(s.next > 0.15, `seed ${i + 1}: a stride is like the one before it (${s.next.toFixed(2)}), not drawn afresh`);
+    // some decimetres of wander, and the way round behind the rear wheel when she changes sides
+    assert.ok(g.range > 0.25 && g.range < 2.5, `seed ${i + 1}: her place behind the bike wanders over ${g.range.toFixed(2)} m`);
+    assert.ok(o.range > 0.1, `seed ${i + 1}: her place to the side wanders over ${o.range.toFixed(2)} m`);
+    assert.ok(v.sd > 0.05 && v.range < 3.5, `seed ${i + 1}: her speed changes by ${v.sd.toFixed(2)} m/s about the bike's, ${v.range.toFixed(2)} at the most`);
+    if (i === 0) t.diagnostic(`seed 1: strides ${s.mean.toFixed(2)} m cv ${(100 * s.cv).toFixed(1)} %, neighbours ${(100 * s.near).toFixed(1)} %, like the last ${s.next.toFixed(2)}; gap over ${g.range.toFixed(2)} m, side over ${o.range.toFixed(2)} m, speed sd ${v.sd.toFixed(2)}`);
+  }
+  assert.equal(differs(ride(1).strides, runs[0].strides), -1, 'the same seed runs the same strides');
+  assert.notEqual(differs(runs[0].strides, runs[1].strides), -1, 'another seed runs other strides');
+  // with her variation and her whims off, on one side of the bike, her strides change only with the bends of the trail: less than half as much
+  const same = spread(ride(1, PLAIN).strides);
+  assert.ok(same.cv < 0.035 && runs.every((r) => spread(r.strides).cv > 2 * same.cv), `without variation her strides spread ${(100 * same.cv).toFixed(2)} %`);
+});
+
+test('trail dog follow: wandering she keeps to the tread, clear of the bike, the trunks and the camera, crosses behind the bike now and then, and still times her strides to the lip', (t) => {
+  let crossings = 0;
+  const seen = new Set(), done = new Set();
+  for (const seed of [1, 2, 3]) {
+    // the real bike from before the ledge: the meter holds her to her lane every frame
+    const w = rig({ cruise: 7, at: 470, seed });
+    let side = 0, launch = null, was = false;
+    w.run(40, () => {
+      const now = w.st.d > 0.15 ? 1 : w.st.d < -0.15 ? -1 : side;
+      if (side && now !== side) crossings++;
+      side = now;
+      seen.add(w.st.lookAt);
+      if (w.st.event) done.add(w.st.event);
+      if (w.st.leap.on && !was) launch = w.st.phase;
+      was = w.st.leap.on;
+    });
+    w.check(`seed ${seed}`);
+    assert.equal(w.st.leap.count, 1, `seed ${seed}: one leap down the ledge`);
+    let off = launch - TUNE.leap.phase[0];
+    off -= Math.round(off);
+    assert.ok(off > -0.1 && off < 0.14, `seed ${seed}: she pushes off at phase ${launch.toFixed(2)}`);
+  }
+  assert.ok(crossings >= 1, `she crosses behind the bike ${crossings} times in three rides of 40 s`);
+  assert.ok(seen.size >= 4, `she looks at ${[...seen].join(', ')}`);
+  assert.ok(done.size >= 2, `her happy moments: ${[...done].join(', ')}`);
+  t.diagnostic(`crossings ${crossings}; looks ${[...seen].join(' ')}; events ${[...done].join(' ')}`);
 });
 
 // ------------------------------------------------------------------ cost

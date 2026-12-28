@@ -12,7 +12,7 @@ register(`data:text/javascript,${encodeURIComponent(`const V = ${JSON.stringify(
 
 const { Group, Matrix4, SkinnedMesh, Vector3 } = await import('three');
 const { BONES, DIMS, POSES, createSkeleton, createPose, pointsFor, poseWorld, restWorld, setPose } = await import('../src/trail/dog/skeleton.js');
-const { COLLAR, FRINGE, PART, TONES, LIN, bindPose, buildShape, coatAt, collarAt, collarRing, compileCoat, fringeAt, surfacesOf } = await import('../src/trail/dog/shape.js');
+const { COLLAR, EYE, FRINGE, HAIR, PART, TONES, LIN, ZONES, bindPose, buildShape, coatAt, collarAt, collarRing, compileCoat, eyeAt, eyeBall, eyeFrame, fringeAt, hairAt, surfacesOf } = await import('../src/trail/dog/shape.js');
 const { createFigure, figureSteps } = await import('../src/trail/dog/figure.js');
 const { compile, field } = await import('../src/trail/rider/sdf.js');
 
@@ -88,7 +88,8 @@ test('each tier is one skinned mesh in one material inside its budget', () => {
     // the head and the ears keep their share on the low tier
     const parts = fig.counts.parts;
     assert.ok((parts.head + parts.ear) / fig.counts.triangles > 0.5, `${tier}: head and ears ${parts.head + parts.ear}`);
-    assert.equal(parts.eye, 120);
+    assert.equal(parts.eye, tier === 'low' ? 72 : 196);
+    assert.ok(parts.teeth > 50, `${tier}: teeth ${parts.teeth}`);
   }
   assert.equal(figures.phone.counts.triangles, figures.desktop.counts.triangles);
   const outline = figures.desktop.outline;
@@ -227,9 +228,14 @@ test('the coat: black saddle, skull and ears; white muzzle, bib, legs and tail t
   // both sides of the saddle and the legs match; the white band of the neck is on her left only
   assert.ok(Math.abs(luma(0.05, 0.25, 0.086) - luma(0.05, 0.25, -0.086)) < 1e-9);
   assert.ok(luma(0.15, 0.345, -0.05) > luma(0.15, 0.345, 0.05) + 0.2, 'white on the left of the neck');
-  // pale tan behind the thigh: warmer than white, lighter than black
-  coatAt(coat, -0.185, 0.15, 0.05, PART.fur, out);
-  assert.ok(out[0] > out[2] * 1.5 && out[0] > 0.15 && out[0] < 0.7, `tan ${out.slice(0, 3)}`);
+  // pale cream to light tan in the white feathering behind the thigh, taken over a patch as it is mixed hair by hair: warmer than the white, far lighter than black
+  const patch = [0, 0, 0];
+  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+    coatAt(coat, -0.185, 0.15 + i * 0.003, 0.045 + j * 0.003, PART.fur, out);
+    for (let k = 0; k < 3; k++) patch[k] += out[k] / 25;
+  }
+  const white = coatAt(coat, 0.2, 0.2, 0, PART.fur, [0, 0, 0, 0, 0]);
+  assert.ok(patch[0] / patch[2] > 1.25 * (white[0] / white[2]) && patch[0] > 0.45 && patch[0] < 0.8, `pale tan ${patch}`);
   for (const t of Object.keys(TONES)) assert.ok(LIN[t].every((v) => v >= 0 && v <= 1), t);
 });
 
@@ -367,8 +373,13 @@ test('the hindquarters: black to the stifle, tan behind the thighs and hocks, a 
   for (const s of [1, -1]) {
     assert.ok(luma(-0.075, 0.17, 0.07 * s) < 0.03, 'black at the stifle');
     assert.ok(luma(-0.14, 0.03, 0.05 * s) > 0.45, 'white on the lower hind leg');
-    const t = c(-0.185, 0.15, 0.04 * s);
-    assert.ok(t[0] > t[2] * 2 && t[0] > 0.2, `tan behind the thigh ${t}`);
+    // pale, and mixed hair by hair with white: taken over a patch
+    const t = [0, 0, 0];
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      const v = c(-0.185, 0.15 + i * 0.003, (0.04 + j * 0.003) * s);
+      for (let k = 0; k < 3; k++) t[k] += v[k] / 25;
+    }
+    assert.ok(t[0] > t[2] * 1.4 && t[0] > 0.45, `pale tan behind the thigh ${t}`);
   }
   assert.ok(luma(-0.19, 0.214, -0.04) > luma(-0.19, 0.214, 0.04) + 0.25, 'the pale centre of the ring is on her left only');
   assert.ok(luma(-0.158, 0.088, 0.062) < 0.03 && luma(-0.158, 0.088, -0.062) > 0.1, 'the black patch is at her right hock only');
@@ -612,4 +623,139 @@ test('dispose lets the geometry, the material and the bone texture go and leaves
   assert.equal(parent.children.length, 0);
   // the skeleton the figures share is untouched
   assert.ok(restWorld(skeleton).head[1] > 0.3);
+});
+
+test('her face: no orange anywhere on it, frost in the black of the brows, a pale blaze between the eyes, a white muzzle that has gone grey round the nose', () => {
+  const coat = compileCoat(skeleton);
+  const hj = restWorld(skeleton).head;
+  const out = [0, 0, 0, 0, 0];
+  const mean = (x, y, z, r = 0.004) => {
+    const m = [0, 0, 0];
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      coatAt(coat, hj[0] + x, hj[1] + y + (i * r) / 2, z + (j * r) / 2, PART.fur, out);
+      for (let k = 0; k < 3; k++) m[k] += out[k] / 25;
+    }
+    return m;
+  };
+  // every point of the head's skin: nowhere bright, far redder than blue and greener than blue at once (the taupe under the eyes is dark, the mouth is pink)
+  const g = figures.desktop.mesh.geometry.attributes;
+  let seen = 0;
+  for (let i = 0; i < g.position.count; i++) {
+    if (g.dogLook.getX(i) > PART.fur + 0.5) continue;
+    const [x, y, z] = [g.position.getX(i), g.position.getY(i), g.position.getZ(i)];
+    if (x < hj[0] - 0.01 || y < hj[1] - 0.06) continue;
+    coatAt(coat, x, y, z, PART.fur, out);
+    seen++;
+    assert.ok(out[0] < 0.12 || out[0] < out[2] * 2.6 || out[1] < out[2], `orange at ${[x, y, z].map((v) => v.toFixed(3))}: ${out.slice(0, 3).map((v) => v.toFixed(3))}`);
+  }
+  assert.ok(seen > 400, `${seen} points of the face`);
+  const luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  const skull = luma(mean(0.02, 0.06, 0.03));
+  const brow = luma(mean(0.094, 0.052, 0.02));
+  const blaze = luma(mean(0.108, 0.05, 0));
+  const beside = luma(mean(0.1, 0.05, 0.016));
+  const muzzle = luma(mean(0.15, -0.02, 0.016));
+  assert.ok(skull < 0.03, `skull ${skull}`);
+  assert.ok(brow > skull + 0.01 && brow < 0.25, `frost on the brow ${brow}`);
+  assert.ok(blaze > beside + 0.08 && blaze < 0.75, `blaze ${blaze} beside ${beside}`);
+  assert.ok(muzzle > 0.45, `muzzle ${muzzle}`);
+});
+
+test('her eyes: dark brown under lids that close, a dark rim, a catch light, the coat outside the lids', () => {
+  const c = eyeBall(skeleton);
+  const { n, a, u } = eyeFrame();
+  const R = EYE.ball + EYE.lift;
+  const at = (du, dv, lids) => {
+    const w = Math.sqrt(R * R - du * du - dv * dv);
+    return eyeAt(skeleton, c[0] + n[0] * w + a[0] * du + u[0] * dv, c[1] + n[1] * w + a[1] * du + u[1] * dv, c[2] + n[2] * w + a[2] * du + u[2] * dv, new Array(7).fill(0), lids);
+  };
+  const iris = at(EYE.iris * 0.7, -0.001, null);
+  assert.ok(iris[5] > 0.95, 'open at the iris');
+  // brown, not orange: red leads, yet the whole is dark
+  assert.ok(iris[0] > iris[2] && iris[0] < 0.1 && 0.2126 * iris[0] + 0.7152 * iris[1] + 0.0722 * iris[2] < 0.05, `iris ${iris.slice(0, 3)}`);
+  const pupil = at(0, -0.001, null);
+  assert.ok(pupil[0] < 0.01, `pupil ${pupil.slice(0, 3)}`);
+  assert.ok(at(0, EYE.open[1] + 0.003, null)[5] < 0.05, 'the upper lid covers the ball above the opening');
+  assert.ok(at(0, EYE.open[1] + 0.0006, null)[6] > 0.5, 'a dark rim along the lid');
+  let glint = 0;
+  for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) glint = Math.max(glint, at(i * 0.0006, j * 0.0006, null)[4]);
+  assert.ok(glint > 0.9, `catch light ${glint}`);
+  // lids: [upper, lower] as shares of the opening; shut, nothing of the eye shows
+  assert.ok(at(0, 0.001, [0, 0])[5] < 0.05 && at(0, -0.001, [0, 0])[5] < 0.05, 'shut');
+  assert.ok(at(0, -EYE.open[2] * 0.8, [1, 0.4])[5] < 0.05 && at(0, -EYE.open[2] * 0.8, [1, 1])[5] > 0.5, 'a squint lifts the lower lid');
+  // the figure closes them from pose.face: [blink, squint]; an open mouth narrows them a little
+  const fig = figures.low;
+  const lids = fig.materials[0].userData.dog.lids.value;
+  const p = createPose(skeleton);
+  setPose(skeleton, POSES.mouthClosed, p);
+  fig.setPose(p);
+  assert.ok(lids.x === 1 && lids.y === 1, `at rest ${lids.x} ${lids.y}`);
+  p.face[0] = 1;
+  fig.setPose(p);
+  assert.ok(lids.x === 0 && lids.y === 0, 'a blink shuts them');
+  p.face[0] = 0;
+  p.face[1] = 1;
+  fig.setPose(p);
+  assert.ok(lids.y < 0.5 && lids.x > lids.y && lids.x < 1, `a squint ${lids.x} ${lids.y}`);
+  p.face[1] = 0;
+  setPose(skeleton, POSES.happy, p);
+  fig.setPose(p);
+  assert.ok(lids.y < 1 && lids.y > 0.6, `the open mouth narrows them ${lids.y}`);
+  pose(fig, POSES.stand);
+});
+
+test('the mouth: teeth in both jaws, black lips round a dark pink inside, the tongue lying in the lower jaw', () => {
+  const made = surfacesOf(skeleton);
+  const teeth = made.list.find((sf) => sf.name === 'teeth');
+  assert.ok(teeth && teeth.shapes.some((f) => f.bone === 'jaw') && teeth.shapes.some((f) => f.bone === 'head'), 'teeth on the jaw and on the head');
+  const lum = (n) => 0.2126 * LIN[n][0] + 0.7152 * LIN[n][1] + 0.0722 * LIN[n][2];
+  assert.ok(lum('lip') < 0.01 && lum('tooth') > 0.6, 'black lips, pale teeth');
+  assert.ok(LIN.mouth[0] > LIN.mouth[2] && lum('mouth') > 0.03 && lum('mouth') < lum('tongue'), 'the inside is dark pink, darker than the tongue');
+  // the tongue stays inside: its tip is behind the nose and above the chin with the mouth open as the mesh is made
+  const fig = figures.desktop;
+  pose(fig, POSES.happy);
+  const v = new Vector3();
+  let front = -Infinity;
+  for (const i of heldBy(fig, 'tongue', 0.5)) front = Math.max(front, skinned(fig, i, v).x);
+  let nose = -Infinity;
+  for (const i of heldBy(fig, 'head', 0.5)) nose = Math.max(nose, skinned(fig, i, v).x);
+  assert.ok(front < nose - 0.004 && front > nose - 0.04, `the tongue's tip ${front.toFixed(3)} behind the nose ${nose.toFixed(3)}`);
+  pose(fig, POSES.stand);
+});
+
+test('the sit is compact and upright: a rounded back, the hips close behind forelegs that stand straight under the chest', () => {
+  const p = setPose(skeleton, POSES.sit, createPose(skeleton));
+  const w = poseWorld(skeleton, p);
+  const ix = skeleton.index;
+  const pitch = (i) => (2 * Math.atan2(w.wq[i][2], w.wq[i][3]) * 180) / Math.PI;
+  const hip = w.wp[ix.thighR];
+  const shoulder = w.wp[ix.upperArmR];
+  const wrist = w.wp[ix.frontPawR];
+  assert.ok(shoulder[0] - hip[0] < 0.215, `hips ${(shoulder[0] - hip[0]).toFixed(3)} m behind the shoulders`);
+  assert.ok(pitch(ix.pelvis) - pitch(ix.chest) > 15, `the back rounds by ${(pitch(ix.pelvis) - pitch(ix.chest)).toFixed(1)}`);
+  assert.ok(Math.abs(pitch(ix.forearmR)) < 8 && Math.abs(shoulder[0] - wrist[0]) < 0.05, `the forelegs are upright: ${pitch(ix.forearmR).toFixed(1)} deg, wrist ${(shoulder[0] - wrist[0]).toFixed(3)} m behind the shoulder`);
+  assert.ok(Math.abs(shoulder[1] - restWorld(skeleton).upperArmR[1]) < 0.01, 'the shoulders stay at standing height');
+});
+
+test('hair for the fur layer: a zone, a length, a wave and frost at every point of the coat', () => {
+  const coat = compileCoat(skeleton);
+  const out = [0, 0, 0, 0];
+  const hj = restWorld(skeleton).head;
+  const at = (x, y, z, part = PART.fur) => hairAt(coat, x, y, z, part, out).slice();
+  const g = figures.desktop.mesh.geometry.attributes;
+  const zones = new Set();
+  for (let i = 0; i < g.position.count; i += 3) {
+    const part = Math.round(g.dogLook.getX(i));
+    if (part > PART.ear) continue;
+    const h = at(g.position.getX(i), g.position.getY(i), g.position.getZ(i), part);
+    assert.ok(h.every(Number.isFinite) && h[0] >= 0 && h[0] < 0.12 && Number.isInteger(h[3]) && ZONES[h[3]], `hair ${h}`);
+    zones.add(ZONES[h[3]]);
+  }
+  for (const z of ['body', 'muzzle', 'crown', 'ear', 'bib', 'paw', 'plume']) assert.ok(zones.has(z), z);
+  const muzzle = at(hj[0] + 0.15, hj[1] - 0.02, 0.016);
+  const bib = at(0.172, 0.212, 0);
+  const back = at(0, 0.3, 0);
+  assert.equal(ZONES[muzzle[3]], 'muzzle');
+  assert.ok(muzzle[0] < back[0] + 1e-9 && bib[0] > back[0] * 2, `muzzle ${muzzle[0]} back ${back[0]} bib ${bib[0]}`);
+  assert.ok(back[0] > 0.5 * HAIR.len, 'the coat of the back has length');
 });
