@@ -29,11 +29,15 @@ export const BONES = [
   { name: 'thighR', parent: 'pelvis' },
   { name: 'shankR', parent: 'thighR' },
   { name: 'hindPawR', parent: 'shankR' },
+  // the blade of the tongue, which hangs over the lower lip; appended, so that every earlier bone keeps its index
+  { name: 'tongue2', parent: 'tongue' },
 ];
 
 // Her head against her body: the head's forms and the head's own dimensions are written at a design size and made this much
 // smaller about the head joint. 1 gives the design size back; the head joint's height below is set for 0.75.
 export const HEAD_SCALE = 0.75;
+// Degrees the blade of the tongue hangs below the tongue's own line as the mesh is made: the gait lifts it by as much to lay it straight.
+export const TONGUE_HANG = 50;
 const hs = (v) => v.map((c) => c * HEAD_SCALE);
 
 // Joint places are [x, y] or [x, y, z] in the rest pose, model space; a z is for the right side and the left is its mirror.
@@ -48,6 +52,7 @@ export const DIMS = {
   head: [0.178, 0.347], // back of the skull
   jaw: hs([0.027, -0.007]), // the jaw's hinge, head space
   tongue: hs([0.052, -0.017]), // the tongue's root on the floor of the mouth, jaw space
+  tongue2: hs([0.0565, 0.0024]), // where the tongue bends over the lower front teeth, tongue space
   ear: hs([0.046, 0.045, 0.047]), // where an ear hangs from, head space
   earMid: hs([0, -0.06, 0.017]), // ear root to the ear's second bone
   earTip: hs([0, -0.064, 0.012]), // from there to the tip of the leather
@@ -101,6 +106,7 @@ export function createSkeleton(dims = DIMS) {
     head,
     jaw: side(d.jaw, 1),
     tongue: side(d.tongue, 1),
+    tongue2: side(d.tongue2, 1),
     tail1: sub(d.tail, d.pelvis),
     tail2: side(d.tailStep[0], 1),
     tail3: side(d.tailStep[1], 1),
@@ -150,7 +156,7 @@ export function pointsFor(dims = DIMS) {
     collar: P('neck', [d.collar[0], d.collar[1], 0]),
     withers: P('chest', [d.withers[0], d.withers[1], 0]),
     tailTip: P('tail3', [d.tailTip[0], d.tailTip[1], 0]),
-    tongueTip: P('tongue', hs([0.0495, -0.0035, 0])),
+    tongueTip: P('tongue2', hs([0.0228, -0.0272, 0])),
   };
   for (const [s, k] of [['L', -1], ['R', 1]]) {
     out['eye' + s] = P('head', side(d.eye, k));

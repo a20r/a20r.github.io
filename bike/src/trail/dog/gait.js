@@ -3,7 +3,7 @@
 
 import { G } from '../course-data.js';
 import { lcg } from '../rng.js';
-import { LIMITS, POSES, pointsFor, createPose, setPose, poseWorld } from './skeleton.js';
+import { LIMITS, POSES, TONGUE_HANG, pointsFor, createPose, setPose, poseWorld } from './skeleton.js';
 
 export const LEGS = ['frontL', 'frontR', 'hindL', 'hindR']; // the order of every per-leg list here
 // Values for the follower's tune that suit her short legs: she trots from 1.1 m/s and gallops from 2.5, with shorter, quicker walk and trot strides.
@@ -72,7 +72,10 @@ export const GAIT = {
   tail: { run: [-0.4, -0.2, -0.15], stand: [-0.42, -0.22, -0.14], wag: [0.26, 0.38, 0.42, 0.8], rate: [2.8, 4, 5.2, 1.2], kick: 2.2, spring: [11, 0.3], hips: 0.045, drift: [0.14, 0.1], burst: [0.45, 0, 0.25, 0.3], stride: [0.16, 0.12, 0.3, 0.14] },
   // mouth: how far open standing and running, more with joy; pant: its swing and beats per s at rest; tongue: rad to one side, kick and spring of its bounce
   // drift: how far its opening wanders; grin: more open in a grin; side: s between two changes of the side the tongue hangs on; rate: share the panting quickens and slows
-  mouth: { open: [0.6, 0.82, 0.18], pant: [0.08, 3.2], spring: [18, 0.8], tongue: [0.12, 9, 22, 0.25, 0.35], swallow: [7, 13, 0.4], drift: 0.07, grin: 0.22, side: [5, 12], rate: 0.3 },
+  // out: the opening at which all of the tongue is out; sit: how much less she opens sitting; blade: the tip's swing with her breath (rad), how much of
+  // the tongue's bounce it takes, how much farther to the side it hangs than the tongue turns, and the share the tongue slides in at each breath; gallop: how much more she opens at a gallop
+  mouth: { open: [0.5, 0.62, 0.1], gallop: 0.16, pant: [0.08, 3.2], spring: [18, 0.8], tongue: [0.05, 9, 22, 0.25, 0.1], swallow: [7, 13, 0.4], drift: 0.07, grin: 0.16, side: [5, 12], rate: 0.3,
+    out: 0.26, sit: 0.1, hang: [0.62, 0.74], blade: [0.1, 1.4, 4, 0.05] },
   joy: { taps: [5, 10, 3] }, // s between two fits of tapping her front paws while she waits sitting, and how many taps
   dash: { time: 0.5, more: 0.25, neck: 0.1, ears: 0.3 }, // a dash to catch up: s it lasts, how much more she rocks and bends, rad her neck stretches down, how much further back her ears lie
   // at rest: rad her chest turns and rolls as her weight shifts, m her hips sway standing; rad her head nods with each breath; look: how much more her head wanders
@@ -161,6 +164,7 @@ function rotate(q, qi, v, vi, o, oi) {
 }
 
 // o[oi] = the turn by a[0] about Y, then a[1] about Z, then a[2] about X, each in the frame the one before left
+const BLADE_UP = (TONGUE_HANG * Math.PI) / 180; // rad that lay the tongue's blade straight
 function turns(a, o, oi) {
   const cy = Math.cos(0.5 * a[0]), sy = Math.sin(0.5 * a[0]);
   const cz = Math.cos(0.5 * a[1]), sz = Math.sin(0.5 * a[1]);
@@ -947,7 +951,7 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     mem[PANT] += h * TAU * T.mouth.pant[1] * (1 + va * T.mouth.rate * wave[N_PANT]);
     if (mem[PANT] > 1e4) mem[PANT] -= TAU * Math.floor(mem[PANT] / TAU);
     const pant = (run > 0.5 && wt[GALLOP] > 0.5 ? Math.cos(TAU * (mem[PHASE] - 0.6)) : Math.sin(mem[PANT])) * (1 + va * 0.4 * wave[N_JAW]);
-    let open = T.mouth.open[0] + (T.mouth.open[1] - T.mouth.open[0]) * run + T.mouth.open[2] * joy + T.mouth.pant[0] * pant + va * T.mouth.drift * wave[N_JAW] + T.mouth.grin * mem[GRIN];
+    let open = T.mouth.open[0] - T.mouth.sit * sits * (1 - run) + (T.mouth.open[1] - T.mouth.open[0]) * run + T.mouth.gallop * wt[GALLOP] + T.mouth.open[2] * joy + T.mouth.pant[0] * pant + va * T.mouth.drift * wave[N_JAW] + T.mouth.grin * mem[GRIN];
     if (mem[SWALLOW] > 0) open = 0;
     SG[JAW] = Math.min(Math.max(open, 0), 1);
     if (h > 0) springs(EAR, SPRINGS);
@@ -1009,12 +1013,23 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     Q.q[o + 1] = 0;
     Q.q[o + 2] = Math.sin(-0.5 * dims.jawOpen * jaw);
     Q.q[o + 3] = Math.cos(-0.5 * dims.jawOpen * jaw);
-    Q.tongue[0] = (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max((jaw - 0.12) / (0.45 - 0.12), 0), 1)));
+    // the tongue comes out as the mouth opens and slides in a little at each breath
+    Q.tongue[0] = (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max((jaw - 0.08) / (T.mouth.out - 0.08), 0), 1))) * (1 - T.mouth.blade[3] * (0.5 + 0.5 * Math.sin(mem[PANT] + 1)));
     // no further to a side than her lower teeth let it lie
     E[0] = Math.min(Math.max(SX[TONGUE_S], -T.mouth.tongue[0]), T.mouth.tongue[0]);
     E[1] = Math.min(Math.max(SX[TONGUE_P], -T.mouth.tongue[4]), T.mouth.tongue[4]);
     E[2] = 0.6 * E[0];
     turns(E, Q.q, ix.tongue * 4);
+    // its blade lies straight on the lower teeth until it is out past them, then hangs over the lip, to the side the tongue lies on;
+    // it swings with her bounds and with her breath
+    // the blade hangs while the tongue is out; drawn in for a swallow it sinks behind the lower lip before it straightens, so it never
+    // pokes out stiffly and never flaps with a breath
+    const hung = Math.min(Math.max((Q.tongue[0] - T.mouth.hang[0]) / (T.mouth.hang[1] - T.mouth.hang[0]), 0), 1);
+    const hang = hung * hung * (3 - 2 * hung);
+    E[0] *= T.mouth.blade[2] * hang;
+    E[1] = BLADE_UP * (1 - hang) + hang * Math.min(Math.max(T.mouth.blade[1] * SX[TONGUE_P] + T.mouth.blade[0] * Math.sin(mem[PANT] + 0.5), -0.45), 0.45);
+    E[2] = 0.5 * E[0];
+    turns(E, Q.q, ix.tongue2 * 4);
     // ---- her face: she blinks by her own clock, whether or not the figure has lids to show it
     if (mem[BLINK] > 0) mem[BLINK] -= h;
     if (mem[CLOCK] >= mem[BLINK_AT]) {

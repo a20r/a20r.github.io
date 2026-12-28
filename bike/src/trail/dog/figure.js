@@ -114,17 +114,18 @@ function eyeText(skeleton) {
 			float eyeVs = eyeV - ${f(EYE.slant)} * eyeU;
 			float eyeHu = max( 1e-5, ${f(o[1])} * uDogLids.x );
 			float eyeHd = max( 1e-5, ${f(o[2])} * uDogLids.y );
-			float eyeLid = length( vec2( eyeU / ${f(o[0])}, eyeVs / ( eyeVs > 0.0 ? eyeHu : eyeHd ) ) ) - 1.0;
+			float eyeWide = eyeU > 0.0 ? ${f(o[0])} : ${f(EYE.inner)};
+			float eyeLid = length( vec2( eyeU / eyeWide, eyeVs / ( eyeVs > 0.0 ? eyeHu : eyeHd ) ) ) - 1.0;
 			float eyeW = dogPx / ${f(o[0])};
 			float eyeOpen = 1.0 - smoothstep( - 0.1 - eyeW, 0.05 + eyeW, eyeLid );
 			// the opening with the lids at rest, as the baked coat shows it
-			float eyeRest = 1.0 - smoothstep( - 0.1 - eyeW, 0.05 + eyeW, length( vec2( eyeU / ${f(o[0])}, eyeVs / ( eyeVs > 0.0 ? ${f(o[1])} : ${f(o[2])} ) ) ) - 1.0 );
+			float eyeRest = 1.0 - smoothstep( - 0.1 - eyeW, 0.05 + eyeW, length( vec2( eyeU / eyeWide, eyeVs / ( eyeVs > 0.0 ? ${f(o[1])} : ${f(o[2])} ) ) ) - 1.0 );
 			float eyeR = length( vec2( eyeU, eyeV ) );
 			float eyeIris = 1.0 - smoothstep( ${f(EYE.iris - 0.0005)} - dogPx, ${f(EYE.iris + 0.0005)} + dogPx, eyeR );
 			float eyePupil = 1.0 - smoothstep( ${f(EYE.pupil - 0.0006)} - dogPx, ${f(EYE.pupil + 0.0006)} + dogPx, eyeR );
 			float eyeRing = smoothstep( ${f(EYE.pupil)}, ${f(EYE.iris * 0.72)}, eyeR ) * ( 1.0 - smoothstep( ${f(EYE.iris * 0.72)}, ${f(EYE.iris)}, eyeR ) ) * ( 0.45 + 0.55 * smoothstep( ${f(-EYE.iris)}, ${f(EYE.iris)}, - eyeV ) );
 			vec3 eyeC = mix( ${v3(EYE.white)}, mix( ${v3(LIN.eye)}, ${v3(LIN.amber)}, eyeRing ), eyeIris );
-			eyeC *= ( 1.0 - 0.94 * eyePupil ) * ( 0.5 + 0.5 * smoothstep( - 1.0, 0.15, - eyeVs / eyeHu ) );
+			eyeC *= ( 1.0 - 0.94 * eyePupil ) * ( ${f(1 - EYE.shade[0])} + ${f(EYE.shade[0])} * smoothstep( - 1.0, ${f(EYE.shade[1])}, - eyeVs / eyeHu ) );
 			float eyeRim = ( 1.0 - smoothstep( ${f(EYE.rim * 0.5)}, ${f(EYE.rim)} + eyeW, eyeLid ) ) * ( 1.0 - eyeOpen );
 			dogCatch = eyeOpen * ( 1.0 - smoothstep( ${f(g[2] * 0.15)}, ${f(g[2])} + dogPx, length( vec2( eyeU + eyeS * ${f(g[0])}, eyeV - ${f(g[1])} ) ) ) );
 `;
@@ -223,7 +224,7 @@ ${eyeText(skeleton)}
 			dogC += ( ${v3(EYE.shut)} * vDogLook.w - dogC ) * eyeRest;
 			dogRough = mix( dogRough, ${f(TONES.black.r)}, eyeShut );
 			dogFur = mix( dogFur, 1.0, eyeShut );
-			float eyeLash = eyeShut * ( 1.0 - smoothstep( 0.05, 0.3, max( uDogLids.x, uDogLids.y ) ) ) * ( 1.0 - smoothstep( ${f(EYE.lash)}, ${f(2 * EYE.lash)} + dogPx, abs( eyeVs ) ) ) * ( 1.0 - smoothstep( 0.8, 1.0, abs( eyeU ) / ${f(EYE.open[0])} ) );
+			float eyeLash = eyeShut * ( 1.0 - smoothstep( 0.05, 0.3, max( uDogLids.x, uDogLids.y ) ) ) * ( 1.0 - smoothstep( ${f(EYE.lash)}, ${f(2 * EYE.lash)} + dogPx, abs( eyeVs ) ) ) * ( 1.0 - smoothstep( 0.8, 1.0, abs( eyeU ) / eyeWide ) );
 			// the baked coat holds her own dark rims: the drawn rim is laid over it only lightly, or the eye is ringed twice
 			dogC = mix( mix( dogC, ${v3(LIN.lid)}, max( eyeRim * ( 1.0 - 0.75 * dogCover ), eyeLash ) ), eyeC, eyeOpen );
 			dogRough = mix( dogRough, ${f(TONES.eye.r)}, eyeOpen );
@@ -254,11 +255,23 @@ const FUR = `
 		normal = normalize( abs( furDet ) * normal - furG );
 	}
 `;
+// The wet of the nose leather: the sky's light on it (linear), how tight its highlights are, the grain of the pebbles (per metre), how
+// far they turn the surface, and the share and width of the soft sheen that lets the leather read grey round its black openings.
+const WET = { light: [0.42, 0.46, 0.52], tight: 260, grain: 1100, pebble: 0.22, sheen: 0.07, wide: 5 };
 // Fur takes light at grazing angles, as a soft coat does; the catch light keeps the eyes alive in the shade.
 const RIM = `
 	float dogRim = 1.0 - abs( dot( normalize( vViewPosition ), normal ) );
 	totalEmissiveRadiance += diffuseColor.rgb * dogFur * ( 1.0 - dogCalm ) * ( 0.12 + 0.3 * vDogLook.y ) * dogRim * dogRim * dogRim;
 	totalEmissiveRadiance += vec3( 0.42 ) * dogCatch * ( 1.0 - smoothstep( 0.0008, 0.0025, dogPx ) );
+	// the nose leather and the rims of the lips are wet: small crisp lights of the sky on what faces up, broken by the leather's
+	// pebbles while these are wider than a pixel, and none in the dark of a nostril or of the mouth
+	float dogWet = step( vDogLook.x, 0.5 ) * ( 1.0 - dogFur ) * ( 1.0 - smoothstep( 0.02, 0.06, abs( dogRough - ${f(TONES.nose.r)} ) ) ) * smoothstep( 0.5, 0.9, vDogLook.w );
+	if ( dogWet > 0.01 ) {
+		vec3 wetQ = vDogBind * ${f(WET.grain)};
+		vec3 wetN = normalize( normal + ${f(WET.pebble)} * ( 1.0 - smoothstep( 0.0003, 0.001, dogPx ) ) * ( vec3( dogNoise( wetQ ), dogNoise( wetQ + 7.3 ), dogNoise( wetQ + 13.1 ) ) - 0.5 ) );
+		vec3 wetH = normalize( normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) + normalize( vViewPosition ) );
+		totalEmissiveRadiance += ${v3(WET.light)} * dogWet * ( pow( max( dot( wetN, wetH ), 0.0 ), ${f(WET.tight)} ) + ${f(WET.sheen)} * pow( max( dot( normal, wetH ), 0.0 ), ${f(WET.wide)} ) );
+	}
 `;
 // Hair scatters what a smooth coat would mirror. Black hair gives back little of a warm sun and that little is cool, so it stays
 // black in full light and never turns brown; the nose's leather likewise.

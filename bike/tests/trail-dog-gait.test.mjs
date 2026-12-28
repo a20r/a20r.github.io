@@ -354,6 +354,29 @@ test('trail dog gait: waiting in a sit she pants, taps her front paws now and th
   t.diagnostic(`50 s waiting: ${a.taps} taps, ${a.swallows} swallows, tongue out ${(100 * a.tongue).toFixed(0)} %`);
 });
 
+test('trail dog gait: panting at a trot and at a gallop her tongue is out and its blade hangs, moving with her breath and never flapping', (t) => {
+  for (const [name, v] of [['trot', 2.2], ['gallop', 7]]) {
+    const w = behind(steady(v), { ground: flat });
+    const b = ix.tongue2 * 4;
+    w.run(4);
+    let lo = Infinity, hi = -Infinity, out = Infinity, open = 0, n = 0;
+    w.run(4, DT, () => {
+      // the blade's turn from the way it hangs in the figure as made
+      const a = 2 * Math.acos(Math.min(1, Math.abs(w.pose.q[b + 3])));
+      lo = Math.min(lo, a);
+      hi = Math.max(hi, a);
+      out = Math.min(out, w.pose.tongue[0]);
+      open += w.gait.springs[13];
+      n++;
+    });
+    assert.ok(out > 0.9, `at a ${name} her tongue is out ${out.toFixed(2)} at least`);
+    assert.ok(open / n > 0.45, `at a ${name} her jaw is ${(open / n).toFixed(2)} open`);
+    assert.ok(hi < 0.6, `at a ${name} the blade turns ${hi.toFixed(2)} rad from its hang at most: it never lies straight out`);
+    assert.ok(hi - lo > 0.02, `at a ${name} the blade moves ${(hi - lo).toFixed(3)} rad with her breath`);
+    t.diagnostic(`${name}: jaw ${(open / n).toFixed(2)} open, tongue ${out.toFixed(2)} out at least, blade ${lo.toFixed(2)} to ${hi.toFixed(2)} rad from its hang`);
+  }
+});
+
 test('trail dog gait: the leap down the ledge has every paw off the ground and lands without a slide', (t) => {
   const w = behind(steady(7, LEDGE - 25));
   let air = 0, held = 0;
