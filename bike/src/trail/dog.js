@@ -1,15 +1,18 @@
-// Owner: fiona wire. Fiona in the trail scene: her figure, the follower that runs her behind the bike and the gait that poses her each frame,
-// her shadow and the shade under her, and what the cameras read of her.
+// Owner: fiona wire. Fiona in the trail scene: her figure and her coat of hair cards, the follower that runs her behind the bike and the gait that
+// poses her each frame, her shadow and the shade under her, and what the cameras read of her.
 
 import { BufferAttribute, BufferGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
 import { createSkeleton, createPose } from './dog/skeleton.js';
 import { figureSteps } from './dog/figure.js';
+import { furSteps } from './dog/fur.js';
 import { createFollow } from './dog/follow.js';
 import { createGait, FOLLOW } from './dog/gait.js';
 import { createRiderShadow } from './bike-shadow.js';
 
 const KEEP = 0.8; // m she keeps from the active camera
-const SHARE = 0.85; // of her progress line: the figure and its outline; the follower's ground takes the rest
+const SHARE = 0.6; // of her progress line: the figure and its outline
+const COAT = 0.25; // of her progress line: the hair cards; the follower's ground takes the rest
+const COAT_STEPS = 260; // about as many steps as the cards take to grow, for the progress line
 // her trunk as spheres for the cameras to keep out of: bone, centre in the bone's space and radius, all in withers heights
 const BODY = [['pelvis', [-0.03, -0.2, 0], 0.47], ['chest', [0.24, -0.24, 0], 0.5]];
 const HEAD = 0.34; // withers heights, the sphere round the point between her eyes
@@ -92,7 +95,19 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
     yield SHARE * (casts ? (Math.min(pass, 1) + done) / 2 : done);
   }
   yield SHARE;
-  for (const done of follow.prepare(ROWS)) yield SHARE + (1 - SHARE) * (+done || 0);
+  // her coat of hair cards, grown on the figure just made and skinned by its bones
+  const growing = furSteps({ figure, tier, seed: course.seed });
+  let fur = null;
+  for (let n = 1; ; n++) {
+    const step = growing.next();
+    if (step.done) {
+      fur = step.value;
+      break;
+    }
+    yield SHARE + COAT * Math.min(n / COAT_STEPS, 1);
+  }
+  yield SHARE + COAT;
+  for (const done of follow.prepare(ROWS)) yield SHARE + COAT + (1 - SHARE - COAT) * (+done || 0);
   const gait = createGait({ skeleton, surface: follow.surface, course, seed: course.seed });
   const pose = createPose(skeleton);
   const shadow = figure.outline ? createRiderShadow({ outline: figure.outline, skeleton: figure.skeleton, name: 'trail-dog-shadow' }) : null;
@@ -111,6 +126,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   const mem = new Float64Array(10);
   const PX = 0, PY = 1, PZ = 2, QX = 3, QY = 4, QZ = 5, QW = 6, VX = 7, VY = 8, VZ = 9;
   let slot = null; // the slot the follower was last given
+  let clock = 0; // s, the coat's own while the scene hands it no clock
   let alone = !casts; // no shadow map is drawn: the shade is all that ties her to the ground
 
   // mem's point moved by v turned by mem's turn; v is taken from `from` at o
@@ -228,8 +244,9 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
     shade.material.opacity = (alone ? SHADE.alone : SHADE.cast) * (1 - up * up * (3 - 2 * up));
   }
 
-  // One frame. dt: s of the sim; bike: { s, speed, phase, lean, air } of the drawn bike; camera: the place the picture was last taken from (x, y, z).
-  function update(dt, bike, camera) {
+  // One frame. dt: s of the sim; bike: { s, speed, phase, lean, air } of the drawn bike; camera: the place the picture was last taken from (x, y, z);
+  // time: the scene's clock in s, which the foliage sways by, so her coat leans with the ferns; wind: the air over the ground in m/s, or null for the trail's breeze.
+  function update(dt, bike, camera, time, wind = null) {
     // she keeps clear of the camera, sits on its side of the bike and glances at it
     avoid[0] = camera.x;
     avoid[1] = camera.y;
@@ -238,6 +255,8 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
     follow.update(dt, bike);
     gait.update(dt, state, pose);
     figure.setPose(pose, gait.world);
+    clock = time === undefined ? clock + dt : time;
+    fur.update(dt, pose, gait.world, wind, clock);
     seen();
     shaded();
   }
@@ -252,6 +271,8 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
     avoid[3] = KEEP;
     follow.place(bike);
     gait.reset();
+    // put somewhere else, her hair takes no kick from the move
+    fur.reset();
   }
 
   // The slot the shot on screen wants her in ({ gap, side, wander } of shots.js); she runs to a new one within her limits.
@@ -262,6 +283,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   }
 
   function show(on) {
+    if (on && !group.visible) fur.reset();
     group.visible = !!on;
     shade.mesh.visible = !!on;
     view.shown = !!on;
@@ -270,6 +292,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   // Hands the renderer her buffers, programs and bone texture back; they are sent again when she is next drawn.
   function release() {
     figure.release();
+    fur.release();
     if (shadow) shadow.release();
     shade.geometry.dispose();
     shade.material.dispose();
@@ -278,6 +301,8 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   // Out of the scene with her buffers, programs and bone texture; the same objects are sent again at the next entry.
   function leave() {
     figure.dispose();
+    // the cards stay on her: the same coat is sent again at the next entry
+    fur.release();
     if (shadow) {
       if (shadow.group.parent) shadow.group.parent.remove(shadow.group);
       shadow.release();
@@ -290,19 +315,21 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
 
   function dispose() {
     leave();
+    fur.dispose();
     if (shadow) shadow.dispose();
   }
 
   const dog = {
-    group, shade: shade.mesh, shadow, materials: figure.materials, view, state, follow, gait, pose, skeleton,
+    group, shade: shade.mesh, shadow, fur, materials: [...figure.materials, fur.material], view, state, follow, gait, pose, skeleton,
     update, restart, frame, show, release, leave, dispose,
     // whether the sun casts her outline this frame: without it the shade under her is darker
     set cast(on) { alone = !on || !shadow; },
     get cast() { return !alone; },
     counts: {
       triangles: figure.counts.triangles + shade.geometry.index.count / 3,
+      furTriangles: fur.counts.triangles,
       shadowTriangles: shadow ? shadow.triangles : 0,
-      calls: 2,
+      calls: 3,
       shadowCalls: shadow ? 1 : 0,
       bones: figure.counts.bones,
     },

@@ -51,7 +51,7 @@ test('trail tiers: the three presets hold the values of the plan', () => {
   // rows of the plan's table: pixel ratio, far and level-of-detail distance, tree density, crown cards and their size, cover range,
   // shafts, mist, dust, falling leaves, spray, shadow map, casters, drone, texture size
   const table = {
-    desktop: [2, 125, 30, 1, 1, 1, 1, true, true, 12, 140, 96, 2048, 'all', true, 1024],
+    desktop: [2, 95, 30, 1, 1, 1, 1, true, true, 12, 140, 96, 2048, 'all', true, 1024],
     phone: [2, 80, 28, 1, 0.6, 1, 1, true, true, 8, 100, 64, 1024, 'reduced', true, 1024],
     low: [1.25, 60, 24, 0.7, 0.5, 1.15, 0.6, false, false, 0, 60, 32, 0, 'none', false, 512],
   };
