@@ -2,7 +2,7 @@
 // tongue and collar as surfaces of their own, and her coat as a table of painted volumes that the figure's shader and coatAt() both read.
 
 import { ell, cone, box, band, plane, cut, keep, both, compile, field, gradient, polygonise, project, decimate, adjacency, rows, qmul, qaxis, qrot, now, due, pause } from '../rider/sdf.js';
-import { restWorld } from './skeleton.js';
+import { restWorld, HEAD_SCALE } from './skeleton.js';
 
 // ------------------------------------------------------------------ bind pose
 // The mesh is made standing as the rest pose, with the mouth open as far as DIMS.jawOpen: happy is how she is seen most.
@@ -40,9 +40,9 @@ export const TONES = {
   tick: { c: 0x2c2420, r: 0.8, f: 1 },
   cheek: { c: 0x46382b, r: 0.85, f: 1 },
   nose: { c: 0x070708, r: 0.68, f: 0 },
-  lip: { c: 0x141011, r: 0.55, f: 0 },
-  mouth: { c: 0x6e3a44, r: 0.5, f: 0 },
-  tongue: { c: 0xcf8693, r: 0.5, f: 0 },
+  lip: { c: 0x0e0c0d, r: 0.78, f: 0 },
+  mouth: { c: 0x52272f, r: 0.6, f: 0 },
+  tongue: { c: 0xe08aa6, r: 0.5, f: 0 },
   tooth: { c: 0xe9e3d2, r: 0.35, f: 0 },
   eye: { c: 0x120b08, r: 0.14, f: 0 },
   amber: { c: 0x2a1c14, r: 0.14, f: 0 },
@@ -64,17 +64,27 @@ export const PART = { fur: 0, ear: 1, eye: 2, plain: 3, band: 4 };
 
 // The head is laid out along its own axis, from the back of the skull to the tip of the nose: the axis starts at AXIS.o in the head's
 // space and dips by AXIS.tilt (degrees) in the rest pose. u runs along it, v up from it.
-export const AXIS = { o: [-0.012, 0.03], tilt: 10 };
+const HS = HEAD_SCALE;
+export const AXIS = { o: [-0.012 * HS, 0.03 * HS], tilt: 10 };
 const TC = Math.cos((AXIS.tilt * Math.PI) / 180);
 const TS = Math.sin((AXIS.tilt * Math.PI) / 180);
-// a place on the head given along its axis, in the head's space
-export const onHead = (u, v, z = 0) => [AXIS.o[0] + u * TC + v * TS, AXIS.o[1] - u * TS + v * TC, z];
+// a place on the head given along its axis at the size the head is written at, in the head's space at her head's size
+export const onHead = (u, v, z = 0) => [AXIS.o[0] + HS * (u * TC + v * TS), AXIS.o[1] + HS * (-u * TS + v * TC), HS * z];
 
-// The eye as drawn on its cap, out along axis: the radius of the dome the lids make, how far the brow and cheek running into it keep it under the skin
-// at the eye point, how far the cap stands off the skin and its radius across,
+// The eye as drawn on its cap, out along axis: the radius of the ball, how thick the lids lie over it, how far the ball's face lies behind
+// the eye point, how far the cap stands off the ball and the skin, and its radius across,
 // the lids' opening as half width and half heights up and down, how far the outer corner sits above the inner (per m across), the dark rim's
 // width as a share of the opening, the iris and pupil radii, the catch light as [across, up, radius], what shows of the ball beside the iris (linear).
-export const EYE = { axis: [0.86, -0.07, 0.5], ball: 0.0165, sunk: 0.0032, lift: 0.0004, cap: 0.0125, open: [0.0095, 0.007, 0.007], slant: -0.05, rim: 0.2, iris: 0.0092, pupil: 0.005, light: [0.002, 0.003, 0.0015], white: [0.035, 0.02, 0.016] };
+// The most that the sun and its sheen add to black hair (linear, before the tone curve): in full sun black hair is still black.
+// The figure and its hair cards hold to the same number.
+export const DARK_MOST = 0.03;
+export const EYE = {
+  axis: [0.906, -0.07, 0.423], ball: 0.0165 * HS, lid: 0.0026 * HS, sunk: 0.0004, lift: 0.0004, tuck: 0.0004, cap: 0.015 * HS,
+  open: [0.0092 * HS, 0.007 * HS, 0.008 * HS], slant: 0.06, rim: 0.2, iris: 0.0092 * HS, pupil: 0.005 * HS,
+  light: [0.002 * HS, 0.003 * HS, 0.0015 * HS], white: [0.035, 0.02, 0.016],
+  // a lid that has closed over the eye: her short black coat (linear), and the half width of the line where the lashes meet
+  shut: [0.005, 0.0045, 0.0045], lash: 0.0005 * HS,
+};
 
 // Painted volumes in model space at the bind pose, later layers over earlier: ellipsoids (centre, radii, degrees about Z; m mirrored in z) less the cut ones.
 // a: opacity, edge: half width of the soft border, rag: how far noise moves it so no patch has a drawn outline, speck: [scale, level] for dots only,
@@ -85,7 +95,9 @@ export function coatLayers(skeleton) {
   const d = skeleton.dims;
   const A = (u, v, z = 0) => {
     const p = onHead(u, v, z);
-    return [hj[0] + p[0], hj[1] + p[1], p[2]];
+    const q = [hj[0] + p[0], hj[1] + p[1], p[2]];
+    q.head = true;
+    return q;
   };
   // the same on the lower jaw, which the bind pose holds open
   const jc = Math.cos(-d.jawOpen);
@@ -94,12 +106,22 @@ export function coatLayers(skeleton) {
     const p = onHead(u, v, z);
     const x = p[0] - d.jaw[0];
     const y = p[1] - d.jaw[1];
-    return [hj[0] + d.jaw[0] + x * jc - y * js, hj[1] + d.jaw[1] + x * js + y * jc, p[2]];
+    const q = [hj[0] + d.jaw[0] + x * jc - y * js, hj[1] + d.jaw[1] + x * js + y * jc, p[2]];
+    q.head = true;
+    return q;
   };
-  const E = (c, r, rot = 0, m = false) => ({ c, r, rot, m });
+  const E = (c, r, rot = 0, m = false) => ({ c, r: c.head ? r.map((v) => v * HS) : r, rot, m });
   const M = (c, r, rot = 0) => E(c, r, rot, true);
   const tilt = -AXIS.tilt;
   const drop = tilt - (d.jawOpen * 180) / Math.PI;
+  // the same for a place given in the head bone's frame at the design size, millimetres: on the head, and on the jaw as the bind pose holds it
+  const k = 0.001 * HS;
+  const EB = (c, r, rot = 0) => E([hj[0] + c[0] * k, hj[1] + c[1] * k, c[2] * k], r.map((v) => v * k), rot);
+  const EJ = (c, r, rot = 0) => {
+    const x = c[0] * k - d.jaw[0];
+    const y = c[1] * k - d.jaw[1];
+    return E([hj[0] + d.jaw[0] + x * jc - y * js, hj[1] + d.jaw[1] + x * js + y * jc, c[2] * k], r.map((v) => v * k), rot - (d.jawOpen * 180) / Math.PI);
+  };
   const spot = (x, y, z, r) => M([x, y, z], [r, r * 1.15, r]);
   // the way the hair lies: up and back over the forehead and skull, back and down on the cheeks, forward down the muzzle
   const up = [-0.35, 0.94, 0];
@@ -129,8 +151,8 @@ export function coatLayers(skeleton) {
     },
     // the thighs are black down to the stifles, over the white of the belly
     { tone: 'black', edge: 0.004, rag: 0.008, shapes: [M([-0.1, 0.19, 0.062], [0.058, 0.086, 0.04])], cut: [] },
-    // a clean wedge of white up the left of the neck
-    { tone: 'white', edge: 0.003, rag: 0.004, shapes: [E([0.15, 0.318, -0.042], [0.034, 0.062, 0.044], 32)], cut: [] },
+    // a clean wedge of white up the left of the neck, and on over the collar as a band up the left of the nape to the skull
+    { tone: 'white', edge: 0.003, rag: 0.004, shapes: [E([0.15, 0.318, -0.042], [0.034, 0.062, 0.044], 32), E([0.157, 0.353, -0.03], [0.03, 0.03, 0.033], 32)], cut: [] },
     // the black of the cheek is brown in the sun under the ear and below the eye, and a little over the brow: never orange
     { tone: 'cheek', a: 0.8, edge: 0.014, rag: 0.012, shapes: [M(A(0.052, -0.03, 0.046), [0.03, 0.032, 0.02], tilt)], cut: [] },
     { tone: 'cheek', a: 0.45, edge: 0.01, rag: 0.008, shapes: [M(A(0.088, -0.02, 0.04), [0.018, 0.013, 0.012], tilt), M(A(0.099, 0.024, 0.033), [0.009, 0.006, 0.009], tilt)], cut: [] },
@@ -152,12 +174,11 @@ export function coatLayers(skeleton) {
     // grey where the black of the face runs into the white of the muzzle, and white hairs lying out over the black round it
     { tone: 'grey', a: 0.5, edge: 0.012, rag: 0.012, shapes: [E(A(0.152, -0.034), [0.06, 0.047, 0.043], tilt), E(A(0.128, -0.003), [0.03, 0.018, 0.026], tilt)], cut: [E(A(0.16, -0.036), [0.046, 0.034, 0.029], tilt)] },
     { tone: 'white', a: 0.7, edge: 0.005, rag: 0.006, streak: [1300, 150, 0.54], dir: back, shapes: [E(A(0.153, -0.034), [0.059, 0.046, 0.041], tilt), E(A(0.128, -0.003), [0.029, 0.017, 0.025], tilt)], cut: [] },
-    // frost: single pale hairs in the black over the brows, round and under the eyes, on the cheeks and thinly over the skull
+    // frost: single pale hairs in the black over the brows, round and under the eyes and on the cheeks; the skull is plain black
     { tone: 'frost', a: 0.5, edge: 0.008, rag: 0.006, streak: [1500, 170, 0.55], dir: up, shapes: [M(A(0.104, 0.027, 0.021), [0.014, 0.012, 0.019], tilt)], cut: [] },
     { tone: 'frost', a: 0.4, edge: 0.01, rag: 0.006, streak: [1500, 170, 0.58], dir: back, shapes: [M(A(0.094, -0.014, 0.038), [0.024, 0.018, 0.016], tilt)], cut: [] },
-    { tone: 'frost', a: 0.22, edge: 0.016, rag: 0.008, streak: [1400, 150, 0.68], dir: up, shapes: [E(A(0.066, 0.04), [0.05, 0.026, 0.045], tilt)], cut: [] },
     // the blaze: salt and pepper up from the muzzle between the eyes, wide at its foot, thinning and fading on the forehead
-    { tone: 'frost', a: 0.95, edge: 0.004, rag: 0.004, streak: [1300, 150, 0.36], dir: up, shapes: [E(A(0.122, 0.012), [0.012, 0.013, 0.013], tilt), E(A(0.108, 0.034), [0.022, 0.026, 0.004], tilt)], cut: [] },
+    { tone: 'frost', a: 0.95, edge: 0.004, rag: 0.004, streak: [1300, 150, 0.36], dir: up, shapes: [E(A(0.122, 0.012), [0.012, 0.013, 0.013], tilt), E(A(0.113, 0.03), [0.016, 0.022, 0.004], tilt)], cut: [] },
     { tone: 'white', a: 0.35, edge: 0.004, rag: 0.004, shapes: [E(A(0.124, 0.01), [0.007, 0.011, 0.006], tilt), E(A(0.114, 0.028), [0.012, 0.016, 0.0016], tilt)], cut: [] },
     // her muzzle has gone grey: fine ticking round the nose and along the lips, darker dots where the whiskers root
     { tone: 'grey', a: 0.3, edge: 0.012, rag: 0.008, shapes: [E(A(0.15, 0.003), [0.02, 0.013, 0.03], tilt)], cut: [] },
@@ -177,13 +198,15 @@ export function coatLayers(skeleton) {
     { tone: 'black', a: 0.85, edge: 0.003, rag: 0.001, shapes: [M([d.frontPad[0] + 0.008, 0, d.frontPad[2]], [0.04, 0.006, 0.028]), M([d.hindPad[0] + 0.008, 0, d.hindPad[2]], [0.04, 0.006, 0.028])], cut: [] },
     // toes: the three partings between the four toes of each paw, shaded where the hair parts
     { tone: 'tick', a: 0.55, edge: 0.0016, rag: 0, shapes: [-1, 0, 1].flatMap((k) => [M([d.frontPad[0] + 0.035, 0.011, d.frontPad[2] + k * 0.0088], [0.012, 0.013, 0.0012]), M([d.hindPad[0] + 0.035, 0.011, d.hindPad[2] + k * 0.0088], [0.012, 0.013, 0.0012])]), cut: [] },
-    { tone: 'nose', edge: 0.0008, rag: 0, shapes: [E(A(0.1635, 0.0005), [0.0122, 0.0146, 0.0169], tilt + 6)], cut: [] },
-    // the lips: black skin round the hollow of the mouth and the trough of the lower jaw, the line down from the nose; then the inside, dark pink past the lips
-    { tone: 'lip', edge: 0.001, rag: 0, shapes: [E(A(0.122, -0.043), [0.0495, 0.0235, 0.0365], tilt), E(J(0.124, -0.0315), [0.0425, 0.013, 0.03], drop), E(A(0.1755, -0.024), [0.0045, 0.0125, 0.001], tilt)], cut: [] },
-    // the dark line of the lips where the upper lip's edge turns under, seen with the mouth shut
-    { tone: 'lip', a: 0.75, edge: 0.0016, rag: 0.001, shapes: [E(A(0.162, -0.0405), [0.016, 0.003, 0.03], tilt), M(A(0.143, -0.0495, 0.027), [0.021, 0.0028, 0.012], tilt + 11)], cut: [] },
-    { tone: 'mouth', edge: 0.0015, rag: 0, shapes: [E(A(0.122, -0.043), [0.046, 0.021, 0.03], tilt)], cut: [E(A(0.122, -0.062), [0.08, 0.021, 0.06], tilt)] },
-    { tone: 'mouth', edge: 0.001, rag: 0, shapes: [E(J(0.122, -0.0335), [0.034, 0.0065, 0.0178], drop)], cut: [] },
+    // the short fur under the nose and close round its rim is dark grey: where a seam of the baked coat lets the painted one show, it shows no white dot
+    { tone: 'tick', a: 0.92, edge: 0.004 * HS, rag: 0.002, shapes: [EB([152, -11.5, 0], [11, 10, 12.5], 9)], cut: [] },
+    { tone: 'nose', edge: 0.0008 * HS, rag: 0, shapes: [EB([145, 4, 0], [12.5, 15.2, 18.9], 9)], cut: [] },
+    // the lips: black skin round the hollow of the mouth and the trough of the lower jaw, the groove down from the nose; then the inside, dark pink past the lips.
+    // The top of the lower jaw behind the trough lies inside the head while the mouth is shut and is seen past the tongue when it opens: mouth, not coat.
+    // the fold of skin at each corner of the mouth is lip as well
+    { tone: 'lip', edge: 0.001 * HS, rag: 0, shapes: [EB([106, -41, 0], [34.5, 18.5, 29.5]), EB([138.5, -30.5, 0], [12, 3.2, 17.5]), EJ([104, -26.5, 0], [41, 7, 27]), EJ([130, -28.5, 0], [10, 5.5, 20]), EJ([78, -21, 0], [26, 11, 29]), { ...EJ([88, -18, 21.5], [10.5, 18.5, 6]), m: true }, EB([150, -19, 0], [4, 11, 1])], cut: [] },
+    { tone: 'mouth', edge: 0.0015 * HS, rag: 0, shapes: [EB([106, -40, 0], [28.5, 13.5, 24.5])], cut: [EB([114, -60, 0], [70, 14, 50])] },
+    { tone: 'mouth', edge: 0.001 * HS, rag: 0, shapes: [EJ([97, -27, 0], [29, 5.5, 14]), EJ([76, -19, 0], [20, 8, 16])], cut: [] },
   ];
 }
 
@@ -205,11 +228,6 @@ export function surfacesOf(skeleton) {
   const E = (bone, c, r, k = 0.02, rot = null) => ell(bone, L(bone, c), r, k, rot);
   const C = (bone, a, b, ra, rb, k = 0.02) => cone(bone, L(bone, a), L(bone, b), ra, rb, k);
   const hj = rest.head;
-  const A = (u, v, z = 0) => {
-    const p = onHead(u, v, z);
-    return [hj[0] + p[0], hj[1] + p[1], p[2]];
-  };
-  const tilt = [0, 0, -AXIS.tilt];
   const sh = d.shoulder;
   const el = d.elbow;
   const wr = d.wrist;
@@ -240,19 +258,24 @@ export function surfacesOf(skeleton) {
   ]);
 
   const trunk = [
-    // deep ribs, a shallower and narrower loin behind them so the belly line rises to the groin, a croup that slopes to the tail
+    // deep ribs, a narrower loin behind them whose belly line rises a little to the groin, a level back and a round croup over a low set tail
     W(0.25, E('chest', [0.078, 0.25, 0], [0.105, 0.09, 0.078], 0.035)),
     W(0.25, E('chest', [0.098, 0.292, 0], [0.05, 0.036, 0.05], 0.03)),
-    W(0.25, E('loin', [-0.04, 0.264, 0], [0.088, 0.072, 0.061], 0.035)),
-    W(0.25, E('pelvis', [-0.125, 0.266, 0], [0.068, 0.058, 0.058], 0.03, [0, 0, 14])),
+    W(0.25, E('loin', [-0.04, 0.26, 0], [0.088, 0.077, 0.061], 0.035)),
+    W(0.25, E('pelvis', [-0.118, 0.282, 0], [0.062, 0.062, 0.058], 0.03, [0, 0, 8])),
     // the seat bones under the tail: what she sits on
     W(0.25, E('pelvis', [-0.164, 0.218, 0], [0.028, 0.038, 0.036], 0.02)),
     // the fringe of the belly, from behind the elbows up toward the flank
     F(0.03, E('chest', [0.04, 0.166, 0], [0.095, 0.03, 0.036], 0.02, [0, 0, -12])),
+    // and on under the loin, where her coat hides most of the tuck
+    F(0.025, E('loin', [-0.07, 0.196, 0], [0.05, 0.022, 0.028], 0.02)),
     // the neck: narrower than the skull and the shoulders; the ruff at the throat, the bib down the front of the chest and its feather between the forelegs
-    W(0.4, C('neck', [0.12, 0.278, 0], [0.186, 0.335, 0], 0.05, 0.043, 0.025)),
+    W(0.4, E('neck', [0.14, 0.297, 0], [0.046, 0.047, 0.034], 0.025, [0, 0, 47])),
+    W(0.4, E('neck', [0.17, 0.331, 0], [0.032, 0.036, 0.028], 0.025, [0, 0, 47])),
+    // deeper than it is wide: the throat under it
+    W(0.6, E('neck', [0.164, 0.301, 0], [0.05, 0.04, 0.031], 0.025, [0, 0, 47])),
     W(1, E('neck', [0.174, 0.27, 0], [0.028, 0.042, 0.034], 0.03)),
-    W(1, E('chest', [0.166, 0.226, 0], [0.038, 0.06, 0.048], 0.03)),
+    W(1, E('chest', [0.174, 0.226, 0], [0.04, 0.06, 0.048], 0.03)),
     W(1, E('chest', [0.168, 0.178, 0], [0.027, 0.028, 0.028], 0.02)),
     // the tail: thin, with its plume as a flag of hair under the outer two thirds that runs to a point
     W(0.3, C('tail1', [tl[0] + 0.02, tl[1], 0], t2, 0.0125, 0.0105, 0.02)),
@@ -262,83 +285,113 @@ export function surfacesOf(skeleton) {
     F(0.03, E('tail3', [t3[0] - 0.024, t3[1] + 0.002, 0], [0.04, 0.023, 0.008], 0.012, [0, 0, -34])),
   ];
 
-  // the head along its axis: a broad skull, a forehead that falls steeply to a deep stop between the eyes, the eyes under the brow on the
-  // slopes each side of it, a short wide deep muzzle with cushioned flews that hang over the lower jaw, a wide nose that tips up
+  // the head in its bone's frame at the design size, millimetres (x forward, y up, z to her right); `sized` gives it her head's size
+  const mm = (v) => v * 0.001;
+  // a form bound to the head, the jaw, the tongue or an ear is written at the design size about the design's joints: here it takes her head's size
+  const sized = (f) => {
+    if (f.fixed) return f;
+    const o = rest[f.bone];
+    const g = (HS - 1) / HS;
+    const out = { ...f };
+    for (const key of ['c', 'a', 'b']) if (f[key]) out[key] = f[key].map((v, i) => (v + (o[i] - (hj[i] || 0)) * g) * HS);
+    for (const key of ['r', 'h']) if (Array.isArray(f[key])) out[key] = f[key].map((v) => v * HS);
+    for (const key of ['ra', 'rb', 'k', 'fo', 'fr', 'rr']) if (typeof f[key] === 'number') out[key] = f[key] * HS;
+    return out;
+  };
+  const B = (x, y, z = 0) => [hj[0] + mm(x), hj[1] + mm(y), mm(z)];
+  const HE = (bone, c, r, k, rz = 0) => ell(bone, L(bone, B(...c)), r.map(mm), mm(k), [0, 0, rz]);
+  const HC = (bone, a, b, ra, rb, k) => cone(bone, L(bone, B(...a)), L(bone, B(...b)), mm(ra), mm(rb), mm(k));
   const ball = eyeBall(skeleton);
-  const head = [
-    W(0.45, E('head', A(0.06, 0.006), [0.048, 0.046, 0.052], 0.02, tilt)),
-    W(0.3, E('head', A(0.103, 0.019), [0.02, 0.025, 0.025], 0.016, tilt)),
-    W(0.6, E('head', A(0.028, -0.022), [0.036, 0.044, 0.044], 0.03, tilt)),
-    // the skull is broad across its top
-    ...both([W(0.45, E('head', A(0.056, 0.026, 0.028), [0.036, 0.026, 0.026], 0.02, tilt))]),
-    W(0.45, E('head', A(0.05, 0.03), [0.042, 0.03, 0.04], 0.02, tilt)),
-    ...both([W(0.3, E('head', A(0.078, -0.022, 0.034), [0.03, 0.022, 0.019], 0.02, tilt))]),
-    // the brow over each eye, and the dome the lids make over the ball
-    ...both([W(0.2, E('head', A(0.091, 0.027, 0.027), [0.012, 0.008, 0.016], 0.01, tilt))]),
-    ...both([W(0, ell('head', L('head', ball), [EYE.ball, EYE.ball, EYE.ball], 0.004))]),
-    // the muzzle: its bridge runs level from the stop to the top of the nose, its front falls straight to the lips
-    W(0.05, E('head', A(0.14, -0.008), [0.031, 0.024, 0.03], 0.012, tilt)),
-    W(0.05, C('head', A(0.116, 0.005), A(0.158, 0.006), 0.011, 0.0095, 0.01)),
-    ...both([W(0.05, E('head', A(0.156, -0.021, 0.016), [0.017, 0.0175, 0.017], 0.008, tilt))]),
-    // the flews: deepest toward the corners of the mouth
-    ...both([W(0.1, E('head', A(0.134, -0.036, 0.025), [0.034, 0.016, 0.0125], 0.008, [0, 0, 11]))]),
-    // the nose: a wide pad that leans back toward its top, a nostril each side, the groove down to the lip
-    W(0, E('head', A(0.1625, 0.0005), [0.0105, 0.0132, 0.0158], 0.003, [0, 0, 6])),
-    ...both([cut(E('head', A(0.1725, -0.003, 0.0075), [0.0042, 0.0034, 0.0042], 0, tilt), 0.0015)]),
-    ...both([cut(E('head', A(0.168, -0.0045, 0.0142), [0.0048, 0.002, 0.004], 0, tilt), 0.001)]),
-    cut(E('head', A(0.1745, -0.024, 0), [0.004, 0.012, 0.0016], 0, tilt), 0.0015),
-    // the lower jaw on its own bone: it parts from the muzzle as the mouth opens, and lies between the flews when it shuts
-    W(0.1, C('jaw', A(0.08, -0.042), A(0.146, -0.042), 0.016, 0.011, 0.008)),
-    ...both([W(0.1, E('jaw', A(0.118, -0.04, 0.017), [0.036, 0.011, 0.011], 0.006, tilt))]),
-    W(0.1, E('jaw', A(0.15, -0.044), [0.012, 0.0105, 0.022], 0.006, tilt)),
-    // the lower lip rolls up in front of the teeth and meets the upper lip from inside
-    W(0, E('jaw', A(0.1605, -0.0355), [0.0058, 0.0058, 0.019], 0.003, tilt)),
-    // the inside of the mouth: a hollow under the palate between the flews, a trough in the lower jaw for the tongue
-    cut(E('head', A(0.122, -0.043), [0.045, 0.02, 0.029], 0, tilt), 0.003),
-    cut(E('jaw', A(0.122, -0.032), [0.036, 0.0075, 0.0192], 0, tilt), 0.002),
+  const headD = [
+    // the skull: broad, flat along its top from the forehead's apex to the occiput, falling to the nape behind
+    W(0.45, HE('head', [48, 23, 0], [47, 44.5, 52], 20, -10)),
+    W(0.6, HE('head', [12, 4, 0], [36, 44, 44], 30)),
+    ...both([W(0.45, HE('head', [44, 39.5, 27], [36, 27, 27], 20, -10))]),
+    W(0.45, HE('head', [58, 40, 0], [48, 31.5, 38], 20, -4)),
+    // the forehead between the eyes, down to the stop
+    W(0.3, HE('head', [89, 33, 0], [22, 27, 17], 12, -10)),
+    // the cheeks under the eyes, and the jowls that cover the back of the lower jaw whether the mouth is open or shut
+    ...both([W(0.3, HE('head', [60, -8, 34], [32, 26, 21], 20, -10))]),
+    ...both([W(0.3, HE('head', [56, -30, 27], [30, 26, 16], 16, -10))]),
+    // the brow: a low ridge close over each eye, and the dome the lids make over the ball
+    ...both([W(0.2, HE('head', [80, 30.5, 31], [8, 4.5, 11], 6, -10))]),
+    ...both([{ ...W(0, ell('head', L('head', ball), [EYE.ball + EYE.lid, EYE.ball + EYE.lid, EYE.ball + EYE.lid], 0.004 * HS)), fixed: true }]),
+    // the muzzle: short and deep, its bridge falling from the stop to the top of the nose, a whisker pad each side of the nose
+    W(0.05, HE('head', [121, -6, 0], [29.5, 27, 30], 12, -14)),
+    W(0.05, HC('head', [104, 13.5, 0], [141, 4.5, 0], 12, 10, 10)),
+    ...both([W(0.05, HE('head', [131.5, -15, 15], [13, 15, 15.5], 8, -10))]),
+    // the flews: the upper lips hang a little over the lower jaw toward the corners of the mouth; in front the lip closes over the lower one
+    ...both([W(0.1, HE('head', [112, -27.5, 24.5], [30, 12, 11.5], 8, 6))]),
+    W(0.05, HE('head', [138.5, -21.5, 0], [9.5, 7.5, 17], 6)),
+    // the side of the muzzle runs into the cheek without a fold
+    ...both([W(0.2, HE('head', [98, -13, 25], [24, 21, 12], 14, -8))]),
+    // the nose: a wide pad that leans back toward its top, a nostril each side that opens to the side; the groove down to the lip is paint
+    W(0, HE('head', [146, 4, 0], [9.5, 13.5, 16.7], 3, 9)),
+    ...both([cut(HE('head', [155, 4.5, 10], [3, 3.4, 4.4], 0, 0), mm(1.5))]),
+    ...both([cut(HE('head', [149.5, 1.5, 14.8], [5, 1.8, 3.2], 0, 0), mm(1))]),
+    // the lower jaw on its own bone, written shut: narrower than the flews it lies between, deep toward the throat so that it
+    // drops as a part of the head, its chin under the front of the upper lip
+    W(0.1, HC('jaw', [58, -31, 0], [121, -37.5, 0], 15, 10.5, 8)),
+    W(0.3, HE('jaw', [70, -37, 0], [34, 10.5, 26], 10, -6)),
+    ...both([W(0.1, HC('jaw', [64, -31, 21], [121, -34.5, 16], 9.5, 7.5, 6))]),
+    W(0.1, HE('jaw', [124, -38, 0], [10.5, 8.5, 20], 7)),
+    // the lower lip rolls up in front of the teeth and goes up behind the upper lip when the mouth shuts, so no line of sight passes between them
+    W(0, HE('jaw', [132, -31, 0], [4.5, 5.5, 18], 3)),
+    // the corner of the mouth: a fold of skin on the jaw that lies inside the cheek when the mouth is shut and is drawn out of it as the
+    // jaw drops, so the open mouth ends in a corner and no gap shows behind the upper lip
+    ...both([W(0, HE('jaw', [88, -18, 21.5], [9, 17, 4.5], 4))]),
+    // the inside of the mouth: a hollow under the palate between the flews, shut in front by the upper lip; a trough in the lower jaw for the tongue
+    cut(HE('head', [106, -41, 0], [32, 16, 25], 0), mm(2.5)),
+    // under the nose the edge of the upper lip lies higher than at the flews; the lower lip stands in this notch and closes it
+    cut(HE('head', [139.5, -33.5, 0], [10, 6, 10], 0), mm(3)),
+    cut(HE('jaw', [96, -27, 0], [32, 6.5, 17], 0), mm(2)),
   ];
   // the lips part cleanly: the jaw holds its own skin and the muzzle's forms hold theirs
-  for (const f of head) if (f.bone === 'jaw') f.fo = 0.006;
+  for (const f of headD) if (f.bone === 'jaw') f.fo = mm(6);
+  const head = headD.map(sized);
 
   // one skin for all of it; the head and the body pieces are cut from it by an ellipsoid round the head, and lie over each other by OVERLAP
   const skin = [...trunk, ...legs, ...head];
-  const cutC = L('head', [hj[0] + 0.075, hj[1] - 0.005, 0]);
-  const cutR = [0.112, 0.105, 0.085];
+  const cutC = [0.075 * HS, -0.005 * HS, 0];
+  const cutR = [0.112 * HS, 0.105 * HS, 0.085 * HS];
 
-  // an ear: a broad flap under long wavy fur hung from the temple, wider and farther out toward its lower end, which hangs well below the jaw;
+  // an ear: the leather under its long wavy fur, hung from the side of the skull over the cheek, farther out toward its lower end, which hangs well below the jaw;
   // the fur layer's curls stand off it
-  const er = [hj[0] + d.ear[0], hj[1] + d.ear[1], d.ear[2]];
+  const er = [hj[0] + d.ear[0] / HS, hj[1] + d.ear[1] / HS, d.ear[2] / HS];
   const lean = [12, 0, 0];
-  const ear = [
-    E('ear1R', [er[0] - 0.003, er[1] - 0.024, er[2] + 0.003], [0.026, 0.026, 0.017], 0.02, lean),
-    E('ear1R', [er[0] - 0.006, er[1] - 0.056, er[2] + 0.014], [0.036, 0.038, 0.021], 0.02, lean),
-    // two locks of unequal length at its lower end
-    E('ear2R', [er[0] + 0.002, er[1] - 0.098, er[2] + 0.027], [0.03, 0.036, 0.022], 0.014, lean),
-    E('ear2R', [er[0] - 0.027, er[1] - 0.09, er[2] + 0.024], [0.026, 0.034, 0.02], 0.014, lean),
+  const earD = [
+    E('ear1R', [er[0] - 0.004, er[1] - 0.024, er[2] + 0.004], [0.022, 0.026, 0.012], 0.02, lean),
+    E('ear1R', [er[0] - 0.01, er[1] - 0.056, er[2] + 0.011], [0.03, 0.038, 0.012], 0.02, lean),
+    // two locks of unequal length at its lower end; the ear hangs against the cheek and the neck, not out from them
+    E('ear2R', [er[0] - 0.002, er[1] - 0.098, er[2] + 0.017], [0.028, 0.036, 0.011], 0.014, lean),
+    E('ear2R', [er[0] - 0.026, er[1] - 0.09, er[2] + 0.019], [0.024, 0.034, 0.011], 0.014, lean),
     // the long wavy hair of its lower edge
-    F(0.022, E('ear2R', [er[0] - 0.002, er[1] - 0.124, er[2] + 0.031], [0.03, 0.02, 0.014], 0.012, lean)),
+    F(0.022, E('ear2R', [er[0] - 0.004, er[1] - 0.124, er[2] + 0.02], [0.028, 0.02, 0.009], 0.012, lean)),
   ];
+  const ear = earD.map(sized);
 
   // an eye: a cap lying on the dome of the lids; the lids' opening, the iris and the pupil are drawn on it, and outside the opening it wears the coat
   const eye = [ell('head', L('head', ball), [EYE.ball + EYE.lift, EYE.ball + EYE.lift, EYE.ball + EYE.lift], 0)];
 
-  // the tongue: thick, lying in the trough of the lower jaw, its tip just over the lower teeth; a groove down its middle
-  const tongue = [
-    E('tongue', A(0.116, -0.0305), [0.036, 0.0058, 0.0145], 0.004, tilt),
-    E('tongue', A(0.15, -0.0262), [0.013, 0.0042, 0.014], 0.006, [0, 0, -16]),
-    cut(E('tongue', A(0.13, -0.0222), [0.03, 0.0022, 0.0012], 0, tilt), 0.002),
+  // the tongue: thick, cupped in the trough of the lower jaw, its tip just behind the lower front teeth; a groove down its middle
+  const tongueD = [
+    HE('tongue', [97, -26.5, 0], [30, 6, 15.5], 4),
+    // its tip lies over the lower front teeth and the lip and hangs a little past them when it is out
+    HE('tongue', [126, -22.5, 0], [13, 3.4, 11.5], 5, -10),
+    cut(HE('tongue', [107, -20.3, 0], [30, 2.4, 3.2], 0), mm(3)),
   ];
+  const tongue = tongueD.map(sized);
 
-  // the teeth: the lower incisors and canines and the first teeth behind them on the jaw, the upper canines and incisors under the lip
-  const teeth = [
-    E('jaw', A(0.1595, -0.0315), [0.0021, 0.0036, 0.0125], 0.0006, tilt),
-    ...both([C('jaw', A(0.152, -0.037, 0.016), A(0.1538, -0.0272, 0.017), 0.0028, 0.001, 0.0006)]),
-    ...both([E('jaw', A(0.141, -0.0315, 0.0195), [0.0038, 0.003, 0.0019], 0.0006, tilt)]),
-    ...both([E('jaw', A(0.131, -0.0315, 0.0205), [0.0038, 0.0028, 0.0019], 0.0006, tilt)]),
-    ...both([E('jaw', A(0.12, -0.0315, 0.021), [0.0042, 0.003, 0.002], 0.0006, tilt)]),
-    E('head', A(0.1635, -0.027), [0.002, 0.0038, 0.011], 0.0006, tilt),
-    ...both([C('head', A(0.1555, -0.025, 0.0195), A(0.1565, -0.0365, 0.02), 0.003, 0.001, 0.0006)]),
+  // the teeth: the lower incisors as one low row between two tall canines, two teeth behind them a side on the jaw; the upper
+  // canines under the lip (her upper front teeth stay behind it)
+  const teethD = [
+    HE('jaw', [127.5, -27.8, 0], [1.6, 3.4, 8.2], 0.5),
+    ...both([HC('jaw', [124.5, -33, 11.5], [126, -22.5, 12.6], 3, 1.5, 0.5)]),
+    ...both([HE('jaw', [115, -30, 12.5], [3.6, 2.6, 1.8], 0.5)]),
+    ...both([HE('jaw', [106, -30, 13], [3.8, 2.8, 1.9], 0.5)]),
+    ...both([HC('head', [118.5, -25, 15], [119, -31.5, 15.5], 2.9, 1.5, 0.5)]),
   ];
+  const teeth = teethD.map(sized);
 
   // the collar: a yellow ribbon collar with a repeating sun emblem, flat on the coat at the base of the neck and lost in the bib at
   // the throat; its buckle on her left, the ring for the lead beside it
@@ -365,12 +418,12 @@ export function surfacesOf(skeleton) {
     ear,
     cast,
     list: [
-      { name: 'head', shapes: skin, piece: 'head', falloff: 0.022, smooth: 3, part: PART.fur },
+      { name: 'head', shapes: skin, piece: 'head', falloff: 0.022 * HS, smooth: 3, part: PART.fur },
       { name: 'body', shapes: skin, piece: 'body', falloff: 0.03, smooth: 4, part: PART.fur },
-      { name: 'ear', shapes: ear, falloff: 0.03, smooth: 3, twin: true, part: PART.ear, wave: 1 },
+      { name: 'ear', shapes: ear, falloff: 0.03 * HS, smooth: 3, twin: true, part: PART.ear, wave: 1 },
       { name: 'eye', shapes: eye, mesh: (most) => eyeCap(skeleton, most), rigid: 'head', twin: true, part: PART.eye, tone: 'eye', lies: true },
       { name: 'tongue', shapes: tongue, rigid: 'tongue', hide: true, part: PART.plain, tone: 'tongue' },
-      { name: 'teeth', shapes: teeth, falloff: 0.0008, hide: true, part: PART.plain, tone: 'tooth' },
+      { name: 'teeth', shapes: teeth, falloff: 0.0008 * HEAD_SCALE, hide: true, part: PART.plain, tone: 'tooth' },
       { name: 'collar', shapes: collar, rigid: 'neck', hide: true, part: PART.plain, tone: 'collar' },
     ],
   };
@@ -378,7 +431,7 @@ export function surfacesOf(skeleton) {
 
 // The collar's ring: half its width, half the ribbon's, its radii toward the throat and across, how it is turned about Z in the neck's
 // space, how far its centre sits toward the throat from DIMS.collar, the emblems round it and the radius of one.
-export const COLLAR = { half: 0.0095, ribbon: 0.0068, rx: 0.063, rz: 0.0545, turn: -58, off: 0.0075, count: 18, emblem: 0.006 };
+export const COLLAR = { half: 0.0095, ribbon: 0.0068, rx: 0.063, rz: 0.049, turn: -58, off: 0.0075, count: 18, emblem: 0.006 };
 // its frame in the bind pose: centre c, axis a across the band, b toward the throat; the third axis is +Z, her right
 export function collarRing(skeleton) {
   const nk = restWorld(skeleton).neck;
@@ -443,35 +496,70 @@ export function eyeFrame() {
   return { n, a, u: [-a[2] * n[1], a[2] * n[0] - a[0] * n[2], a[0] * n[1]] };
 }
 
-// The right eye's cap as rings round the axis, just off the dome of the lids: a clean face to draw the eye on, in at most `budget` triangles.
+const SOCKET = 0.0106; // m at the design size: the socket's rim on the dome, a cell and a half inside the cap's rim
+// the opening is lower than it is wide, as the lids' is: under the lower lid the cap's band stands off the crease of the cheek
+const SOCKET_FLAT = 0.84;
+
+// The socket the head's skin leaves open under an eye's cap, as a ball in model space at the rest pose: its rim lies under the cap's outer band.
+function eyeSocket(skeleton) {
+  const c = eyeBall(skeleton);
+  const { n } = eyeFrame();
+  const Rd = EYE.ball + EYE.lid;
+  const rim = SOCKET * HS;
+  // a flat ball: where the brow and the cheek stand high over the lids the opening stays inside the cap's rim
+  const out = 0.006 * HS;
+  const far = Math.sqrt(Rd * Rd - rim * rim) + out;
+  return { c: [c[0] + n[0] * far, c[1] + n[1] * far, c[2] + n[2] * far], r: Math.hypot(rim, out) };
+}
+
+// The right eye's cap as rings round the axis, in at most `budget` triangles: the ball's face out to the lids' opening, the edge of the lids
+// standing over it by their thickness, and the lids out to the cap's rim. ball: how many of its first vertices are the ball's own.
+// A cap too coarse for that lies whole on the dome of the lids.
 function eyeCap(skeleton, budget) {
   const c = eyeBall(skeleton);
   const { n, a, u } = eyeFrame();
   const pos = [];
   const tris = [];
   const fine = budget >= 98;
-  const SEG = fine ? 14 : 12;
-  const R = EYE.ball + EYE.lift;
-  const most = (Math.asin(EYE.cap / R) * 180) / Math.PI;
-  const rings = fine ? [0, most * 0.28, most * 0.55, most * 0.8, most] : [0, most * 0.5, most];
-  const at = (deg, phi) => {
-    const t = (deg * Math.PI) / 180;
-    const cs = Math.cos(phi) * Math.sin(t);
-    const sn = Math.sin(phi) * Math.sin(t);
-    for (let k = 0; k < 3; k++) pos.push(c[k] + R * (Math.cos(t) * n[k] + cs * a[k] + sn * u[k]));
+  // round enough that the ball and the lids' edge show no corners when the eye is seen from the side
+  const SEG = fine ? 20 : 12;
+  const o = EYE.open;
+  const Rb = EYE.ball + EYE.lift;
+  const Rd = EYE.ball + EYE.lid + EYE.lift;
+  const put = (R, du, dv) => {
+    const w = Math.sqrt(Math.max(0, R * R - du * du - dv * dv));
+    for (let k = 0; k < 3; k++) pos.push(c[k] + n[k] * w + a[k] * du + u[k] * dv);
   };
-  at(0, 0);
-  for (let r = 1; r < rings.length; r++) for (let j = 0; j < SEG; j++) at(rings[r], (j / SEG) * 2 * Math.PI);
+  // the lids' opening at a share of its size, round the axis from the outer corner
+  const lidAt = (R, share, phi) => {
+    const sv = Math.sin(phi);
+    const du = share * o[0] * Math.cos(phi);
+    put(R, du, EYE.slant * du + share * (sv > 0 ? o[1] : o[2]) * sv);
+  };
+  const round = (R, r, phi) => put(R, r * Math.cos(phi), r * Math.sin(phi));
+  put(Rb, 0, 0);
+  const rings = fine ? 4 : 2;
+  for (let r = 1; r <= rings; r++) {
+    for (let j = 0; j < SEG; j++) {
+      const phi = (j / SEG) * 2 * Math.PI;
+      if (!fine) round(Rd, EYE.cap * (r === 1 ? 0.5 : 1), phi);
+      else if (r === 1) lidAt(Rb, 0.55, phi);
+      else if (r === 2) lidAt(Rb, 1, phi);
+      else if (r === 3) lidAt(Rd, 1.07, phi);
+      else round(Rd - EYE.lift - EYE.tuck, EYE.cap, phi); // the rim dips under the skin: no edge floats over it
+    }
+  }
   const id = (r, j) => 1 + (r - 1) * SEG + (j % SEG);
   // a x u points into the head, so the rings are wound against their own turn to face out
   for (let j = 0; j < SEG; j++) tris.push(0, id(1, j + 1), id(1, j));
-  for (let r = 1; r < rings.length - 1; r++) {
+  for (let r = 1; r < rings; r++) {
     for (let j = 0; j < SEG; j++) tris.push(id(r, j), id(r, j + 1), id(r + 1, j + 1), id(r, j), id(r + 1, j + 1), id(r + 1, j));
   }
-  return { pos, tris };
+  return { pos, tris, ball: fine ? 1 + 2 * SEG : 0, rim: fine ? 1 + 3 * SEG : Infinity };
 }
 
-// The eye at a point of the bind pose on its cap: out = [r, g, b (linear), roughness, catch light 0..1, open, rim].
+// The eye at a point of the bind pose on its cap: out = [r, g, b (linear), roughness, catch light 0..1, open, rim] and, where out is
+// long enough, [shut, lash]: a closed lid over the resting opening and the line of its lashes.
 // open: 1 where the eye shows between the lids, 0 where the cap wears the coat; rim: the dark skin of the lids' edges, over the coat.
 // lids: how far the upper and the lower lid stand open, [1, 1] at rest, [0, 0] shut.
 export function eyeAt(skeleton, x, y, z, out, lids = null) {
@@ -504,9 +592,16 @@ export function eyeAt(skeleton, x, y, z, out, lids = null) {
   }
   out[3] = TONES.eye.r;
   const g = EYE.light;
-  out[4] = open * (1 - smooth(g[2] * 0.35, g[2], Math.hypot(u + s * g[0], v - g[1])));
+  out[4] = open * (1 - smooth(g[2] * 0.15, g[2], Math.hypot(u + s * g[0], v - g[1])));
   out[5] = open;
   out[6] = (1 - smooth(EYE.rim * 0.5, EYE.rim, lidD)) * (1 - open);
+  if (out.length > 8) {
+    // how much a lid has closed over the opening the eye has at rest, and the line of the lashes once the lids are nearly shut
+    const rest = 1 - smooth(-0.1, 0.05, Math.hypot(u / o[0], vs / (vs > 0 ? o[1] : o[2])) - 1);
+    out[7] = rest * (1 - open);
+    const near = 1 - smooth(0.05, 0.3, lids ? Math.max(lids[0], lids[1]) : 1);
+    out[8] = out[7] * near * (1 - smooth(EYE.lash, 2 * EYE.lash, Math.abs(vs))) * (1 - smooth(0.8, 1, Math.abs(u) / o[0]));
+  }
   return out;
 }
 
@@ -660,9 +755,11 @@ export function hairLayers(skeleton) {
   const d = skeleton.dims;
   const A = (u, v, z = 0) => {
     const p = onHead(u, v, z);
-    return [hj[0] + p[0], hj[1] + p[1], p[2]];
+    const q = [hj[0] + p[0], hj[1] + p[1], p[2]];
+    q.head = true;
+    return q;
   };
-  const E = (c, r, rot = 0, m = false) => ({ c, r, rot, m });
+  const E = (c, r, rot = 0, m = false) => ({ c, r: c.head ? r.map((v) => v * HS) : r, rot, m });
   const M = (c, r, rot = 0) => E(c, r, rot, true);
   const tilt = -AXIS.tilt;
   const el = d.elbow;
@@ -754,7 +851,7 @@ function openness(F, p, n, h) {
 // ------------------------------------------------------------------ build
 // Triangles per surface and tier after decimation (twin surfaces: per side).
 export const TARGETS = {
-  desktop: { head: 2800, body: 1900, ear: 450, eye: 98, tongue: 110, teeth: 130, collar: 150 },
+  desktop: { head: 2800, body: 1900, ear: 450, eye: 140, tongue: 130, teeth: 130, collar: 150 },
   low: { head: 1250, body: 900, ear: 220, eye: 36, tongue: 50, teeth: 70, collar: 70 },
   // what casts her shadow: the outline only
   shadow: { outline: 290 },
@@ -830,13 +927,21 @@ export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
     tk.progress = s / all.length;
     const ts = now();
     let shapes = surf.shapes;
+    // under a cap fine enough to hold the ball and the lids' edge the head's skin is left open
+    if (surf.piece === 'head' && !outline && TARGETS[name].eye >= 98) {
+      const so = eyeSocket(skeleton);
+      const hj = restWorld(skeleton).head;
+      shapes = [...shapes];
+      for (const sz of [1, -1]) shapes.push(cut(ell('head', [so.c[0] - hj[0], so.c[1] - hj[1], sz * so.c[2] - hj[2]], [so.r, so.r * SOCKET_FLAT, so.r]), 0));
+    }
     if (surf.piece === 'head') shapes = [...shapes, keep(ell('head', made.cutC, made.cutR), 0)];
     if (surf.piece === 'body') shapes = [...shapes, cut(ell('head', made.cutC, made.cutR.map((r) => r - OVERLAP)), 0)];
     const { recs, F } = compile(shapes, skeleton, bind, null, outline ? SHADOW_INSET : 0);
     const fringed = !outline && surf.shapes.some((f) => f.fr);
     const core = !fringed ? null : surf.piece ? coreSkin : compile(surf.shapes.filter((f) => !f.fr), skeleton, bind, null, 0).F;
     if (due(tk)) yield* pause(tk);
-    const h = CELLS[name][surf.name] || 0.003;
+    // what hangs on the head is meshed as finely for its size as it was at the design size
+    const h = (CELLS[name][surf.name] || 0.003) * (['head', 'ear', 'tongue', 'teeth'].includes(surf.name) ? HS : 1);
     // the grid covers the piece only
     let span = recs;
     if (surf.piece === 'head') span = [{ op: 0, k: 0, bc: recs[recs.length - 1].origin, br: Math.max(...made.cutR) }];
@@ -845,11 +950,13 @@ export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
     let all3;
     let tc = ts;
     if (surf.mesh) {
-      ({ pos, tris: all3 } = surf.mesh(TARGETS[name][surf.name]));
-      // a cap that lies on the skin is laid onto it and stands just off it
+      const cap = surf.mesh(TARGETS[name][surf.name]);
+      pos = cap.pos;
+      all3 = cap.tris;
+      // a cap that lies on the skin is laid onto it and stands just off it; the ball's own vertices stay on the ball
       if (surf.lies) {
         pos = pos.slice();
-        for (let v = 0; v < pos.length; v += 3) {
+        for (let v = 3 * (cap.ball || 0); v < pos.length; v += 3) {
           for (let k = 0; k < 6; k++) {
             const dd = field(whole, pos[v], pos[v + 1], pos[v + 2], null);
             gradient(whole, pos[v], pos[v + 1], pos[v + 2], 0.0005, g);
@@ -857,9 +964,11 @@ export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
             pos[v + 1] -= g[1] * dd;
             pos[v + 2] -= g[2] * dd;
           }
-          pos[v] += g[0] * EYE.lift;
-          pos[v + 1] += g[1] * EYE.lift;
-          pos[v + 2] += g[2] * EYE.lift;
+          // the outer ring goes under the skin it was laid on, so that no line of sight passes under the cap's edge into the socket
+          const off = v >= 3 * cap.rim ? -EYE.tuck : EYE.lift;
+          pos[v] += g[0] * off;
+          pos[v + 1] += g[1] * off;
+          pos[v + 2] += g[2] * off;
         }
       }
     }

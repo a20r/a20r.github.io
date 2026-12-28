@@ -31,6 +31,11 @@ export const BONES = [
   { name: 'hindPawR', parent: 'shankR' },
 ];
 
+// Her head against her body: the head's forms and the head's own dimensions are written at a design size and made this much
+// smaller about the head joint. 1 gives the design size back; the head joint's height below is set for 0.75.
+export const HEAD_SCALE = 0.75;
+const hs = (v) => v.map((c) => c * HEAD_SCALE);
+
 // Joint places are [x, y] or [x, y, z] in the rest pose, model space; a z is for the right side and the left is its mirror.
 export const DIMS = {
   height: 0.34, // top of the coat at the withers
@@ -40,13 +45,13 @@ export const DIMS = {
   loin: [-0.085, 0.28], // the loin bends here against the pelvis
   chest: [0, 0.287], // the rib cage bends here against the loin
   neck: [0.125, 0.292], // foot of the neck, between the shoulders
-  head: [0.178, 0.334], // back of the skull
-  jaw: [0.027, -0.007], // the jaw's hinge, head space
-  tongue: [0.052, -0.017], // the tongue's root on the floor of the mouth, jaw space
-  ear: [0.03, 0.042, 0.043], // where an ear hangs from, head space
-  earMid: [0.002, -0.06, 0.012], // ear root to the ear's second bone
-  earTip: [0.002, -0.066, 0.01], // from there to the tip of the leather
-  tail: [-0.192, 0.287], // tail root
+  head: [0.178, 0.347], // back of the skull
+  jaw: hs([0.027, -0.007]), // the jaw's hinge, head space
+  tongue: hs([0.052, -0.017]), // the tongue's root on the floor of the mouth, jaw space
+  ear: hs([0.046, 0.045, 0.047]), // where an ear hangs from, head space
+  earMid: hs([0, -0.06, 0.017]), // ear root to the ear's second bone
+  earTip: hs([0, -0.064, 0.012]), // from there to the tip of the leather
+  tail: [-0.192, 0.279], // tail root
   tailStep: [[-0.06, 0.004], [-0.058, 0.018]], // tail1 to tail2, tail2 to tail3
   tailTip: [-0.058, 0.04], // tail3 to the end of the plume
   shoulder: [0.162, 0.238, 0.046], // shoulder joint: the upper arm turns here
@@ -58,10 +63,10 @@ export const DIMS = {
   hock: [-0.154, 0.078, 0.05], // the hind paw bone (metatarsus and paw) turns here
   hindPad: [-0.142, 0, 0.05],
   padRadius: 0.025, // half the width of a paw on the ground
-  eye: [0.0864, 0.019, 0.0356], // centre of an eye's opening on the skin, head space
-  nose: [0.1557, -0.0036], // tip of the nose, head space
-  mouth: [0.146, -0.027], // between the lips at the front, head space
-  crown: [0.038, 0.083], // top of the skull's coat, head space
+  eye: hs([0.0867, 0.019, 0.0358]), // centre of an eye's opening on the ball, head space
+  nose: hs([0.1545, 0.002]), // tip of the nose, head space
+  mouth: hs([0.1415, -0.028]), // between the lips at the front, head space
+  crown: hs([0.05, 0.0715]), // top of the skull's coat, head space
   collar: [0.03, 0.02], // centre of the collar's ring round the neck, neck space
   withers: [0.09, 0.057], // top of the coat over the shoulders, chest space
   sit: [-0.045, -0.085, 0.03], // what rests on the ground when she sits, pelvis space
@@ -145,7 +150,7 @@ export function pointsFor(dims = DIMS) {
     collar: P('neck', [d.collar[0], d.collar[1], 0]),
     withers: P('chest', [d.withers[0], d.withers[1], 0]),
     tailTip: P('tail3', [d.tailTip[0], d.tailTip[1], 0]),
-    tongueTip: P('tongue', [0.063, -0.004, 0]),
+    tongueTip: P('tongue', hs([0.0495, -0.0035, 0])),
   };
   for (const [s, k] of [['L', -1], ['R', 1]]) {
     out['eye' + s] = P('head', side(d.eye, k));

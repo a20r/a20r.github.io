@@ -1,9 +1,10 @@
 // Owner: fiona wire. Fiona in the trail scene: her figure and her coat of hair cards, the follower that runs her behind the bike and the gait that
 // poses her each frame, her shadow and the shade under her, and what the cameras read of her.
 
-import { BufferAttribute, BufferGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
+import { BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, SRGBColorSpace, Texture } from 'three';
 import { createSkeleton, createPose } from './dog/skeleton.js';
 import { figureSteps } from './dog/figure.js';
+import { ATLAS } from './dog/atlas.js';
 import { furSteps } from './dog/fur.js';
 import { createFollow } from './dog/follow.js';
 import { createGait, FOLLOW } from './dog/gait.js';
@@ -13,6 +14,8 @@ const KEEP = 0.8; // m she keeps from the active camera
 const SHARE = 0.6; // of her progress line: the figure and its outline
 const COAT = 0.25; // of her progress line: the hair cards; the follower's ground takes the rest
 const COAT_STEPS = 260; // about as many steps as the cards take to grow, for the progress line
+const COAT_TRIES = 3; // loads of the baked coat before she keeps the painted one
+const COAT_WAIT = 5000; // ms after a failed load before the next
 // her trunk as spheres for the cameras to keep out of: bone, centre in the bone's space and radius, all in withers heights
 const BODY = [['pelvis', [-0.03, -0.2, 0], 0.47], ['chest', [0.24, -0.24, 0], 0.5]];
 const HEAD = 0.34; // withers heights, the sphere round the point between her eyes
@@ -72,42 +75,170 @@ export function dogFollow({ course, scatter = null }) {
   return follow;
 }
 
+// Whether this browser turns a bitmap upside down when asked to: one that ignores the request would hand the coat in upside down.
+async function flipsBitmaps() {
+  try {
+    const probe = await createImageBitmap(new ImageData(new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 255, 255]), 1, 2), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 2;
+    const context = canvas.getContext('2d');
+    context.drawImage(probe, 0, 0);
+    probe.close();
+    return context.getImageData(0, 0, 1, 1).data[2] > 128;
+  } catch (error) {
+    return false;
+  }
+}
+
+// The baked coat of a tier: the image beside the dog modules (atlas.js names it), baked from reference photographs of the dog. It is fetched
+// and decoded away from the frame and handed to the figure when it is there, as a new value of a uniform both her programs have had from
+// their first compile: no program is made and nothing compiles. Until then, without the file and under node she wears the painted coat.
+// state: 'none' | 'loading' | 'ready' | 'failed'; ready: a promise of whether the baked coat is on her. url: another image, for a lab.
+// A load that fails leaves the state at 'none' and is tried again when she is next shown, a few times and not at once: a dropped
+// connection is not the end of her coat. After the last try the state is 'failed'.
+export function createDogCoat(figure, tier, { url = null } = {}) {
+  const size = ATLAS.size[tier] || ATLAS.size.desktop;
+  const coat = { state: 'none', size, texture: null, ready: null, load, release, dispose };
+  let image = null;
+  let gone = false;
+  let tries = 0;
+  let after = 0;
+
+  // bottom row first on the GPU, as the layout counts v; straight alpha, since the alpha is the cover and the colour runs on under it
+  function textureOf(source, flip) {
+    const texture = new Texture(source);
+    texture.name = 'dogCoat';
+    texture.colorSpace = SRGBColorSpace;
+    texture.flipY = flip;
+    texture.premultiplyAlpha = false;
+    texture.wrapS = ClampToEdgeWrapping;
+    texture.wrapT = ClampToEdgeWrapping;
+    texture.magFilter = LinearFilter;
+    texture.minFilter = LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.anisotropy = 4;
+    texture.needsUpdate = true;
+    return texture;
+  }
+
+  async function fetched() {
+    const response = await fetch(url || new URL(`./dog/${ATLAS.file(size)}`, import.meta.url));
+    if (!response.ok) throw new Error(`${ATLAS.file(size)}: ${response.status}`);
+    const blob = await response.blob();
+    if (typeof createImageBitmap === 'function' && (await flipsBitmaps())) {
+      // decoded off the main thread and already turned: the upload is one copy
+      image = await createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+      return textureOf(image, false);
+    }
+    // an image element, decoded before it is used; the renderer turns it at the upload
+    const element = new Image();
+    const address = URL.createObjectURL(blob);
+    try {
+      element.src = address;
+      await element.decode();
+    } finally {
+      URL.revokeObjectURL(address);
+    }
+    image = element;
+    return textureOf(element, true);
+  }
+
+  function load() {
+    if (coat.state !== 'none' || gone || typeof document === 'undefined' || typeof fetch !== 'function') return coat.ready;
+    if (tries >= COAT_TRIES || performance.now() < after) return coat.ready;
+    tries++;
+    coat.state = 'loading';
+    coat.ready = fetched().then((texture) => {
+      const wide = image.width || image.naturalWidth;
+      if (gone || wide !== size) {
+        texture.dispose();
+        if (image.close) image.close();
+        image = null;
+        if (!gone) throw new Error(`${ATLAS.file(size)}: ${wide} texels wide, the layout wants ${size}`);
+        return false;
+      }
+      coat.texture = texture;
+      coat.state = 'ready';
+      figure.setAtlas(texture);
+      return true;
+    }).catch((error) => {
+      coat.state = tries < COAT_TRIES && !gone ? 'none' : 'failed';
+      after = performance.now() + COAT_WAIT;
+      console.warn('trail dog: the baked coat did not load, she wears the painted one', error);
+      return false;
+    });
+    return coat.ready;
+  }
+
+  // Hands the renderer its copy back and keeps the decoded image: the texture is sent again at the next draw, as after a lost context.
+  function release() {
+    if (coat.texture) coat.texture.dispose();
+  }
+
+  function dispose() {
+    gone = true;
+    figure.setAtlas(null);
+    if (coat.texture) coat.texture.dispose();
+    if (image && image.close) image.close();
+    coat.texture = null;
+    image = null;
+    coat.state = 'none';
+  }
+
+  return coat;
+}
+
 // Builds her in steps for the trail's pacer: yields her progress 0..1, returns the dog.
 // course, scatter: the trail's; tier: 'desktop' | 'phone' | 'low'; view: createDogView(), which the cameras were given; follow: dogFollow(), made here if not given.
 export function* dogSteps({ course, scatter = null, tier = 'desktop', view = createDogView(), follow = dogFollow({ course, scatter }) }) {
   const skeleton = createSkeleton();
   // the low tier has no shadow map: no outline to cast with
   const casts = tier !== 'low';
-  const steps = figureSteps({ skeleton, tier, outline: casts });
   let figure = null;
-  let pass = 0;
-  let before = 0;
-  for (;;) {
-    const step = steps.next();
-    if (step.done) {
-      figure = step.value;
-      break;
-    }
-    // the figure's surfaces count up from 0, then its outline does again
-    const done = +step.value || 0;
-    if (done < before) pass++;
-    before = done;
-    yield SHARE * (casts ? (Math.min(pass, 1) + done) / 2 : done);
-  }
-  yield SHARE;
-  // her coat of hair cards, grown on the figure just made and skinned by its bones
-  const growing = furSteps({ figure, tier, seed: course.seed });
+  let coat = null;
   let fur = null;
-  for (let n = 1; ; n++) {
-    const step = growing.next();
-    if (step.done) {
-      fur = step.value;
-      break;
+  let made = false;
+  try {
+    const steps = figureSteps({ skeleton, tier, outline: casts });
+    let pass = 0;
+    let before = 0;
+    for (;;) {
+      const step = steps.next();
+      if (step.done) {
+        figure = step.value;
+        break;
+      }
+      // the figure's surfaces count up from 0, then its outline does again
+      const done = +step.value || 0;
+      if (done < before) pass++;
+      before = done;
+      yield SHARE * (casts ? (Math.min(pass, 1) + done) / 2 : done);
     }
-    yield SHARE + COAT * Math.min(n / COAT_STEPS, 1);
+    yield SHARE;
+    // the baked coat is asked for when she is first shown, not here: a dog that is built and never seen fetches and decodes nothing
+    coat = createDogCoat(figure, tier);
+    // her coat of hair cards, grown on the figure just made and skinned by its bones
+    const growing = furSteps({ figure, tier, seed: course.seed });
+    for (let n = 1; ; n++) {
+      const step = growing.next();
+      if (step.done) {
+        fur = step.value;
+        break;
+      }
+      yield SHARE + COAT * Math.min(n / COAT_STEPS, 1);
+    }
+    yield SHARE + COAT;
+    for (const done of follow.prepare(ROWS)) yield SHARE + COAT + (1 - SHARE - COAT) * (+done || 0);
+    made = true;
+  } finally {
+    // a build that is given up half way (the trail was left while she was made) hands back what it had made
+    if (!made) {
+      if (fur) fur.dispose();
+      if (coat) coat.dispose();
+      if (figure) figure.dispose();
+    }
   }
-  yield SHARE + COAT;
-  for (const done of follow.prepare(ROWS)) yield SHARE + COAT + (1 - SHARE - COAT) * (+done || 0);
   const gait = createGait({ skeleton, surface: follow.surface, course, seed: course.seed });
   const pose = createPose(skeleton);
   const shadow = figure.outline ? createRiderShadow({ outline: figure.outline, skeleton: figure.skeleton, name: 'trail-dog-shadow' }) : null;
@@ -259,6 +390,8 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
     fur.update(dt, pose, gait.world, wind, clock);
     seen();
     shaded();
+    // a baked coat whose load failed is asked for again while she is in view, after its wait: the loader counts the tries
+    if (coat.state === 'none' && group.visible) coat.load();
   }
 
   // By the bike as it stands, with her seed and clocks from the start: after a spawn, and when she is shown again. camera: as for update; at a stop she sits on its side.
@@ -284,6 +417,8 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
 
   function show(on) {
     if (on && !group.visible) fur.reset();
+    // the baked coat is asked for when she first comes into view, and again there if a load failed
+    if (on && coat.state === 'none') coat.load();
     group.visible = !!on;
     shade.mesh.visible = !!on;
     view.shown = !!on;
@@ -293,6 +428,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   function release() {
     figure.release();
     fur.release();
+    coat.release();
     if (shadow) shadow.release();
     shade.geometry.dispose();
     shade.material.dispose();
@@ -301,8 +437,9 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   // Out of the scene with her buffers, programs and bone texture; the same objects are sent again at the next entry.
   function leave() {
     figure.dispose();
-    // the cards stay on her: the same coat is sent again at the next entry
+    // the cards stay on her: the same coat is sent again at the next entry, and so is the baked one
     fur.release();
+    coat.release();
     if (shadow) {
       if (shadow.group.parent) shadow.group.parent.remove(shadow.group);
       shadow.release();
@@ -316,11 +453,12 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
   function dispose() {
     leave();
     fur.dispose();
+    coat.dispose();
     if (shadow) shadow.dispose();
   }
 
   const dog = {
-    group, shade: shade.mesh, shadow, fur, materials: [...figure.materials, fur.material], view, state, follow, gait, pose, skeleton,
+    group, shade: shade.mesh, shadow, fur, coat, materials: [...figure.materials, fur.material], view, state, follow, gait, pose, skeleton,
     update, restart, frame, show, release, leave, dispose,
     // whether the sun casts her outline this frame: without it the shade under her is darker
     set cast(on) { alone = !on || !shadow; },
