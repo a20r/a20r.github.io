@@ -15,7 +15,7 @@ const BODY = [['pelvis', [-0.03, -0.2, 0], 0.47], ['chest', [0.24, -0.24, 0], 0.
 const HEAD = 0.34; // withers heights, the sphere round the point between her eyes
 const ROWS = 50; // rows of the follower's ground filled between two looks at the clock
 // the shade under her: half length and half width in body lengths, darkening with a shadow map and without one, m over the ground, m off the ground at which it is gone
-const SHADE = { along: 1.05, across: 0.5, cast: 0.42, alone: 0.6, lift: 0.015, gone: 0.4, segments: 16 };
+const SHADE = { along: 0.72, across: 0.38, core: 0.55, cast: 0.5, alone: 0.65, lift: 0.02, gone: 0.4, segments: 16 };
 // places in view.at
 const X = 0, Y = 1, Z = 2, HEADING = 3, S = 4, D = 5, SPEED = 6, SIDE = 7;
 
@@ -37,10 +37,10 @@ function createShade(length) {
     const next = (k + 1) % n;
     for (let ring = 0; ring < 2; ring++) {
       const v = 1 + ring * n + k;
-      const r = ring ? 1 : 0.5;
+      const r = ring ? 1 : SHADE.core;
       position[v * 3] = r * Math.cos(a);
       position[v * 3 + 2] = r * Math.sin(a);
-      colour[v * 4 + 3] = ring ? 0 : 0.5;
+      colour[v * 4 + 3] = ring ? 0 : 0.8;
     }
     index.push(0, 1 + next, 1 + k, 1 + k, 1 + next, 1 + n + next, 1 + k, 1 + n + next, 1 + n + k);
   }
