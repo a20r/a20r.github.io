@@ -223,7 +223,7 @@ const RIM = `
 // black in full light and never turns brown; the nose's leather likewise.
 const MATTE = `
 	float dogDark = 1.0 - smoothstep( 0.01, 0.1, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
-	vec3 dogSheen = mix( mix( 1.0, 0.45, dogDark ), mix( 0.28, 0.15, dogDark ), dogFur ) * mix( vec3( 1.0 ), vec3( 0.45, 0.64, 1.0 ), dogDark );
+	vec3 dogSheen = mix( mix( 1.0, 0.45, dogDark ), mix( 0.28, 0.36, dogDark ), dogFur ) * mix( vec3( 1.0 ), vec3( 0.6, 0.75, 1.0 ), dogDark );
 	reflectedLight.directSpecular *= dogSheen;
 	reflectedLight.indirectSpecular *= dogSheen;
 `;

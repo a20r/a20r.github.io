@@ -67,12 +67,12 @@ const WITH_DOG = {
   chaseLow: { slot: { gap: 1.6, side: 0.5, wander: false }, portrait: { frame: 0.36 } },
   fiona: { slot: { gap: 1.9, side: 0.5, wander: false } },
   wheel: { slot: { gap: 1.2, side: 0.7, wander: false }, portrait: { frame: 0.42 } },
-  side: { slot: { gap: 1, side: 0.5, wander: false }, portrait: { aim: -0.7, fov: 60 } },
-  sideUphill: { slot: { gap: 1, side: -0.5, wander: false }, portrait: { aim: -0.7, fov: 60 } },
+  side: { slot: { gap: 1, side: 0.5, wander: false }, portrait: { aim: -0.9, fov: 66 } },
+  sideUphill: { slot: { gap: 1, side: -0.5, wander: false }, portrait: { aim: -0.9, fov: 66 } },
 };
 // the locked-off cameras see her on their own side of the bike
 CAMERAS.forEach((c) => {
-  WITH_DOG[c.id] = { slot: { gap: 1.2, side: c.d < 0 ? -0.5 : 0.5, wander: false }, portrait: { aim: -0.7, fov: c.fov + 29 } };
+  WITH_DOG[c.id] = { slot: { gap: 1.2, side: c.d < 0 ? -0.5 : 0.5, wander: false }, portrait: { aim: -0.9, fov: c.fov + 34 } };
 });
 // shot.dog: the shot as it is taken with her shown, whole, so the camera math reads one object; shot.slot: her slot under it
 for (const id in SHOTS) {
