@@ -39,9 +39,9 @@ const deg = (r) => (r * 180) / Math.PI;
 const mm = (m) => `${(m * 1000).toFixed(1)} mm`;
 
 // The follower and the gait behind a scripted bike: at(t) gives { s, speed } and, if not riding, the phase.
-function behind(at, { ground = null, tune = QUIET, seed = 1, from = 0 } = {}) {
+function behind(at, { ground = null, tune = QUIET, seed = 1, from = 0, gait: own = null } = {}) {
   const dog = createFollow({ course, tune, ground });
-  const gait = createGait({ skeleton, surface: dog.surface, course, seed });
+  const gait = createGait({ skeleton, surface: dog.surface, course, seed, tune: own });
   const pose = createPose(skeleton);
   const bike = { s: 0, speed: 0, phase: 'riding', lean: 0, air: false };
   const w = { dog, st: dog.state, gait, pose, bike, time: from };
@@ -69,6 +69,17 @@ function behind(at, { ground = null, tune = QUIET, seed = 1, from = 0 } = {}) {
 }
 
 const steady = (v, s0 = 100) => (t) => ({ s: s0 + v * t, speed: v });
+// how far a series rises and falls within `seconds`, on average over the run
+const within = (a, seconds) => {
+  const n = Math.round(seconds / DT);
+  let sum = 0, count = 0;
+  for (let i = 0; i + n <= a.length; i += n) {
+    const part = a.slice(i, i + n);
+    sum += Math.max(...part) - Math.min(...part);
+    count++;
+  }
+  return sum / count;
+};
 const flat = () => 0;
 const tilt = (grade) => (s) => grade * (s - 100);
 const stopping = (t) => (t < 4 ? { s: 100 + 7 * t, speed: 7 } : t < 6 ? { s: 128 + 7 * (t - 4) - 1.75 * (t - 4) ** 2, speed: 7 - 3.5 * (t - 4) } : { s: 135, speed: 0, phase: 'settling' });
@@ -81,7 +92,7 @@ function meter(w) {
   const sd = [0, 0], g3 = new Float64Array(3);
   const m = {
     frames: 0, bad: 0, drift: 0, under: 0, off: 0, limit: 0, stretch: 0, speed: 0, change: 0, spring: 0, where: {},
-    upper: [[0, 0], [0, 0]], downs: [0, 0, 0, 0, 0], duty: [0, 0, 0, 0], pairs: 0, eye: [Infinity, -Infinity], chest: [Infinity, -Infinity], changes: [], lastChange: -9, since: 0,
+    upper: [[0, 0], [0, 0]], downs: [0, 0, 0, 0, 0], duty: [0, 0, 0, 0], pairs: 0, eye: [Infinity, -Infinity], chest: [Infinity, -Infinity], eyes: [], chests: [], changes: [], lastChange: -9, since: 0,
   };
   const note = (key, value, extra = '') => {
     if (value > m[key]) {
@@ -161,6 +172,8 @@ function meter(w) {
       const e = gait.eye[1] - st.y, ch = pw.wp[ix.chest][1];
       m.eye = [Math.min(m.eye[0], e), Math.max(m.eye[1], e)];
       m.chest = [Math.min(m.chest[0], ch), Math.max(m.chest[1], ch)];
+      m.eyes.push(e);
+      m.chests.push(ch);
     }
   };
   // what holds on any ground at any gait
@@ -223,8 +236,8 @@ test('trail dog gait: a gallop on flat ground at 5, 7 and 9 m/s keeps its paws p
     assert.ok(m.downs[0] / m.frames > 0.1, `${what}: in the air ${(100 * m.downs[0] / m.frames).toFixed(0)} % of the time`);
     assert.equal(m.downs[4], 0, `${what}: never all four paws down`);
     for (let k = 0; k < 4; k++) assert.ok(m.duty[k] / m.frames > 0.08 && m.duty[k] / m.frames < 0.4, `${what}: ${LEGS[k]} down ${(100 * m.duty[k] / m.frames).toFixed(0)} % of the time`);
-    // her head rides steadier than her chest
-    const eye = m.eye[1] - m.eye[0], chest = m.chest[1] - m.chest[0];
+    // her head rides steadier than her chest: within a stride, for over the whole run it also turns to what she looks at
+    const eye = within(m.eyes, 0.2), chest = within(m.chests, 0.2);
     assert.ok(eye < 0.03 && eye < chest, `${what}: her eye rises and falls ${mm(eye)}, her chest ${mm(chest)}`);
     t.diagnostic(`${what}: ${m.line()}; eye ${mm(eye)}, chest ${mm(chest)}; in the air ${(100 * m.downs[0] / m.frames).toFixed(0)} %`);
   }
@@ -411,31 +424,310 @@ test('trail dog gait: her head turns to the point the follower gives, within its
   assert.ok(back / n > 0.4, `her ears stream back ${(back / n).toFixed(2)} rad at a gallop`);
 });
 
-test('trail dog gait: her tail wags through a run and through a wait', () => {
-  // the tail's first bone swings side to side about its mean
-  const swing = (w, seconds) => {
-    let lo = Infinity, hi = -Infinity, turns = 0, last = 0, mean = 0, n = 0;
-    const ys = [];
-    w.run(seconds, DT, () => ys.push(turned(poseWorld(skeleton, w.pose).wq[ix.tail2], [-1, 0, 0])[2]));
-    for (const y of ys) mean += y / ys.length;
-    for (const y of ys) {
-      lo = Math.min(lo, y);
-      hi = Math.max(hi, y);
-      const side = y > mean ? 1 : -1;
-      if (side !== last) turns++;
-      last = side;
-      n++;
+test('trail dog gait: her tail wags in bursts through a run and through a wait, and rides the stride at a gallop', (t) => {
+  // the tail's second bone second by second: how far it sweeps from side to side, how often it turns back in the seconds it wags, how far it rises and falls
+  const sweep = (w, seconds) => {
+    const ys = [], ups = [];
+    w.run(seconds, DT, () => {
+      const v = turned(poseWorld(skeleton, w.pose).wq[ix.tail2], [-1, 0, 0]);
+      ys.push(v[2]);
+      ups.push(v[1]);
+    });
+    let wags = 0, rests = 0, turns = 0;
+    for (let i = 60; i <= ys.length; i += 60) {
+      const part = ys.slice(i - 60, i);
+      const reach = Math.max(...part) - Math.min(...part);
+      const mean = part.reduce((s, v) => s + v, 0) / 60;
+      if (reach < 0.2) rests++;
+      if (reach < 0.35) continue;
+      wags++;
+      for (let j = 1; j < 60; j++) if (part[j] > mean !== part[j - 1] > mean) turns++;
     }
-    return { reach: hi - lo, rate: turns / 2 / seconds };
+    return { reach: Math.max(...ys) - Math.min(...ys), wags, rests, rate: turns / 2 / Math.max(1, wags), lift: within(ups, 0.2) };
   };
   const run = behind(steady(7), { ground: flat });
   run.run(3);
-  const a = swing(run, 3);
-  assert.ok(a.reach > 0.25 && a.rate > 3 && a.rate < 9, `at a gallop her tail swings ${a.reach.toFixed(2)} across, ${a.rate.toFixed(1)} times a second`);
+  const a = sweep(run, 24);
+  assert.ok(a.reach > 0.25 && a.wags >= 3 && a.rate > 3 && a.rate < 9, `at a gallop her tail swings ${a.reach.toFixed(2)} across, wagging in ${a.wags} of 24 seconds, ${a.rate.toFixed(1)} times a second`);
+  assert.ok(a.rests >= 3, `at a gallop her tail is carried without a wag in ${a.rests} of 24 seconds`);
+  assert.ok(a.lift > 0.04, `within a stride her tail rises and falls ${a.lift.toFixed(3)}`);
   const sit = behind(stopping, { ground: flat });
   sit.run(9);
-  const b = swing(sit, 4);
-  assert.ok(b.reach > 0.25 && b.rate > 1.5 && b.rate < 6, `sitting her tail sweeps ${b.reach.toFixed(2)} across, ${b.rate.toFixed(1)} times a second`);
+  const b = sweep(sit, 24);
+  assert.ok(b.reach > 0.25 && b.wags >= 5 && b.rests >= 3 && b.rate > 1.5 && b.rate < 6, `sitting her tail sweeps ${b.reach.toFixed(2)} across in ${b.wags} of 24 seconds and lies still in ${b.rests}, ${b.rate.toFixed(1)} times a second`);
+  t.diagnostic(`gallop: reach ${a.reach.toFixed(2)}, wags ${a.wags} s, rests ${a.rests} s, ${a.rate.toFixed(1)} /s, lift ${a.lift.toFixed(3)}; sitting: reach ${b.reach.toFixed(2)}, wags ${b.wags} s, rests ${b.rests} s, ${b.rate.toFixed(1)} /s`);
+});
+
+// ------------------------------------------------------------------ no two strides alike
+
+const spread = (a) => {
+  const mean = a.reduce((s, v) => s + v, 0) / a.length;
+  const sd = Math.sqrt(a.reduce((s, v) => s + (v - mean) ** 2, 0) / a.length);
+  let near = 0;
+  for (let i = 1; i < a.length; i++) near += Math.abs(a[i] - a[i - 1]) / (a.length - 1);
+  return { mean, sd, cv: sd / mean, near: near / mean };
+};
+// how alike a series is to itself `lag` samples on: 1 for a loop
+const alike = (a, lag) => {
+  const n = a.length - lag;
+  let ma = 0, mb = 0;
+  for (let i = 0; i < n; i++) {
+    ma += a[i] / n;
+    mb += a[i + lag] / n;
+  }
+  let ab = 0, aa = 0, bb = 0;
+  for (let i = 0; i < n; i++) {
+    ab += (a[i] - ma) * (a[i + lag] - mb);
+    aa += (a[i] - ma) ** 2;
+    bb += (a[i + lag] - mb) ** 2;
+  }
+  return ab / Math.sqrt(aa * bb);
+};
+const SAME = { vary: { amount: 0 } }; // every stride alike, for the follower and for the gait
+
+// A gallop at 7 m/s on flat ground measured stride by stride: where and when each paw lands in her own frame, how high it was carried, one paw's height every frame.
+function strides(seconds, options) {
+  const w = behind(steady(7), { ground: flat, ...options });
+  w.run(4);
+  const land = [[], [], [], []], top = [[], [], [], []], when = [[], [], [], []], height = [];
+  const was = [1, 1, 1, 1], peak = [0, 0, 0, 0];
+  w.run(seconds, DT, () => {
+    const c = Math.cos(w.st.heading), s = Math.sin(w.st.heading);
+    for (let k = 0; k < 4; k++) {
+      const on = w.gait.feet[k * 4 + 3] === 1;
+      if (on && !was[k]) {
+        const dx = w.gait.feet[k * 4] - w.st.x, dz = w.gait.feet[k * 4 + 2] - w.st.z;
+        land[k].push([dx * c - dz * s, dx * s + dz * c]);
+        top[k].push(peak[k]);
+        when[k].push(w.time);
+        peak[k] = 0;
+      }
+      if (!on) peak[k] = Math.max(peak[k], w.gait.feet[k * 4 + 1] - w.st.y);
+      was[k] = on ? 1 : 0;
+    }
+    height.push(w.gait.feet[1] - w.st.y);
+  });
+  const periods = when[2].slice(1).map((v, i) => v - when[2][i]);
+  // which paw of a pair lands second, stride by stride: the lead
+  const lead = (a, b) => when[a].map((ta) => {
+    const tb = when[b].reduce((best, v) => (Math.abs(v - ta) < Math.abs(best - ta) ? v : best), Infinity);
+    return tb > ta ? 1 : -1;
+  });
+  const fore = lead(0, 1), hind = lead(2, 3);
+  const changes = (a) => a.reduce((n, v, i) => n + (i && v !== a[i - 1] ? 1 : 0), 0);
+  const n = Math.min(fore.length, hind.length);
+  let rotary = 0;
+  for (let i = 0; i < n; i++) if (fore[i] !== hind[i]) rotary++;
+  return { w, land, top, when, height, periods, fore: changes(fore), hind: changes(hind), rotary: rotary / n };
+}
+
+test('trail dog gait: no two strides are alike: every stride has its own time, each paw its own place and lift, the leads change, and a stride on she is not where she was', (t) => {
+  const r = strides(30);
+  r.w.m.check('30 s of gallop', { drift: 0.002, under: 0.001, speed: 90 });
+  const p = spread(r.periods);
+  // each stride's time: a spread of 6 to 12 % is the aim, and neighbours near each other but not the same
+  assert.ok(p.cv > 0.04 && p.cv < 0.14, `stride times spread ${(100 * p.cv).toFixed(1)} % about ${p.mean.toFixed(3)} s`);
+  assert.ok(p.near > 0.02 && p.near < p.cv * 1.3, `neighbouring strides differ ${(100 * p.near).toFixed(1)} % in time: more than nothing, less than strangers would`);
+  for (let k = 0; k < 4; k++) {
+    const x = spread(r.land[k].map((v) => v[0] + 1)), z = spread(r.land[k].map((v) => v[1] + 1)), lift = spread(r.top[k]);
+    assert.ok(x.sd > 0.006 && x.sd < 0.05, `${LEGS[k]} lands ${mm(x.sd)} about its place along her`);
+    assert.ok(z.sd > 0.003 && z.sd < 0.03, `${LEGS[k]} lands ${mm(z.sd)} about its place across her`);
+    assert.ok(lift.cv > 0.05 && lift.cv < 0.4, `${LEGS[k]} is carried ${mm(lift.mean)} high, spread ${(100 * lift.cv).toFixed(0)} %`);
+  }
+  // the gallop is rotary most of the time; the leads change every few strides, the hind after the fore
+  assert.ok(r.fore >= 3 && r.hind >= 3, `the fore lead changes ${r.fore} times in 30 s, the hind ${r.hind} times`);
+  assert.ok(r.rotary > 0.6 && r.rotary < 0.98, `${(100 * r.rotary).toFixed(0)} % of her strides are rotary`);
+  // one stride on, a paw is not where it was: a loop would give 1
+  const lag = Math.round(p.mean / DT);
+  const loop = alike(r.height, lag);
+  assert.ok(loop < 0.9, `a front paw's height is ${loop.toFixed(3)} alike one stride on`);
+  // with her variation off it is a loop: so it is the variation that breaks it
+  const same = strides(12, { tune: { ...QUIET, ...SAME }, gait: SAME });
+  const q = spread(same.periods);
+  const again = alike(same.height, Math.round(q.mean / DT));
+  assert.ok(q.cv < 0.02 && again > 0.93 && same.fore === 0, `without variation: stride times spread ${(100 * q.cv).toFixed(2)} %, a paw ${again.toFixed(3)} alike a stride on, ${same.fore} changes of lead`);
+  t.diagnostic(`stride ${p.mean.toFixed(3)} s cv ${(100 * p.cv).toFixed(1)} %, neighbours ${(100 * p.near).toFixed(1)} %; leads ${r.fore}/${r.hind}, rotary ${(100 * r.rotary).toFixed(0)} %; paw alike a stride on ${loop.toFixed(3)} (off: ${again.toFixed(3)})`);
+});
+
+test('trail dog gait: on the trail itself, with her whims and her variation, no paw jumps: in her own frame a pad moves no faster than a swing takes it', (t) => {
+  const w = behind(steady(7), { tune: FOLLOW });
+  w.run(2);
+  const dt = 1 / 240;
+  let last = null, most = 0, where = '';
+  w.run(25, dt, () => {
+    const c = Math.cos(w.st.heading), s = Math.sin(w.st.heading);
+    const now = [];
+    for (let k = 0; k < 4; k++) {
+      const dx = w.gait.feet[k * 4] - w.st.x, dz = w.gait.feet[k * 4 + 2] - w.st.z;
+      now.push([dx * c - dz * s, w.gait.feet[k * 4 + 1] - w.st.y, dx * s + dz * c]);
+      if (!last) continue;
+      const v = Math.hypot(now[k][0] - last[k][0], now[k][1] - last[k][1], now[k][2] - last[k][2]) / dt;
+      if (v > most) {
+        most = v;
+        where = `${LEGS[k]} at ${w.st.s.toFixed(1)} m, ${w.st.mode} ${w.st.event}`;
+      }
+    }
+    last = now;
+  });
+  // the drawn ground: its small stones round a pad's edge by a millimetre or two; frames this short see a joint's quickest moment
+  w.m.check('the trail at 7 m/s', { under: 0.004, speed: 180 });
+  // a swing at this speed takes a pad about 20 m/s at its quickest; a paw thrown back into its swing shows as 30 and more
+  assert.ok(most < 26, `a pad moves ${most.toFixed(1)} m/s in her own frame (${where})`);
+  t.diagnostic(`the trail at 7 m/s: ${w.m.line()}; quickest pad ${most.toFixed(1)} m/s (${where})`);
+});
+
+test('trail dog gait: her seed gives her strides: the same seed the same ones, another seed others, behind the same follower', () => {
+  const a = strides(8, { seed: 3 }), b = strides(8, { seed: 3 }), c = strides(8, { seed: 4 });
+  assert.deepEqual(a.land, b.land);
+  assert.deepEqual(a.top, b.top);
+  let far = 0;
+  for (let i = 0; i < Math.min(a.land[0].length, c.land[0].length); i++) far = Math.max(far, Math.abs(a.land[0][i][0] - c.land[0][i][0]));
+  assert.ok(far > 0.005, `another seed puts a front paw down up to ${mm(far)} from where this one does`);
+});
+
+test('trail dog gait: a slow trot keeps a paw on the ground, a fast one flies, and her paws are down for half a stride at a slow trot and more at a walk', (t) => {
+  const share = (v, mode) => {
+    const w = behind(steady(v), { ground: flat });
+    w.run(4);
+    const before = [...w.m.downs], duty = [...w.m.duty], frames = w.m.frames;
+    w.run(6);
+    assert.equal(w.st.mode, mode, `${v} m/s`);
+    w.m.check(`${mode} ${v} m/s`, { drift: 0.002, under: 0.001 });
+    const n = w.m.frames - frames;
+    return { air: (w.m.downs[0] - before[0]) / n, duty: w.m.duty.map((d, k) => (d - duty[k]) / n), stride: w.st.stride };
+  };
+  const slow = share(1.3, 'trot'), fast = share(2.3, 'trot'), walk = share(0.6, 'walk');
+  assert.ok(slow.air < 0.02 && Math.min(...slow.duty) > 0.44, `a trot at 1.3 m/s: no paw down ${(100 * slow.air).toFixed(0)} % of the time, paws down ${slow.duty.map((d) => d.toFixed(2)).join(' ')} of a stride`);
+  assert.ok(fast.air > 0.04 && Math.min(...fast.duty) > 0.34, `a trot at 2.3 m/s: no paw down ${(100 * fast.air).toFixed(0)} % of the time, paws down ${fast.duty.map((d) => d.toFixed(2)).join(' ')}`);
+  assert.ok(Math.min(...walk.duty) > 0.55, `a walk at 0.6 m/s: paws down ${walk.duty.map((d) => d.toFixed(2)).join(' ')} of a stride`);
+  // strides her legs can take: no longer than twice her height at the shoulder at a trot
+  assert.ok(slow.stride < 0.5 && fast.stride < 0.62, `trot strides ${slow.stride.toFixed(2)} and ${fast.stride.toFixed(2)} m`);
+  t.diagnostic(`trot 1.3: air ${(100 * slow.air).toFixed(0)} %, duty ${slow.duty.map((d) => d.toFixed(2)).join(' ')}; trot 2.3: air ${(100 * fast.air).toFixed(0)} %, duty ${fast.duty.map((d) => d.toFixed(2)).join(' ')}; walk 0.6: duty ${walk.duty.map((d) => d.toFixed(2)).join(' ')}`);
+});
+
+test('trail dog gait: sitting she is never still: she shifts her weight, looks round, pants at a changing rate and wags in bursts, and her hips and paws stay where they are', (t) => {
+  const w = behind(stopping, { ground: flat });
+  w.run(9);
+  assert.equal(w.st.mode, 'sit');
+  const turn = (b) => 2 * Math.atan2(w.pose.q[b * 4 + 1], w.pose.q[b * 4 + 3]);
+  const chest = [], head = [], jaw = [], tail = [], hips = [], poses = [];
+  w.run(24, DT, () => {
+    chest.push(turn(ix.chest) + turn(ix.loin));
+    head.push(turned(poseWorld(skeleton, w.pose).wq[ix.head], [1, 0, 0]));
+    jaw.push(w.gait.springs[13]);
+    tail.push(turned(poseWorld(skeleton, w.pose).wq[ix.tail2], [-1, 0, 0])[2]);
+    hips.push([w.pose.p[0], w.pose.p[1], w.pose.p[2]]);
+    poses.push(Float64Array.from(w.pose.q));
+  });
+  w.m.check('sitting', { drift: 0.002 });
+  const range = (a) => Math.max(...a) - Math.min(...a);
+  // in every second her chest, neck or head turns: no pose is held
+  let still = 0;
+  for (let i = 60; i < poses.length; i += 60) {
+    let most = 0;
+    for (const b of [ix.chest, ix.neck, ix.head]) {
+      const o = b * 4, a = poses[i - 60], q = poses[i];
+      most = Math.max(most, 2 * Math.acos(Math.min(1, Math.abs(a[o] * q[o] + a[o + 1] * q[o + 1] + a[o + 2] * q[o + 2] + a[o + 3] * q[o + 3]))));
+    }
+    if (most < 0.004) still++;
+  }
+  assert.equal(still, 0, `${still} of 24 seconds with chest, neck and head as they were`);
+  assert.ok(range(chest) > 0.04, `her chest turns ${range(chest).toFixed(3)} rad as her weight shifts`);
+  const yaw = head.map((n) => Math.atan2(n[2], n[0]));
+  assert.ok(range(yaw) > 0.3 && range(head.map((n) => n[1])) > 0.1, `her head turns ${range(yaw).toFixed(2)} rad and nods ${range(head.map((n) => n[1])).toFixed(2)}`);
+  // her hips and the hind paws under them stay where they are, but for the sway of her wag
+  for (let c = 0; c < 3; c++) assert.ok(range(hips.map((h) => h[c])) < 0.004, `her hips move ${mm(range(hips.map((h) => h[c])))}`);
+  // panting: the time from one breath to the next changes
+  const beats = [];
+  for (let i = 1; i < jaw.length - 1; i++) if (jaw[i] > jaw[i - 1] && jaw[i] >= jaw[i + 1] && jaw[i] > 0.5) beats.push(i * DT);
+  const breath = spread(beats.slice(1).map((v, i) => v - beats[i]).filter((v) => v < 1));
+  assert.ok(breath.cv > 0.05 && breath.mean > 0.2 && breath.mean < 0.5, `she pants every ${breath.mean.toFixed(2)} s, spread ${(100 * breath.cv).toFixed(0)} %`);
+  // the tail sweeps in bursts: seconds with a sweep and seconds without
+  let wags = 0, rests = 0;
+  for (let i = 60; i <= tail.length; i += 60) {
+    if (range(tail.slice(i - 60, i)) > 0.35) wags++;
+    else if (range(tail.slice(i - 60, i)) < 0.2) rests++;
+  }
+  assert.ok(wags >= 5 && rests >= 3, `her tail sweeps in ${wags} of 24 seconds and lies still in ${rests}`);
+  t.diagnostic(`sitting 24 s: chest ${range(chest).toFixed(3)} rad, head yaw ${range(yaw).toFixed(2)} rad, breath ${breath.mean.toFixed(2)} s cv ${(100 * breath.cv).toFixed(0)} %, tail sweeps ${wags} s, still ${rests} s`);
+});
+
+test('trail dog gait: a shake rolls her head and throws her ears, a grin opens her mouth, a dash bends her further, and a figure with a face gets her blinks', () => {
+  const w = behind(stopping, { ground: flat });
+  w.pose.face = new Float64Array(4);
+  w.run(9);
+  const face = w.pose.face;
+  const roll = () => 2 * Math.atan2(w.pose.q[ix.head * 4], w.pose.q[ix.head * 4 + 3]);
+  // sitting: she blinks now and then, and her eyes are open between
+  let blinks = 0, shut = 0, frames = 0, was = 0;
+  w.run(10, DT, () => {
+    for (const v of face) assert.ok(v >= 0 && v <= 1, `a face value of ${v}`);
+    if (face[0] > 0.9 && was <= 0.9) blinks++;
+    if (face[0] > 0.05) shut++;
+    was = face[0];
+    frames++;
+  });
+  assert.ok(blinks >= 1 && blinks <= 8 && shut / frames < 0.2, `${blinks} blinks in 10 s, lids moving ${(100 * shut / frames).toFixed(0)} % of the time`);
+  // the events are the follower's: played here by hand on a state that stands still
+  const play = (event, seconds, each) => {
+    for (let i = 0; i < Math.round(seconds / DT); i++) {
+      w.st.event = event;
+      w.st.eventTime = i * DT;
+      w.gait.update(DT, w.st, w.pose);
+      w.m.sample(DT);
+      each();
+    }
+    w.st.event = '';
+    w.st.eventTime = 0;
+  };
+  const jaw0 = w.gait.springs[13];
+  let lo = 0, hi = 0, ears = 0;
+  play('shake', 0.7, () => {
+    lo = Math.min(lo, roll());
+    hi = Math.max(hi, roll());
+    ears = Math.max(ears, w.gait.springs[4], w.gait.springs[7]);
+  });
+  assert.ok(lo < -0.1 && hi > 0.1 && hi - lo > 0.5, `a shake rolls her head ${lo.toFixed(2)} to ${hi.toFixed(2)} rad`);
+  assert.ok(ears > 0.4, `her ears fly ${ears.toFixed(2)} rad out`);
+  for (let i = 0; i < 60; i++) w.gait.update(DT, w.st, w.pose);
+  assert.ok(Math.abs(roll()) < 0.2, `after the shake her head is level again: ${roll().toFixed(2)} rad`);
+  let jaw = 0, grin = 0;
+  play('grin', 1.2, () => {
+    jaw = Math.max(jaw, w.gait.springs[13]);
+    grin = Math.max(grin, face[3]);
+  });
+  assert.ok(jaw > jaw0 + 0.08 && grin > 0.9, `a grin opens her mouth from ${jaw0.toFixed(2)} to ${jaw.toFixed(2)}, the face's grin ${grin.toFixed(2)}`);
+  w.m.check('events sitting', { drift: 0.002 });
+  // a dash: the same gallop with and without it
+  const arch = (dash) => {
+    const g = behind(steady(7), { ground: flat });
+    g.run(4);
+    let least = Infinity, most = -Infinity;
+    for (let i = 0; i < 30; i++) {
+      g.time += DT;
+      Object.assign(g.bike, { s: 100 + 7 * g.time, speed: 7 });
+      g.dog.update(DT, g.bike);
+      if (dash) {
+        g.st.event = 'dash';
+        g.st.eventTime = i * DT;
+      }
+      g.gait.update(DT, g.st, g.pose);
+      g.m.sample(DT);
+      const bend = zTurn(g.pose.q, ix.loin) + zTurn(g.pose.q, ix.chest);
+      least = Math.min(least, bend);
+      most = Math.max(most, bend);
+    }
+    g.m.check(dash ? 'a dash' : 'no dash', { drift: 0.002, under: 0.001, speed: 90 });
+    return most - least;
+  };
+  const plain = arch(false), dash = arch(true);
+  assert.ok(dash > plain * 1.08, `her back bends ${dash.toFixed(3)} rad through a dash, ${plain.toFixed(3)} without`);
+  // a pose without a face is left without one
+  const bare = behind(steady(7), { ground: flat });
+  delete bare.pose.face;
+  bare.run(1);
+  assert.ok(!('face' in bare.pose));
+  bare.m.check('a pose without a face', { drift: 0.002, under: 0.001, speed: 90 });
 });
 
 // ------------------------------------------------------------------ the same run twice, a new run, a bad state

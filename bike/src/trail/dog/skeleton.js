@@ -58,14 +58,14 @@ export const DIMS = {
   hock: [-0.154, 0.078, 0.05], // the hind paw bone (metatarsus and paw) turns here
   hindPad: [-0.142, 0, 0.05],
   padRadius: 0.025, // half the width of a paw on the ground
-  eye: [0.0872, 0.0176, 0.0347], // centre of an eye's opening on the skin, head space
+  eye: [0.0864, 0.019, 0.0356], // centre of an eye's opening on the skin, head space
   nose: [0.1557, -0.0036], // tip of the nose, head space
   mouth: [0.146, -0.027], // between the lips at the front, head space
-  crown: [0.04, 0.0735], // top of the skull's coat, head space
+  crown: [0.038, 0.083], // top of the skull's coat, head space
   collar: [0.03, 0.02], // centre of the collar's ring round the neck, neck space
   withers: [0.09, 0.057], // top of the coat over the shoulders, chest space
   sit: [-0.045, -0.085, 0.03], // what rests on the ground when she sits, pelvis space
-  jawOpen: 0.38, // rad the jaw drops in the open happy mouth the mesh is made in
+  jawOpen: 0.5, // rad the jaw drops in the open happy mouth the mesh is made in
 };
 
 // Joint limits a gait should keep, radians.
@@ -145,7 +145,7 @@ export function pointsFor(dims = DIMS) {
     collar: P('neck', [d.collar[0], d.collar[1], 0]),
     withers: P('chest', [d.withers[0], d.withers[1], 0]),
     tailTip: P('tail3', [d.tailTip[0], d.tailTip[1], 0]),
-    tongueTip: P('tongue', [0.064, -0.013, 0]),
+    tongueTip: P('tongue', [0.063, -0.004, 0]),
   };
   for (const [s, k] of [['L', -1], ['R', 1]]) {
     out['eye' + s] = P('head', side(d.eye, k));
@@ -179,7 +179,8 @@ export function createPose(skeleton) {
   for (let i = 0; i < skeleton.count; i++) q[i * 4 + 3] = 1;
   const p = new Float64Array(3);
   p.set(skeleton.rest.pelvis.offset);
-  return { q, p, tongue: new Float64Array([1]) };
+  // face: [blink, squint, 0, 0], each 0 to 1: a blink shuts the lids, a squint narrows the eyes from below
+  return { q, p, tongue: new Float64Array([1]), face: new Float64Array(4) };
 }
 
 // Hand-set poses for judging and tests, not a gait: degrees about X, Y, Z in that order per bone; a right-side entry mirrors onto the left unless it has its own.
@@ -188,10 +189,11 @@ export const POSES = {
   stand: { mouth: 0, tongueOut: 0 },
   happy: { mouth: 1, tongueOut: 1, neck: [0, 0, 8], head: [0, 0, 4], tail1: [0, 0, -12], tail2: [0, 0, -8], tail3: [0, 0, -6] },
   sit: {
-    mouth: 1, tongueOut: 1, move: [0.012, -0.169, 0], pelvis: [0, 0, 34], loin: [0, 0, 3], chest: [0, 0, 2], neck: [0, 0, -14], head: [0, 0, -13],
-    thighR: [0, -14, 34], shankR: [0, 0, -90], hindPawR: [0, 0, 108],
-    upperArmR: [0, 0, -33], forearmR: [0, 0, -4], frontPawR: [0, 0, 0],
-    tail1: [0, 0, -12], tail2: [0, 0, -8], tail3: [0, 0, -6],
+    // compact and upright: the rump tucked under a rounded back, the hips close behind forelegs that stand straight under the chest
+    mouth: 1, tongueOut: 1, move: [0.03, -0.168, 0], pelvis: [0, 0, 57], loin: [0, 0, -8], chest: [0, 0, -17], neck: [0, 0, -6], head: [0, 0, -16],
+    thighR: [0, -16, 14], shankR: [0, 0, -84], hindPawR: [0, 0, 100],
+    upperArmR: [0, 0, -32], forearmR: [0, 0, -2], frontPawR: [0, 0, 2],
+    tail1: [0, 0, -50], tail2: [0, 0, -8], tail3: [0, 0, -6],
   },
   gallopExtended: {
     mouth: 1, tongueOut: 1, move: [0, 0.035, 0], pelvis: [0, 0, 10], loin: [0, 0, -8], chest: [0, 0, -6], neck: [0, 0, 8], head: [0, 0, -4],
