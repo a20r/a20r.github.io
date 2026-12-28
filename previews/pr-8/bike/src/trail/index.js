@@ -573,7 +573,9 @@ export function createTrailScene(ctx) {
       stage.scene.add(dog.shade);
       if (dog.shadow) stage.scene.add(dog.shadow.group);
       for (const material of dog.materials) scenery.attach(material);
+      if (app.fiona) dogShown = app.fiona.shown; // studio: one switch for both scenes (src/app/fiona.js), as it was left in the studio
       if (options.fiona !== undefined) dogShown = options.fiona !== false;
+      if (app.fiona) app.fiona.shown = dogShown; // studio: and what the address says here is the studio's too
       dog.show(dogShown);
       riderClock = sim.time;
     }
@@ -974,6 +976,7 @@ export function createTrailScene(ctx) {
     const want = !!on;
     if (dog && want && !dogShown) dogFresh = DOG_PLACED;
     dogShown = want;
+    if (app.fiona) app.fiona.shown = want; // studio: the trail's switch is the studio's on the way back
     if (dog) dog.show(want);
     return !!dog && dogShown;
   }

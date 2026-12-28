@@ -167,8 +167,12 @@ function createStudioScene(ctx) {
     async enter() {
       if (kept) restoreStudio(ctx, kept);
       kept = null;
+      // Fiona is built again here if her switch is on
+      if (ctx.app.fiona) ctx.app.fiona.enter();
     },
     exit() {
+      // first, so the renderer's shadow pass is its own again before it is saved
+      if (ctx.app.fiona) ctx.app.fiona.leave();
       kept = saveStudio(ctx);
       if (ctx.terrainView) ctx.terrainView.mesh.visible = false;
     },

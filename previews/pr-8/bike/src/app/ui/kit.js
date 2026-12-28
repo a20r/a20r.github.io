@@ -3,7 +3,7 @@
 
 import { qrot } from '../../kinematics.js';
 import { slider, toggle, segmented, button, hold, stat } from './widgets.js';
-import { h, fixed, setText } from './dom.js';
+import { h, fixed, setText, setAttr } from './dom.js';
 
 const DEG = Math.PI / 180;
 const RPM = 60 / (2 * Math.PI);
@@ -19,11 +19,29 @@ const GRAVITY = [
   { value: 0, label: 'Zero' },
 ];
 
+// as fiona.js has them
+const PACES = [
+  { value: 'rest', label: 'Rest' },
+  { value: 'walk', label: 'Walk' },
+  { value: 'trot', label: 'Trot' },
+  { value: 'gallop', label: 'Gallop' },
+];
+const LOOKS = [{ value: 'bike', label: 'Bike' }, { value: 'fiona', label: 'Fiona' }];
+
 const percent = (x) => `${Math.round(x * 100)}%`;
 const damping = (x) => (x <= 0.005 ? 'open' : x >= 0.995 ? 'closed' : percent(x));
 const mm = (x) => fixed(x * 1000);
 
 export function createKit(app) {
+  // A choice that is hers in the studio: its buttons work while she stands there.
+  const studioDog = (widget) => ({
+    el: widget.el,
+    sync() {
+      widget.sync();
+      const off = !(app.fiona && app.fiona.status === 'shown');
+      for (const button of widget.buttons) button.disabled = off;
+    },
+  });
   const sim = app.sim;
   const c = sim.controls;
   const { FORK, SHOCK, DROPPER, BODIES } = app.spec;
@@ -189,6 +207,34 @@ export function createKit(app) {
     // view and world
     showForces: () => toggle({ label: 'Show ground forces', get: () => app.settings.showForces, set: (v) => app.set('showForces', v) }),
     sound: () => toggle({ label: 'Sound', get: () => app.settings.sound, set: (v) => app.set('sound', v) }),
+    // Fiona, the dog. One switch for the studio and the trail; in the studio it says so while she is being built.
+    fionaShow: () => {
+      const dog = () => app.fiona;
+      const widget = toggle({
+        label: 'Fiona',
+        get: () => (app.trail ? !!app.trail.fionaShown : !!dog() && dog().shown),
+        set: (v) => (app.trail ? app.trail.showFiona(v) : dog() && dog().show(v)),
+      });
+      const text = widget.el.firstChild;
+      const sync = () => {
+        widget.sync();
+        const status = dog() && !app.trail ? dog().status : 'hidden';
+        setText(text, status === 'coming' ? `Fiona, on her way ${percent(dog().progress)}` : status === 'failed' ? 'Fiona could not be shown' : 'Fiona');
+        setAttr(widget.el, 'aria-busy', status === 'coming' ? 'true' : null);
+      };
+      return { el: widget.el, sync };
+    },
+    // the two below work on her in the studio, once she stands there
+    fionaLook: () => studioDog(segmented({
+      label: 'Look at', options: LOOKS,
+      get: () => (app.fiona ? app.fiona.look : 'bike'),
+      set: (v) => app.fiona && app.fiona.lookAt(v),
+    })),
+    fionaPace: () => studioDog(segmented({
+      label: 'Fiona\'s pace', options: PACES,
+      get: () => (app.fiona ? app.fiona.pace : 'rest'),
+      set: (v) => app.fiona && app.fiona.setPace(v),
+    })),
     gravity: () => segmented({
       label: 'Gravity', options: GRAVITY,
       get: () => c.gravity,

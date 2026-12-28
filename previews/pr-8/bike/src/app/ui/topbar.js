@@ -19,6 +19,7 @@ const KEYS = [
   ['R', 'Reset'],
   ['1, 2, 3', 'Stand, held upright, free'],
   ['P', 'Pause'],
+  ['F', 'Show or hide Fiona'],
   ['T', 'Trail and back'],
   ['Esc', 'Let go, or clear the selection'],
 ];
