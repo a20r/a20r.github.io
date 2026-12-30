@@ -44,14 +44,12 @@ export const TONES = {
   // the wet black skin of the lower lip's rim and under the upper lip: as rough as the nose, so the figure keeps it as it keeps the leather
   rim: { c: 0x0b0a0b, r: 0.68, f: 0 },
   mouth: { c: 0x52272f, r: 0.6, f: 0 },
-  tongue: { c: 0xe08aa6, r: 0.5, f: 0 },
+  tongue: { c: 0xd4788c, r: 0.42, f: 0 },
   tooth: { c: 0xe9e3d2, r: 0.35, f: 0 },
   eye: { c: 0x120b08, r: 0.14, f: 0 },
   amber: { c: 0x603922, r: 0.14, f: 0 },
   lid: { c: 0x070707, r: 0.95, f: 0 },
   collar: { c: 0xdede6e, r: 0.7, f: 0 },
-  web: { c: 0x191c1c, r: 0.8, f: 0 },
-  buckle: { c: 0x151516, r: 0.45, f: 0 },
   steel: { c: 0xb4b8bd, r: 0.3, f: 0 },
   sun: { c: 0xf0b030, r: 0.7, f: 0 },
   scroll: { c: 0xd9b860, r: 0.7, f: 0 },
@@ -416,37 +414,25 @@ export function surfacesOf(skeleton) {
     HE('tongue', [98, -27, 0], [31, 5.5, 16.5], 4),
     // as wide over the teeth as in the trough: a flat strap, not a row of lobes
     HB('tongue', [121.5, -22.6, 0], [14, 3.3, 12.2], 3, 3),
-    HB('tongue2', along(12, -0.6), [13, 3, 16], 2.8, 3, TONGUE.hang),
-    HE('tongue2', along(25, -0.4), [10.5, 3, 19], 3, TONGUE.hang),
+    HB('tongue2', along(10, -0.6), [12, 3, 13.4], 2.8, 3, TONGUE.hang),
+    HE('tongue2', along(24, -0.4), [18, 3, 14.6], 3, TONGUE.hang),
     cut(HE('tongue', [112, -19.4, 0], [32, 2.3, 2.4], 0), mm(3)),
     cut(HE('tongue2', along(9, 2.6), [17, 1.5, 2.1], 0, TONGUE.hang), mm(2.5)),
   ];
   const tongue = tongueD.map(sized);
 
-  // the teeth: six small lower incisors in a row on the lip's rim between two tall canines, two teeth behind them a side on the jaw;
-  // the upper canines under the lip (her upper front teeth stay behind it)
+  // the teeth: the tips of the two lower canines beside the tongue; the rest stay behind her lips, or they are loose specks of white
   const teethD = [
-    ...both([0, 1, 2].map((i) => HE('jaw', [129.6 - 0.55 * i * i, -26.2, 2.25 + 4.5 * i], [1.9, 3.9, 2.2], 0.3))),
-    ...both([HC('jaw', [124, -31, 15.2], [125.1, -19.6, 15.7], 3.4, 1.6, 0.5)]),
-    ...both([HE('jaw', [114, -26.5, 19], [3.6, 3.4, 1.8], 0.5, 0)]),
-    ...both([HE('jaw', [105, -26.3, 20.5], [3.8, 3.6, 1.9], 0.5, 0)]),
-    ...both([HC('head', [118.5, -24, 17], [119, -31.5, 17.5], 2.9, 1.5, 0.5)]),
+    ...both([HC('jaw', [124, -31, 15.2], [124.8, -22.4, 15.6], 3, 1.5, 0.5)]),
   ];
   const teeth = teethD.map(sized);
 
   // the collar: a yellow ribbon collar with a repeating sun emblem, flat on the coat at the base of the neck and lost in the bib at
-  // the throat; its buckle on her left, the ring for the lead beside it
+  // the throat
   const ring = collarRing(skeleton);
   const turn = [0, 0, COLLAR.turn];
-  const onRing = (deg, out) => {
-    const a = (deg * Math.PI) / 180;
-    const r = [(COLLAR.rx + out) * Math.cos(a), (COLLAR.rz + out) * Math.sin(a)];
-    return L('neck', [ring.c[0] + ring.b[0] * r[0], ring.c[1] + ring.b[1] * r[0], r[1]]);
-  };
   const collar = [
     T(band('neck', L('neck', ring.c), COLLAR.rx, COLLAR.rz, COLLAR.half, 0.0015, 0.002, turn), 'collar'),
-    T(box('neck', onRing(-90, 0.001), [0.013, 0.0098, 0.0042], 0.003, 0.002, turn), 'buckle'),
-    T(ell('neck', onRing(-58, 0.0015), [0.0075, 0.0088, 0.0048], 0.002, [0, -32, COLLAR.turn]), 'steel'),
   ];
 
   // what the coarse outline of her shadow would lose: the thin tail, as thick there as its plume
@@ -470,9 +456,9 @@ export function surfacesOf(skeleton) {
   };
 }
 
-// The collar's ring: half its width, half the ribbon's, its radii toward the throat and across, how it is turned about Z in the neck's
+// The collar's ring: half its width, its radii toward the throat and across, how it is turned about Z in the neck's
 // space, how far its centre sits toward the throat from DIMS.collar, the emblems round it and the radius of one.
-export const COLLAR = { half: 0.0095, ribbon: 0.0068, rx: 0.063, rz: 0.049, turn: -58, off: 0.0075, count: 18, emblem: 0.006 };
+export const COLLAR = { half: 0.0095, rx: 0.063, rz: 0.049, turn: -58, off: 0.0075, count: 18, emblem: 0.006 };
 // its frame in the bind pose: centre c, axis a across the band, b toward the throat; the third axis is +Z, her right
 export function collarRing(skeleton) {
   const nk = restWorld(skeleton).neck;
@@ -482,7 +468,7 @@ export function collarRing(skeleton) {
   const b = [Math.cos(t), Math.sin(t), 0];
   return { c: [nk[0] + d.collar[0] + b[0] * COLLAR.off, nk[1] + d.collar[1] + b[1] * COLLAR.off, 0], a, b };
 }
-// The band's colour at a point of the bind pose, out = [r, g, b (linear)]: black webbing at the edges, a pale ribbon, and round it a row
+// The band's colour at a point of the bind pose, out = [r, g, b (linear)]: a pale ribbon, and round it a row
 // of suns, each a golden disc in a wheel of twelve curling flames. px: the width of a pixel there in metres (0: full detail).
 export function collarAt(ring, x, y, z, px, out) {
   const k = COLLAR;
@@ -505,15 +491,13 @@ export function collarAt(ring, x, y, z, px, out) {
   const rim = disc * smooth(0.26 - e, 0.3 + e, rho);
   const seen = 1 - smooth(0.2, 0.55, e);
   const dot = 0.62 * (1 - smooth(0.55, 1.05, rho));
-  const web = smooth(k.ribbon - px, k.ribbon + px, Math.abs(h));
   for (let i = 0; i < 3; i++) {
     let c = LIN.collar[i] + (LIN.line[i] - LIN.collar[i]) * flame;
     c += (LIN.scroll[i] + (LIN.flame[i] - LIN.scroll[i]) * (1 - smooth(0.4, 0.7, rho)) - c) * inner;
     c += (LIN.sun[i] - c) * disc;
     c += (LIN.line[i] - c) * rim;
     const far = LIN.collar[i] + (LIN.sun[i] * 0.6 + LIN.flame[i] * 0.4 - LIN.collar[i]) * dot;
-    c = far + (c - far) * seen;
-    out[i] = c + (LIN.web[i] - c) * web;
+    out[i] = far + (c - far) * seen;
   }
   return out;
 }
@@ -895,8 +879,8 @@ function openness(F, p, n, h) {
 // ------------------------------------------------------------------ build
 // Triangles per surface and tier after decimation (twin surfaces: per side).
 export const TARGETS = {
-  desktop: { head: 2800, body: 1900, ear: 450, eye: 140, tongue: 300, teeth: 230, collar: 150 },
-  low: { head: 1250, body: 900, ear: 220, eye: 36, tongue: 110, teeth: 110, collar: 70 },
+  desktop: { head: 2800, body: 1900, ear: 450, eye: 140, tongue: 300, teeth: 60, collar: 150 },
+  low: { head: 1250, body: 900, ear: 220, eye: 36, tongue: 110, teeth: 40, collar: 70 },
   // what casts her shadow: the outline only
   shadow: { outline: 290 },
 };

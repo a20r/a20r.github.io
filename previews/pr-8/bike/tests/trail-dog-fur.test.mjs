@@ -14,7 +14,7 @@ const { CustomBlending, Matrix4, OneFactor, ShaderLib, SkinnedMesh, ZeroFactor }
 const { LIMITS, POSES, createSkeleton, createPose, setPose } = await import('../src/trail/dog/skeleton.js');
 const { PART, ZONES, hairAt } = await import('../src/trail/dog/shape.js');
 const { createFigure } = await import('../src/trail/dog/figure.js');
-const { FUR, REGIONS, bendPoint, createFur, furSteps, strandSteps } = await import('../src/trail/dog/fur.js');
+const { FUR, REGIONS, bendPoint, createFur, furSteps } = await import('../src/trail/dog/fur.js');
 
 const BUDGET = { desktop: 5000, phone: 5000, low: 1000 }; // FIONA2.md 6
 const SLICE_MS = 8; // the trail's pacer; the coat aims at a quarter of it
@@ -50,7 +50,7 @@ const placed = (x, y = 0, yaw = 0, out = new Float64Array(16)) => {
   return out;
 };
 
-test('one mesh, one material, one pattern, inside the budget on every tier', (ctx) => {
+test('one mesh, one material, no texture of its own, inside the budget on every tier', (ctx) => {
   for (const tier of TIERS) {
     const fur = furs[tier];
     const g = fur.mesh.geometry;
@@ -68,9 +68,8 @@ test('one mesh, one material, one pattern, inside the budget on every tier', (ct
     assert.ok(fur.counts.triangles >= BUDGET[tier] * 0.8, `${tier}: ${fur.counts.triangles} triangles is a thin coat`);
     assert.ok(g.attributes.position.count <= 65535, 'the index is 16 bit');
     assert.ok(g.index.array.every((i) => i < g.attributes.position.count));
-    assert.deepEqual([fur.texture.image.width, fur.texture.image.height], [512, 512]);
-    assert.equal(fur.texture.image.data.length, 512 * 512 * 4);
-    // every card knows its root's place in the figure's texture layout, its shade and its frost; the checks are in trail-dog-atlas.test.mjs
+    assert.equal(fur.counts.textures, 0);
+    // every card knows its root's place in the figure's texture layout, its shade and whether it is a whisker; the checks are in trail-dog-atlas.test.mjs
     assert.equal(g.attributes.furCoat.itemSize, 4);
     assert.equal(g.attributes.furCoat.count, g.attributes.position.count);
     assert.equal(fur.roots.tri.length, fur.counts.cards);
@@ -94,40 +93,11 @@ test('the same coat for a seed, another for another', () => {
   const again = createFur({ figure: createFigure({ skeleton, tier: 'low' }), tier: 'low', seed: 1 });
   for (const name of Object.keys(furs.low.mesh.geometry.attributes)) assert.deepEqual(attr(again, name), attr(furs.low, name), name);
   assert.deepEqual(again.mesh.geometry.index.array, furs.low.mesh.geometry.index.array);
-  assert.deepEqual(again.texture.image.data, furs.low.texture.image.data);
   const other = createFur({ figure: createFigure({ skeleton, tier: 'low' }), tier: 'low', seed: 2 });
   assert.equal(other.counts.triangles, furs.low.counts.triangles);
   assert.notDeepEqual(attr(other, 'furRoot'), attr(furs.low, 'furRoot'));
   again.dispose();
   other.dispose();
-});
-
-test('the strand pattern: built from the seed alone, every tile has strands with a root at its top', () => {
-  const run = (seed) => {
-    const it = strandSteps(seed);
-    for (;;) {
-      const r = it.next();
-      if (r.done) return r.value;
-    }
-  };
-  const a = run(1);
-  assert.deepEqual(run(1), a);
-  assert.notDeepEqual(run(2), a);
-  assert.deepEqual(furs.desktop.texture.image.data, a);
-  // every column of tiles: covered near the root, thinner toward the bottom of the pattern's long tiles
-  for (let col = 0; col < 8; col++) {
-    let top = 0;
-    let all = 0;
-    for (let y = 0; y < 512; y++) for (let x = col * 64; x < col * 64 + 64; x++) {
-      const cover = a[(y * 512 + x) * 4];
-      all += cover;
-      if (y % 64 < 6) top += cover;
-    }
-    assert.ok(all > 0, `column ${col} has strands`);
-    assert.ok(top > 0, `column ${col} has roots`);
-  }
-  // the edges of a tile are clear: a card never shows its neighbour
-  for (let y = 0; y < 512; y++) for (let col = 0; col < 8; col++) assert.equal(a[(y * 512 + col * 64) * 4], 0, `left edge of column ${col} at row ${y}`);
 });
 
 test('every hair is rooted on her coat and carried by the bones under it', () => {
@@ -508,8 +478,7 @@ test('the material: the trail can hang its light and fog on it, and the hooks fo
   const fur = furs.desktop;
   const shader = { vertexShader: ShaderLib.standard.vertexShader, fragmentShader: ShaderLib.standard.fragmentShader, uniforms: {} };
   fur.material.onBeforeCompile(shader);
-  for (const name of ['uFurMap', 'uFurLag', 'uFurAir', 'uFurClock']) assert.equal(shader.uniforms[name], uniforms(fur)[name], name);
-  assert.equal(uniforms(fur).uFurMap.value, fur.texture);
+  for (const name of ['uFurLag', 'uFurAir', 'uFurClock']) assert.equal(shader.uniforms[name], uniforms(fur)[name], name);
   // a hair's edge is cover for the samples, never alpha in the picture: the canvas has an alpha channel and the page would show through
   assert.equal(fur.material.transparent, false);
   assert.equal(fur.material.alphaToCoverage, true);
@@ -522,13 +491,14 @@ test('the material: the trail can hang its light and fog on it, and the hooks fo
   assert.ok(shader.vertexShader.indexOf('#include <skinning_vertex>') < shader.vertexShader.indexOf('furBent'));
   assert.ok(!shader.fragmentShader.includes('#include <map_fragment>'), 'the strands cut the card');
   assert.ok(!shader.fragmentShader.includes('#include <normal_fragment_begin>'));
-  assert.ok(shader.fragmentShader.includes('uFurMap'));
+  // the strands of a lock are drawn, not read from a picture: as many of them as the pixels can show
+  assert.ok(shader.fragmentShader.includes('furMany') && !shader.fragmentShader.includes('texture2D'));
   // the baked coat: the figure's own uniform, read once a vertex at the card's root, and the strands shade what it gives
   assert.equal(shader.uniforms.uDogAtlas, figures.desktop.atlas.uniform);
   assert.equal(uniforms(fur).uDogAtlas, figures.desktop.atlas.uniform);
   assert.ok(shader.vertexShader.includes('textureLod( uDogAtlas, furCoat.xy'));
   assert.ok(!shader.fragmentShader.includes('uDogAtlas'), 'no texture read a pixel for the baked coat');
-  assert.ok(shader.vertexShader.indexOf('vColor.rgb += ( mix( furA.rgb') > shader.vertexShader.indexOf('#include <color_vertex>'), 'the baked colour takes the painted colour\'s place after it is set');
+  assert.ok(shader.vertexShader.indexOf('vColor.rgb += ( furA.rgb * furCoat.z') > shader.vertexShader.indexOf('#include <color_vertex>'), 'the baked colour takes the painted colour\'s place after it is set');
   // what the trail's own hooks look for is still there
   assert.ok(shader.vertexShader.includes('#include <common>') && shader.fragmentShader.includes('#include <common>'));
   assert.ok(shader.fragmentShader.includes('#include <lights_fragment_begin>'));
@@ -549,7 +519,6 @@ test('release and dispose let go of everything and leave her rig alone', () => {
   const freed = [];
   fur.mesh.geometry.addEventListener('dispose', () => freed.push('geometry'));
   fur.material.addEventListener('dispose', () => freed.push('material'));
-  fur.texture.addEventListener('dispose', () => freed.push('texture'));
   let rig = 0;
   const dispose = figure.skeleton.dispose.bind(figure.skeleton);
   figure.skeleton.dispose = () => {
@@ -557,13 +526,13 @@ test('release and dispose let go of everything and leave her rig alone', () => {
     dispose();
   };
   fur.release();
-  assert.deepEqual(freed.sort(), ['geometry', 'material', 'texture']);
+  assert.deepEqual(freed.sort(), ['geometry', 'material']);
   assert.equal(fur.mesh.parent, figure.group, 'released, she still wears it');
   // and it still works: the buffers go to the renderer again at the next draw
   fur.update(1 / 60, standing(), IDENT, null, 0);
   freed.length = 0;
   fur.dispose();
-  assert.deepEqual(freed.sort(), ['geometry', 'material', 'texture']);
+  assert.deepEqual(freed.sort(), ['geometry', 'material']);
   assert.equal(fur.mesh.parent, null);
   assert.ok(!figure.group.children.includes(fur.mesh));
   assert.equal(rig, 0, 'the skeleton is the figure\'s to dispose');

@@ -296,7 +296,7 @@ test('with no atlas she looks as before: an empty texture stands in from the fir
   assert.ok(band > coat.fragmentShader.indexOf('dogCalm = uDogCalm * dogCover') && band < coat.fragmentShader.indexOf('if ( ! dogEye ) dogC +='));
   assert.ok(hair.vertexShader.includes('textureLod( uDogAtlas, furCoat.xy'));
   // the colour is swapped in the vertex shader, before the card's own colour reaches the strands: the hair's fragment shader is the one it had
-  assert.ok(hair.vertexShader.includes('vColor.rgb += ( mix( furA.rgb'));
+  assert.ok(hair.vertexShader.includes('vColor.rgb += ( furA.rgb * furCoat.z'));
   assert.ok(!hair.fragmentShader.includes('uDogAtlas'));
   for (const text of [coat.vertexShader, coat.fragmentShader, hair.vertexShader, hair.fragmentShader]) assert.ok(!/NaN|undefined|Infinity/.test(text));
   // handing the atlas in changes a value and nothing else: no material is marked for a new program

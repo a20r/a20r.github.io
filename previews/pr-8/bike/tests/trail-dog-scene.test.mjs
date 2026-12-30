@@ -283,12 +283,11 @@ test('trail dog: the toggle hides her and shows her again by the bike, and leavi
   shade.material.addEventListener('dispose', () => gone.add(shade.material.name));
   fur.geometry.addEventListener('dispose', () => gone.add('cards'));
   fur.material.addEventListener('dispose', () => gone.add(fur.material.name));
-  fur.material.userData.fur.uFurMap.value.addEventListener('dispose', () => gone.add('strands'));
   pelt.geometry.addEventListener('dispose', () => gone.add('layers'));
   pelt.material.addEventListener('dispose', () => gone.add(pelt.material.name));
   outline.children[0].geometry.addEventListener('dispose', () => gone.add('outline'));
   await scenes.go('studio');
-  assert.deepEqual([...gone].sort(), ['cards', 'dogCoat', 'dogFur', 'dogPelt', 'dogShade', 'geometry', 'layers', 'outline', 'shade', 'strands']);
+  assert.deepEqual([...gone].sort(), ['cards', 'dogCoat', 'dogFur', 'dogPelt', 'dogShade', 'geometry', 'layers', 'outline', 'shade']);
   for (const name of ['dog', 'dogShade', 'trail-dog-shadow']) assert.equal(named(stage.scene, name), null, `${name} left the scene`);
   assert.equal(stage.scene.children.length, children);
   assert.equal(app.trail, undefined);

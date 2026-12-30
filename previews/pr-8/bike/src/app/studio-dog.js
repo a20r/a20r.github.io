@@ -61,7 +61,9 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   const { renderer, scene, camera } = stage;
   const kind = deviceTier(typeof navigator === 'undefined' ? null : navigator, typeof window === 'undefined' ? null : window, tier);
   const pace = createPace({ seed: SEED, at: SPOT });
-  const dog = await inSlices(dogSteps({ course: pace.course, tier: kind, view: createDogView(), follow: pace.follow }), job, (done) => onProgress(BUILD * done));
+  // no forest to draw: on a desktop too she has the deep coat, which the trail's budget leaves to phones
+  const hair = kind === 'desktop' ? 'phone' : kind;
+  const dog = await inSlices(dogSteps({ course: pace.course, tier: kind, hair, view: createDogView(), follow: pace.follow }), job, (done) => onProgress(BUILD * done));
   if (!dog) return null;
   // the studio's sun casts on every tier: where the trail's dog has no outline, hers is made here
   let outline = null;
