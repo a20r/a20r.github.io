@@ -43,7 +43,7 @@ export const BONES = [
 
 // Her head against her body: the head's forms and the head's own dimensions are written at a design size and made this much
 // smaller about the head joint. 1 gives the design size back; the head joint's height below is set for 0.75.
-export const HEAD_SCALE = 0.75;
+export const HEAD_SCALE = 0.9;
 // Degrees the blade of the tongue hangs below the tongue's own line as the mesh is made: the gait lifts it by as much to lay it straight.
 export const TONGUE_HANG = 50;
 const hs = (v) => v.map((c) => c * HEAD_SCALE);

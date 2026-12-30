@@ -41,11 +41,11 @@ export const PELT = {
   head: 0.42,
   // and lies flatter: her skull is smooth
   sleek: 0.4,
-  ear: 0.016,
+  ear: 0.011,
   // hair thins out and shortens toward bare skin (nose, lips, lids, pads, the collar) over this distance (m)
-  bare: 0.012,
+  bare: 0.007,
   // the sine of the angle the hair leaves the skin at: short hair, the body's lying coat, what long fluffy hair adds
-  lift: [0.45, 0.24, 0.14],
+  lift: [0.4, 0.2, 0.16],
   // how far it bends over along its lay as it grows (share of its length at the tip), and the least height of a tip over the skin
   curve: 0.24,
   floor: 0.12,
@@ -54,6 +54,8 @@ export const PELT = {
   // gravity's share in the lay: short hair, what long hair adds; the lay wanders this far (rad) over patches this wide (m)
   droop: [0.15, 0.5],
   swirl: [0.35, 0.03],
+  // long wavy hair lies in tufts that sweep their own way, by as much more
+  tufts: [2.4, 0.021],
   // a strand: the cell it lives in (m), its radius at the root (cells), the patches of unequal length (m), the least length (share),
   // the share of a strand's own number in its length, how far a strand is drawn out between two layers (share of their slide)
   cell: 0.001,
@@ -66,7 +68,7 @@ export const PELT = {
   // the share of a zone's hair the pelt grows: her paws and hocks are trimmed close
   trim: { paw: 0.4, hock: 0.5, body: 0.85, belly: 0.7, bib: 0.75, foreFeather: 0.6, breeches: 0.7, tail: 0.5, plume: 0.45, ruff: 0.65 },
   // an ear's hair grows longer toward its lower end by this much (m)
-  earEnd: 0.022,
+  earEnd: 0.024,
   life: 0.4,
   own: 0.18,
   // the cells are pushed about by the tufts' noise, this far (m) from one tuft to the next, so their rows do not show as a weave
@@ -86,18 +88,21 @@ export const PELT = {
   lock: [0.0026, 4],
   // wavy hair swings this far to the side (share of its length), this many times along its length
   wave: [0.1, 1.5],
+  // and lies in crimps: how long one is along the lay and how wide a lock that crimps as one (m), the shade in its trough, how much more its
+  // crest glints on black hair
+  crimp: [0.0165, 0.009, 0.5, 7],
   // cover of a layer once strands are finer than a pixel, at the reference count of layers
   dense: 0.5,
   // colour: the shade of the undercoat and of a strand's root under short and under long hair, from strand to strand, from lock to lock,
   // the tilt of light from strand to strand
   under: [0.8, 0.45],
   // pale hair passes light on between its strands: this share of the root's shade is lifted on white hair, none on black
-  pale: 0.15,
+  pale: 0.5,
   // off her head a grey in the baked coat is light that lay on black hair when it was seen: from the first of these (linear) down it is drawn to black,
   // from the second up it is left, and so is any colour. The coat gets its light from the scene
   grey: [0.1, 0.34],
   // from strand to strand black hair differs by this much in tone (linear): what little shows of it in the shade
-  coal: 0.016,
+  coal: 0.009,
   vary: 0.36,
   locks: 0.35,
   tilt: 0.5,
@@ -141,6 +146,13 @@ function noise3(x, y, z) {
   const y0 = x00 + (x10 - x00) * fy;
   const y1 = x01 + (x11 - x01) * fy;
   return y0 + (y1 - y0) * fz;
+}
+
+// How far the lay turns about the skin's normal at a point of the bind pose (rad): short hair wanders a little, long hair lies in tufts.
+export function layTurn(x, y, z, long) {
+  const k = 1 / PELT.swirl[1];
+  const t = 1 / PELT.tufts[1];
+  return PELT.swirl[0] * (2 * noise3(x * k, y * k, z * k) - 1) + (long > 0 ? PELT.tufts[0] * long * (noise3(x * t, y * t, z * t) - 0.5) : 0);
 }
 
 // two turns of space, so the rows of cells follow no axis of her body and the two sets of strands follow none of each other's
@@ -239,6 +251,7 @@ varying vec4 vPeltLook;
 varying vec3 vPeltTone;
 varying vec3 vPeltDir;
 varying float vPeltRun;
+varying float vPeltWave;
 `;
 // uPelt: the layers of strands (it may be fractional), how much of the pelt shows (1, less as it leaves with distance), how far the hair has
 // drawn in with distance (0 to 1), the instance that is the undercoat.
@@ -275,6 +288,7 @@ const LAYER = `
 	vPeltLook = vec4( dogLook.w, dogLook.x, peltBase, peltLay.w );
 	vPeltTone = peltTone;
 	vPeltBody = step( 0.5, peltAt.x );
+	vPeltWave = dogLook.y;
 	vPeltRun = peltLay.w * peltFit;
 	vPeltDir = ( modelViewMatrix * vec4( peltDir + 2.0 * peltT * peltBend, 0.0 ) ).xyz;
 `;
@@ -300,6 +314,7 @@ varying vec3 vPeltTone;
 varying vec3 vPeltDir;
 varying float vPeltRun;
 varying float vPeltBody;
+varying float vPeltWave;
 float peltHash( vec3 p ) {
 	p = fract( p * 0.3183099 + 0.1 );
 	p *= 17.0;
@@ -331,6 +346,7 @@ float peltId = 0.5;
 float peltLock = 0.5;
 float peltFar = 0.0;
 float peltDeep = 0.0;
+float peltCrest = 0.0;
 `;
 // Which strands reach this layer, and how much of the pixel they cover. Then the coat's colour at the root, shaded along the strand.
 const NONE = (ATLAS.none[0] + ATLAS.pad / ATLAS.base) / 2;
@@ -389,7 +405,7 @@ const STRANDS = `
 	float peltHas = step( 1.5, float( textureSize( uDogAtlas, 0 ).x ) ) * step( ${f(NONE)}, max( vDogUv.x, vDogUv.y ) );
 	if ( vPeltLook.y > 0.5 ) {
 		float peltEar = dot( peltBaked.rgb, vec3( 0.3333 ) );
-		peltBaked.rgb *= min( 1.0, ( 0.018 + 0.25 * max( 0.0, peltEar - 0.018 ) ) / max( peltEar, 1.0e-4 ) );
+		peltBaked.rgb *= min( 1.0, ( 0.018 + 0.6 * max( 0.0, peltEar - 0.018 ) ) / max( peltEar, 1.0e-4 ) );
 	}
 	vec3 peltC = vPeltTone + ( peltBaked.rgb - vPeltTone ) * peltHas;
 	float peltLum = dot( peltC, vec3( 0.3333 ) );
@@ -405,6 +421,15 @@ const STRANDS = `
 	peltShade = mix( peltShade, 1.0, ${f(PELT.pale)} * smoothstep( 0.12, 0.5, dot( peltC, vec3( 0.3333 ) ) ) );
 	peltShade *= 1.0 + ${f(PELT.vary)} * ( peltId - 0.5 ) * ( 1.0 - peltFar ) * ( 1.0 - peltDeep );
 	peltShade *= 1.0 + ${f(PELT.locks)} * ( peltLock - 0.5 ) * peltLong;
+	if ( vPeltWave > 0.05 ) {
+		// where this part of the hair lies, not where it is rooted: the layers over one place share one crest
+		vec3 peltHere = vDogBind + peltWay * ( vPeltRun * peltT );
+		float peltAlongIt = dot( peltHere, peltWay );
+		float peltLockWide = peltNoise( ( peltHere - peltWay * ( peltAlongIt * 0.7 ) ) * ${f(1 / PELT.crimp[1])} + 21.0 );
+		peltCrest = vPeltWave * sin( 6.2832 * ( peltAlongIt * ${f(1 / PELT.crimp[0])} + 2.6 * peltLockWide ) );
+		peltCrest *= smoothstep( 0.45, 0.8, vPeltWave ) * smoothstep( 0.007, 0.018, vPeltLook.w );
+		peltShade *= 1.0 + ${f(PELT.crimp[2])} * ( peltCrest - 0.3 * abs( peltCrest ) ) * ( 1.0 - 0.5 * peltDeep );
+	}
 	peltC *= mix( vec3( 1.0 ), ${v3(FUR.white)}, smoothstep( 0.2, 0.6, dot( peltC, vec3( 0.3333 ) ) ) );
 	diffuseColor.rgb = peltC * vPeltLook.x * mix( peltShade, 1.0, uPelt.z );
 `;
@@ -420,7 +445,10 @@ const SHINE = `
 #include <lights_fragment_end>
 ${SKYLIGHT}	float peltDark = 1.0 - smoothstep( 0.01, 0.1, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
 	float peltNear = ( 1.0 - peltFar ) * ( 1.0 - peltDeep );
-	float peltGlint = mix( ${f(PELT.sheen[2])}, ${f(PELT.glint[0])} * 3.0 * peltId * peltId, peltNear );
+	float peltGlint = mix( ${f(PELT.sheen[2])}, ${f(PELT.glint[0])} * mix( 1.0, 3.0 * peltId * peltId, 0.4 ), peltNear );
+	// an ear is seen flat on: its strands glint less one by one, its waves carry the light
+	peltGlint *= mix( 1.0, 0.55, step( 0.5, vPeltLook.y ) );
+	peltGlint *= 1.0 + ${f(PELT.crimp[3])} * max( 0.0, peltCrest ) * max( 0.0, peltCrest );
 	vec3 peltTint = mix( diffuseColor.rgb * ${f(PELT.sheen[1])} * 8.0 + vec3( ${f(PELT.sheen[1])} ), vec3( 0.84, 0.9, 1.0 ) * peltGlint, peltDark ) * ( 0.35 + 0.65 * vPeltLay.w ) * ( 1.0 - peltDeep );
 	float peltShift = ( peltId - 0.5 ) * ${f(PELT.glint[1])} * peltNear;
 	vec3 peltEye = normalize( vViewPosition );
@@ -488,6 +516,7 @@ function* coatSteps(figure) {
   const paint = [0, 0, 0, 0, 0];
   const bare = [];
   const long = new Float32Array(n);
+  const tufty = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const x = P[i * 3];
     const y = P[i * 3 + 1];
@@ -516,11 +545,12 @@ function* coatSteps(figure) {
     let len = Math.min(PELT.len[1], Math.max(PELT.len[0], PELT.len[0] + (hair[0] - PELT.short) * PELT.len[2]));
     len *= 1 - (1 - PELT.head) * head;
     len *= PELT.trim[ZONES[hair[3]]] || 1;
-    if (part === PART.ear) len = PELT.ear + PELT.earEnd * smooth(coat.ear[1], coat.ear[0], y);
+    if (part === PART.ear) len = PELT.ear + PELT.earEnd * smooth(coat.ear[1], coat.ear[0], y) ** 1.5;
     long[i] = part === PART.ear ? 1 : grown;
+    tufty[i] = hair[1] * smooth(0.012, 0.022, hair[0]) * (1 - head);
     lay[i * 4 + 3] = len;
     at[i * 4] = regions[bone];
-    at[i * 4 + 1] = (PELT.lift[0] + (PELT.lift[1] - PELT.lift[0]) * smooth(PELT.short, 0.014, hair[0]) + PELT.lift[2] * long[i]) * (part === PART.ear ? 1 : 1 - (1 - PELT.sleek) * head);
+    at[i * 4 + 1] = (PELT.lift[0] + (PELT.lift[1] - PELT.lift[0]) * smooth(PELT.short, 0.014, hair[0]) + PELT.lift[2] * long[i]) * (part === PART.ear ? 0.6 : 1 - (1 - PELT.sleek) * head);
     at[i * 4 + 2] = PELT.flex[0] + PELT.flex[1] * long[i];
     at[i * 4 + 3] = hash3(x * 977, y * 977, z * 977);
     // short steps: the first build runs before the engine has made this loop quick
@@ -547,7 +577,7 @@ function* coatSteps(figure) {
     const nx = N[i * 3];
     const ny = N[i * 3 + 1];
     const nz = N[i * 3 + 2];
-    const droop = PELT.droop[0] + PELT.droop[1] * long[i];
+    const droop = PELT.droop[0] + PELT.droop[1] * long[i] + (Math.round(LOOK[i * 4]) === PART.ear ? 1 : 0);
     let fx = FLOW[i * 3];
     let fy = FLOW[i * 3 + 1] - droop;
     let fz = FLOW[i * 3 + 2];
@@ -577,8 +607,7 @@ function* coatSteps(figure) {
     fy /= l;
     fz /= l;
     // turned about the normal by the patch's angle
-    const k = 1 / PELT.swirl[1];
-    const a = PELT.swirl[0] * (2 * noise3(P[i * 3] * k, P[i * 3 + 1] * k, P[i * 3 + 2] * k) - 1);
+    const a = layTurn(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], Math.round(LOOK[i * 4]) === PART.ear ? 0 : tufty[i]);
     const c = Math.cos(a);
     const s = Math.sin(a);
     const bx = ny * fz - nz * fy;

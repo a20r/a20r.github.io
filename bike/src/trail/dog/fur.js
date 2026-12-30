@@ -29,7 +29,7 @@ export const FUR = {
   // width, waves along it)
   life: 0.45,
   vary: 0.36,
-  wave: [0.35, 1.3],
+  wave: [0.5, 1.4],
   // the sheen across the lie (exponent, strength on pale and on dark hair, of the sky's light): as the pelt's
   shine: [26, 0.05, 0.026, 0.9],
   // the most of the sun a lock gives back, as a share of its colour: a coat turned 45 degrees to it
@@ -37,7 +37,7 @@ export const FUR = {
   // the least a lock of white hair is, however shaded the baked coat at its root (linear)
   pale: 0.5,
   // white hair, the pelt's too, gives back this share of what the baked coat says, a little cream: it keeps room for its own light and shade
-  white: [0.87, 0.835, 0.775],
+  white: [0.9, 0.87, 0.815],
   // dark hair is one soft black: the baked coat's lighter flecks in it are drawn toward this (linear)
   black: [0.008, 0.0086, 0.0105],
   roughness: 0.66,
@@ -89,19 +89,19 @@ export const PELTED = ['body', 'face', 'crown', 'hock', 'paw'];
 // deep: over a pelt of many layers the cards are the strands of her outline: they stand where the skin turns away from the lens, all but her ears'.
 // What differs from STYLE, zone by zone
 export const DEEP = {
-  body: { n: 640, segs: 2, len: [0.9, 1.3], half: 0.0032, lift: 0.17, droop: 0.35, fin: 1, deep: 0.0015 },
+  body: { n: 420, segs: 2, len: [0.6, 0.95], half: 0.0024, lift: 0.03, droop: 0.2, fin: 1, deep: 0.0015 },
   face: { n: 0 },
   // her skull is sleek: a card there stands off it as a comb
   crown: { n: 0 },
   hock: { n: 60, segs: 2, len: [0.5, 0.8], half: 0.003, lift: 0.25, fin: 1, deep: 0.0015 },
   paw: { n: 120, segs: 2, len: [0.35, 0.55], half: 0.003, lift: 0.22, fin: 1, deep: 0.0015 },
-  ruff: { n: 110, segs: 3, len: [0.5, 0.85], half: 0.007, lift: 0.25, fin: 1 },
-  bib: { n: 150, segs: 3, len: [0.6, 0.95], half: 0.007, lift: 0.3, fin: 1 },
+  ruff: { n: 110, segs: 3, len: [0.7, 1], half: 0.006, lift: 0.14, yaw: 0.5, fin: 1 },
+  bib: { n: 180, segs: 3, len: [0.7, 1.1], half: 0.0062, lift: 0.16, yaw: 0.6, fin: 1 },
   belly: { n: 120, segs: 2, len: [0.8, 1.3], half: 0.007, lift: 0.35, fin: 1 },
   foreFeather: { n: 170, segs: 2, len: [0.55, 0.95], half: 0.004, lift: 0.4, fin: 1, deep: 0.001 },
   breeches: { n: 130, segs: 2, len: [0.7, 1.1], half: 0.007, lift: 0.45, fin: 1 },
-  tail: { n: 150, segs: 3, len: [0.8, 1.3], half: 0.006, lift: 0.3, droop: 0.5, fin: 1 },
-  plume: { n: 260, segs: 3, len: [0.4, 0.8], half: 0.007, lift: 0.35, fin: 0.7 },
+  tail: { n: 110, segs: 3, len: [0.7, 1.1], half: 0.0045, lift: 0.12, droop: 0.5, fin: 1 },
+  plume: { n: 260, segs: 3, len: [0.5, 0.9], half: 0.006, lift: 0.18, fin: 0.7 },
   ear: { n: 200, half: 0.005 },
 };
 // whiskers are placed, not scattered: so many a side on the whole coat and on the low tier, their length (m)

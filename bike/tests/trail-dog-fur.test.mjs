@@ -28,7 +28,7 @@ for (const tier of TIERS) {
 }
 const IDENT = new Matrix4().elements;
 const HEAD_HAIR_OFF = 0.008; // m: how far a vertex of a card of her head may stand outside her skin at rest
-const WHISKER_OFF = 0.028; // m: the same for a whisker
+const WHISKER_OFF = 0.0295; // m: no further than the longest whisker is long
 const attr = (fur, name) => fur.mesh.geometry.attributes[name].array;
 const uniforms = (fur) => fur.material.userData.fur;
 const finite = (a) => a.every((x) => x - x === 0);

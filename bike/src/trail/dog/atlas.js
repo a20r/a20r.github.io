@@ -292,14 +292,18 @@ export function atlasUv(F, chart, x, y, z, turn, out) {
   return out;
 }
 
+// The head's charts were fitted to a head of this scale and stretch with hers.
+const FITTED_HEAD = 0.75;
+
 // The size of a chart in texels at the base size, and its texel density there in texels per millimetre of her surface.
 export function chartRect(chart) {
   const map = MAPS[MAP_OF[chart]];
   const place = PLACE[CHARTS[chart]];
   if (!map || !place) return null;
   const k = map.density * 1000;
+  const density = chart <= CHART.earInL ? (map.density * FITTED_HEAD) / HEAD_SCALE : map.density;
   // texelsPerMm: the density of the chart from the 2nd to the 98th percentile of its area, at the base size; half of it at half the size
-  return { x: place[0], y: place[1], w: (map.box[2] - map.box[0]) * k, h: (map.box[3] - map.box[1]) * k, density: map.density, texelsPerMm: [map.density * map.range[0], map.density * map.range[1]] };
+  return { x: place[0], y: place[1], w: (map.box[2] - map.box[0]) * k, h: (map.box[3] - map.box[1]) * k, density, texelsPerMm: [density * map.range[0], density * map.range[1]] };
 }
 
 const SURFACES = ['head', 'body', 'earR', 'earL', 'eyeR', 'eyeL', 'tongue', 'teeth', 'collar'];
