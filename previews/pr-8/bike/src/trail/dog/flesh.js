@@ -48,6 +48,7 @@ export const FLESH_PARS = `
 uniform vec4 uDogFlesh[ 3 ];
 vec3 dogLie;
 float dogLaid;
+float dogLimb;
 float dogSq( vec3 v ) { return dot( v, v ); }
 // Where the pose has carried a limb's skin over a form of the trunk, seen from her side, it is laid on that form: the inside of the limb
 // next to it, the outside a little over it. Skin that has not moved against the trunk keeps its shape, as does skin near the form's outline.
@@ -77,7 +78,8 @@ vec3 dogFlesh( vec3 p, vec3 bind, vec3 n ) {
 	float hind = dot( skinWeight, ${legs(at('thighL'), at('hindPawR'))} + ${legs(at('hindToesL'), at('hindToesR'))} );
 	if ( fore > 0.01 ) p = mix( p, dogRide( p, bind, getBoneMatrix( ${f(at(FLESH.ribs.bone))} ), ${v3(FLESH.ribs.at)}, ${v3(FLESH.ribs.half)} ), smoothstep( 0.0, 0.5, fore ) );
 	if ( hind > 0.01 ) p = mix( p, dogRide( p, bind, getBoneMatrix( ${f(at(FLESH.loin.bone))} ), ${v3(FLESH.loin.at)}, ${v3(FLESH.loin.half)} ), smoothstep( 0.0, 0.5, hind ) );
-	dogLaid *= smoothstep( 0.0, 0.5, fore + hind );
+	dogLimb = smoothstep( 0.0, 0.5, fore + hind );
+	dogLaid *= dogLimb;
 	// the muscle bodies of her own side, then the loin's and the belly's, which draws in
 	vec4 w = bind.z < 0.0 ? uDogFlesh[ 0 ] : uDogFlesh[ 1 ];
 	vec3 b = vec3( bind.xy, abs( bind.z ) );

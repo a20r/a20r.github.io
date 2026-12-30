@@ -259,6 +259,11 @@ const LAYER = `
 // a layer of strands that would stand under the undercoat is not drawn: its triangles fold to a point outside the picture
 const FOLD = `
 #include <project_vertex>
+	// a limb the pose and the flesh have turned slopes otherwise than its hair was laid for, and the hair would dip under the skin in facets: on a limb
+	// a layer's depth comes nearer by as much as it stands off, on the trunk by the undercoat's share, so that no hair of hers is drawn over a leg
+	float peltPull = peltLen * length( peltOff ) * mix( min( 1.0, ${f(PELT.base)} / peltT ), 1.0, dogLimb );
+	vec4 peltNear = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 - min( 0.5, peltPull / length( mvPosition.xyz ) ) ), 1.0 );
+	gl_Position.z = peltNear.z / peltNear.w * gl_Position.w;
 	if ( peltT < ${f(PELT.base - 0.0001)} ) gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 );
 `;
 const FRAGMENT_PARS = `
@@ -347,9 +352,10 @@ const STRANDS = `
 #else
 	if ( diffuseColor.a < 0.5 ) discard;
 #endif
-	// the baked coat at the root, or the painted one where there is none (figure.js)
+	// the coat at the root. The baked file holds the painted coat too, where the bake has no view (its alpha is the bake's cover alone): a tone from
+	// the corners of a large triangle would draw a patch's edge as a wedge. Until the file is there, and on a surface with no chart, the corners' tone
 	vec4 peltBaked = texture2D( uDogAtlas, vDogUv );
-	float peltHas = smoothstep( 0.06, 0.94, peltBaked.a ) * step( ${f(NONE)}, max( vDogUv.x, vDogUv.y ) );
+	float peltHas = step( 1.5, float( textureSize( uDogAtlas, 0 ).x ) ) * step( ${f(NONE)}, max( vDogUv.x, vDogUv.y ) );
 	if ( vPeltLook.y > 0.5 ) {
 		float peltEar = dot( peltBaked.rgb, vec3( 0.3333 ) );
 		peltBaked.rgb *= min( 1.0, ( 0.018 + 0.25 * max( 0.0, peltEar - 0.018 ) ) / max( peltEar, 1.0e-4 ) );
