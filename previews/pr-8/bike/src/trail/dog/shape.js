@@ -920,6 +920,62 @@ const flowOf = (name) => FLOW[name] || FLOW[name.replace(/\d?[LR]?$/, '')] || [0
 
 const built = new WeakMap();
 
+// The forms are bound to the bones of the first figure. The blades, the toes and the haunches take their share of that skin here, by where a
+// point lies at the bind pose: weights only, so the mesh stays as it was made, vertex for vertex.
+function shareOut(skeleton, Pos, SI, SW) {
+  const d = skeleton.dims;
+  const ix = skeleton.index;
+  const smooth = (t) => {
+    const c = Math.min(1, Math.max(0, t));
+    return c * c * (3 - 2 * c);
+  };
+  const w = new Float64Array(skeleton.count);
+  const ax = d.shoulder[0] - d.scapula[0];
+  const ay = d.shoulder[1] - d.scapula[1];
+  const al = ax * ax + ay * ay;
+  for (let v = 0; v < Pos.length / 3; v++) {
+    const x = Pos[v * 3];
+    const y = Pos[v * 3 + 1];
+    const z = Pos[v * 3 + 2];
+    const s = z < 0 ? 'L' : 'R';
+    w.fill(0);
+    for (let k = 0; k < 4; k++) w[SI[v * 4 + k]] += SW[v * 4 + k];
+    let moved = 0;
+    const move = (from, to, share) => {
+      const m = w[ix[from]] * share;
+      if (!(m > 0)) return;
+      w[ix[from]] -= m;
+      w[ix[to]] += m;
+      moved += m;
+    };
+    // the toes: the front of each paw, ahead of its knuckles
+    move('frontPaw' + s, 'frontToes' + s, smooth((x - d.frontToes[0] + 0.01) / 0.024));
+    move('hindPaw' + s, 'hindToes' + s, smooth((x - d.hindToes[0] + 0.01) / 0.024));
+    // the blade: what the upper arm's forms hold above the shoulder joint, and the ribs' skin that lies over the blade
+    move('upperArm' + s, 'scapula' + s, smooth((y - d.shoulder[1] + 0.014) / 0.04));
+    const t = Math.min(1, Math.max(-0.7, ((x - d.scapula[0]) * ax + (y - d.scapula[1]) * ay) / al));
+    const off = Math.hypot(x - d.scapula[0] - t * ax, y - d.scapula[1] - t * ay);
+    move('chest', 'scapula' + s, 0.9 * smooth((Math.abs(z) - 0.02) / 0.025) * smooth(1 - (off - 0.018) / 0.03));
+    // the haunch: what the thigh's forms hold above the hip joint stays on the pelvis, and the thigh turns under it
+    move('thigh' + s, 'pelvis', smooth((y - d.hip[1] + 0.022) / 0.045));
+    // the back of the thigh is the hamstrings, which run from the seat bones to the shank: its skin stays with the pelvis the more, the
+    // farther behind the hip joint and the nearer its height it lies, so it spans the two and does not swing out behind her with the thigh
+    move('thigh' + s, 'pelvis', smooth((d.hip[0] - 0.012 - x) / 0.045) * smooth((y - d.hip[1] + 0.115) / 0.075));
+    if (!(moved > 1e-6)) continue;
+    // the four strongest again
+    let sum = 0;
+    for (let k = 0; k < 4; k++) {
+      let m = 0;
+      for (let b = 1; b < w.length; b++) if (w[b] > w[m]) m = b;
+      SI[v * 4 + k] = w[m] > 1e-4 ? m : 0;
+      SW[v * 4 + k] = w[m] > 1e-4 ? w[m] : 0;
+      sum += SW[v * 4 + k];
+      w[m] = -1;
+    }
+    for (let k = 0; k < 4; k++) SW[v * 4 + k] /= sum || 1;
+  }
+}
+
 // The figure for a tier in steps of a few ms: returns position, normal, color (linear; shade on fur, the colour itself on bare parts), look (part, wave of
 // the coat, roughness of a bare part, shade), flow (the way the fur lies), skinIndex, skinWeight, index, bind (the bind pose's local turns), coat, counts.
 export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
@@ -1220,6 +1276,8 @@ export function* buildShapeSteps({ skeleton, tier = 'desktop' }) {
     stages.attributes += now() - tc;
     stages[surf.name] = now() - ts;
   }
+  yield* pause(tk);
+  shareOut(skeleton, Pos, SI, SW);
   yield* pause(tk);
   const vertices = Pos.length / 3;
   const index = vertices > 65535 ? new Uint32Array(idx) : new Uint16Array(idx);

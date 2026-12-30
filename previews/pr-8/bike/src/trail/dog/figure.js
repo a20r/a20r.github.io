@@ -4,7 +4,9 @@
 import { Bone, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, DataTexture, Group, LinearFilter, MeshStandardMaterial, RGBAFormat, SRGBColorSpace, Skeleton, SkinnedMesh, UnsignedByteType, Vector2 } from 'three';
 import { buildShapeSteps, collarRing, eyeBall, eyeFrame, COLLAR, DARK_MOST, EYE, FRINGE, LIN, PART, STREAK, TONES } from './shape.js';
 import { atlasFrame, layoutSteps, ATLAS } from './atlas.js';
+import { FLESH_PARS, FLESH_VERTEX, fleshUniform } from './flesh.js';
 
+const BLADED = ['scapulaL', 'upperArmL', 'scapulaR', 'upperArmR']; // skeleton.js BLADE, in the order of its places
 const HIDDEN = 1e-4; // the tongue's scale when it is drawn in: its triangles fold to a point inside the mouth
 // how far a full squint closes the upper and the lower lid, and how much of one an open mouth brings with it: she narrows her eyes when she pants
 const SQUINT = { upper: 0.5, lower: 0.68, mouth: 0.85 };
@@ -290,14 +292,17 @@ const MATTE = `
 `;
 
 function lookOf(shader) {
-  const { coat, skeleton, lids, atlas, calm } = this.userData.dog;
+  const { coat, skeleton, lids, atlas, calm, flesh } = this.userData.dog;
   shader.uniforms.uDogLids = lids;
+  shader.uniforms.uDogFlesh = flesh;
   // the uniform is there from the first compile: the baked coat arrives later as a new value, never as a new program
   shader.uniforms.uDogAtlas = atlas;
   shader.uniforms.uDogCalm = calm;
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nattribute vec4 dogLook;\nattribute vec3 dogFlow;\nvarying vec2 vDogUv;\nvarying vec4 vDogLook;\nvarying vec3 vDogBind;\nvarying vec3 vDogFlow;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvDogUv = uv;\n\tvDogLook = dogLook;\n\tvDogBind = position;\n\tvDogFlow = dogFlow;');
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvDogUv = uv;\n\tvDogLook = dogLook;\n\tvDogBind = position;\n\tvDogFlow = dogFlow;')
+    .replace('#include <skinning_pars_vertex>', `#include <skinning_pars_vertex>\n${FLESH_PARS}`)
+    .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${FLESH_VERTEX}`);
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${PARS}`)
     .replace('#include <color_fragment>', `#include <color_fragment>\n${colourText(coat, skeleton)}`)
@@ -402,7 +407,9 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   const none = emptyAtlas();
   const atlas = { value: none };
   const calm = { value: CALM };
-  material.userData.dog = { coat: shape.coat, skeleton, lids, atlas, calm };
+  // how hard her muscles work: this material's uniform, and the pelt's and the hair's
+  const flesh = fleshUniform();
+  material.userData.dog = { coat: shape.coat, skeleton, lids, atlas, calm, flesh };
   material.onBeforeCompile = lookOf;
   const group = new Group();
   group.name = 'dog';
@@ -429,6 +436,9 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   for (const bone of bones) bone.quaternion.set(0, 0, 0, 1);
   group.updateMatrixWorld(true);
   const pelvis = bones[skeleton.index.pelvis];
+  // the bones whose roots the pose moves with the shoulder blades: pose.blade holds [x, y] for each, in BLADED order
+  const bladed = BLADED.map((name) => bones[skeleton.index[name]].position);
+  const bladeRest = BLADED.map((name) => skeleton.rest[name].offset);
   const tongueScale = bones[skeleton.index.tongue].scale;
   const jawZ = skeleton.index.jaw * 4 + 2;
   const jawOpen = skeleton.dims.jawOpen;
@@ -440,6 +450,12 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
     const q = out.q;
     for (let i = 0; i < bones.length; i++) bones[i].quaternion.set(q[i * 4], q[i * 4 + 1], q[i * 4 + 2], q[i * 4 + 3]);
     pelvis.position.set(out.p[0], out.p[1], out.p[2]);
+    if (out.flesh) flesh.value.set(out.flesh);
+    const blade = out.blade;
+    for (let i = 0; i < 4; i++) {
+      bladed[i].x = bladeRest[i][0] + (blade ? blade[i * 2] : 0);
+      bladed[i].y = bladeRest[i][1] + (blade ? blade[i * 2 + 1] : 0);
+    }
     // written field by field: a number handed to a method that is not inlined is boxed on the way
     const t = HIDDEN + (1 - HIDDEN) * Math.min(1, Math.max(0, out.tongue ? out.tongue[0] : 1));
     tongueScale.x = t;
@@ -493,7 +509,7 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   // layout: the chart of every triangle and of every vertex (atlas.js CHARTS, -1 for none) and the vertex's side of a tube's seam;
   // atlas: the uniform, the number that calms the painted hair, the empty texture
   return {
-    group, mesh, bones, skeleton: rig, materials: [material], outline: shadow, source: { skeleton, coat: shape.coat },
+    group, mesh, bones, skeleton: rig, materials: [material], flesh, outline: shadow, source: { skeleton, coat: shape.coat },
     layout: { chart: layout.chart, chartOfVertex: layout.chartOfVertex, turn: layout.turn }, atlas: { uniform: atlas, calm, none }, setAtlas, setPose, release, dispose, counts,
   };
 }

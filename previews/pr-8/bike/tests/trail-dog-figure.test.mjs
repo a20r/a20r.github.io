@@ -54,10 +54,10 @@ const pose = (fig, table) => {
   return out;
 };
 
-test('the skeleton: 27 bones, parents first, sides that mirror, paws on the ground', () => {
+test('the skeleton: 33 bones, parents first, sides that mirror, paws on the ground', () => {
   // the twenty-six of the first figure in their order, and the blade of the tongue appended after them
-  assert.equal(BONES.length, 27);
-  assert.equal(skeleton.count, 27);
+  assert.equal(BONES.length, 33);
+  assert.equal(skeleton.count, 33);
   assert.equal(BONES[26].name, 'tongue2');
   assert.equal(BONES[25].name, 'hindPawR');
   for (const b of skeleton.bones) assert.ok(b.parentIndex < b.index, `${b.name} comes after its parent`);
@@ -88,7 +88,7 @@ test('each tier is one skinned mesh in one material inside its budget', () => {
     assert.equal(meshes, 1, 'one draw call');
     assert.equal(fig.materials.length, 1);
     assert.equal(fig.counts.materials, 1);
-    assert.equal(fig.bones.length, 27);
+    assert.equal(fig.bones.length, 33);
     assert.equal(fig.mesh.castShadow, false);
     assert.equal(fig.mesh.frustumCulled, false);
     // the head and the ears keep their share on the low tier
@@ -124,11 +124,11 @@ test('no bad numbers, weights that sum to one, every bone holding skin', () => {
     }
     const si = g.attributes.skinIndex.array;
     const sw = g.attributes.skinWeight.array;
-    const most = new Float64Array(27);
+    const most = new Float64Array(33);
     for (let i = 0; i < sw.length / 4; i++) {
       let sum = 0;
       for (let k = 0; k < 4; k++) {
-        assert.ok(si[i * 4 + k] < 27 && sw[i * 4 + k] >= 0);
+        assert.ok(si[i * 4 + k] < 33 && sw[i * 4 + k] >= 0);
         sum += sw[i * 4 + k];
         most[si[i * 4 + k]] = Math.max(most[si[i * 4 + k]], sw[i * 4 + k]);
       }
@@ -517,8 +517,8 @@ test('the hand-set poses: unit turns, the tongue drawn in with the mouth shut, t
     for (const i of heldBy(fig, name, 0.5)) lowest[name] = Math.min(lowest[name], skinned(fig, i, v).y);
   }
   for (const name of ['frontPawR', 'frontPawL', 'hindPawR', 'hindPawL']) assert.ok(Math.abs(lowest[name]) < 0.008, `sit: ${name} at ${lowest[name].toFixed(3)}`);
-  // she sits on her thighs: the few vertices the pelvis holds alone are over them
-  assert.ok(Math.abs(lowest.thighR) < 0.01 && lowest.pelvis < 0.05, `sit: the thigh at ${lowest.thighR.toFixed(3)}, the rump at ${lowest.pelvis.toFixed(3)}`);
+  // she sits on her thighs: the skin at the back of them is held by the pelvis, so it is that skin which is on the ground
+  assert.ok(Math.abs(Math.min(lowest.thighR, lowest.pelvis)) < 0.01 && lowest.thighR < 0.02 && lowest.pelvis < 0.05, `sit: the thigh at ${lowest.thighR.toFixed(3)}, the rump at ${lowest.pelvis.toFixed(3)}`);
   let floor = Infinity;
   for (let i = 0; i < pos.length / 3; i++) floor = Math.min(floor, skinned(fig, i, v).y);
   assert.ok(floor > -0.012, `sit: lowest skin at ${floor.toFixed(3)}`);
@@ -1050,4 +1050,50 @@ test('hair for the fur layer: a zone, a length, a wave and frost at every point 
   assert.equal(ZONES[muzzle[3]], 'muzzle');
   assert.ok(muzzle[0] < back[0] + 1e-9 && bib[0] > back[0] * 2, `muzzle ${muzzle[0]} back ${back[0]} bib ${bib[0]}`);
   assert.ok(back[0] > 0.5 * HAIR.len, 'the coat of the back has length');
+});
+
+// The bones of the blades and the toes came after the figure was made: they are at the end of the list, and the mesh as built is the mesh
+// that was there before them, vertex for vertex. Only weights and the number of bones may differ.
+test('the blade and toe bones are appended and the bind mesh is unchanged: positions, uv and index hash as before on every tier', async () => {
+  const { createHash } = await import('node:crypto');
+  const before = ['pelvis', 'loin', 'chest', 'neck', 'head', 'jaw', 'tongue', 'ear1L', 'ear2L', 'ear1R', 'ear2R', 'tail1', 'tail2', 'tail3', 'upperArmL', 'forearmL', 'frontPawL', 'upperArmR', 'forearmR', 'frontPawR', 'thighL', 'shankL', 'hindPawL', 'thighR', 'shankR', 'hindPawR', 'tongue2'];
+  assert.deepEqual(BONES.slice(0, 27).map((b) => b.name), before);
+  assert.deepEqual(BONES.slice(27).map((b) => b.name), ['scapulaL', 'scapulaR', 'frontToesL', 'frontToesR', 'hindToesL', 'hindToesR']);
+  for (const b of BONES.slice(27)) assert.ok(before.includes(b.parent), `${b.name} hangs from a bone that was there`);
+  for (const b of BONES.slice(0, 27)) assert.ok(!b.parent || before.includes(b.parent), `${b.name} keeps a parent that was there`);
+  const md5 = (a) => createHash('md5').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
+  const was = {
+    desktop: { vertices: 3916, position: '8e57f92582d4e3b4b4ef99b5e955dba4', uv: '83daa547dba7c963cf7415dac8e02e32', index: '0ef646c27c923fd4b7d858a5177f841a' },
+    phone: { vertices: 3916, position: '8e57f92582d4e3b4b4ef99b5e955dba4', uv: '83daa547dba7c963cf7415dac8e02e32', index: '0ef646c27c923fd4b7d858a5177f841a' },
+    low: { vertices: 1915, position: '71291851cfeb796153d9b3d1fca801b2', uv: 'e819d62791da45e11296fa69efb4bd3d', index: 'bfe8450665cc46a7404148171c155211' },
+  };
+  for (const [tier, w] of Object.entries(was)) {
+    const g = figures[tier].mesh.geometry;
+    assert.equal(g.attributes.position.count, w.vertices, tier);
+    assert.equal(md5(g.attributes.position.array), w.position, `${tier} positions`);
+    assert.equal(md5(g.attributes.uv.array), w.uv, `${tier} uv`);
+    assert.equal(md5(g.index.array), w.index, `${tier} index`);
+  }
+});
+
+// A pose carries the slide of each blade on the ribs and how hard the big muscles work; the figure hands both to the bones and to the shader.
+test('a pose moves the blades over the ribs and shows the muscles: the bones take the slide, the uniform takes the twelve numbers', () => {
+  const fig = figures.low;
+  const out = setPose(skeleton, POSES.stand, createPose(skeleton));
+  assert.equal(out.blade.length, 8);
+  assert.equal(out.flesh.length, 12);
+  fig.setPose(out);
+  const rest = fig.bones[skeleton.index.scapulaL].position.clone();
+  out.blade[1] = 0.012;
+  out.flesh.fill(0.5);
+  fig.setPose(out);
+  assert.ok(Math.abs(fig.bones[skeleton.index.scapulaL].position.y - rest.y - 0.012) < 1e-9, 'the left blade slid up');
+  assert.ok(Math.abs(fig.bones[skeleton.index.scapulaR].position.y - fig.bones[skeleton.index.scapulaL].position.y + 0.012) < 1e-9, 'the right one did not');
+  const u = fig.flesh.value;
+  assert.equal(u.length, 12);
+  for (const c of u) assert.ok(Math.abs(c - 0.5) < 1e-6);
+  out.blade.fill(0);
+  out.flesh.fill(0);
+  fig.setPose(out);
+  pose(fig, POSES.stand);
 });

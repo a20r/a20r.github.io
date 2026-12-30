@@ -31,6 +31,14 @@ export const BONES = [
   { name: 'hindPawR', parent: 'shankR' },
   // the blade of the tongue, which hangs over the lower lip; appended, so that every earlier bone keeps its index
   { name: 'tongue2', parent: 'tongue' },
+  // the shoulder blades, which turn and slide on the ribs, and the toes; appended, so that every earlier bone keeps its index.
+  // A parent comes before its child in this list, so the upper arm stays the chest's child: the gait moves its root with the blade (pose.blade)
+  { name: 'scapulaL', parent: 'chest' },
+  { name: 'scapulaR', parent: 'chest' },
+  { name: 'frontToesL', parent: 'frontPawL' },
+  { name: 'frontToesR', parent: 'frontPawR' },
+  { name: 'hindToesL', parent: 'hindPawL' },
+  { name: 'hindToesR', parent: 'hindPawR' },
 ];
 
 // Her head against her body: the head's forms and the head's own dimensions are written at a design size and made this much
@@ -59,14 +67,17 @@ export const DIMS = {
   tail: [-0.192, 0.279], // tail root
   tailStep: [[-0.06, 0.004], [-0.058, 0.018]], // tail1 to tail2, tail2 to tail3
   tailTip: [-0.058, 0.04], // tail3 to the end of the plume
+  scapula: [0.112, 0.298, 0.034], // where the shoulder blade turns on the ribs, a third of the way down it
   shoulder: [0.162, 0.238, 0.046], // shoulder joint: the upper arm turns here
   elbow: [0.112, 0.162, 0.05],
   wrist: [0.118, 0.052, 0.05], // the carpus: the front paw bone turns here
   frontPad: [0.128, 0, 0.05], // middle of the front pad on the ground
+  frontToes: [0.139, 0.014, 0.05], // the knuckles: the toes bend here
   hip: [-0.124, 0.243, 0.042],
   stifle: [-0.084, 0.158, 0.047], // the knee
   hock: [-0.154, 0.078, 0.05], // the hind paw bone (metatarsus and paw) turns here
   hindPad: [-0.142, 0, 0.05],
+  hindToes: [-0.131, 0.015, 0.05],
   padRadius: 0.025, // half the width of a paw on the ground
   eye: hs([0.0867, 0.019, 0.0358]), // centre of an eye's opening on the ball, head space
   nose: hs([0.1545, 0.002]), // tip of the nose, head space
@@ -90,6 +101,9 @@ export const LIMITS = {
   neckYaw: 1.2,
   earLift: 1.9, // an ear swung up and out about its root
   tail: [-1.3, 0.9], // per tail bone, up is negative
+  scapula: [-0.45, 0.45], // the blade against the ribs, its lower end forward is positive
+  slide: 0.02, // m the blade's root moves on the ribs
+  toes: [-0.5, 1.2], // the toes against the paw, bent up (the paw's heel lifted over them) is positive
 };
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], (a[2] || 0) - (b[2] || 0)];
@@ -114,6 +128,9 @@ export function createSkeleton(dims = DIMS) {
   for (const [s, k] of [['L', -1], ['R', 1]]) {
     off['ear1' + s] = side(d.ear, k);
     off['ear2' + s] = side(d.earMid, k);
+    off['scapula' + s] = side(sub(d.scapula, d.chest), k);
+    off['frontToes' + s] = side(sub(d.frontToes, d.wrist), k);
+    off['hindToes' + s] = side(sub(d.hindToes, d.hock), k);
     off['upperArm' + s] = side(sub(d.shoulder, d.chest), k);
     off['forearm' + s] = side(sub(d.elbow, d.shoulder), k);
     off['frontPaw' + s] = side(sub(d.wrist, d.elbow), k);
@@ -140,6 +157,7 @@ export function createSkeleton(dims = DIMS) {
     neck: Math.hypot(head[0], head[1]),
     tail: Math.hypot(...d.tailStep[0]) + Math.hypot(...d.tailStep[1]) + Math.hypot(...d.tailTip),
     wheelbase: d.frontPad[0] - d.hindPad[0],
+    blade: len(d.scapula, d.shoulder),
   };
   return { dims: d, bones, rest, index, count: bones.length, lengths };
 }
@@ -185,13 +203,15 @@ export function restWorld(skeleton) {
 
 // A pose the figure takes: q, the local turn of every bone in BONES order; p, the pelvis bone's place in the figure's space;
 // tongue, how far the tongue is out (0 drawn back into the mouth, 1 as the mesh was made).
+// blade: per side, left first, [x, y] the blade's root has slid on the ribs and [x, y] the upper arm's root has moved with the blade, chest space.
+// flesh: how hard her big muscles work, 0 to 1, per side, left first: shoulder, upper arm, haunch, thigh; then the loin and the belly.
 export function createPose(skeleton) {
   const q = new Float64Array(skeleton.count * 4);
   for (let i = 0; i < skeleton.count; i++) q[i * 4 + 3] = 1;
   const p = new Float64Array(3);
   p.set(skeleton.rest.pelvis.offset);
   // face: [blink, squint, 0, 0], each 0 to 1: a blink shuts the lids, a squint narrows the eyes from below
-  return { q, p, tongue: new Float64Array([1]), face: new Float64Array(4) };
+  return { q, p, tongue: new Float64Array([1]), face: new Float64Array(4), blade: new Float64Array(8), flesh: new Float64Array(12) };
 }
 
 // Hand-set poses for judging and tests, not a gait: degrees about X, Y, Z in that order per bone; a right-side entry mirrors onto the left unless it has its own.
@@ -225,6 +245,9 @@ export const POSES = {
   lookUp: { mouth: 1, tongueOut: 1, neck: [0, 0, 24], head: [0, 0, 22], tail1: [0, 0, -34], tail2: [0, 0, -16], tail3: [0, 0, -10] },
   mouthClosed: { mouth: 0, tongueOut: 0, neck: [0, 0, 6] },
 };
+
+// where in pose.blade the move of a bone's root is kept
+export const BLADE = { scapulaL: 0, upperArmL: 2, scapulaR: 4, upperArmR: 6 };
 
 const RAD = Math.PI / 360;
 // Fills a pose (createPose) from one of POSES or a table of the same form. Set-up only: it allocates.
@@ -260,6 +283,8 @@ export function setPose(skeleton, table, out) {
   out.p[1] = rest[1] + m[1];
   out.p[2] = rest[2] + m[2];
   out.tongue[0] = table.tongueOut ?? 1;
+  if (out.blade) out.blade.fill(0);
+  if (out.flesh) out.flesh.fill(0);
   return out;
 }
 
@@ -286,7 +311,11 @@ export function poseWorld(skeleton, pose) {
       wp[b.index] = Array.from(pose.p);
       wq[b.index] = q;
     } else {
-      const o = rot(wq[b.parentIndex], skeleton.rest[b.name].offset);
+      let off = skeleton.rest[b.name].offset;
+      // the blade's root and the upper arm's root go where the pose has moved them
+      const m = pose.blade ? BLADE[b.name] : undefined;
+      if (m !== undefined) off = [off[0] + pose.blade[m], off[1] + pose.blade[m + 1], off[2]];
+      const o = rot(wq[b.parentIndex], off);
       const p = wp[b.parentIndex];
       wp[b.index] = [p[0] + o[0], p[1] + o[1], p[2] + o[2]];
       wq[b.index] = mul(wq[b.parentIndex], q);

@@ -4,50 +4,66 @@
 import { G } from '../course-data.js';
 import { lcg } from '../rng.js';
 import { LIMITS, POSES, TONGUE_HANG, pointsFor, createPose, setPose, poseWorld } from './skeleton.js';
+import { createBody, IO } from './muscle.js';
 
 export const LEGS = ['frontL', 'frontR', 'hindL', 'hindR']; // the order of every per-leg list here
 // Values for the follower's tune that suit her short legs: she trots from 1.1 m/s and gallops from 2.5, with shorter, quicker walk and trot strides.
 // Optional: createFollow({ tune: FOLLOW }). Without them a walk and a trot have her paws down for less of each stride.
-// The last of heel keeps her at a trot as she comes up to the rear wheel.
-export const FOLLOW = { gait: [0.25, 0.12, 1.1, 0.9, 2.5, 2.1], stride: { walk: [0.2, 0.13, 0.36], trot: [0.26, 0.13] }, heel: [1.4, 2.2, 0.3, 2.3] };
+// The last of heel keeps her at a trot as she comes up to the rear wheel. Her gallop is four strides a second at 7 m/s, not five: longer strides.
+export const FOLLOW = { gait: [0.25, 0.12, 1.1, 0.9, 2.5, 2.1], stride: { walk: [0.2, 0.13, 0.36], trot: [0.26, 0.13], gallop: [0.49, 0.18, 4.4] }, heel: [1.4, 2.2, 0.3, 2.3] };
 
 // Metres, seconds, radians. A list of four is one value per gait: standing, walk, trot, gallop. A pair [fore, hind] is one per pair of legs.
 export const GAIT = {
   shoulder: [0.234, 0.227, 0.221, 0.222], // height of the shoulder joints over the ground
   hip: [0.241, 0.239, 0.236, 0.229], // height of the hip joints
   duty: [0.7, 0.62, 0.44, 0.28], // share of a stride a paw is down, before her reach shortens it
-  reach: [[0.12, 0.19, 0.215, 0.224], [0.14, 0.22, 0.25, 0.266]], // the most a planted paw travels under her in one stance
-  centre: [[0, 0.02, 0.03, 0.034], [0, 0.01, 0.015, 0.03]], // the middle of a stance lies this far ahead of the paw's rest place
+  reach: [[0.12, 0.19, 0.215, 0.3], [0.14, 0.22, 0.25, 0.3]], // the most a planted paw travels under her in one stance
+  centre: [[0, 0.02, 0.03, 0], [0, 0.01, 0.015, 0.02]], // the middle of a stance lies this far ahead of the paw's rest place
   track: [[1, 0.85, 0.72, 0.55], [1, 0.9, 0.85, 0.95]], // share of the rest width between left and right paws
-  lift: [[0.02, 0.026, 0.045, 0.11], [0.02, 0.022, 0.04, 0.12]], // how high a swinging paw clears the ground
-  arc: { early: [0.85, 0.7], flat: 0.5 }, // the arc peaks early, the hind paw's earlier; in the gallop it is flat on top: the paw goes up fast and stays up
+  lift: [[0.02, 0.026, 0.045, 0.08], [0.02, 0.022, 0.04, 0.085]], // how high a swinging paw clears the ground
+  arc: { up: [0.25, 0.25], down: [0.5, 0.5] }, // shares of a swing over which a paw is lifted, the hind paw sooner, and set down: it leaves the ground and comes to it level
   neck: [0.12, 0.05, 0, -0.12], // the neck's carriage: up when she stands, stretched forward when she runs
   // when each paw lands, as a share of the stride, in LEGS order; walk: four beats, left hind first; trot: diagonal pairs; gallop: rotary, both hinds then both fores
   beat: [[0.25, 0.75, 0, 0.5], [0.25, 0.75, 0, 0.5], [0.5, 0, 0, 0.5], [0.55, 0.45, 0, 0.08]],
   shift: 3, // strides per s a paw's beat may move when the gait changes
   blend: 0.09, // s between two gaits
-  // rock: m the shoulders and the hips rise and fall, at: the stride phase each is highest; bounce: m both rise in the two flights, low: the phase of the hinds' mid stance
+  // Her shoulders and her hips rise and fall as a body under gravity does between these footfalls (rhythm, below): no drawn curve.
   // flex: the spine's mean arch and its swing, arch: the phase it is most arched; from: m/s over which all of it grows; lead: rad/s of turn that changes the lead, s to change it
   // swap: strides between two changes of lead on a whim, from and to, and strides after which the hind lead follows the fore, from and to
-  gallop: { rock: [0.02, 0.022], at: [0.1, 0.58], bounce: 0.009, low: 0.13, flex: [0.05, 0.3], arch: 0.92, from: [2.2, 6.5], lead: [0.3, 0.3], swap: [6, 16, 0.3, 1.2] },
+  gallop: { flex: [0.05, 0.36], arch: 0.92, from: [2.2, 6.5], lead: [0.3, 0.3], swap: [6, 16, 0.3, 1.2] },
   // m of bounce, the phase of mid stance, rad the hips and shoulders turn, rad of roll; duty: a slow trot has no flight: the share a paw is down below the first speed, easing to the gait's own at the second
   trot: { bounce: 0.008, low: 0.21, sway: 0.05, roll: 0.03, duty: [0.54, 1, 2.2] },
   walk: { bounce: 0.003, sway: 0.08, roll: 0.04, shift: 0.006 }, // the same for the walk; shift: m her weight moves off a lifted hind paw
   spine: { loin: 0.55 }, // share of the spine's bend the loin takes
+  // the shoulder blade: share of the fore limb's swing it takes, s it lags; toes: rad they curl while the paw is carried, rad they open before it lands, s they lag carried and planted
+  blade: { turn: 0.7, ease: 0.012 },
+  toes: { curl: 0.55, open: 0.15, ease: 0.025, down: 0.006 },
+  // her body as masses moved by muscles (muscle.js) while she walks, trots and gallops: s over which it takes her over and lets her go;
+  // after: s after a landing before it does; land: shares of a swing between which a lifted paw goes from where its muscles have it to where it lands;
+  // paw: rad a planted paw's pastern gives under her weight at the most, give: rad/s it does so at the most, slack: m short of the leg's full
+  // length over which it gives none; flesh: s over which what her muscles show follows what they do; arch: rad of bend that shows as all
+  // of the round or the hollow of her back (flesh.js)
+  // turn: m/s2 the stride turns an end of her about with at the most; carry: share of an end's weight the other pair's push carries while this end flies in a gallop
+  // use: 0 no muscles, 1 they work and show in her flesh only, 2 they move her: the bend of her back, her roll, the slide of her blades under
+  // load (her chest sinks between them), the give of her pasterns; height: the share of the heights of her two ends that is theirs too, the
+  // rest being the rise and fall of the footfalls (rhythm); swing: the share of a lifted paw's path that is where its own muscles swing the leg
+  body: { blend: 0.15, out: 0.05, after: 0.3, land: [0.72, 1], paw: 0.25, give: 14, slack: 0.03, flesh: 0.04, arch: 0.45, turn: 70, carry: 0.85, swing: 0, height: 0, use: 2 },
   // crouch, deep: m her body may sink so a planted paw stays planted, late and early in its stance; back, sink: m/s it comes up again and goes down; flat: a leg nearer the ground than this lets go
   // slack: share of a leg's full length a planted paw may be from its joint; room: m her shoulders and hips stay under the height her stride lets the legs reach from
   stretch: { crouch: 0.03, deep: 0.08, back: 0.3, sink: 1.2, flat: 0.07, slack: 0.985, room: 0.004 },
   // when she stands: a paw further than `off` from its place steps back to it in `time` s; ahead: s of her speed the step leads by
   step: { off: 0.05, time: 0.15, ahead: 0.12, tap: 0.012 },
   // clear: m over the ground at the least; s of smoothing on the ground under a paw, on where it aims, on a late paw; least: s a whole swing takes when it has to catch up
-  // trail, reach: m a lifted paw may trail behind where it left the ground and reach ahead of where it lands, [fore, hind]
-  swing: { clear: 0.006, smooth: 0.03, aim: 0.035, catch: 0.05, least: 0.1, trail: [0.08, 0.13], reach: [0.1, 0.09], tuck: [0.115, 0.135], short: 0.35, turn: 0.15 },
+  // trail, reach: shares of a swing over which a lifted paw gives up the ground's speed as it leaves and takes it up before it lands, [fore, hind]
+  swing: { clear: 0.006, smooth: 0.03, aim: 0.035, catch: 0.05, least: 0.1, trail: [0.05, 0.06], reach: [0.04, 0.04], tuck: [0.115, 0.135] },
   // the legs' joints: skeleton.js LIMITS, but the stifle and the hock open as far as its extended gallop pose has them
   // the upper arm and the thigh keep within these turns from rest, where the coat still holds its shape
-  joint: { elbow: LIMITS.elbow, wrist: LIMITS.wrist, stifle: [LIMITS.stifle[0], 0.6], hock: [-0.75, LIMITS.hock[1]], upperArm: [-1.05, 1.05], thigh: [-1.2, 1.25], planted: 0.3 },
-  // roll: how far a planted paw turns with its leg; fold: rad a lifted paw folds back; toe: rad the toes lift before it lands; trail: share of the swing the hind paw trails
-  // heel: rad a paw turns about its pad at the most so a leg at full stretch still reaches; slope: rad of ground pitch a paw lies along at the most
-  paw: { roll: [0.4, 0.35], fold: [1.1, 0.9], toe: [0.25, 0.2], trail: 0.55, heel: 0.7, slope: 0.45 },
+  // open: the elbow and the stifle open no further than this: near straight a hair of reach is a great turn of the knee, which is what snaps;
+  // land: and no further than this where a paw lands, so the leg that reaches for the ground has still to open, not to shut
+  joint: { elbow: LIMITS.elbow, wrist: LIMITS.wrist, stifle: [LIMITS.stifle[0], 0.6], hock: [-0.75, LIMITS.hock[1]], upperArm: [-1.05, 1.05], thigh: [-1.2, 1.25], planted: 0.3, open: [0, 0.45], land: [0.35, 0.3] },
+  // A paw keeps its turn against the upper bone of its leg, as the tendons that tie hock to stifle and wrist to elbow have it: the leg folds as one.
+  // fold: rad a lifted paw folds back from that; toe: rad the toes lift before it lands; trail: share of the swing the hind paw trails; slope: rad of ground pitch the toes lie along at the most
+  paw: { fold: [0.3, 0.35], toe: [0.2, 0.1], trail: 0.55, slope: 0.45 },
   // sit: s to sit down and to spring up; hop: m the shoulders rise as she springs up; fold: share of the sit after which the hind legs fold under her
   sit: { down: 0.5, up: 0.2, hop: 0.012, fold: 0.5 },
   // leap: share of the arc's slope her body takes, the most of it, s to turn into it and out of it; sag: m her paws hang under her in the air; land: m she sinks on landing and the s it lasts
@@ -84,7 +100,7 @@ export const GAIT = {
   face: { blink: [1.5, 6, 0.14], squint: [0.35, 0.5, 0.25], brow: [0.7, 0.15], grin: 0.3 },
   kick: 1.5, // m/s, the most change of speed in a frame that the springs feel
   // no two strides alike, by her seed; amount: 0 makes every stride the same. land: m a paw comes down off its place, along and across; lift, reach, rock, bounce, flex: share
-  // beat: share of a stride a paw is early or late; centre: m; when: share of a stride the trunk's rock and arch come early or late
+  // beat: share of a stride a paw is early or late; centre: m; when: share of a stride the spine's arch comes early or late
   // foothold: m ahead and behind a paw looks for flatter ground, half the length it measures over, m of step it prefers its own place by
   vary: { amount: 1, land: [0.02, 0.014], lift: 0.25, beat: 0.015, reach: 0.08, centre: 0.012, rock: 0.35, bounce: 0.45, flex: 0.3, when: 0.035, foothold: [0.035, 0.025, 0.004] },
 };
@@ -112,7 +128,12 @@ const C_Y = 69, C_V = 70, H_Y = 71, H_V = 72, E_Y = 73, E_V = 74, V_LAST = 75, D
 const COUNT = 84, LEAD_F = 85, LEAD_H = 86, LEAD_AT = 87, H_AT = 88;
 // the chest's own turn and roll at rest, how far into a dash, a shake and a grin she is, the head's turning speed a frame ago, and the clocks of tongue, lids, brow and ears
 const C_YAW = 89, C_ROLL = 90, DASH = 91, SHAKE = 92, GRIN = 93, YAW_V = 94, TONGUE_AT = 95, BLINK_AT = 96, BLINK = 97, BROW = 98, TWITCH_AT = 99;
-const SLOTS = 100;
+const MODEL = 100; // how much her muscles are in charge of her trunk and of her lifted legs
+const RZ = 101, RV = 103; // how far under her mean height, and the speed upward, the stride has her shoulders and her hips leave the ground at; RV + 2: how long each still stands
+const ASKED = 107; // the heights the stride wants her shoulders and hips at and the ground under her, as handed to her muscles: 107 to 109
+const SHOWN = 110; // whether her muscles ran last frame: they are set to rest once when they stop
+const RO = 111; // where in that rise and fall her shoulders and her hips are now, about their mean height: 111, 112
+const SLOTS = 113;
 
 // her smooth noise, one channel per thing that varies so no two move together; the first TIMED run on strides, the rest on seconds
 const N_LAND = 0, N_SIDE = 4, N_LIFT = 8, N_BEAT = 12, N_REACH = 16, N_CENTRE = 18, N_ROCK = 20, N_BOUNCE = 22, N_FLEX = 23, N_WHEN = 24, N_TAIL_S = 27, TIMED = 28;
@@ -218,8 +239,8 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
   }
   // per pair of legs: the two long bones in the leg's plane, the paw's own vector, how far the paw stands out of the joint's plane
   const L1 = new Float64Array(2), L2 = new Float64Array(2), A1 = new Float64Array(2), A2 = new Float64Array(2);
-  const PVX = new Float64Array(2), PVY = new Float64Array(2), ZOFF = new Float64Array(2), DMAX = new Float64Array(2), DMIN = new Float64Array(2);
-  const PLO = new Float64Array(2), PHI = new Float64Array(2), HOME = new Float64Array(2), JOINT_X = new Float64Array(2), JOINT_Y = new Float64Array(2), PR = new Float64Array(2), RMAX = new Float64Array(2);
+  const PVX = new Float64Array(2), PVY = new Float64Array(2), ZOFF = new Float64Array(2), PV0 = new Float64Array(2);
+  const PLO = new Float64Array(2), PHI = new Float64Array(2), HOME = new Float64Array(2), JOINT_X = new Float64Array(2), JOINT_Y = new Float64Array(2), PR = new Float64Array(2), RMAX = new Float64Array(2), RLAND = new Float64Array(2);
   const ULO = new Float64Array(2), UHI = new Float64Array(2), KLO = new Float64Array(2), KHI = new Float64Array(2);
   const TRACK0 = dims.frontPad[2];
   for (let g = 0; g < 2; g++) {
@@ -233,26 +254,22 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     PVX[g] = p[0];
     PVY[g] = p[1];
     ZOFF[g] = u[2] + l[2] + p[2];
-    // the knee's turn from rest at its straightest and its most folded
-    const r0 = A2[g] - A1[g] - TAU * Math.round((A2[g] - A1[g]) / TAU);
-    const open = r0 + (g ? T.joint.stifle[1] : T.joint.elbow[0]);
-    const shut = r0 + (g ? T.joint.stifle[0] : T.joint.elbow[1]);
-    DMAX[g] = Math.sqrt(L1[g] * L1[g] + L2[g] * L2[g] + 2 * L1[g] * L2[g] * Math.cos(open));
-    DMIN[g] = Math.max(Math.sqrt(Math.max(0, L1[g] * L1[g] + L2[g] * L2[g] + 2 * L1[g] * L2[g] * Math.cos(shut))), Math.abs(L1[g] - L2[g]) + 0.004);
     PLO[g] = g ? T.joint.hock[0] : -T.joint.wrist[1];
     PHI[g] = g ? T.joint.hock[1] : -T.joint.wrist[0];
     PR[g] = Math.hypot(PVX[g], PVY[g]);
+    PV0[g] = Math.atan2(PVY[g], PVX[g]);
     ULO[g] = g ? T.joint.thigh[0] : T.joint.upperArm[0];
     UHI[g] = g ? T.joint.thigh[1] : T.joint.upperArm[1];
-    KLO[g] = g ? T.joint.stifle[0] : T.joint.elbow[0];
-    KHI[g] = g ? T.joint.stifle[1] : T.joint.elbow[1];
-    // the furthest the pad gets from the joint: the knee as open as it goes, the paw turned whichever way reaches furthest
-    for (let i = 0; i <= 64; i++) {
-      const turn = A2[g] + (open - r0) + PLO[g] + ((PHI[g] - PLO[g]) * i) / 64 - A2[g];
-      const c = Math.cos(turn), sn = Math.sin(turn);
-      const x = L1[g] * Math.cos(A1[g]) + L2[g] * Math.cos(A1[g] + open) + PVX[g] * c - PVY[g] * sn;
-      const y = L1[g] * Math.sin(A1[g]) + L2[g] * Math.sin(A1[g] + open) + PVX[g] * sn + PVY[g] * c;
-      RMAX[g] = Math.max(RMAX[g], T.stretch.slack * Math.hypot(x, y));
+    KLO[g] = g ? T.joint.stifle[0] : Math.max(T.joint.elbow[0], T.joint.open[0]);
+    KHI[g] = g ? Math.min(T.joint.stifle[1], T.joint.open[1]) : T.joint.elbow[1];
+    // the furthest the pad gets from the joint: the knee as open as it goes, the paw as it hangs
+    {
+      const open = g ? KHI[g] : KLO[g];
+      const x = L1[g] * Math.cos(A1[g]) + L2[g] * Math.cos(A2[g] + open) + PVX[g];
+      const y = L1[g] * Math.sin(A1[g]) + L2[g] * Math.sin(A2[g] + open) + PVY[g];
+      RMAX[g] = T.stretch.slack * Math.hypot(x, y);
+      const land = g ? T.joint.land[1] : T.joint.land[0];
+      RLAND[g] = Math.hypot(L1[g] * Math.cos(A1[g]) + L2[g] * Math.cos(A2[g] + land) + PVX[g], L1[g] * Math.sin(A1[g]) + L2[g] * Math.sin(A2[g] + land) + PVY[g]);
     }
     HOME[g] = g ? dims.hindPad[0] : dims.frontPad[0];
     JOINT_X[g] = g ? dims.hip[0] : dims.shoulder[0];
@@ -262,6 +279,13 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
   const HS_Y = oL[1] - oHip[1];
   const XC0 = 0.5 * (dims.hip[0] + dims.shoulder[0]);
   const NECK = Math.hypot(oHead[0], oHead[1]);
+  // the shoulder blades: where each turns on the ribs, and from there to the shoulder joint, in the chest
+  const oBl = rest.scapulaR.offset;
+  const pivot = Float64Array.of(oBl[0], oBl[1], -oBl[2], oBl[0], oBl[1], oBl[2]);
+  const BVX = oSh[0] - oBl[0], BVY = oSh[1] - oBl[1];
+  const BLADE0 = Math.atan2(dims.frontPad[0] - dims.scapula[0], dims.scapula[1]); // the fore limb's lean at rest
+  const scapula = [ix.scapulaL, ix.scapulaR];
+  const toes = [ix.frontToesL, ix.frontToesR, ix.hindToesL, ix.hindToesR];
   const upper = [ix.upperArmL, ix.upperArmR, ix.thighL, ix.thighR];
   const lower = [ix.forearmL, ix.forearmR, ix.shankL, ix.shankR];
   const paw = [ix.frontPawL, ix.frontPawR, ix.hindPawL, ix.hindPawR];
@@ -304,13 +328,20 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
   const wave = new Float64Array(NOISE); // her noise this frame, each channel -1 to 1
   const salt = Math.imul((seed | 0) + 1, 0x2545f491) | 0;
   const tapping = new Uint8Array(4); // a paw that lifts to come down where it was
-  const heel = new Float64Array(4); // how far each paw is turned with its leg this frame
+  const PE = new Float64Array(4); // each paw's turn against the upper bone of its leg, from where the leg's tendons alone would have it
+  const PG = new Float64Array(4); // the give of each planted paw's pastern under her weight, as her muscles have it
   const held = new Uint8Array(4); // a planted paw that hangs over its place this frame
   const GS = new Float64Array(4); // the ground under a lifted paw, smoothed
   const CL = new Float64Array(4); // a lifted paw's height over the ground under it
   const PX = new Float64Array(4), PY = new Float64Array(4), PZ = new Float64Array(4), PA = new Float64Array(4); // each pad's place in figure space this frame and the paw's turn
   const JX = new Float64Array(4), JY = new Float64Array(4), JZ = new Float64Array(4); // the four leg joints in figure space
   const SX = new Float64Array(SPRINGS), SV = new Float64Array(SPRINGS), SG = new Float64Array(SPRINGS), SK = new Float64Array(SPRINGS), SZ = new Float64Array(SPRINGS);
+  const BT = new Float64Array(2), BS = new Float64Array(2), BL = new Float64Array(2), BX = new Float64Array(2), BY = new Float64Array(2); // each blade's turn and slide up the ribs, and where it turns, in figure space
+  const TOE = new Float64Array(4); // each paw's toes against the paw
+  const body = createBody();
+  const io = body.io;
+  const was = new Uint8Array(4); // the paws that were down before this frame's steps
+  const FL = new Float64Array(12); // what her muscles show, as skeleton.js pose.flesh
   const V = new Float64Array(40);
   const E = new Float64Array(3);
   const out3 = new Float64Array(3);
@@ -370,7 +401,8 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     const dx = AX[k] - mem[OX], dz = AZ[k] - mem[OZ];
     X0[k] = dx * mem[CH] - dz * mem[SH];
     Z0[k] = dx * mem[SH] + dz * mem[CH];
-    LA[k] = PA[k] + heel[k];
+    LA[k] = PE[k];
+    PG[k] = 0;
     GS[k] = AY[k] - mem[OY];
     W[k] = 0;
     down[k] = 0;
@@ -472,6 +504,12 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
       aim(k);
       X1[k] += (mem[QX] - X1[k]) * f;
       Z1[k] += (mem[QZ] - Z1[k]) * f;
+      if (clocked && !down[k] && h > 0) {
+        // and no further ahead than the leg finds the ground still folded for the landing, from the height its joint is at
+        const up = JY[k] - GS[k], far = RLAND[g] * RLAND[g] - up * up;
+        const most = JX[k] + (far > 0 ? Math.sqrt(far) : 0);
+        if (X1[k] > most) X1[k] = most;
+      }
       if (clocked) {
         const p = psi[k];
         const ideal = (p - b) / (1 - b);
@@ -529,51 +567,50 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     const h = mem[DT];
     for (let k = 0; k < 4; k++) {
       const g = k >> 1;
-      let across = 0;
       if (down[k]) {
         const dx = AX[k] - mem[OX], dz = AZ[k] - mem[OZ];
         PX[k] = dx * mem[CH] - dz * mem[SH];
         PZ[k] = dx * mem[SH] + dz * mem[CH];
         PY[k] = AY[k] - mem[OY];
-        across = 1;
-        PA[k] = AP[k];
-      } else {
-        const w = W[k] > 1 ? 1 : W[k];
-        const w2 = w * w, w3 = w2 * w;
-        const e = 3 * w2 - 2 * w3;
-        // a curve in her own frame from where it lifted to where it lands; at both ends it goes back with the ground as far as the leg allows
-        const run = clocked ? (1 - mem[BETA + g]) * mem[LAMBDA] : mem[SPEED] * T.step.time;
-        const most = 6.75 / Math.max(Math.abs(run), 1e-3);
-        const trail = Math.min(1, T.swing.trail[g] * most), fore = Math.min(1, T.swing.reach[g] * most);
-        const tx = tapping[k] ? X0[k] : X1[k], tz = tapping[k] ? Z0[k] : Z1[k];
-        PX[k] = mem[QX] = X0[k] + (tx - X0[k]) * e - run * (trail * (w3 - 2 * w2 + w) + fore * (w3 - w2));
-        PZ[k] = mem[QZ] = Z0[k] + (tz - Z0[k]) * e;
-        ground();
-        GS[k] += (mem[GY] - GS[k]) * (h > 0 ? 1 - Math.exp(-h / T.swing.smooth) : 0);
-        // the arc: up early, and the hind paw earlier still as it flicks up behind her
-        const rise = clocked ? mem[LIFT + g] * LL[k] : tapping[k] ? T.step.tap : T.lift[g][STAND];
-        let y = GS[k] + rise * Math.pow(Math.sin(Math.PI * Math.pow(w, T.arc.early[g])), 1 - (1 - T.arc.flat) * wt[GALLOP]);
-        // passing under its joint a paw keeps its distance: a leg folded tighter than this whips round
-        const by = PX[k] - JX[k], room = T.swing.tuck[g] * T.swing.tuck[g] - by * by;
-        if (room > 0 && y > JY[k] - Math.sqrt(room)) y = JY[k] - Math.sqrt(room);
-        const least = mem[GY] + T.swing.clear * Math.sin(Math.PI * w);
-        if (y < least) y = least;
-        // in the air her paws hang under her on the line of her body, until the ground comes up to them
-        const hang = PX[k] * Math.tan(mem[REF]) - T.leap.sag;
-        if (hang > y) y += (hang - y) * mem[AIR];
-        PY[k] = y;
-        CL[k] = y - mem[GY];
-        across = 1 - (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max(w / 0.2, 0), 1))) + (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max((w - 0.8) / (1 - 0.8), 0), 1)));
-        // the paw folds back as it leaves and the toes lift as it reaches for the ground
-        const fold = g ? Math.sin(Math.PI * Math.min(Math.max(w / T.paw.trail, 0), 1)) : Math.sin(Math.PI * Math.pow(w, 0.8));
-        const much = clocked ? Math.min(Math.max(mem[LIFT + g] / T.lift[g][GALLOP], 0.25), 1) : 0.25;
-        PA[k] = LA[k] * (1 - (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max(w / 0.25, 0), 1)))) - T.paw.fold[g] * much * fold + T.paw.toe[g] * much * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max((w - 0.55) / (0.85 - 0.55), 0), 1))) * (1 - (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max((w - 0.9) / (1 - 0.9), 0), 1))));
-        PA[k] += Math.min(Math.max(Math.atan(mem[GP]), -T.paw.slope), T.paw.slope) * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max((w - 0.8) / (1 - 0.8), 0), 1)));
+        PE[k] = 0;
+        continue;
       }
-      // a planted paw rolls with its leg: heel up as the leg passes over it
-      const lean = Math.atan2(JX[k] - PX[k], Math.max(0.05, JY[k] - PY[k]));
-      heel[k] = Math.min(Math.max(T.paw.roll[g] * lean, -0.3), 0.35) * across;
-      PA[k] -= heel[k];
+      const w = W[k] > 1 ? 1 : W[k];
+      const e = w * w * (3 - 2 * w);
+      // a curve in her own frame from where it lifted to where it lands. It leaves the ground at the ground's speed and meets it at the
+      // ground's speed: a short way back with the ground as it lifts, and ahead of its place, coming back, before it lands
+      const run = clocked ? (1 - mem[BETA + g]) * mem[LAMBDA] : mem[SPEED] * T.step.time;
+      const t0 = T.swing.trail[g], t1 = T.swing.reach[g];
+      const back = t0 * (1 - Math.exp(-w / t0)) * (1 - w) * (1 - w), fore = t1 * (1 - Math.exp((w - 1) / t1)) * w * w;
+      const tx = tapping[k] ? X0[k] : X1[k], tz = tapping[k] ? Z0[k] : Z1[k];
+      PX[k] = mem[QX] = X0[k] + (tx - X0[k]) * e - run * (back - fore);
+      PZ[k] = mem[QZ] = Z0[k] + (tz - Z0[k]) * e;
+      ground();
+      GS[k] += (mem[GY] - GS[k]) * (h > 0 ? 1 - Math.exp(-h / T.swing.smooth) : 0);
+      // the arc: up early, the hind paw sooner, level on top, and down late; level too where it leaves the ground and where it comes to it
+      const rise = clocked ? mem[LIFT + g] * LL[k] : tapping[k] ? T.step.tap : T.lift[g][STAND];
+      const up = Math.min(w / T.arc.up[g], 1), dn = Math.min((1 - w) / T.arc.down[g], 1);
+      let y = GS[k] + rise * up * up * (3 - 2 * up) * dn * dn * (3 - 2 * dn);
+      // passing under its joint a paw keeps its distance: a leg folded tighter than this whips round
+      const by = PX[k] - JX[k], room = T.swing.tuck[g] * T.swing.tuck[g] - by * by;
+      if (room > 0 && y > JY[k] - Math.sqrt(room)) y = JY[k] - Math.sqrt(room);
+      const least = mem[GY] + T.swing.clear * Math.sin(Math.PI * w);
+      if (y < least) y = least;
+      // in the air her paws hang under her on the line of her body, until the ground comes up to them
+      const hang = PX[k] * Math.tan(mem[REF]) - T.leap.sag;
+      if (hang > y) y += (hang - y) * mem[AIR];
+      PY[k] = y;
+      CL[k] = y - mem[GY];
+      // the paw folds back as it is carried, the hind paw trails early in its swing, and the toes lift as it reaches for the ground
+      const much = clocked ? Math.min(Math.max(mem[LIFT + g] / T.lift[g][GALLOP], 0.25), 1) : 0.25;
+      const s0 = Math.min(w / 0.25, 1), s1 = Math.min(Math.max((w - 0.6) / 0.4, 0), 1), toe = Math.sin(Math.PI * s1);
+      let fold = 0;
+      if (g) fold = Math.sin(Math.PI * Math.min(w / T.paw.trail, 1));
+      else {
+        const a = Math.min(w / 0.35, 1), b = Math.min((1 - w) / 0.45, 1);
+        fold = Math.sqrt(a * a * (3 - 2 * a) * b * b * (3 - 2 * b));
+      }
+      PE[k] = LA[k] * (1 - s0 * s0 * (3 - 2 * s0)) - T.paw.fold[g] * much * fold * fold + T.paw.toe[g] * much * toe * toe;
     }
   }
 
@@ -643,6 +680,184 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
       JX[k] = (k < 2 ? V[V1] : Q.p[0]) + V[V0];
       JY[k] = (k < 2 ? V[V1 + 1] : Q.p[1]) + V[V0 + 1];
       JZ[k] = (k < 2 ? V[V1 + 2] : Q.p[2]) + V[V0 + 2];
+      if (k > 1) continue;
+      rotate(V, QC, pivot, k * 3, V, V0);
+      BX[k] = V[V1] + V[V0];
+      BY[k] = V[V1 + 1] + V[V0 + 1];
+    }
+  }
+
+  // The shoulder blades: each turns on the ribs with its limb, lower end forward as the paw reaches, and carries the shoulder joint with it.
+  // By the limb's lean as last solved, so the trunk and the legs of this frame are solved once.
+  function blades(ease) {
+    const f = !ease ? 0 : fresh ? 1 : 1 - Math.exp(-mem[DT] / T.blade.ease);
+    for (let k = 0; k < 2; k++) {
+      BT[k] += (Math.min(Math.max(T.blade.turn * BL[k], LIMITS.scapula[0]), LIMITS.scapula[1]) - BT[k]) * f;
+      const c = Math.cos(BT[k]), sn = Math.sin(BT[k]);
+      const mx = BVX * c - BVY * sn - BVX, my = BVX * sn + BVY * c - BVY + BS[k];
+      joint[k * 3] = oSh[0] + mx;
+      joint[k * 3 + 1] = oSh[1] + my;
+      let o = scapula[k] * 4;
+      Q.q[o] = 0;
+      Q.q[o + 1] = 0;
+      Q.q[o + 2] = Math.sin(0.5 * BT[k]);
+      Q.q[o + 3] = Math.cos(0.5 * BT[k]);
+      if (!Q.blade) continue;
+      o = k * 4;
+      Q.blade[o] = 0;
+      Q.blade[o + 1] = BS[k];
+      Q.blade[o + 2] = mx;
+      Q.blade[o + 3] = my;
+    }
+  }
+
+  // How far each fore limb leans from where its blade turns to its pad, against the chest: what the blades turn by next.
+  function leans() {
+    for (let k = 0; k < 2; k++) BL[k] = Math.atan2(PX[k] - BX[k], Math.max(0.05, BY[k] - PY[k])) - mem[PITCH_C] - BLADE0;
+  }
+
+  // What the stride asks of end g of her (0 shoulders, 1 hips), about its mean height. It falls free while neither paw of its pair stands, and
+  // while one does it is turned about and thrown up for just the flight that follows: where it is in that now, the height and the speed
+  // upward it should leave the ground with, and how long its pair still stands. So her rise and fall are those of a body under gravity with
+  // these footfalls, whatever the gait: none in a walk, next to none in a trot, a bound at each end in a gallop. Read off the clock alone.
+  function rhythm(g) {
+    const a = g * 2, beta = mem[BETA + g];
+    let z = 0, v = 0, rem = 0, off = 0;
+    if (clocked && !fresh && ST.cadence > 0.2) {
+      const stride = 1 / ST.cadence;
+      const pa = psi[a], pb = psi[a + 1];
+      // the other paw of the pair lands this share of a stride after the first: near enough and the two stand as one support
+      const d = (pa - pb + 1) % 1;
+      const joined = Math.min(d, 1 - d) < beta;
+      const first = joined ? (d < 0.5 ? pa : pb) : pa < pb ? pa : pb;
+      const held = joined ? Math.min(d, 1 - d) + beta : beta;
+      const flight = joined ? 1 - held : pa < pb ? d - beta : 1 - d - beta;
+      if (first < held) rem = (held - first) * stride;
+      if (flight > 0) {
+        // in a gallop the other pair stands while this one flies, and she is one body: its push carries a part of this end
+        const fall = G * (1 - T.body.carry * wt[GALLOP]);
+        const H = held * stride;
+        const F = Math.min(flight * stride, (T.body.turn * H) / fall);
+        // she leaves the ground a little under her mean height, so that over the whole stride she is at it
+        z = -(fall * F * (F - H)) / 12;
+        v = 0.5 * fall * F;
+        // a dip while the pair stands, an arc while it flies
+        const s = first / held, f = Math.min((first - held) / flight, 1);
+        off = first < held ? z - 0.5 * fall * F * H * s * (1 - s) : z + 0.5 * fall * F * F * f * (1 - f);
+      }
+    }
+    mem[RZ + g] = z;
+    mem[RV + g] = v;
+    mem[RV + 2 + g] = rem;
+    mem[RO + g] = off;
+  }
+
+  // Her muscles (muscle.js): the stride as planned goes in, and what the forces make of it comes back: the heights of her two ends, the
+  // bend of her back, her roll, the slide of her blades, and where each lifted leg's own muscles have swung it. on: whether the muscles may be in charge.
+  function muscles(on) {
+    const zs = mem[ASKED], zh = mem[ASKED + 1], lift = mem[ASKED + 2];
+    const h = mem[DT];
+    const tanRef = Math.tan(mem[REF]);
+    const es = lift + mem[SH_X] * tanRef, eh = lift + mem[HIP_X] * tanRef;
+    // use 1: her muscles work to the stride and show in her flesh, and her bones keep to the stride as planned; use 2: her trunk is theirs
+    // (shown only, they work on through a leap and a landing: every stop and start of them is a cold path)
+    const live = T.body.use > 1 ? on : T.body.use > 0 && clocked && mem[SITS] < 0.02;
+    mem[MODEL] = live && T.body.use > 1 ? Math.min(mem[MODEL] + h / T.body.blend, 1 - mem[AIR]) : Math.max(mem[MODEL] - h / T.body.out, 0);
+    if (!(mem[MODEL] > 0)) mem[MODEL] = 0;
+    io[IO.DT] = h;
+    io[IO.ON] = live ? 1 : 0;
+    io[IO.RUN] = mem[DPHI] * mem[LAMBDA];
+    io[IO.DPHI] = mem[DPHI];
+    io[IO.Z0] = zs - mem[DROP];
+    io[IO.Z0 + 1] = zh - mem[DROP + 1];
+    io[IO.LEAD] = T.body.height > 0 ? 0 : 1;
+    io[IO.ZP] = mem[SH_Y] - es;
+    io[IO.ZP + 1] = mem[HIP_Y] - eh;
+    for (let g = 0; g < 2; g++) {
+      io[IO.ZR + g] = io[IO.Z0 + g] + mem[RZ + g];
+      io[IO.VR + g] = mem[RV + g];
+      io[IO.REM + g] = mem[RV + 2 + g];
+    }
+    io[IO.DUTY] = mem[BETA];
+    io[IO.DUTY + 1] = mem[BETA + 1];
+    io[IO.PITCH] = 0.5 * (mem[PITCH_P] + mem[PITCH_C]);
+    io[IO.BEND] = mem[FLEX];
+    for (let k = 0; k < 4; k++) {
+      const g = k >> 1, e = g ? eh : es;
+      io[IO.JX + k] = g ? JX[k] : BX[k];
+      io[IO.JY + k] = g ? JY[k] - mem[HIP_Y] : BY[k] - mem[SH_Y];
+      io[IO.PX + k] = PX[k];
+      io[IO.PY + k] = PY[k] - e;
+      io[IO.PA + k] = PE[k];
+      io[IO.PSI + k] = psi[k];
+      io[IO.SIDE + k] = PZ[k];
+      io[IO.ON0 + k] = was[k];
+      io[IO.ON1 + k] = down[k];
+      // when in the frame it lifted or landed
+      const b = mem[BETA + g];
+      io[IO.AT + k] = was[k] !== down[k] && mem[DPHI] > 1e-9 ? 1 - Math.min(Math.max(((down[k] ? W[k] - 1 : W[k]) * (1 - b)) / mem[DPHI], 0), 1) : -1;
+      if (down[k] || was[k]) {
+        const dx = AX[k] - mem[OX], dz = AZ[k] - mem[OZ];
+        io[IO.GX + k] = dx * mem[CH] - dz * mem[SH];
+        io[IO.GY + k] = AY[k] - mem[OY] - e;
+      }
+    }
+    if (live) {
+      if (h > 0 && body.advance()) mem[MODEL] = 0;
+      mem[SHOWN] = 1;
+    } else if (mem[SHOWN] > 0) {
+      body.hold();
+      mem[SHOWN] = 0;
+    }
+    // the bend of her back shows along its whole length: rounded as she gathers, hollow as she stretches (flesh.js)
+    const bend = T.body.use > 0 ? mem[FLEX] / T.body.arch : 0;
+    io[IO.FLESH + 10] = Math.min(Math.max(bend, 0), 1);
+    io[IO.FLESH + 11] = Math.min(Math.max(-bend, 0), 1);
+    const show = h > 0 ? 1 - Math.exp(-h / T.body.flesh) : 0;
+    const flesh = Q.flesh;
+    for (let i = 0; i < 12; i++) {
+      FL[i] += (io[IO.FLESH + i] - FL[i]) * show;
+      if (flesh) flesh[i] = FL[i];
+    }
+    const m = mem[MODEL] * mem[MODEL] * (3 - 2 * mem[MODEL]);
+    BS[0] = io[IO.SLIDE] * m;
+    BS[1] = io[IO.SLIDE + 1] * m;
+    if (!(m > 0)) {
+      PG.fill(0);
+      return;
+    }
+    // her chest hangs between her blades: where a blade has slid up the ribs under its leg's push, it is the chest that has sunk
+    mem[SH_Y] += (io[IO.Z] + es - mem[SH_Y]) * m * T.body.height - Math.max(BS[0], BS[1]);
+    mem[HIP_Y] += (io[IO.Z + 1] + eh - mem[HIP_Y]) * m * T.body.height;
+    mem[FLEX] += (io[IO.FLEX] - mem[FLEX]) * m;
+    mem[ROLL] += io[IO.ROLL] * m;
+    blades(false);
+    trunk();
+    for (let k = 0; k < 4; k++) {
+      // a planted paw's pastern gives as its muscles have it under her weight: no more than paw, and no faster than give lets it
+      const want = down[k] ? Math.min(Math.max(io[IO.PAW + k] - PE[k], -T.body.paw), T.body.paw) * m : 0;
+      PG[k] += Math.min(Math.max(want - PG[k], -T.body.give * h), T.body.give * h);
+      // a leg near its full length has no slack for it
+      const jx = PX[k] - JX[k], jy = PY[k] - JY[k], jz = PZ[k] - JZ[k];
+      const room = Math.min(Math.max((RMAX[k >> 1] - Math.sqrt(jx * jx + jy * jy + jz * jz)) / T.body.slack, 0), 1);
+      PE[k] += PG[k] * room * room * (3 - 2 * room);
+      if (down[k] || !(T.body.swing > 0)) continue;
+      // a lifted leg is where its muscles have swung it; over the last of its swing it comes to where the stride lands it
+      const g = k >> 1;
+      const w = W[k] > 1 ? 1 : W[k];
+      const t = Math.min(Math.max((w - T.body.land[0]) / (T.body.land[1] - T.body.land[0]), 0), 1);
+      const share = T.body.swing * m * (1 - t * t * (3 - 2 * t));
+      const len = io[IO.LEN + k], a = io[IO.TURN + k];
+      const x = PX[k] + ((g ? JX[k] : BX[k]) + len * Math.sin(a) - PX[k]) * share;
+      let y = PY[k] + ((g ? JY[k] : BY[k] + BS[k]) - len * Math.cos(a) - PY[k]) * share;
+      mem[QX] = x;
+      mem[QZ] = PZ[k];
+      ground();
+      const least = mem[GY] + T.swing.clear * Math.sin(Math.PI * w);
+      if (y < least) y = least;
+      PX[k] = x;
+      PY[k] = y;
+      CL[k] = y - mem[GY];
     }
   }
 
@@ -659,7 +874,8 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
       const over = far > T.stretch.flat * T.stretch.flat ? JY[k] - PY[k] - Math.sqrt(far) : 1;
       // a paw that has just landed is worth a deeper sink than one about to lift, and one that lifts with the next frame none; one that came down a moment before its beat has just landed too
       const p = psi[k] > 0.9 ? psi[k] - 1 : psi[k];
-      if (over > (!clocked ? T.stretch.crouch : p < 0.6 * mem[BETA + g] ? T.stretch.deep : wt[GALLOP] > 0.5 && p + mem[DPHI] >= mem[BETA + g] ? T.stretch.room : T.stretch.crouch)) {
+      // at a gallop a leg at its full length behind her has done its work and lets go: her body is not pulled down after it
+      if (over > (!clocked ? T.stretch.crouch : p < 0.5 * mem[BETA + g] ? T.stretch.deep : T.stretch.crouch + (T.stretch.room - T.stretch.crouch) * wt[GALLOP])) {
         liftOff(k);
         if (clocked) W[k] = Math.min(Math.max((p - mem[BETA + g]) / (1 - mem[BETA + g]), 0), 0.5);
       } else if (g) {
@@ -667,11 +883,11 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
       } else if (over > needS) needS = over;
     }
     // she sinks no faster than `sink`: for a frame or two the leg is at full stretch and the pad a few mm off its place
-    const back = T.stretch.back * mem[DT], sink = fresh ? 1 : T.stretch.sink * mem[DT];
+    const sink = fresh ? 1 : T.stretch.sink * mem[DT];
     if (needS > sink) needS = sink;
     if (needH > sink) needH = sink;
-    mem[DROP] = (mem[DROP] > back ? mem[DROP] - back : 0) + needS;
-    mem[DROP + 1] = (mem[DROP + 1] > back ? mem[DROP + 1] - back : 0) + needH;
+    mem[DROP] += needS;
+    mem[DROP + 1] += needH;
     if (needS <= 1e-6 && needH <= 1e-6) return 0;
     mem[SH_Y] -= needS;
     mem[HIP_Y] -= needH;
@@ -697,7 +913,8 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     }
   }
 
-  // Leg k from its joint to its pad: the paw turned as asked, the two long bones by the triangle they make, the whole leg tilted to reach across.
+  // Leg k from its joint to its pad, tilted to reach across. The paw keeps its turn against the upper bone but for PE: the two of them are
+  // one piece and the lower bone the other, so one fold opens and shuts the whole leg and no two bones can come straight in a line.
   function solve(k) {
     const g = k >> 1;
     const zo = (k & 1 ? 1 : -1) * ZOFF[g];
@@ -706,72 +923,34 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     py = -Math.sqrt(py > 1e-6 ? py : 1e-6);
     let tilt = Math.atan2(dz, dy) - Math.atan2(zo, py);
     tilt -= TAU * Math.round(tilt / TAU);
-    const a = L1[g], b = L2[g], far = DMAX[g];
-    let th = PA[k];
-    let t1 = 0, t2 = 0;
-    // up to three times: the paw turns for a far reach, and its own joint may hold its turn back, which moves the wrist
+    const a = L1[g], b = L2[g], d2 = dx * dx + py * py;
+    let eps = PE[k], kn = 0, t1 = 0;
+    // three times at the most: the paw's own joint may hold its turn back, which changes the length the fold has to make up
     for (let pass = 0; pass < 3; pass++) {
-      const c = Math.cos(th), s = Math.sin(th);
-      const ox = PVX[g] * c - PVY[g] * s, oy = PVX[g] * s + PVY[g] * c;
-      let wx = dx - ox, wy = py - oy;
-      const d = Math.sqrt(wx * wx + wy * wy);
-      if (pass === 0 && d > far) {
-        // too far for the leg: the paw turns about its pad toward the joint, the heel lifts, and the leg reaches
-        const all = Math.sqrt(dx * dx + py * py);
-        const at = Math.acos(Math.min(Math.max((all * all + PR[g] * PR[g] - far * far) / (2 * all * PR[g]), -1), 1));
-        let side = Math.atan2(-oy, -ox) - Math.atan2(-py, -dx);
-        side -= TAU * Math.round(side / TAU);
-        const most = down[k] ? T.paw.heel : T.paw.heel * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max((W[k] - 0.7) / 0.3, 0), 1)));
-        th += Math.min(Math.max((side < 0 ? -at : at) - side, -most), most);
-        continue;
-      }
-      const dc = Math.min(Math.max(d, DMIN[g]), far);
-      if (d > 1e-9) {
-        wx *= dc / d;
-        wy *= dc / d;
-      } else wy = -dc;
-      const bend = Math.acos(Math.min(Math.max((a * a + dc * dc - b * b) / (2 * a * dc), -1), 1));
-      const up = Math.atan2(wy, wx) + (g ? bend : -bend); // the elbow points back, the stifle forward
-      t1 = up - A1[g];
-      t1 -= TAU * Math.round(t1 / TAU);
-      t2 = Math.atan2(wy - a * Math.sin(up), wx - a * Math.cos(up)) - A2[g];
-      t2 -= TAU * Math.round(t2 / TAU);
-      // the upper bone turns only so far from rest: past that the leg falls short, which only a paw in the air asks for
-      let rel = t1 - mem[g ? PITCH_P : PITCH_C];
-      rel -= TAU * Math.round(rel / TAU);
-      // a planted paw is worth a little more turn than one in the air: it must stay where it stands
-      const more = down[k] ? T.joint.planted : 0;
-      if (rel < ULO[g] - more || rel > UHI[g] + more) {
-        t1 += Math.min(Math.max(rel, ULO[g] - more), UHI[g] + more) - rel;
-        const kx = wx - a * Math.cos(t1 + A1[g]), ky = wy - a * Math.sin(t1 + A1[g]);
-        let low = Math.atan2(ky, kx);
-        // a paw in the air that falls short of its place comes down no nearer the ground than the ground may rise on the way there
-        const room = CL[k] - T.swing.short * Math.abs(kx - b * Math.cos(low));
-        if (!down[k] && ky < 0 && ky - b * Math.sin(low) > room) {
-          const up2 = Math.asin(Math.min((ky - room) / b, 0));
-          low = Math.cos(low) < 0 ? Math.PI - up2 : up2;
-        }
-        let knee = low - A2[g] - t1;
-        knee -= TAU * Math.round(knee / TAU);
-        t2 = t1 + Math.min(Math.max(knee, KLO[g]), KHI[g]);
-      }
-      const lo = t2 + PLO[g], hi = t2 + PHI[g];
-      if (th < lo) th = lo;
-      else if (th > hi) th = hi;
+      const fx = a * Math.cos(A1[g]) + PR[g] * Math.cos(PV0[g] + eps), fy = a * Math.sin(A1[g]) + PR[g] * Math.sin(PV0[g] + eps);
+      const f2 = fx * fx + fy * fy;
+      const c = (d2 - f2 - b * b) / (2 * b * Math.sqrt(f2));
+      // the elbow folds the forearm forward of that piece, the stifle the shank back of it
+      kn = Math.atan2(fy, fx) + (g ? -1 : 1) * Math.acos(c < -1 ? -1 : c > 1 ? 1 : c) - A2[g];
+      kn = Math.min(Math.max(kn, KLO[g]), KHI[g]);
+      t1 = Math.atan2(py, dx) - Math.atan2(fy + b * Math.sin(A2[g] + kn), fx + b * Math.cos(A2[g] + kn));
+      const turn = eps - kn;
+      if (pass > 1) break;
+      if (turn < PLO[g]) eps = PLO[g] + kn;
+      else if (turn > PHI[g]) eps = PHI[g] + kn;
       else break;
     }
-    if (!down[k]) {
-      // a paw in the air that is off its place: the whole leg turns about its joint to keep it clear of ground that may rise on the way there
-      const fx = a * Math.cos(t1 + A1[g]) + b * Math.cos(t2 + A2[g]) + PVX[g] * Math.cos(th) - PVY[g] * Math.sin(th);
-      const fy = a * Math.sin(t1 + A1[g]) + b * Math.sin(t2 + A2[g]) + PVX[g] * Math.sin(th) + PVY[g] * Math.cos(th);
-      const lift = py - CL[k] + T.swing.short * Math.abs(dx - fx) - fy;
-      if (lift > 0 && Math.abs(fx) > 0.03) {
-        const turn = Math.min(Math.max(lift / fx, -T.swing.turn), T.swing.turn);
-        t1 += turn;
-        t2 += turn;
-        th += turn;
-      }
-    }
+    t1 -= TAU * Math.round(t1 / TAU);
+    // the upper bone turns only so far from rest: past that the leg falls short, which only a paw in the air asks for
+    let rel = t1 - mem[g ? PITCH_P : PITCH_C];
+    rel -= TAU * Math.round(rel / TAU);
+    // a planted paw is worth a little more turn than one in the air: it must stay where it stands
+    const more = down[k] ? T.joint.planted : 0;
+    if (rel < ULO[g] - more || rel > UHI[g] + more) t1 += Math.min(Math.max(rel, ULO[g] - more), UHI[g] + more) - rel;
+    const t2 = t1 + kn;
+    let th = t1 + eps;
+    if (th < t2 + PLO[g]) th = t2 + PLO[g];
+    else if (th > t2 + PHI[g]) th = t2 + PHI[g];
     PA[k] = th;
     // the upper bone in the leg's tilted plane, seen from its parent; the two below it turn in that plane
     const ca = Math.cos(0.5 * tilt), sa = Math.sin(0.5 * tilt), ct = Math.cos(0.5 * t1), st = Math.sin(0.5 * t1);
@@ -790,6 +969,19 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     Q.q[o + 1] = 0;
     Q.q[o + 2] = Math.sin(0.5 * (th - t2));
     Q.q[o + 3] = Math.cos(0.5 * (th - t2));
+    // the toes stay flat on the ground while the paw rolls over them; carried, they curl, and open again before they land
+    const w = W[k] > 1 ? 1 : W[k];
+    const shut = Math.min(Math.max(w / 0.15, 0), 1) * (1 - Math.min(Math.max((w - 0.55) / 0.3, 0), 1));
+    // (over the last of the swing they come to lie as the ground will have them, so that landing moves them by nothing)
+    const flat = Math.min(Math.max((w - 0.75) / 0.25, 0), 1), lie = (down[k] ? AP[k] : Math.min(Math.max(Math.atan(mem[GP]), -T.paw.slope), T.paw.slope)) - th;
+    const want = down[k] ? lie : -T.toes.curl * shut * shut * (3 - 2 * shut) + (T.toes.open * Math.min(Math.max((w - 0.7) / 0.2, 0), 1) * (1 - flat) + lie * flat) * flat * (3 - 2 * flat) + T.toes.open * Math.min(Math.max((w - 0.7) / 0.2, 0), 1) * (1 - flat * flat * (3 - 2 * flat));
+    TOE[k] += (Math.min(Math.max(want, LIMITS.toes[0]), LIMITS.toes[1]) - TOE[k]) * (fresh ? 1 : 1 - Math.exp(-mem[DT] / (down[k] ? T.toes.down : T.toes.ease)));
+    const tt = k > 1 ? TOE[k] * (1 - mem[SITS]) : TOE[k];
+    o = toes[k] * 4;
+    Q.q[o] = 0;
+    Q.q[o + 1] = 0;
+    Q.q[o + 2] = Math.sin(0.5 * tt);
+    Q.q[o + 3] = Math.cos(0.5 * tt);
   }
 
   // The hind legs fold into the sit: each bone's turn eased from the leg as solved to the sitting pose.
@@ -1201,6 +1393,7 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     }
 
     // ---- paws
+    for (let k = 0; k < 4; k++) was[k] = down[k];
     whims((sitting || name === 'stand') && !leap);
     if (reseed) seedLegs();
     else steps();
@@ -1210,12 +1403,14 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     const ph = state.phase;
     const joy = Math.min(Math.max((state.excitement - 0.5) * 2, 0), 1);
     const gal = wt[GALLOP] * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(Math.max((v - T.gallop.from[0]) / (T.gallop.from[1] - T.gallop.from[0]), 0), 1))) * (0.8 + 0.4 * joy) * (1 + (T.bound.more - 1) * bound) * (1 + T.dash.more * mem[DASH]);
-    // every stride has its own size: how far she rocks, how high she bounds, how deep her back bends, and when
+    // every stride has its own size: how far she rises and falls, how deep her back bends, and when
     const big = 1 + va * T.vary.bounce * wave[N_BOUNCE];
-    let rockS = T.gallop.rock[0] * gal * (1 + va * T.vary.rock * wave[N_ROCK]) * Math.cos(TAU * (ph - T.gallop.at[0] - va * T.vary.when * wave[N_WHEN]));
-    let rockH = T.gallop.rock[1] * gal * (1 + va * T.vary.rock * wave[N_ROCK + 1]) * Math.cos(TAU * (ph - T.gallop.at[1] - va * T.vary.when * wave[N_WHEN + 1]));
-    let bounce = -T.gallop.bounce * gal * big * Math.cos(2 * TAU * (ph - T.gallop.low));
-    bounce -= T.trot.bounce * wt[TROT] * big * (0.7 + 0.6 * joy) * Math.min(Math.max(v / T.trot.duty[2], 0.4), 1) * Math.cos(2 * TAU * (ph - T.trot.low));
+    rhythm(0);
+    rhythm(1);
+    const lively = wt[GALLOP] * (0.8 + 0.4 * joy) * (1 + (T.bound.more - 1) * bound) * (1 + T.dash.more * mem[DASH]);
+    let rockS = mem[RO] * lively * (1 + va * T.vary.rock * wave[N_ROCK]);
+    let rockH = mem[RO + 1] * lively * (1 + va * T.vary.rock * wave[N_ROCK + 1]);
+    let bounce = -T.trot.bounce * wt[TROT] * big * (0.7 + 0.6 * joy) * Math.min(Math.max(v / T.trot.duty[2], 0.4), 1) * Math.cos(2 * TAU * (ph - T.trot.low));
     bounce -= T.walk.bounce * wt[WALK] * Math.cos(2 * TAU * (ph - 0.15));
     bounce += T.bound.hop * bound;
     // a landing is taken up by the front, then the back
@@ -1242,10 +1437,24 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     let base = still * T.shoulder[0] + wt[1] * T.shoulder[1] + wt[2] * T.shoulder[2] + wt[3] * T.shoulder[3];
     let baseH = still * T.hip[0] + wt[1] * T.hip[1] + wt[2] * T.hip[2] + wt[3] * T.hip[3];
     const tanRef = Math.tan(mem[REF]);
-    // no higher than the legs reach from at both ends of a stance; in the gallop each end of her is low while its paws are down
+    // no higher than the legs reach from at both ends of a stance: where a paw lands the leg has still to open, where it lifts it is as long as it gets
     for (let g = 0; g < 2; g++) {
-      const half = 0.5 * mem[BETA + g] * mem[LAMBDA] + Math.abs(HOME[g] + mem[CENTRE + g] - JOINT_X[g] - JOINT_Y[g] * Math.tan(mem[SLOPE]));
-      const most = Math.sqrt(Math.max(0.01, RMAX[g] * RMAX[g] - half * half)) - T.stretch.room + 0.7 * T.gallop.rock[g] * gal;
+      const half = 0.5 * mem[BETA + g] * mem[LAMBDA], lean = HOME[g] + mem[CENTRE + g] - JOINT_X[g] - JOINT_Y[g] * Math.tan(mem[SLOPE]);
+      let most = 1;
+      for (let e = -1; e < 2; e += 2) {
+        let x = lean + e * half, up = 0;
+        if (!g) {
+          // the fore limb hangs from its blade, which turns with it and carries the shoulder joint toward the paw
+          const from = (mem[CAP] > 0.1 ? mem[CAP] : T.shoulder[GALLOP]) - BVY;
+          const bt = Math.min(Math.max(T.blade.turn * (Math.atan2(x + BVX, from) - BLADE0), LIMITS.scapula[0]), LIMITS.scapula[1]);
+          const c = Math.cos(bt), sn = Math.sin(bt);
+          x -= BVX * c - BVY * sn - BVX;
+          up = BVX * sn + BVY * c - BVY;
+        }
+        const r = e > 0 ? RLAND[g] : RMAX[g];
+        most = Math.min(most, Math.sqrt(Math.max(0.01, r * r - x * x)) - up);
+      }
+      most -= T.stretch.room + mem[RZ + g] * lively;
       mem[CAP + g] = fresh ? most : mem[CAP + g] + (most - mem[CAP + g]) * (1 - Math.exp(-h / T.blend));
     }
     if (base > mem[CAP] + still) base = mem[CAP] + still;
@@ -1253,6 +1462,10 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     const hop = mem[RISING] > 0 ? T.sit.hop * Math.sin(Math.PI * mem[SIT]) : 0;
     mem[BOB] = rockS + bounce + hop;
     mem[XC] = XC0 + (sit[3] - XC0) * sits;
+    // what she sank for a stretched leg comes back before it is used, so a frame of no time finds her where she was
+    const back = T.stretch.back * h;
+    mem[DROP] = mem[DROP] > back ? mem[DROP] - back : 0;
+    mem[DROP + 1] = mem[DROP + 1] > back ? mem[DROP + 1] - back : 0;
     mem[SH_Y] = base + (sit[1] - base) * sits + rockS + hop + common + mem[SH_X] * tanRef - mem[DROP];
     mem[HIP_Y] = baseH + (sit[0] - baseH) * sits + rockH * (1 - sits) + common * (1 - sits) + mem[HIP_X] * tanRef - mem[DROP + 1];
     const arch = T.gallop.flex[0] * wt[GALLOP] + T.gallop.flex[1] * gal * (1 + va * T.vary.flex * wave[N_FLEX]) * Math.cos(TAU * (ph - T.gallop.arch - va * T.vary.when * wave[N_WHEN + 2]));
@@ -1278,10 +1491,25 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
       mem[SH_Y] = base + (sit[1] - base) * sits + mem[SH_X] * tanRef;
       mem[HIP_Y] = baseH + (sit[0] - baseH) * sits + mem[HIP_X] * tanRef;
     }
+    blades(true);
     trunk();
     place();
+    if (fresh) {
+      // placed afresh: the blades take their turn at once
+      leans();
+      blades(true);
+      trunk();
+      mem[MODEL] = 0;
+    }
+    if (reseed) mem[MODEL] = 0;
+    // (handed over in mem: a number passed to a function is made anew at every call)
+    mem[ASKED] = base;
+    mem[ASKED + 1] = baseH;
+    mem[ASKED + 2] = common - bounce;
+    muscles(clocked && !leap && !reseed && !(sits > 0) && !(state.landed < T.body.after));
     if (reach()) trunk();
     hang();
+    leans();
 
     // ---- legs
     for (let k = 0; k < 4; k++) solve(k);
@@ -1363,6 +1591,12 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     LX.fill(0);
     LZ.fill(0);
     LL.fill(1);
+    body.reset();
+    FL.fill(0);
+    BT.fill(0);
+    BS.fill(0);
+    BL.fill(0);
+    TOE.fill(0);
     fresh = true;
     placed = -1;
     clocked = false;
@@ -1370,5 +1604,9 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
   }
 
   reset();
-  return { update, reset, world, feet, eye, tune: T, down, springs: SX };
+  const out = { update, reset, world, feet, eye, tune: T, down, springs: SX };
+  // for tests and tools, not for the glue: her muscles, and how much they are in charge
+  Object.defineProperty(out, 'body', { value: body });
+  Object.defineProperty(out, 'model', { value: () => mem[MODEL] });
+  return out;
 }
