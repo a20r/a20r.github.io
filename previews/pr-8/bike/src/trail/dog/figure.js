@@ -277,6 +277,14 @@ const RIM = `
 		totalEmissiveRadiance += ${v3(WET.light)} * dogWet * ( pow( max( dot( wetN, wetH ), 0.0 ), ${f(WET.tight)} ) + ${f(WET.sheen)} * pow( max( dot( normal, wetH ), 0.0 ), ${f(WET.wide)} ) );
 	}
 `;
+// Under the trees the light from all round is pink and the grade cools what lies in shade: together they turn white hair lilac. On the trail
+// (the studio has no such fog) pale hair takes that light at its strength, in the tint of the leaves on the ground.
+export const SKYLIGHT = `
+#ifdef FOG_EXP2
+	vec3 skyOn = reflectedLight.indirectDiffuse / max( diffuseColor.rgb, vec3( 1.0e-4 ) );
+	reflectedLight.indirectDiffuse += diffuseColor.rgb * ( dot( skyOn, vec3( 0.3333 ) ) * vec3( 1.12, 1.0, 0.78 ) - skyOn ) * smoothstep( 0.12, 0.45, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
+#endif
+`;
 // Hair scatters what a smooth coat would mirror. Black hair gives back little of a warm sun and that little is cool, so it stays
 // black in full light and never turns brown; the nose's leather likewise.
 const MATTE = `
@@ -312,7 +320,7 @@ function lookOf(shader) {
     .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.0;')
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FUR}`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${RIM}`)
-    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${MATTE}`);
+    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${SKYLIGHT}${MATTE}`);
 }
 
 // The shape cut along the seams of its texture layout (atlas.js): a vertex that two charts share is there once for each, with its place

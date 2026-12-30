@@ -7,6 +7,7 @@ import { coatAt, hairAt, PART, ZONES } from './shape.js';
 import { ATLAS } from './atlas.js';
 import { FLESH_PARS, FLESH_VERTEX, fleshUniform } from './flesh.js';
 import { FUR, REGIONS, boneRegions } from './fur.js';
+import { SKYLIGHT } from './figure.js';
 
 export const PELT = {
   // the most layers a tier draws, the undercoat among them: its room in the trail's triangle budget over the triangles of one layer
@@ -417,7 +418,7 @@ const NORMAL = `
 // through the tips at the outline. The sun's share is read back from the diffuse light, so shadow and canopy shade hold for the sheen too.
 const SHINE = `
 #include <lights_fragment_end>
-	float peltDark = 1.0 - smoothstep( 0.01, 0.1, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
+${SKYLIGHT}	float peltDark = 1.0 - smoothstep( 0.01, 0.1, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
 	float peltNear = ( 1.0 - peltFar ) * ( 1.0 - peltDeep );
 	float peltGlint = mix( ${f(PELT.sheen[2])}, ${f(PELT.glint[0])} * 3.0 * peltId * peltId, peltNear );
 	vec3 peltTint = mix( diffuseColor.rgb * ${f(PELT.sheen[1])} * 8.0 + vec3( ${f(PELT.sheen[1])} ), vec3( 0.84, 0.9, 1.0 ) * peltGlint, peltDark ) * ( 0.35 + 0.65 * vPeltLay.w ) * ( 1.0 - peltDeep );
