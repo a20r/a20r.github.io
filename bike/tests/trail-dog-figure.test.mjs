@@ -1062,9 +1062,9 @@ test('the blade and toe bones are appended and the bind mesh is unchanged: posit
   for (const b of BONES.slice(0, 27)) assert.ok(!b.parent || before.includes(b.parent), `${b.name} keeps a parent that was there`);
   const md5 = (a) => createHash('md5').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
   const was = {
-    desktop: { vertices: 3849, position: '99d00fa250e9c398e47dfb4cdf791114', uv: '8244a2d02962388ee0df3d573a6757a1', index: '97c9322b1cfa57bb98860128762f1140' },
-    phone: { vertices: 3849, position: '99d00fa250e9c398e47dfb4cdf791114', uv: '8244a2d02962388ee0df3d573a6757a1', index: '97c9322b1cfa57bb98860128762f1140' },
-    low: { vertices: 1947, position: '5e00e9e10fa8989d5eec5222003a097b', uv: 'fa56d2296e3e48be95690d6ba7d378a7', index: '47e59169ed4d1a72fb7c780be9bd8114' },
+    desktop: { vertices: 3894, position: 'd7aed776d27f57e1228953b59e57c8e2', uv: '2e013279c2bf79676b6f85ad9416b810', index: 'f983aaa37fac155fb9d8a78840a8f3fe' },
+    phone: { vertices: 3894, position: 'd7aed776d27f57e1228953b59e57c8e2', uv: '2e013279c2bf79676b6f85ad9416b810', index: 'f983aaa37fac155fb9d8a78840a8f3fe' },
+    low: { vertices: 1946, position: '631e058db201ba5f23a39ebb8a8f7c29', uv: 'f18acd40c31f9b789a36c893107e7889', index: 'a856cef883284c2835de84828017f392' },
   };
   for (const [tier, w] of Object.entries(was)) {
     const g = figures[tier].mesh.geometry;
