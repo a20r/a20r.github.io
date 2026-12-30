@@ -55,7 +55,7 @@ export const GAIT = {
   step: { off: 0.05, time: 0.15, ahead: 0.12, tap: 0.012 },
   // clear: m over the ground at the least; s of smoothing on the ground under a paw, on where it aims, on a late paw; least: s a whole swing takes when it has to catch up
   // trail, reach: shares of a swing over which a lifted paw gives up the ground's speed as it leaves and takes it up before it lands, [fore, hind]
-  swing: { clear: 0.006, smooth: 0.03, aim: 0.035, catch: 0.05, least: 0.1, trail: [0.05, 0.06], reach: [0.04, 0.04], tuck: [0.115, 0.135] },
+  swing: { clear: 0.006, graze: 0.001, smooth: 0.03, aim: 0.035, catch: 0.05, least: 0.1, trail: [0.05, 0.06], reach: [0.04, 0.04], tuck: [0.115, 0.135] },
   // the legs' joints: skeleton.js LIMITS, but the stifle and the hock open as far as its extended gallop pose has them
   // the upper arm and the thigh keep within these turns from rest, where the coat still holds its shape
   // open: the elbow and the stifle open no further than this: near straight a hair of reach is a great turn of the knee, which is what snaps;
@@ -329,6 +329,7 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
   const salt = Math.imul((seed | 0) + 1, 0x2545f491) | 0;
   const tapping = new Uint8Array(4); // a paw that lifts to come down where it was
   const PE = new Float64Array(4); // each paw's turn against the upper bone of its leg, from where the leg's tendons alone would have it
+  const fit = new Float64Array(4); // for clearOf: the leg's turn and fold, in and out, its paw's turn and its tilt (numbers handed over as arguments would be allocated)
   const PG = new Float64Array(4); // the give of each planted paw's pastern under her weight, as her muscles have it
   const held = new Uint8Array(4); // a planted paw that hangs over its place this frame
   const GS = new Float64Array(4); // the ground under a lifted paw, smoothed
@@ -913,6 +914,39 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     }
   }
 
+  // A lifted leg that falls short comes down elsewhere than its path was laid over the ground for, and a stone's edge may be there: it turns
+  // at its upper joint, and past that joint's limit folds or opens, until its pad is clear of the ground under it.
+  function clearOf(k) {
+    const g = k >> 1, eps = fit[2], tilt = fit[3], zo = (k & 1 ? 1 : -1) * ZOFF[g];
+    const gp = mem[GP], gy = mem[GY], bend = mem[g ? PITCH_P : PITCH_C];
+    const fx = L1[g] * Math.cos(A1[g]) + PR[g] * Math.cos(PV0[g] + eps), fy = L1[g] * Math.sin(A1[g]) + PR[g] * Math.sin(PV0[g] + eps);
+    const ct = Math.cos(tilt), st = Math.sin(tilt);
+    for (let i = 0; i < 6; i++) {
+      const t1 = fit[0], kn = fit[1], c = Math.cos(t1), s = Math.sin(t1);
+      const x = fx + L2[g] * Math.cos(A2[g] + kn), y = fy + L2[g] * Math.sin(A2[g] + kn);
+      const px = x * c - y * s, py = x * s + y * c;
+      mem[QX] = JX[k] + px;
+      mem[QZ] = JZ[k] + py * st + zo * ct;
+      ground();
+      const short = mem[GY] + T.swing.graze - (JY[k] + py * ct - zo * st);
+      if (short <= 0) break;
+      const rel = t1 - bend - TAU * Math.round((t1 - bend) / TAU);
+      const by = Math.abs(px) < 0.02 ? 0 : Math.min(Math.max(short / (ct * px), -0.2), 0.2);
+      const turn = Math.min(Math.max(rel + by, ULO[g]), UHI[g]) - rel;
+      if (by * turn > 0 && Math.abs(turn) > 1e-4) {
+        fit[0] = t1 + turn;
+        continue;
+      }
+      // a leg swept back lifts its paw by opening, one under her by folding
+      const rise = ct * L2[g] * Math.cos(t1 + A2[g] + kn);
+      if (Math.abs(rise) < 0.02) break;
+      fit[1] = Math.min(Math.max(kn + Math.min(Math.max(short / rise, -0.2), 0.2), KLO[g]), KHI[g]);
+      if (fit[1] === kn) break;
+    }
+    mem[GP] = gp;
+    mem[GY] = gy;
+  }
+
   // Leg k from its joint to its pad, tilted to reach across. The paw keeps its turn against the upper bone but for PE: the two of them are
   // one piece and the lower bone the other, so one fold opens and shuts the whole leg and no two bones can come straight in a line.
   function solve(k) {
@@ -946,7 +980,17 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     rel -= TAU * Math.round(rel / TAU);
     // a planted paw is worth a little more turn than one in the air: it must stay where it stands
     const more = down[k] ? T.joint.planted : 0;
-    if (rel < ULO[g] - more || rel > UHI[g] + more) t1 += Math.min(Math.max(rel, ULO[g] - more), UHI[g] + more) - rel;
+    const past = rel < ULO[g] - more || rel > UHI[g] + more;
+    if (past) t1 += Math.min(Math.max(rel, ULO[g] - more), UHI[g] + more) - rel;
+    if (!down[k] && clocked && (past || d2 > RMAX[g] * RMAX[g])) {
+      fit[0] = t1;
+      fit[1] = kn;
+      fit[2] = eps;
+      fit[3] = tilt;
+      clearOf(k);
+      t1 = fit[0];
+      kn = fit[1];
+    }
     const t2 = t1 + kn;
     let th = t1 + eps;
     if (th < t2 + PLO[g]) th = t2 + PLO[g];

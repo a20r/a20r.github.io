@@ -228,6 +228,17 @@ test('pelt: the hooks find every chunk they replace, and the layers lean with th
   plain.dispose();
 });
 
+test('pelt: on a limb a layer is drawn nearer by as much as it stands off, and the coat file gives every point its colour', () => {
+  const { vertexShader, fragmentShader } = compiled(made.desktop.pelt.material);
+  // the depth alone moves: the picture of a layer stays where it is, and on the trunk it moves by the undercoat's share only
+  assert.ok(/float peltPull = peltLen \* length\( peltOff \) \* mix\( min\( 1\.0, [\d.]+ \/ peltT \), 1\.0, dogLimb \);/.test(vertexShader));
+  assert.ok(vertexShader.includes('gl_Position.z = peltNear.z / peltNear.w * gl_Position.w;'));
+  assert.ok(vertexShader.indexOf('dogLimb = ') > 0 && vertexShader.indexOf('dogLimb = ') < vertexShader.indexOf('float peltPull'));
+  // the tone of a vertex serves only until the file is there, and where a surface has no place in it: the cover does not come into it
+  const has = fragmentShader.match(/float peltHas = [^;]+;/)[0];
+  assert.ok(has.includes('textureSize( uDogAtlas, 0 )') && !has.includes('peltBaked.a'), has);
+});
+
 test('pelt: layers follow her size in the picture without a jump, stop at the tier\'s most, and are gone far away', () => {
   for (const tier of TIERS) {
     const { pelt } = made[tier];
