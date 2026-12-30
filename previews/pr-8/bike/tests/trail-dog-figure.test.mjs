@@ -149,7 +149,7 @@ test('the same build every time', () => {
   for (const k of ['position', 'normal', 'color', 'look', 'flow', 'skinIndex', 'skinWeight', 'index']) assert.deepEqual(a[k], b[k], k);
 });
 
-test('her size: paws on the ground, the crown at 0.40 m, nose to tail tip 0.66 m, ribs and ears the widest parts', () => {
+test('her size: paws on the ground, the crown at 0.41 m, nose to tail tip 0.69 m, ribs and ears the widest parts', () => {
   for (const tier of ['desktop', 'low']) {
     const p = figures[tier].mesh.geometry.attributes.position.array;
     const lo = [Infinity, Infinity, Infinity];
@@ -160,7 +160,7 @@ test('her size: paws on the ground, the crown at 0.40 m, nose to tail tip 0.66 m
     }
     assert.ok(Math.abs(lo[1]) < 0.004, `${tier}: lowest ${lo[1]}`);
     assert.ok(hi[1] > 0.395 && hi[1] < 0.42, `${tier}: highest ${hi[1]}`);
-    assert.ok(hi[0] > 0.285 && hi[0] < 0.305, `${tier}: nose at ${hi[0]}`);
+    assert.ok(hi[0] > 0.305 && hi[0] < 0.325, `${tier}: nose at ${hi[0]}`);
     assert.ok(lo[0] < -0.35 && lo[0] > -0.385, `${tier}: tail tip at ${lo[0]}`);
     assert.ok(hi[2] > 0.07 && hi[2] < 0.09 && Math.abs(hi[2] + lo[2]) < 0.004, `${tier}: half width ${hi[2]}`);
   }
@@ -370,13 +370,14 @@ test('the collar: a band flat round the neck, a pale ribbon to its edges, a row 
   assert.ok(LIN.collar[0] > 0.6 && LIN.collar[1] > 0.6 && LIN.collar[2] < 0.25, 'the ribbon is a pale yellow');
 });
 
-test('the hindquarters: black to the stifle, tan behind the thighs and hocks, a pale-centred ring on her left hip, a black patch at her right hock', () => {
+test('the hindquarters: black over the thighs, white down the front edge, tan behind the thighs and hocks, a pale-centred ring on her left hip, a black patch at her right hock', () => {
   const coat = compileCoat(skeleton);
   const out = [0, 0, 0, 0, 0];
   const c = (x, y, z) => coatAt(coat, x, y, z, PART.fur, out).slice(0, 3);
   const luma = (x, y, z) => { const v = c(x, y, z); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
   for (const s of [1, -1]) {
-    assert.ok(luma(-0.075, 0.17, 0.07 * s) < 0.03, 'black at the stifle');
+    assert.ok(luma(-0.12, 0.2, 0.07 * s) < 0.03 && luma(-0.1, 0.18, 0.07 * s) < 0.03, 'black over the thigh');
+    assert.ok(luma(-0.075, 0.17, 0.07 * s) > 0.45 && luma(-0.07, 0.15, 0.06 * s) > 0.45, 'white down the front edge of the hind leg');
     assert.ok(luma(-0.14, 0.03, 0.05 * s) > 0.45, 'white on the lower hind leg');
     // pale, and mixed hair by hair with white: taken over a patch
     const t = [0, 0, 0];
@@ -444,7 +445,7 @@ test('the skin follows the bones: head, jaw, ears and tail swing from their root
   assert.ok(v.z > tip0.z + 0.04, 'outward');
   assert.ok(skinned(fig, root, w).distanceTo(root0) < 0.02, `the ear root stays: ${w.distanceTo(root0)}`);
   // the left ear did not move
-  const lear = heldBy(fig, 'ear2L', 0.9)[0];
+  const lear = heldBy(fig, 'ear2L', 0.5)[0];
   assert.ok(skinned(fig, lear, v).distanceTo(new Vector3(p[lear * 3], p[lear * 3 + 1], p[lear * 3 + 2])) < 1e-5);
   // the tail: the tip lifts, the croup stays
   const tailTip = heldBy(fig, 'tail3', 0.5).reduce((a, b) => (p[a * 3] < p[b * 3] ? a : b));
@@ -511,11 +512,11 @@ test('the hand-set poses: unit turns, the tongue drawn in with the mouth shut, t
   const lowest = {};
   for (const name of ['frontPawR', 'frontPawL', 'hindPawR', 'hindPawL', 'pelvis', 'thighR', 'tail3']) {
     lowest[name] = Infinity;
-    for (const i of heldBy(fig, name, 0.5)) lowest[name] = Math.min(lowest[name], skinned(fig, i, v).y);
+    for (const i of heldBy(fig, name, name === 'thighR' ? 0.35 : 0.5)) lowest[name] = Math.min(lowest[name], skinned(fig, i, v).y);
   }
   for (const name of ['frontPawR', 'frontPawL', 'hindPawR', 'hindPawL']) assert.ok(Math.abs(lowest[name]) < 0.008, `sit: ${name} at ${lowest[name].toFixed(3)}`);
-  // she sits on her thighs: the skin at the back of them is held by the pelvis, so it is that skin which is on the ground
-  assert.ok(Math.abs(Math.min(lowest.thighR, lowest.pelvis)) < 0.01 && lowest.thighR < 0.02 && lowest.pelvis < 0.05, `sit: the thigh at ${lowest.thighR.toFixed(3)}, the rump at ${lowest.pelvis.toFixed(3)}`);
+  // she sits on her rump, her thighs folded beside it: the skin at the back of them is held by the pelvis, so it is that skin which is on the ground
+  assert.ok(Math.abs(lowest.pelvis) < 0.01 && lowest.thighR > -0.01 && lowest.thighR < 0.035, `sit: the thigh at ${lowest.thighR.toFixed(3)}, the rump at ${lowest.pelvis.toFixed(3)}`);
   let floor = Infinity;
   for (let i = 0; i < pos.length / 3; i++) floor = Math.min(floor, skinned(fig, i, v).y);
   assert.ok(floor > -0.012, `sit: lowest skin at ${floor.toFixed(3)}`);
@@ -899,7 +900,8 @@ test('no hole in her head: from twenty-one directions round her face nothing is 
             const w0 = ((bx - fx) * (qy - fy) - (by - fy) * (qx - fx)) / area;
             const w1 = ((qx - fx) * (ay - fy) - (qy - fy) * (ax - fx)) / area;
             const w2 = 1 - w0 - w1;
-            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            // a line of sight on the edge two triangles share belongs to both: rounding must not leave it to neither
+            if (w0 < -1e-9 || w1 < -1e-9 || w2 < -1e-9) continue;
             const z = w0 * za + w1 * zb + w2 * zc;
             any[y * S + x] = 1;
             if (into && z > into[y * S + x]) into[y * S + x] = z;
@@ -1060,9 +1062,9 @@ test('the blade and toe bones are appended and the bind mesh is unchanged: posit
   for (const b of BONES.slice(0, 27)) assert.ok(!b.parent || before.includes(b.parent), `${b.name} keeps a parent that was there`);
   const md5 = (a) => createHash('md5').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
   const was = {
-    desktop: { vertices: 3831, position: '8f4f2f539bfc68a78300446cd807ea8f', uv: '7f98c362d321f39d9e81bc99039014bc', index: 'eb6f68565826c0e3b3703837206ff4a3' },
-    phone: { vertices: 3831, position: '8f4f2f539bfc68a78300446cd807ea8f', uv: '7f98c362d321f39d9e81bc99039014bc', index: 'eb6f68565826c0e3b3703837206ff4a3' },
-    low: { vertices: 1873, position: '76df946320e9a120070d6d612aeaf6c2', uv: '51e7539fd48eecfc706b1475eaa08ca7', index: '608682d92f7e2ec11d4ac8d69333b3f6' },
+    desktop: { vertices: 3849, position: '99d00fa250e9c398e47dfb4cdf791114', uv: '8244a2d02962388ee0df3d573a6757a1', index: '97c9322b1cfa57bb98860128762f1140' },
+    phone: { vertices: 3849, position: '99d00fa250e9c398e47dfb4cdf791114', uv: '8244a2d02962388ee0df3d573a6757a1', index: '97c9322b1cfa57bb98860128762f1140' },
+    low: { vertices: 1947, position: '5e00e9e10fa8989d5eec5222003a097b', uv: 'fa56d2296e3e48be95690d6ba7d378a7', index: '47e59169ed4d1a72fb7c780be9bd8114' },
   };
   for (const [tier, w] of Object.entries(was)) {
     const g = figures[tier].mesh.geometry;

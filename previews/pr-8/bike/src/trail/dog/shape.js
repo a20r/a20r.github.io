@@ -44,10 +44,10 @@ export const TONES = {
   // the wet black skin of the lower lip's rim and under the upper lip: as rough as the nose, so the figure keeps it as it keeps the leather
   rim: { c: 0x0b0a0b, r: 0.68, f: 0 },
   mouth: { c: 0x52272f, r: 0.6, f: 0 },
-  tongue: { c: 0xd4788c, r: 0.42, f: 0 },
+  tongue: { c: 0xc8707c, r: 0.42, f: 0 },
   tooth: { c: 0xe9e3d2, r: 0.35, f: 0 },
-  eye: { c: 0x120b08, r: 0.14, f: 0 },
-  amber: { c: 0x603922, r: 0.14, f: 0 },
+  eye: { c: 0x1c120d, r: 0.14, f: 0 },
+  amber: { c: 0x553c2c, r: 0.14, f: 0 },
   lid: { c: 0x070707, r: 0.95, f: 0 },
   collar: { c: 0xdede6e, r: 0.7, f: 0 },
   steel: { c: 0xb4b8bd, r: 0.3, f: 0 },
@@ -79,19 +79,19 @@ export const onHead = (u, v, z = 0) => [AXIS.o[0] + HS * (u * TC + v * TS), AXIS
 // The figure and its hair cards hold to the same number.
 export const DARK_MOST = 0.03;
 // The hollow of the mouth in the head's design frame, millimetres: cut from the skin, painted and shaded from the same numbers.
-export const MOUTH = { c: [101, -41, 0], r: [39, 16, 30], shade: 0.72 };
+export const MOUTH = { c: [101, -42, 0], r: [37, 16, 24], shade: 0.72 };
 // The tongue's blade: where it bends over the lower front teeth (design frame, jaw shut), how far it hangs as the mesh is made
 // (degrees about Z, and the same as a direction), and how much darker the tongue's root is in the shade of the mouth.
 // A nostril: the round opening in the front of the nose leather (head frame, design millimetres, her right side), and how dark its inside is
 export const NOSTRIL = { c: [155, 4, 9.4], r: [6, 4.3, 4.6], rim: 153.6, deep: 2.6, shade: 0.85 };
 export const TONGUE = { bend: [135.5, -21.6], hang: -TONGUE_HANG, dir: [Math.cos((TONGUE_HANG * Math.PI) / 180), -Math.sin((TONGUE_HANG * Math.PI) / 180)], root: 0.5 };
 export const EYE = {
-  axis: [0.906, -0.07, 0.423], ball: 0.0165 * HS, lid: 0.0026 * HS, sunk: 0.0004, lift: 0.0004, tuck: 0.0004, cap: 0.015 * HS,
+  axis: [0.906, -0.07, 0.423], ball: 0.0165 * HS, lid: 0.0026 * HS, sunk: 0.0004, lift: 0.0004, tuck: 0.0008, cap: 0.015 * HS,
   // the opening: half width toward the outer corner, height above and below the iris's centre; `inner` is the half width toward the
   // nose, where the corner is drawn out. The iris is smaller than the opening: it shows whole, with a dark corner each side of it
-  open: [0.0096 * HS, 0.0072 * HS, 0.0079 * HS], inner: 0.0106 * HS, slant: 0.11, rim: 0.2, iris: 0.0076 * HS, pupil: 0.0042 * HS,
+  open: [0.0098 * HS, 0.0066 * HS, 0.0078 * HS], inner: 0.0104 * HS, slant: 0.06, rim: 0.2, iris: 0.0078 * HS, pupil: 0.0046 * HS,
   // the window in her eye: large and soft, above the pupil; the upper lid's shade: how deep, and down to where (share of the upper half)
-  light: [0.0012 * HS, 0.0031 * HS, 0.0027 * HS], white: [0.055, 0.032, 0.027], shade: [0.3, -0.3],
+  light: [0.0016 * HS, 0.0026 * HS, 0.002 * HS], white: [0.055, 0.032, 0.027], shade: [0.3, -0.3],
   // a lid that has closed over the eye: her short black coat (linear), and the half width of the line where the lashes meet
   shut: [0.005, 0.0045, 0.0045], lash: 0.0005 * HS,
 };
@@ -142,9 +142,9 @@ export function coatLayers(skeleton) {
   return [
     {
       tone: 'black', edge: 0.004, rag: 0.009, shapes: [
-        // the saddle: back and flanks from the withers to the tail root, the shoulders down to the elbows
+        // the saddle: back and flanks from the withers to the tail root, the shoulders back to the elbows
         E([-0.03, 0.3, 0], [0.19, 0.135, 0.16]),
-        M([0.13, 0.228, 0.06], [0.052, 0.085, 0.05]),
+        M([0.112, 0.246, 0.06], [0.044, 0.092, 0.06], -13),
         // the back of the neck up to the skull, the skull and the face down to the stop, the cheeks beside the muzzle
         E([0.145, 0.33, 0], [0.065, 0.05, 0.07], 35),
         E(A(0.055, 0.004), [0.082, 0.07, 0.078], tilt),
@@ -162,8 +162,8 @@ export function coatLayers(skeleton) {
         E([0.035, 0.117, 0], [0.24, 0.056, 0.2], -8),
       ],
     },
-    // the thighs are black down to the stifles, over the white of the belly
-    { tone: 'black', edge: 0.004, rag: 0.008, shapes: [M([-0.1, 0.19, 0.062], [0.058, 0.086, 0.04])], cut: [] },
+    // the outside of the thighs is black down to the hocks behind a white front edge
+    { tone: 'black', edge: 0.004, rag: 0.008, shapes: [M([-0.112, 0.172, 0.074], [0.027, 0.098, 0.03], -20)], cut: [] },
     // a clean wedge of white up the left of the neck, and on over the collar as a band up the left of the nape to the skull
     { tone: 'white', edge: 0.003, rag: 0.004, shapes: [E([0.15, 0.318, -0.042], [0.034, 0.062, 0.044], 32), E([0.157, 0.353, -0.03], [0.03, 0.03, 0.033], 32)], cut: [] },
     // the black of the cheek is brown in the sun under the ear and below the eye, and a little over the brow: never orange
@@ -220,14 +220,16 @@ export function coatLayers(skeleton) {
     // the lips: black skin round the hollow of the mouth and the trough of the lower jaw, the groove down from the nose; then the inside, dark pink past the lips.
     // The top of the lower jaw behind the trough lies inside the head while the mouth is shut and is seen past the tongue when it opens: mouth, not coat.
     // the fold of skin at each corner of the mouth is lip as well
-    { tone: 'lip', edge: 0.001 * HS, rag: 0, shapes: [EB([106, -41, 0], [34.5, 18.5, 29.5]), EB([137, -30, 0], [9, 3.5, 8.5]), EB([150, -19, 0], [4, 11, 1])], cut: [LOW] },
+    { tone: 'lip', edge: 0.001 * HS, rag: 0, shapes: [EB([103, -42, 0], [36.5, 18, 25.6]), EB([150, -19, 0], [4, 11, 1])], cut: [LOW] },
     // the wall of the hollow under the lips and the rim of the lower lip are bare black skin that no view shows with the mouth shut:
     // leather, so that the baked coat's pale fill does not lie on them; the rim is scalloped toward the corners
     { tone: 'rim', edge: 0.001 * HS, rag: 0, shapes: [EB(MOUTH.c, MOUTH.r.map((v) => v + 1.2))], cut: [LOW] },
     // on the jaw: all that lies above a line a little under the rim, which falls toward the corner as the rim does; the fold at the corner
-    { tone: 'rim', edge: 0.0008 * HS, rag: 0.0005 * HS, shapes: [EJ([98, -28, 0], [90, 9, 38], 7), EJ([134, -29.5, 0], [9, 6.8, 23]), { ...EJ([72, -28, 30], [11.5, 15.5, 6]), m: true }], cut: [EJ([141, -38.5, 0], [8, 8.5, 40])] },
+    { tone: 'rim', edge: 0.0008 * HS, rag: 0.0005 * HS, shapes: [EJ([98, -28, 0], [90, 9, 38], 7), EJ([133, -27.5, 0], [9, 5.2, 23]), { ...EJ([72, -28, 30], [11.5, 15.5, 6]), m: true }], cut: [EJ([141, -38.5, 0], [8, 8.5, 40])] },
     { tone: 'mouth', edge: 0.0015 * HS, rag: 0, shapes: [EB([MOUTH.c[0], MOUTH.c[1] + 1.5, 0], [MOUTH.r[0] - 5, MOUTH.r[1] - 2.5, MOUTH.r[2] - 5])], cut: [EB([114, -60, 0], [70, 14, 50])] },
-    { tone: 'mouth', edge: 0.001 * HS, rag: 0, shapes: [EJ([97, -27, 0], [29, 5.5, 17.5]), EJ([76, -19, 0], [20, 8, 18])], cut: [] },
+    { tone: 'mouth', edge: 0.001 * HS, rag: 0, shapes: [EJ([97, -27, 0], [29, 5.5, 17.5]), EJ([76, -20, 0], [20, 10, 23])], cut: [] },
+    // the back of the hollow, seen past the tongue when she pants
+    { tone: 'mouth', edge: 0.001 * HS, rag: 0, shapes: [EB([82, -23, 0], [28, 15, 15])], cut: [] },
   ];
 }
 
@@ -262,20 +264,22 @@ export function surfacesOf(skeleton) {
 
   const legs = both([
     // the shoulder under the coat, a slim forearm that is slimmest above the paw, its feather as a fin down the back edge, a big round paw
-    W(0.3, E('upperArmR', [0.134, 0.214, sh[2] + 0.002], [0.04, 0.056, 0.025], 0.025)),
-    W(0.3, C('upperArmR', sh, el, 0.027, 0.021, 0.025)),
-    W(0.4, C('forearmR', el, wr, 0.0205, 0.0145, 0.015)),
-    F(0.022, E('forearmR', [el[0] - 0.014, 0.108, el[2]], [0.018, 0.05, 0.009], 0.012)),
-    W(0.4, C('frontPawR', wr, [0.123, 0.022, wr[2]], 0.0145, 0.0165, 0.012)),
-    W(0.5, E('frontPawR', [0.136, 0.0155, wr[2]], [0.034, 0.0165, 0.025], 0.012)),
+    W(0.3, E('upperArmR', [0.134, 0.214, sh[2] + 0.002], [0.04, 0.056, 0.028], 0.025)),
+    W(0.3, C('upperArmR', sh, el, 0.028, 0.025, 0.025)),
+    W(0.4, C('forearmR', el, wr, 0.0235, 0.0175, 0.018)),
+    F(0.01, E('forearmR', [el[0] - 0.012, 0.108, el[2]], [0.015, 0.05, 0.009], 0.012)),
+    W(0.4, C('frontPawR', wr, [0.123, 0.022, wr[2]], 0.0172, 0.0175, 0.012)),
+    W(0.5, E('frontPawR', [0.134, 0.0155, wr[2]], [0.031, 0.0165, 0.0215], 0.012)),
     // the thigh: a flat-sided muscle that narrows to a slim second thigh, the point of the hock, a thin metatarsus; the breeches as a fin behind
     W(0.3, E('thighR', [-0.116, 0.2, hp[2]], [0.05, 0.068, 0.019], 0.025)),
     W(0.3, C('thighR', hp, st, 0.025, 0.021, 0.02)),
-    F(0.03, E('thighR', [-0.162, 0.204, hp[2] - 0.006], [0.021, 0.056, 0.015], 0.02)),
-    W(0.4, C('shankR', st, hk, 0.021, 0.0125, 0.018)),
+    { ...F(0.008, E('thighR', [-0.151, 0.192, hp[2] - 0.002], [0.029, 0.064, 0.019], 0.03, [0, 0, -4])), w: 0.4 },
+    W(0.4, C('shankR', st, hk, 0.0215, 0.0145, 0.018)),
+    // the tendon and its feather: the back of her leg falls straight from the rump to the hock
+    W(0.4, E('shankR', [-0.141, 0.122, hk[2] - 0.001], [0.018, 0.046, 0.011], 0.022, [0, 0, 8])),
     W(0.3, E('shankR', [hk[0] - 0.004, hk[1] + 0.004, hk[2]], [0.014, 0.016, 0.012], 0.008)),
-    W(0.4, C('hindPawR', hk, [-0.148, 0.024, hk[2]], 0.0125, 0.0165, 0.012)),
-    W(0.5, E('hindPawR', [-0.134, 0.017, hk[2]], [0.033, 0.0185, 0.024], 0.012)),
+    W(0.4, C('hindPawR', hk, [-0.148, 0.024, hk[2]], 0.0148, 0.0168, 0.012)),
+    W(0.5, E('hindPawR', [-0.135, 0.0165, hk[2]], [0.031, 0.0175, 0.021], 0.012)),
   ]);
 
   const trunk = [
@@ -285,25 +289,25 @@ export function surfacesOf(skeleton) {
     W(0.25, E('loin', [-0.04, 0.26, 0], [0.088, 0.077, 0.061], 0.035)),
     W(0.25, E('pelvis', [-0.118, 0.282, 0], [0.062, 0.062, 0.058], 0.03, [0, 0, 8])),
     // the seat bones under the tail: what she sits on
-    W(0.25, E('pelvis', [-0.164, 0.218, 0], [0.028, 0.038, 0.036], 0.02)),
+    W(0.25, E('pelvis', [-0.163, 0.215, 0], [0.029, 0.042, 0.038], 0.025)),
     // the fringe of the belly, from behind the elbows up toward the flank
-    F(0.03, E('chest', [0.04, 0.166, 0], [0.095, 0.03, 0.036], 0.02, [0, 0, -12])),
+    F(0.012, E('chest', [0.04, 0.17, 0], [0.095, 0.026, 0.04], 0.03, [0, 0, -12])),
     // and on under the loin, where her coat hides most of the tuck
-    F(0.025, E('loin', [-0.07, 0.196, 0], [0.05, 0.022, 0.028], 0.02)),
+    F(0.01, E('loin', [-0.07, 0.202, 0], [0.05, 0.02, 0.03], 0.03)),
     // the neck: narrower than the skull and the shoulders; the ruff at the throat, the bib down the front of the chest and its feather between the forelegs
     W(0.4, E('neck', [0.14, 0.297, 0], [0.046, 0.047, 0.034], 0.025, [0, 0, 47])),
     W(0.4, E('neck', [0.17, 0.331, 0], [0.032, 0.036, 0.028], 0.025, [0, 0, 47])),
     // deeper than it is wide: the throat under it
     W(0.6, E('neck', [0.164, 0.301, 0], [0.05, 0.04, 0.031], 0.025, [0, 0, 47])),
     W(1, E('neck', [0.174, 0.27, 0], [0.028, 0.042, 0.034], 0.03)),
-    W(1, E('chest', [0.174, 0.226, 0], [0.04, 0.06, 0.048], 0.03)),
-    W(1, E('chest', [0.168, 0.178, 0], [0.027, 0.028, 0.028], 0.02)),
+    W(0.7, E('chest', [0.15, 0.226, 0], [0.046, 0.074, 0.055], 0.045, [0, 0, -24])),
+    W(0.7, E('chest', [0.112, 0.18, 0], [0.056, 0.03, 0.036], 0.035, [0, 0, 10])),
     // the tail: thin, with its plume as a flag of hair under the outer two thirds that runs to a point
     W(0.3, C('tail1', [tl[0] + 0.02, tl[1], 0], t2, 0.0125, 0.0105, 0.02)),
     W(0.5, C('tail2', t2, t3, 0.0105, 0.0105, 0.015)),
-    W(0.8, C('tail3', t3, tip, 0.0105, 0.004, 0.012)),
-    F(0.045, E('tail2', [(t2[0] + t3[0]) / 2 - 0.008, (t2[1] + t3[1]) / 2 - 0.014, 0], [0.044, 0.024, 0.008], 0.012, [0, 0, -17])),
-    F(0.045, E('tail3', [t3[0] - 0.024, t3[1] + 0.002, 0], [0.04, 0.023, 0.008], 0.012, [0, 0, -34])),
+    W(0.8, C('tail3', t3, tip, 0.0105, 0.003, 0.012)),
+    F(0.014, E('tail2', [(t2[0] + t3[0]) / 2 - 0.006, (t2[1] + t3[1]) / 2 - 0.004, 0], [0.04, 0.013, 0.009], 0.012, [0, 0, -17])),
+    F(0.016, E('tail3', [t3[0] - 0.026, t3[1] + 0.012, 0], [0.04, 0.0145, 0.01], 0.012, [0, 0, -34])),
   ];
 
   // the head in its bone's frame at the design size, millimetres (x forward, y up, z to her right); `sized` gives it her head's size
@@ -334,21 +338,21 @@ export function surfacesOf(skeleton) {
     W(0.3, HE('head', [89, 33, 0], [22, 27, 17], 12, -10)),
     // the cheeks under the eyes, and the jowls that cover the back of the lower jaw whether the mouth is open or shut
     ...both([W(0.3, HE('head', [60, -8, 34], [32, 26, 21], 20, -10))]),
-    ...both([W(0.3, HE('head', [56, -24, 27], [30, 19.5, 16], 16, -10))]),
+    ...both([W(0.3, HE('head', [57, -26, 26], [31, 20, 16], 18, -8))]),
     // behind the corner of the mouth the jowl is the head's down to its lower edge: the jaw turns under it there
-    ...both([W(0.3, HE('head', [40, -34, 27], [17, 21, 15.5], 16, -10))]),
+    ...both([W(0.3, HE('head', [42, -32, 25], [22, 21, 15.5], 20, -8))]),
     // the brow: a low ridge close over each eye, and the dome the lids make over the ball
-    ...both([W(0.2, HE('head', [79, 31.5, 31], [8, 3.6, 11], 6, -10))]),
+    ...both([W(0.2, HE('head', [78, 32.5, 31], [8, 3, 11], 7, -10))]),
     ...both([{ ...W(0, ell('head', L('head', ball), [EYE.ball + EYE.lid, EYE.ball + EYE.lid, EYE.ball + EYE.lid], 0.004 * HS)), fixed: true }]),
     // the muzzle: short and deep, its bridge falling from the stop to the top of the nose, a whisker pad each side of the nose
-    W(0.05, HE('head', [121, -6, 0], [29.5, 27, 30], 12, -14)),
+    W(0.05, HE('head', [121, -6, 0], [29.5, 26, 27.5], 12, -14)),
     W(0.05, HC('head', [104, 13.5, 0], [141, 4.5, 0], 12, 10, 10)),
-    ...both([W(0.05, HE('head', [131.5, -15, 15], [13, 15, 15.5], 8, -10))]),
+    ...both([W(0.05, HE('head', [131.5, -14, 13.5], [13, 14.5, 14.5], 8, -10))]),
     // the flews: the upper lips hang a little over the lower jaw toward the corners of the mouth; in front the lip closes over the lower one
-    ...both([W(0.1, HE('head', [112, -26.5, 26.5], [30, 11, 10.5], 8, 6))]),
+    ...both([W(0.1, HE('head', [112, -25, 21.5], [30, 12.5, 10.5], 9, 6))]),
     W(0.05, HE('head', [138.5, -21.5, 0], [9.5, 7.5, 17], 6)),
     // the side of the muzzle runs into the cheek without a fold
-    ...both([W(0.2, HE('head', [98, -13, 25], [24, 21, 12], 14, -8))]),
+    ...both([W(0.2, HE('head', [98, -13, 23], [24, 21, 12], 14, -8))]),
     // the nose: a wide pad that leans back toward its top, a nostril each side that opens to the side; the groove down to the lip is paint
     W(0, HE('head', [146, 4, 0], [9.5, 13.5, 16.7], 3, 9)),
     // under the nostrils the leather narrows to a lobe that ends at the groove down to the lip, and the wings stand out a little to the sides
@@ -360,24 +364,24 @@ export function surfacesOf(skeleton) {
     // the lower jaw on its own bone, written shut: narrower than the flews it lies between, deep toward the throat so that it
     // drops as a part of the head, its chin under the front of the upper lip
     W(0.1, HC('jaw', [58, -31, 0], [121, -37.5, 0], 15, 10.5, 8)),
-    W(0.3, HE('jaw', [70, -37, 0], [34, 10.5, 26], 10, -6)),
+    W(0.3, HE('jaw', [70, -33.5, 0], [34, 10, 23], 12, -6)),
     // its branches stand wide apart: the lower canines are as far apart as the nose is wide
-    ...both([W(0.1, HC('jaw', [64, -31, 22.5], [119, -34, 19.5], 9.5, 8, 6))]),
-    W(0.1, HE('jaw', [124.3, -38, 0], [10.8, 8.5, 18], 7)),
+    ...both([W(0.1, HC('jaw', [64, -28.5, 19.5], [119, -31.5, 15.5], 9, 7.5, 7))]),
+    W(0.1, HE('jaw', [122.5, -35, 0], [10.8, 8.5, 15.5], 8)),
     // the lower lip rolls up in front of the teeth and goes up behind the upper lip when the mouth shuts, so no line of sight passes between them
-    W(0, HE('jaw', [134, -31, 0], [5.5, 5.5, 19], 5)),
+    W(0, HE('jaw', [133, -31.2, 0], [5.5, 5.5, 17], 5)),
     // its rim runs back along each branch to the corner of the mouth
     // it lies a little above the upper lip's edge in front and falls below it toward the back, so the lips part farther back the wider she opens
-    ...both([W(0, HC('jaw', [126, -29.5, 19], [70, -36.5, 33.5], 3.6, 3.6, 3))]),
+    ...both([W(0, HC('jaw', [125, -28, 16.5], [70, -31, 27.5], 3.6, 3.6, 4))]),
     // the lower half of the jowl is the jaw's own: it drops with the jaw, and the lips part between it and the cheek
-    ...both([W(0.3, HE('jaw', [62, -42, 29], [24, 10.5, 14], 12, -6))]),
+    ...both([W(0.3, HE('jaw', [62, -38, 24], [25, 10, 11.5], 14, -6))]),
     // the corner of the mouth: a fold of skin on the jaw that lies inside the cheek when the mouth is shut and is drawn out of it as the
     // jaw drops, so the open mouth ends in a corner and no gap shows behind the upper lip
-    ...both([W(0, HE('jaw', [72, -28, 30], [10, 14, 4.5], 4))]),
+    ...both([W(0, HE('jaw', [72, -27, 27], [10, 13, 4.5], 4))]),
     // the inside of the mouth: a hollow under the palate between the flews, shut in front by the upper lip; a trough in the lower jaw for the tongue
     cut(HE('head', MOUTH.c, MOUTH.r, 0), mm(2.5)),
     // under the nose the edge of the upper lip lies higher than at the flews; the lower lip stands in this notch and closes it
-    cut(HE('head', [139.5, -33.5, 0], [10, 6, 7.5], 0), mm(3)),
+    cut(HE('head', [139.5, -34.5, 0], [10, 5, 7.5], 0), mm(3)),
     cut(HE('jaw', [96, -27, 0], [32, 6.5, 20], 0), mm(2)),
   ];
   // the lips part cleanly: the jaw holds its own skin and the muzzle's forms hold theirs
@@ -394,13 +398,13 @@ export function surfacesOf(skeleton) {
   const er = [hj[0] + d.ear[0] / HS, hj[1] + d.ear[1] / HS, d.ear[2] / HS];
   const lean = [12, 0, 0];
   const earD = [
-    E('ear1R', [er[0] - 0.004, er[1] - 0.024, er[2] + 0.004], [0.022, 0.026, 0.012], 0.02, lean),
+    E('ear1R', [er[0] - 0.005, er[1] - 0.021, er[2] + 0.002], [0.0235, 0.028, 0.0125], 0.02, lean),
     E('ear1R', [er[0] - 0.01, er[1] - 0.056, er[2] + 0.011], [0.03, 0.038, 0.012], 0.02, lean),
     // two locks of unequal length at its lower end; the ear hangs against the cheek and the neck, not out from them
     E('ear2R', [er[0] - 0.002, er[1] - 0.098, er[2] + 0.017], [0.028, 0.036, 0.011], 0.014, lean),
     E('ear2R', [er[0] - 0.026, er[1] - 0.09, er[2] + 0.019], [0.024, 0.034, 0.011], 0.014, lean),
     // the long wavy hair of its lower edge
-    F(0.022, E('ear2R', [er[0] - 0.004, er[1] - 0.124, er[2] + 0.02], [0.028, 0.02, 0.009], 0.012, lean)),
+    F(0.022, E('ear2R', [er[0] - 0.004, er[1] - 0.124, er[2] + 0.02], [0.028, 0.02, 0.009], 0.02, lean)),
   ];
   const ear = earD.map(sized);
 
@@ -458,7 +462,7 @@ export function surfacesOf(skeleton) {
 
 // The collar's ring: half its width, its radii toward the throat and across, how it is turned about Z in the neck's
 // space, how far its centre sits toward the throat from DIMS.collar, the emblems round it and the radius of one.
-export const COLLAR = { half: 0.0095, rx: 0.063, rz: 0.049, turn: -58, off: 0.0075, count: 18, emblem: 0.006 };
+export const COLLAR = { half: 0.0095, rx: 0.064, rz: 0.0552, turn: -58, off: 0.0075, count: 18, emblem: 0.006 };
 // its frame in the bind pose: centre c, axis a across the band, b toward the throat; the third axis is +Z, her right
 export function collarRing(skeleton) {
   const nk = restWorld(skeleton).neck;
@@ -774,7 +778,7 @@ export function coatAt(coat, x, y, z, part, out) {
 export const ZONES = ['bare', 'body', 'muzzle', 'face', 'crown', 'ear', 'ruff', 'bib', 'belly', 'foreFeather', 'breeches', 'hock', 'paw', 'tail', 'plume'];
 const ZONE = Object.fromEntries(ZONES.map((n, i) => [n, i]));
 // the coat everywhere no volume says otherwise: metres, wave 0 straight to 1 loose curls, frost the share of pale grey strands among the dark
-export const HAIR = { len: 0.014, wave: 0.3, frost: 0, earTop: 0.05, earEnd: 0.09 };
+export const HAIR = { len: 0.0095, wave: 0.3, frost: 0, earTop: 0.05, earEnd: 0.09 };
 
 // Volumes of longer or shorter hair in model space at the bind pose, later over earlier, written as the coat's painted volumes are.
 export function hairLayers(skeleton) {
@@ -797,21 +801,21 @@ export function hairLayers(skeleton) {
   const lean = (Math.atan2(tip[1] - tl[1], tip[0] - tl[0]) * 180) / Math.PI + 180;
   return [
     // the skull's soft wisps, the frosted brows and cheeks, the short hair of the muzzle and round the eyes
-    { zone: 'crown', len: 0.02, wave: 0.45, frost: 0.06, edge: 0.012, shapes: [E(A(0.04, 0.012), [0.066, 0.052, 0.06], tilt)] },
-    { zone: 'face', len: 0.014, wave: 0.3, frost: 0.3, edge: 0.01, shapes: [M(A(0.066, -0.026, 0.034), [0.036, 0.032, 0.022], tilt), M(A(0.086, 0.026, 0.024), [0.022, 0.014, 0.02], tilt)] },
+    { zone: 'crown', len: 0.012, wave: 0.3, frost: 0.06, edge: 0.012, shapes: [E(A(0.04, 0.012), [0.066, 0.052, 0.06], tilt)] },
+    { zone: 'face', len: 0.01, wave: 0.3, frost: 0.3, edge: 0.01, shapes: [M(A(0.066, -0.026, 0.034), [0.036, 0.032, 0.022], tilt), M(A(0.086, 0.026, 0.024), [0.022, 0.014, 0.02], tilt)] },
     { zone: 'muzzle', len: 0.006, wave: 0, frost: 0, edge: 0.008, shapes: [E(A(0.128, -0.014), [0.046, 0.04, 0.036], tilt), M(A(0.09, 0.004, 0.032), [0.016, 0.014, 0.014], tilt)] },
     // the ruff round the neck and the bib down the front of the chest, the fringe of the belly
-    { zone: 'ruff', len: 0.04, wave: 0.7, frost: 0, edge: 0.015, shapes: [E([0.165, 0.288, 0], [0.05, 0.062, 0.062], 30)] },
-    { zone: 'bib', len: 0.05, wave: 0.8, frost: 0, edge: 0.015, shapes: [E([0.172, 0.212, 0], [0.05, 0.085, 0.052])] },
-    { zone: 'belly', len: 0.03, wave: 0.6, frost: 0, edge: 0.012, shapes: [E([0.03, 0.166, 0], [0.125, 0.036, 0.042], -10)] },
+    { zone: 'ruff', len: 0.022, wave: 0.9, frost: 0, edge: 0.015, shapes: [E([0.165, 0.288, 0], [0.05, 0.062, 0.062], 30)] },
+    { zone: 'bib', len: 0.026, wave: 1, frost: 0, edge: 0.015, shapes: [E([0.172, 0.212, 0], [0.05, 0.085, 0.052])] },
+    { zone: 'belly', len: 0.02, wave: 0.4, frost: 0, edge: 0.012, shapes: [E([0.03, 0.166, 0], [0.125, 0.036, 0.042], -10)] },
     // feathering down the back of the forelegs, the breeches, the back of the hocks, the tufts of the paws
-    { zone: 'foreFeather', len: 0.035, wave: 0.7, frost: 0, edge: 0.008, shapes: [M([el[0] - 0.018, 0.1, el[2]], [0.022, 0.072, 0.016])] },
-    { zone: 'breeches', len: 0.04, wave: 0.7, frost: 0, edge: 0.01, shapes: [M([-0.166, 0.198, 0.034], [0.03, 0.072, 0.032])] },
-    { zone: 'hock', len: 0.02, wave: 0.5, frost: 0, edge: 0.006, shapes: [M([d.hock[0] - 0.014, 0.05, d.hock[2]], [0.014, 0.044, 0.014])] },
-    { zone: 'paw', len: 0.015, wave: 0.5, frost: 0, edge: 0.008, shapes: [M([d.frontPad[0] + 0.006, 0.018, d.frontPad[2]], [0.045, 0.026, 0.032]), M([d.hindPad[0] + 0.006, 0.018, d.hindPad[2]], [0.045, 0.026, 0.032])] },
+    { zone: 'foreFeather', len: 0.018, wave: 0.7, frost: 0, edge: 0.008, shapes: [M([el[0] - 0.018, 0.1, el[2]], [0.022, 0.072, 0.016])] },
+    { zone: 'breeches', len: 0.022, wave: 0.4, frost: 0, edge: 0.01, shapes: [M([-0.166, 0.198, 0.034], [0.03, 0.072, 0.032])] },
+    { zone: 'hock', len: 0.013, wave: 0.5, frost: 0, edge: 0.006, shapes: [M([d.hock[0] - 0.014, 0.05, d.hock[2]], [0.014, 0.044, 0.014])] },
+    { zone: 'paw', len: 0.012, wave: 0.5, frost: 0, edge: 0.008, shapes: [M([d.frontPad[0] + 0.006, 0.018, d.frontPad[2]], [0.045, 0.026, 0.032]), M([d.hindPad[0] + 0.006, 0.018, d.hindPad[2]], [0.045, 0.026, 0.032])] },
     // the tail: short above, the plume hanging under it and off its end
-    { zone: 'tail', len: 0.022, wave: 0.4, frost: 0, edge: 0.01, shapes: [E(mid, [0.11, 0.03, 0.03], lean)] },
-    { zone: 'plume', len: 0.065, wave: 0.6, frost: 0, edge: 0.012, shapes: [E([mid[0] - 0.012, mid[1] - 0.026, 0], [0.085, 0.026, 0.03], lean), E([tip[0] + 0.012, tip[1] - 0.006, 0], [0.03, 0.03, 0.03])] },
+    { zone: 'tail', len: 0.013, wave: 0.4, frost: 0, edge: 0.01, shapes: [E(mid, [0.11, 0.03, 0.03], lean)] },
+    { zone: 'plume', len: 0.034, wave: 0.6, frost: 0, edge: 0.012, shapes: [E([mid[0] - 0.012, mid[1] - 0.026, 0], [0.085, 0.026, 0.03], lean), E([tip[0] + 0.012, tip[1] - 0.006, 0], [0.03, 0.03, 0.03])] },
   ];
 }
 
