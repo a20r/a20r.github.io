@@ -5,6 +5,7 @@
 import { AddEquation, BufferAttribute, CustomBlending, InstancedBufferGeometry, MeshStandardMaterial, OneFactor, SkinnedMesh, ZeroFactor } from 'three';
 import { coatAt, hairAt, PART } from './shape.js';
 import { ATLAS } from './atlas.js';
+import { FLESH_PARS, FLESH_VERTEX, fleshUniform } from './flesh.js';
 import { FUR, REGIONS, boneRegions } from './fur.js';
 
 export const PELT = {
@@ -404,7 +405,8 @@ function peltLook(shader, renderer) {
   const sampled = !renderer || !renderer.getContextAttributes || renderer.getContextAttributes().antialias !== false;
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
-    .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${LAYER}`)
+    .replace('#include <skinning_pars_vertex>', `#include <skinning_pars_vertex>\n${FLESH_PARS}`)
+    .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${FLESH_VERTEX}\n${LAYER}`)
     .replace('#include <project_vertex>', FOLD);
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${sampled ? '#define PELT_SAMPLES' : ''}\n${FRAGMENT_PARS}`)
@@ -594,6 +596,7 @@ export function* peltSteps({ figure, fur = null, tier = 'desktop' }) {
     uPelt: { value: level },
     uPeltReach: { value: reach },
     uDogAtlas: figure.atlas ? figure.atlas.uniform : { value: null },
+    uDogFlesh: figure.flesh || fleshUniform(),
     uFurLag: shared ? shared.uFurLag : { value: new Float32Array(REGIONS.length * 4) },
     uFurAir: shared ? shared.uFurAir : { value: new Float32Array([1, 0, 0]) },
     uFurClock: shared ? shared.uFurClock : { value: new Float32Array(2) },

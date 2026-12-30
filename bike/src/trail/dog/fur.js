@@ -6,6 +6,7 @@ import { lcg } from '../rng.js';
 import { DARK_MOST, LIN, PART, ZONES, coatAt, hairAt } from './shape.js';
 import { HEAD_SCALE, restWorld } from './skeleton.js';
 import { ATLAS } from './atlas.js';
+import { FLESH_PARS, fleshUniform } from './flesh.js';
 
 const SLICE_MS = 2; // a build step hands back once it has run this long
 const SIZE = 512; // the strand pattern: columns of 64 texels, the root of a hair at the top of its tile
@@ -268,7 +269,9 @@ function furLook(shader, renderer) {
   const sampled = !renderer || !renderer.getContextAttributes || renderer.getContextAttributes().antialias !== false;
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
-    .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${BEND}`)
+    .replace('#include <skinning_pars_vertex>', `#include <skinning_pars_vertex>\n${FLESH_PARS}`)
+    // a hair goes where the flesh has moved the skin at its root
+    .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${BEND}\n\ttransformed += dogFlesh( furBase, furRoot, objectNormal ) - furBase;`)
     .replace('#include <project_vertex>', PROJECT);
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${FRAGMENT_PARS}`)
@@ -1310,7 +1313,7 @@ export function* furSteps({ figure, tier = 'desktop', seed = 1, pelt = false }) 
   material.blendDstAlpha = OneFactor;
   // the baked coat is the figure's own uniform: handed in there, it is here in the same instant, and neither material compiles again
   const atlas = figure.atlas ? figure.atlas.uniform : { value: null };
-  material.userData.fur = { uFurMap: { value: texture }, uFurLag: { value: lag }, uFurAir: { value: air }, uFurClock: { value: clock }, uDogAtlas: atlas };
+  material.userData.fur = { uFurMap: { value: texture }, uFurLag: { value: lag }, uFurAir: { value: air }, uFurClock: { value: clock }, uDogAtlas: atlas, uDogFlesh: figure.flesh || fleshUniform() };
   material.onBeforeCompile = furLook;
   lap();
   yield 0;
