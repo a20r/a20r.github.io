@@ -7,6 +7,7 @@ import { LIN, PART, ZONES, coatAt, hairAt } from './shape.js';
 import { HEAD_SCALE, restWorld } from './skeleton.js';
 import { ATLAS } from './atlas.js';
 import { FLESH_PARS, fleshUniform } from './flesh.js';
+import { SKYLIGHT } from './figure.js';
 
 const SLICE_MS = 2; // a build step hands back once it has run this long
 export const REGIONS = ['head', 'earL', 'earR', 'neck', 'chest', 'body', 'foreL', 'foreR', 'hindL', 'hindR', 'tail'];
@@ -302,7 +303,7 @@ function furLook(shader, renderer) {
     .replace('#include <alphatest_fragment>', `${sampled ? '#define FUR_SAMPLES' : ''}\n${EDGE}`)
     .replace('#include <normal_fragment_begin>', NORMAL)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${RIM}`)
-    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${MATTE}`);
+    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${SKYLIGHT}${MATTE}`);
 }
 
 // The shader's bend in plain numbers, for tests and tools. carried: the point less its root, turned by the skin; grown: the same in the bind pose;
