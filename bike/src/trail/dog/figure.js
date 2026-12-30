@@ -133,7 +133,7 @@ function eyeText(skeleton) {
 `;
 }
 
-// The collar's band round its ring: black webbing at the edges, a pale ribbon, a row of suns, each a golden disc in a wheel of twelve
+// The collar's band round its ring: a pale ribbon, a row of suns, each a golden disc in a wheel of twelve
 // curling flames; smaller than a few pixels a sun goes to a warm dot. shape.js collarAt is its twin.
 function collarText(skeleton) {
   const ring = collarRing(skeleton);
@@ -160,7 +160,7 @@ function collarText(skeleton) {
 		colC = mix( colC, ${v3(LIN.line)}, colRim );
 		vec3 colFar = mix( ${v3(LIN.collar)}, ${v3(LIN.sun.map((c, i) => c * 0.6 + LIN.flame[i] * 0.4))}, 0.62 * ( 1.0 - smoothstep( 0.55, 1.05, colRho ) ) );
 		colC = mix( colFar, colC, 1.0 - smoothstep( 0.2, 0.55, colE ) );
-		dogC = mix( colC, ${v3(LIN.web)}, smoothstep( ${f(k.ribbon)} - dogPx, ${f(k.ribbon)} + dogPx, abs( colH ) ) ) * vDogLook.w;
+		dogC = colC * vDogLook.w;
 		dogRough = ${f(TONES.collar.r)};
 		dogFur = 0.0;
 `;
@@ -172,6 +172,8 @@ const colourText = (coat, skeleton) => `
 ${coatText(coat)}
 	// the baked coat: its alpha is how much of it there is here; a surface with no chart reads the corner the bake leaves empty
 	vec4 dogA = texture2D( uDogAtlas, vDogUv );
+	// nothing on her is blue: a cool cast in the baked coat is light
+	dogA.rgb = min( dogA.rgb, dogA.r * vec3( 1.0, 1.02, 1.0 ) );
 	float dogCover = smoothstep( 0.06, 0.94, dogA.a ) * step( ${f((ATLAS.none[0] + ATLAS.pad / ATLAS.base) / 2)}, max( vDogUv.x, vDogUv.y ) );
 	dogCalm = uDogCalm * dogCover;
 	if ( vDogLook.x > ${f(PART.plain + 0.5)} ) {

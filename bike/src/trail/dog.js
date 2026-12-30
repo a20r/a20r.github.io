@@ -6,7 +6,7 @@ import { createSkeleton, createPose } from './dog/skeleton.js';
 import { figureSteps } from './dog/figure.js';
 import { ATLAS } from './dog/atlas.js';
 import { furSteps } from './dog/fur.js';
-import { peltSteps } from './dog/pelt.js'; // pelt
+import { PELT, peltSteps } from './dog/pelt.js'; // pelt
 import { createFollow } from './dog/follow.js';
 import { createGait, FOLLOW } from './dog/gait.js';
 import { createRiderShadow } from './bike-shadow.js';
@@ -191,8 +191,8 @@ export function createDogCoat(figure, tier, { url = null } = {}) {
 }
 
 // Builds her in steps for the trail's pacer: yields her progress 0..1, returns the dog.
-// course, scatter: the trail's; tier: 'desktop' | 'phone' | 'low'; view: createDogView(), which the cameras were given; follow: dogFollow(), made here if not given.
-export function* dogSteps({ course, scatter = null, tier = 'desktop', view = createDogView(), follow = dogFollow({ course, scatter }) }) {
+// course, scatter: the trail's; tier: 'desktop' | 'phone' | 'low'; hair: the tier her hair is grown for, where a scene has room for more of it; view: createDogView(), which the cameras were given; follow: dogFollow(), made here if not given.
+export function* dogSteps({ course, scatter = null, tier = 'desktop', hair = tier, view = createDogView(), follow = dogFollow({ course, scatter }) }) {
   const skeleton = createSkeleton();
   // the low tier has no shadow map: no outline to cast with
   const casts = tier !== 'low';
@@ -221,7 +221,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
     // the baked coat is asked for when she is first shown, not here: a dog that is built and never seen fetches and decodes nothing
     coat = createDogCoat(figure, tier);
     // her coat of hair cards, grown on the figure just made and skinned by its bones
-    const growing = furSteps({ figure, tier, seed: course.seed, pelt: true }); // pelt: no short cards where the pelt is
+    const growing = furSteps({ figure, tier: hair, seed: course.seed, pelt: PELT.layers[hair] > 8 ? 'deep' : true }); // pelt: no short cards where the pelt is
     for (let n = 1; ; n++) {
       const step = growing.next();
       if (step.done) {
@@ -232,7 +232,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', view = cre
     }
     yield SHARE + COAT;
     // pelt: her short coat in layers over the skin (pelt.js), leaning with the springs and the air of the cards just grown
-    const layering = peltSteps({ figure, fur, tier });
+    const layering = peltSteps({ figure, fur, tier: hair });
     for (;;) {
       const step = layering.next();
       if (step.done) {

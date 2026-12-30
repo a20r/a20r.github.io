@@ -96,7 +96,7 @@ test('each tier is one skinned mesh in one material inside its budget', () => {
     assert.ok((parts.head + parts.ear) / fig.counts.triangles > 0.5, `${tier}: head and ears ${parts.head + parts.ear}`);
     // twenty segments round each eye where the budget allows: the ball and the lids' edge show no corners from the side
     assert.equal(parts.eye, tier === 'low' ? 72 : 280);
-    assert.ok(parts.teeth > 50, `${tier}: teeth ${parts.teeth}`);
+    assert.ok(parts.teeth > 30, `${tier}: teeth ${parts.teeth}`);
   }
   assert.equal(figures.phone.counts.triangles, figures.desktop.counts.triangles);
   const outline = figures.desktop.outline;
@@ -329,13 +329,12 @@ test('long hair is a fringe on the outline: marked per vertex from 0 at the body
   assert.ok(seen.size > 8);
 });
 
-test('the collar: a band flat round the neck, a pale ribbon between dark edges, a row of suns, a buckle on her left', () => {
+test('the collar: a band flat round the neck, a pale ribbon to its edges, a row of suns', () => {
   const fig = figures.desktop;
   const pos = fig.mesh.geometry.attributes.position.array;
   const look = fig.mesh.geometry.attributes.dogLook.array;
   const ring = collarRing(skeleton);
   let band = 0;
-  let buckle = 0;
   for (let i = 0; i < look.length / 4; i++) {
     if (Math.round(look[i * 4]) !== PART.band) continue;
     const q = [pos[i * 3] - ring.c[0], pos[i * 3 + 1] - ring.c[1], pos[i * 3 + 2]];
@@ -346,8 +345,6 @@ test('the collar: a band flat round the neck, a pale ribbon between dark edges, 
     if (r > COLLAR.rz - 0.006) band++;
   }
   assert.ok(band > 20, `${band} vertices on the face of the band`);
-  for (const i of heldBy(fig, 'neck', 0.99)) if (Math.round(look[i * 4]) === PART.plain && pos[i * 3 + 2] < -COLLAR.rz + 0.004) buckle++;
-  assert.ok(buckle > 3, `${buckle} vertices of buckle on her left`);
   // the coat does not stand through the band: the skin under it is inside the ring
   const made = surfacesOf(skeleton);
   const { F } = compile(made.skin, skeleton, bindPose(skeleton), null, 0);
@@ -366,7 +363,7 @@ test('the collar: a band flat round the neck, a pale ribbon between dark edges, 
   const near = (c, t) => Math.hypot(c[0] - LIN[t][0], c[1] - LIN[t][1], c[2] - LIN[t][2]) < 0.02;
   assert.ok(near(at2(0, 0), 'sun'), 'a golden disc at the centre of an emblem');
   assert.ok(near(at2(0.5, 0), 'collar'), 'the pale ribbon between two emblems');
-  assert.ok(near(at2(0.5, COLLAR.half - 0.0005), 'web') && near(at2(0, -COLLAR.half + 0.0005), 'web'), 'dark webbing at both edges');
+  assert.ok(near(at2(0.5, COLLAR.half - 0.0005), 'collar') && near(at2(0.5, -COLLAR.half + 0.0005), 'collar'), 'the ribbon to both edges');
   // far off, an emblem is one warm dot on the ribbon
   const far = collarAt(ring, ring.c[0] - ring.b[0] * COLLAR.rx, ring.c[1] - ring.b[1] * COLLAR.rx, 0, 0.01, [0, 0, 0]);
   assert.ok(far[0] > far[2] * 2 && far[1] > far[2], `a warm dot ${far}`);
@@ -754,10 +751,10 @@ test('her eyes: dark brown under lids that close, a dark rim, a catch light, the
   pose(fig, POSES.stand);
 });
 
-test('the mouth: teeth in both jaws, black lips round a dark pink inside, the tongue lying in the lower jaw', () => {
+test('the mouth: the lower canines, black lips round a dark pink inside, the tongue lying in the lower jaw', () => {
   const made = surfacesOf(skeleton);
   const teeth = made.list.find((sf) => sf.name === 'teeth');
-  assert.ok(teeth && teeth.shapes.some((f) => f.bone === 'jaw') && teeth.shapes.some((f) => f.bone === 'head'), 'teeth on the jaw and on the head');
+  assert.ok(teeth && teeth.shapes.length === 2 && teeth.shapes.every((f) => f.bone === 'jaw'), 'two tips of teeth on the jaw');
   const lum = (n) => 0.2126 * LIN[n][0] + 0.7152 * LIN[n][1] + 0.0722 * LIN[n][2];
   assert.ok(lum('lip') < 0.01 && lum('tooth') > 0.6, 'black lips, pale teeth');
   assert.ok(LIN.mouth[0] > LIN.mouth[2] && lum('mouth') > 0.03 && lum('mouth') < lum('tongue'), 'the inside is dark pink, darker than the tongue');
@@ -1063,9 +1060,9 @@ test('the blade and toe bones are appended and the bind mesh is unchanged: posit
   for (const b of BONES.slice(0, 27)) assert.ok(!b.parent || before.includes(b.parent), `${b.name} keeps a parent that was there`);
   const md5 = (a) => createHash('md5').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
   const was = {
-    desktop: { vertices: 3916, position: '8e57f92582d4e3b4b4ef99b5e955dba4', uv: '83daa547dba7c963cf7415dac8e02e32', index: '0ef646c27c923fd4b7d858a5177f841a' },
-    phone: { vertices: 3916, position: '8e57f92582d4e3b4b4ef99b5e955dba4', uv: '83daa547dba7c963cf7415dac8e02e32', index: '0ef646c27c923fd4b7d858a5177f841a' },
-    low: { vertices: 1915, position: '71291851cfeb796153d9b3d1fca801b2', uv: 'e819d62791da45e11296fa69efb4bd3d', index: 'bfe8450665cc46a7404148171c155211' },
+    desktop: { vertices: 3831, position: '8f4f2f539bfc68a78300446cd807ea8f', uv: '7f98c362d321f39d9e81bc99039014bc', index: 'eb6f68565826c0e3b3703837206ff4a3' },
+    phone: { vertices: 3831, position: '8f4f2f539bfc68a78300446cd807ea8f', uv: '7f98c362d321f39d9e81bc99039014bc', index: 'eb6f68565826c0e3b3703837206ff4a3' },
+    low: { vertices: 1873, position: '76df946320e9a120070d6d612aeaf6c2', uv: '51e7539fd48eecfc706b1475eaa08ca7', index: '608682d92f7e2ec11d4ac8d69333b3f6' },
   };
   for (const [tier, w] of Object.entries(was)) {
     const g = figures[tier].mesh.geometry;

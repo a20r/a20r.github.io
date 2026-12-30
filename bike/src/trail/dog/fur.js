@@ -1,32 +1,14 @@
 // Owner: fiona fur. Fiona's coat as hair cards: ribbons rooted on the figure's skin and skinned with it, turned to the lens about their own length,
-// cut by a strand pattern made here from a seeded generator, bent by the air and by springs that trail her motion.
+// each drawn as the strands of one lock, bent by the air and by springs that trail her motion.
 
-import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DataTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter, MeshStandardMaterial, OneFactor, RGBAFormat, SkinnedMesh, UnsignedByteType, ZeroFactor } from 'three';
+import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, MeshStandardMaterial, OneFactor, SkinnedMesh, ZeroFactor } from 'three';
 import { lcg } from '../rng.js';
-import { DARK_MOST, LIN, PART, ZONES, coatAt, hairAt } from './shape.js';
+import { LIN, PART, ZONES, coatAt, hairAt } from './shape.js';
 import { HEAD_SCALE, restWorld } from './skeleton.js';
 import { ATLAS } from './atlas.js';
 import { FLESH_PARS, fleshUniform } from './flesh.js';
 
 const SLICE_MS = 2; // a build step hands back once it has run this long
-const SIZE = 512; // the strand pattern: columns of 64 texels, the root of a hair at the top of its tile
-// Kinds of lock: the column, the height of a tile (as long for its width as the hair it is for, so strands stay as sharp along as across),
-// the first tile down the column and how many there are to choose from.
-const T = {
-  curl: { col: 0, h: 256, at: 0, n: 2 },
-  ringlet: { col: 1, h: 256, at: 0, n: 2 },
-  wave: { col: 2, h: 256, at: 0, n: 2 },
-  lock: { col: 3, h: 256, at: 0, n: 2 },
-  feather: { col: 4, h: 128, at: 0, n: 4 },
-  fringe: { col: 5, h: 128, at: 0, n: 4 },
-  wisp: { col: 6, h: 64, at: 0, n: 4 },
-  fuzz: { col: 6, h: 64, at: 4, n: 4 },
-  tuft: { col: 7, h: 64, at: 0, n: 4 },
-  sparse: { col: 7, h: 64, at: 4, n: 3 },
-  line: { col: 7, h: 64, at: 7, n: 1 },
-};
-const TILE_W = 64;
-
 export const REGIONS = ['head', 'earL', 'earR', 'neck', 'chest', 'body', 'foreL', 'foreR', 'hindL', 'hindR', 'tail'];
 const REGION = Object.fromEntries(REGIONS.map((n, i) => [n, i]));
 
@@ -34,20 +16,29 @@ export const FUR = {
   budget: { desktop: 5000, phone: 5000, low: 1000 },
   // the trail's breeze in m/s, along the way the foliage sways
   breeze: [1.12, 0, 0.84],
-  alpha: 0.42,
-  // the least width of a lock's soft edge in the pattern's cover, the shade of a valley between strands, the sheen a wave of dark hair carries (linear)
-  soft: 0.12,
+  alpha: 0.5,
+  // the shade of a strand at its root, among its neighbours
   valley: 0.66,
-  crest: 1.12,
+  // the least width of a strand in pixels, the most strands in a lock (a power of two), the width of a lock at its root as a share of its middle
+  // (short hair, long hair)
+  grain: 1.8,
+  most2: 4,
+  root: [0.55, 0.12],
+  // the shortest strand as a share of its lock, how far the tone differs from strand to strand, the wave of a long lock (share of its half
+  // width, waves along it)
+  life: 0.45,
+  vary: 0.36,
+  wave: [0.35, 1.3],
+  // the sheen across the lie (exponent, strength on pale and on dark hair, of the sky's light): as the pelt's
+  shine: [26, 0.05, 0.026, 0.9],
   // the most of the sun a lock gives back, as a share of its colour: a coat turned 45 degrees to it
   most: 0.3,
   // the least a lock of white hair is, however shaded the baked coat at its root (linear)
-  pale: 0.62,
-  // the share of a mirror's light a lock gives back: as little as the baked coat under it, or dark hair turns the colour of the ground
-  gloss: 0.45,
+  pale: 0.5,
+  // white hair, the pelt's too, gives back this share of what the baked coat says, a little cream: it keeps room for its own light and shade
+  white: [0.87, 0.835, 0.775],
   // dark hair is one soft black: the baked coat's lighter flecks in it are drawn toward this (linear)
   black: [0.008, 0.0086, 0.0105],
-  sheen: [0.006, 0.007, 0.009],
   roughness: 0.66,
   // the ripple that runs along her with the air: rad per m, rad per s, and its second, quicker part
   ripple: { k: 9, w: 5.2, k2: 2.3, w2: 9.1, gain: 0.5 },
@@ -70,30 +61,48 @@ export const FUR = {
 
 // Per zone of shape.js ZONES: cards on the whole coat and on the low tier, segments on each, the hair's length as multiples of hairAt's, the card's
 // half width (m), its lift off the skin (rad), how far it turns to hang (0..1), how far the air bends it, its sideways sway, spread of its heading,
-// how far it hides where the skin under it faces the lens (short hair shows at the outline only), tiles.
+// how far it hides where the skin under it faces the lens (short hair shows at the outline only).
 // Her coat is kept trimmed: the feathering, breeches and plume are short locks that soften an outline, not flags. The baked coat carries the
 // hair that faces the eye; a card shows toward the outline only (fin).
 const STYLE = {
-  body: { n: [190, 0], segs: [1, 1], len: [0.7, 1.1], half: 0.0045, lift: 0.06, droop: 0.12, flex: 0.3, sway: 0, yaw: 0.35, fin: 1, tiles: ['wisp', 'fuzz', 'sparse'] },
+  body: { n: [190, 0], segs: [1, 1], len: [0.7, 1.1], half: 0.0045, lift: 0.06, droop: 0.12, flex: 0.3, sway: 0, yaw: 0.35, fin: 1 },
   // the short white hair of her muzzle and chin: fine hairs that soften the outline of the lips and thin out with distance
-  muzzle: { n: [110, 16], segs: [1, 1], len: [0.55, 0.85], half: 0.003, lift: 0.14, droop: 0.1, flex: 0.2, sway: 0, yaw: 0.5, fin: 0.9, tiles: ['sparse'] },
-  face: { n: [40, 10], segs: [1, 1], len: [0.45, 0.8], half: 0.004, lift: 0.16, droop: 0.2, flex: 0.3, sway: 0, yaw: 0.4, fin: 1, tiles: ['fuzz', 'wisp'] },
+  muzzle: { n: [110, 16], segs: [1, 1], len: [0.55, 0.85], half: 0.003, lift: 0.14, droop: 0.1, flex: 0.2, sway: 0, yaw: 0.5, fin: 0.9 },
+  face: { n: [40, 10], segs: [1, 1], len: [0.45, 0.8], half: 0.004, lift: 0.16, droop: 0.2, flex: 0.3, sway: 0, yaw: 0.4, fin: 1 },
   // her skull's hair lies back along it and bends down with it: fine wisps that soften the outline, in two steps so that a lock
   // follows the round of the skull and no card stands off it as a dash
-  crown: { n: [140, 24], segs: [2, 1], len: [0.4, 0.7], half: 0.0038, lift: 0.04, droop: 0.3, flex: 0.4, sway: 0, yaw: 0.5, fin: 0.8, tiles: ['sparse', 'wisp', 'sparse'] },
-  ear: { n: [150, 46], segs: [4, 3], len: [0.7, 1.05], half: 0.0052, lift: 0.04, droop: 1, flex: 1, sway: 0.06, yaw: 0.25, fin: 0.5, tiles: ['curl', 'curl', 'ringlet'] },
-  ruff: { n: [80, 20], segs: [3, 2], len: [0.45, 0.7], half: 0.006, lift: 0.1, droop: 0.9, flex: 0.8, sway: 0.1, yaw: 0.45, fin: 0.75, tiles: ['wave', 'lock'] },
-  bib: { n: [80, 30], segs: [3, 2], len: [0.45, 0.75], half: 0.0055, lift: 0.14, droop: 0.9, flex: 0.85, sway: 0.1, yaw: 0.4, fin: 0.75, tiles: ['wave', 'lock', 'lock'] },
-  belly: { n: [40, 0], segs: [2, 2], len: [0.5, 0.8], half: 0.007, lift: 0.3, droop: 1, flex: 0.7, sway: 0.06, yaw: 0.3, fin: 0, tiles: ['fringe', 'feather'] },
-  foreFeather: { n: [56, 18], segs: [2, 2], len: [0.45, 0.7], half: 0.007, lift: 0.5, droop: 0.7, flex: 0.8, sway: 0.08, yaw: 0.3, fin: 0.4, tiles: ['feather', 'feather', 'fringe'] },
-  breeches: { n: [64, 22], segs: [2, 2], len: [0.45, 0.7], half: 0.007, lift: 0.5, droop: 0.7, flex: 0.8, sway: 0.08, yaw: 0.35, fin: 0.4, tiles: ['feather', 'feather', 'fringe'] },
-  hock: { n: [20, 0], segs: [1, 1], len: [0.6, 0.9], half: 0.007, lift: 0.4, droop: 0.5, flex: 0.5, sway: 0, yaw: 0.3, fin: 0.5, tiles: ['wisp'] },
-  paw: { n: [56, 0], segs: [1, 1], len: [0.6, 1], half: 0.008, lift: 0.3, droop: 0.3, flex: 0.3, sway: 0, yaw: 0.5, fin: 0.6, tiles: ['tuft', 'fuzz'] },
-  tail: { n: [40, 0], segs: [1, 1], len: [0.6, 1], half: 0.008, lift: 0.3, droop: 0.3, flex: 0.5, sway: 0, yaw: 0.35, fin: 0.7, tiles: ['wisp', 'fuzz'] },
-  plume: { n: [76, 32], segs: [3, 2], len: [0.2, 0.32], half: 0.0055, lift: 0.2, droop: 0.9, flex: 1, sway: 0.1, yaw: 0.35, fin: 0.3, tiles: ['lock', 'wave'] },
+  crown: { n: [140, 24], segs: [2, 1], len: [0.4, 0.7], half: 0.0038, lift: 0.04, droop: 0.3, flex: 0.4, sway: 0, yaw: 0.5, fin: 0.8 },
+  ear: { n: [150, 46], segs: [4, 3], len: [0.7, 1.05], half: 0.0052, lift: 0.04, droop: 1, flex: 1, sway: 0.06, yaw: 0.25, fin: 0.5 },
+  ruff: { n: [80, 20], segs: [3, 2], len: [0.45, 0.7], half: 0.006, lift: 0.1, droop: 0.9, flex: 0.8, sway: 0.1, yaw: 0.45, fin: 0.75 },
+  bib: { n: [80, 30], segs: [3, 2], len: [0.45, 0.75], half: 0.0055, lift: 0.14, droop: 0.9, flex: 0.85, sway: 0.1, yaw: 0.4, fin: 0.75 },
+  belly: { n: [40, 0], segs: [2, 2], len: [0.5, 0.8], half: 0.007, lift: 0.3, droop: 1, flex: 0.7, sway: 0.06, yaw: 0.3, fin: 0 },
+  foreFeather: { n: [56, 18], segs: [2, 2], len: [0.45, 0.7], half: 0.007, lift: 0.5, droop: 0.7, flex: 0.8, sway: 0.08, yaw: 0.3, fin: 0.4 },
+  breeches: { n: [64, 22], segs: [2, 2], len: [0.45, 0.7], half: 0.007, lift: 0.5, droop: 0.7, flex: 0.8, sway: 0.08, yaw: 0.35, fin: 0.4 },
+  hock: { n: [20, 0], segs: [1, 1], len: [0.6, 0.9], half: 0.007, lift: 0.4, droop: 0.5, flex: 0.5, sway: 0, yaw: 0.3, fin: 0.5 },
+  paw: { n: [56, 0], segs: [1, 1], len: [0.6, 1], half: 0.008, lift: 0.3, droop: 0.3, flex: 0.3, sway: 0, yaw: 0.5, fin: 0.6 },
+  tail: { n: [40, 0], segs: [1, 1], len: [0.6, 1], half: 0.008, lift: 0.3, droop: 0.3, flex: 0.5, sway: 0, yaw: 0.35, fin: 0.7 },
+  plume: { n: [76, 32], segs: [3, 2], len: [0.2, 0.32], half: 0.0055, lift: 0.2, droop: 0.9, flex: 1, sway: 0.1, yaw: 0.35, fin: 0.3 },
 };
 // pelt: the zones whose short hair is the pelt's when there is one (the tail keeps its cards: without them its root is a thin rod)
 export const PELTED = ['body', 'face', 'crown', 'hock', 'paw'];
+// deep: over a pelt of many layers the cards are the strands of her outline: they stand where the skin turns away from the lens, all but her ears'.
+// What differs from STYLE, zone by zone
+export const DEEP = {
+  body: { n: 640, segs: 2, len: [0.9, 1.3], half: 0.0032, lift: 0.17, droop: 0.35, fin: 1, deep: 0.0015 },
+  face: { n: 0 },
+  // her skull is sleek: a card there stands off it as a comb
+  crown: { n: 0 },
+  hock: { n: 60, segs: 2, len: [0.5, 0.8], half: 0.003, lift: 0.25, fin: 1, deep: 0.0015 },
+  paw: { n: 120, segs: 2, len: [0.35, 0.55], half: 0.003, lift: 0.22, fin: 1, deep: 0.0015 },
+  ruff: { n: 110, segs: 3, len: [0.5, 0.85], half: 0.007, lift: 0.25, fin: 1 },
+  bib: { n: 150, segs: 3, len: [0.6, 0.95], half: 0.007, lift: 0.3, fin: 1 },
+  belly: { n: 120, segs: 2, len: [0.8, 1.3], half: 0.007, lift: 0.35, fin: 1 },
+  foreFeather: { n: 170, segs: 2, len: [0.55, 0.95], half: 0.004, lift: 0.4, fin: 1, deep: 0.001 },
+  breeches: { n: 130, segs: 2, len: [0.7, 1.1], half: 0.007, lift: 0.45, fin: 1 },
+  tail: { n: 150, segs: 3, len: [0.8, 1.3], half: 0.006, lift: 0.3, droop: 0.5, fin: 1 },
+  plume: { n: 260, segs: 3, len: [0.4, 0.8], half: 0.007, lift: 0.35, fin: 0.7 },
+  ear: { n: 200, half: 0.005 },
+};
 // whiskers are placed, not scattered: so many a side on the whole coat and on the low tier, their length (m)
 // how far an ear's hair may lie past the leather's front and rear edges and past its outer face [m]: the centre lines of locks 12 mm wide
 const EAR_PAST = [0.001, 0.002];
@@ -138,9 +147,9 @@ uniform sampler2D uDogAtlas;
 uniform vec4 uFurLag[ ${REGIONS.length} ];
 uniform vec3 uFurAir;
 uniform vec2 uFurClock;
-varying vec2 vFurUv;
 varying vec3 vFurT;
-varying vec3 vFurW;
+varying vec3 vFurLie;
+varying vec3 vFurOwn;
 vec3 furDir;
 float furShow;
 `;
@@ -180,45 +189,56 @@ const PROJECT = `
 	// a card that faces the eye fades out whole (in the fragment): narrowed instead it would be a sliver thinner than a pixel, which flickers
 	mvPosition.xyz += furWide * ( furCard.y * step( 0.02, furShow ) * smoothstep( 0.05, 0.4, furTurn ) * length( modelViewMatrix[ 0 ].xyz ) );
 	gl_Position = projectionMatrix * mvPosition;
-	vFurUv = uv;
 	vFurT = vec3( furCard.x, sign( furCard.y ), furShow );
-	vFurW = furWide;
-	// the baked coat at the root, the mean of a patch a 128th of the atlas wide whatever the atlas's size, with the card's own shade and frost:
+	vFurLie = ( modelViewMatrix * vec4( furDir, 0.0 ) ).xyz;
+	vFurOwn = vec3( furCard.w, smoothstep( 0.35, 0.8, furBend.x ), furCoat.w );
+	// the baked coat at the root, the mean of a patch a 128th of the atlas wide whatever the atlas's size, with the card's own shade:
 	// where it has cover it takes the painted colour's place, so the strands shade either. A single texel there made every card a fleck of its own
 	vec4 furA = textureLod( uDogAtlas, furCoat.xy, max( 0.0, log2( float( textureSize( uDogAtlas, 0 ).x ) ) - ${f(Math.log2(ATLAS.base) - ATLAS.cardLod)} ) );
-	vColor.rgb += ( mix( furA.rgb, ${v3(LIN.grey)}, furCoat.w ) * furCoat.z - vColor.rgb ) * ( smoothstep( 0.06, 0.94, furA.a ) * step( ${f((ATLAS.none[0] + ATLAS.pad / ATLAS.base) / 2)}, max( furCoat.x, furCoat.y ) ) );
+	vColor.rgb += ( furA.rgb * furCoat.z - vColor.rgb ) * ( smoothstep( 0.06, 0.94, furA.a ) * step( ${f((ATLAS.none[0] + ATLAS.pad / ATLAS.base) / 2)}, max( furCoat.x, furCoat.y ) ) );
 	// a lock of dark hair is one soft black, whatever fleck of sheen the baked coat has at its root: the lock carries its own
 	float furLum = dot( vColor.rgb, vec3( 0.3333 ) );
 	vColor.rgb = mix( vColor.rgb, ${v3(FUR.black)} * ( 0.8 + 6.0 * min( furLum, 0.05 ) ), ( 1.0 - smoothstep( 0.05, 0.16, furLum ) ) * ( 1.0 - furCoat.w ) );
 	// white hair rooted where the baked coat is in shade (under the chin, in a fold) is white all the same once it hangs in the light
 	float furTop = max( vColor.r, max( vColor.g, vColor.b ) );
 	float furGrey = 1.0 - smoothstep( 0.2, 0.45, ( furTop - min( vColor.r, min( vColor.g, vColor.b ) ) ) / max( furTop, 1.0e-3 ) );
+	vColor.rgb *= mix( vec3( 1.0 ), ${v3(FUR.white)}, smoothstep( 0.2, 0.6, furLum ) );
 	vColor.rgb *= mix( 1.0, pow( max( 1.0, ${f(FUR.pale)} / max( furLum, 1.0e-3 ) ), 0.4 ), smoothstep( 0.2, 0.36, furLum ) * furGrey * step( 0.5, furBend.x ) );
 `;
 const FRAGMENT_PARS = `
-uniform sampler2D uFurMap;
-varying vec2 vFurUv;
 varying vec3 vFurT;
-varying vec3 vFurW;
-vec4 furTex;
+varying vec3 vFurLie;
+varying vec3 vFurOwn;
+float furId = 0.5;
+float furHash( vec2 p ) {
+	vec3 q = fract( vec3( p.xyx ) * 0.1031 );
+	q += dot( q, q.yzx + 33.33 );
+	return fract( ( q.x + q.y ) * q.z );
+}
 `;
 // strands while they are wider than a pixel, the lock they make once they are not; a lock's valleys are darker and its waves carry a band of sheen
 const STRANDS = `
-	furTex = texture2D( uFurMap, vFurUv );
-	float furPx = fwidth( vFurUv.x ) * ${f(SIZE)};
-	float furFar = smoothstep( 1.4, 3.6, furPx );
-	// a lock a few pixels wide is a blade of its own shape, since a pattern that small flickers; the sparse tiles (fine hairs, whiskers) thin out instead
-	float furSparse = step( ${f(T.sparse.col * TILE_W / SIZE)}, vFurUv.x ) * step( ${f(T.sparse.at * T.sparse.h / SIZE)}, vFurUv.y );
-	float furBlade = min( 1.0, 1.9 * ( 1.0 - vFurT.y * vFurT.y ) * ( 1.0 - vFurT.x ) );
-	float furCover = mix( mix( furTex.r, furTex.a, furFar * ( 1.0 - furSparse ) ), furBlade, smoothstep( 5.0, 11.0, furPx ) * ( 1.0 - furSparse ) ) * ( 1.0 - furSparse * smoothstep( 12.0, 22.0, furPx ) );
-	// a soft edge: the cover falls off over a pixel or two, and over more where the pattern's own edge is soft, so a lock never ends in steps
-	float furSoft = max( ${f(FUR.soft)}, 0.75 * fwidth( furCover ) );
-	diffuseColor.a *= smoothstep( ${f(FUR.alpha)} - furSoft, ${f(FUR.alpha)} + furSoft, furCover ) * smoothstep( 0.0, 0.7, vFurT.z ) * ( 1.0 - 0.5 * furSparse * smoothstep( 4.0, 11.0, furPx ) );
-	float furBand = smoothstep( 0.72, 1.0, furTex.g ) * ( 1.0 - furFar );
-	diffuseColor.rgb *= mix( ${f(FUR.valley)} + ${f(FUR.crest - FUR.valley)} * furTex.g, 0.95, furFar ) * mix( mix( 0.9, 1.0, vFurT.x ), 0.97, furFar );
-	// dark hair shows its waves as bands of sheen in any light: they are part of its colour, as they are in the baked coat
-	diffuseColor.rgb += ${v3(FUR.sheen)} * furBand * ( 1.0 - smoothstep( 0.02, 0.2, dot( diffuseColor.rgb, vec3( 0.3333 ) ) ) );
-	furTex.a = 1.0 - furFar;
+	// a whisker is one stiff hair
+	float furLine = step( 0.5, vFurOwn.z );
+	float furAcrossPx = max( fwidth( vFurT.y ), 1.0e-4 );
+	// a lock is as many strands as the picture can show, none narrower than a pixel or two: with distance they halve in number, each lock in its own time
+	float furMany = exp2( clamp( floor( log2( 2.0 / ( furAcrossPx * ${f(FUR.grain)} ) ) + vFurOwn.x ), 0.0, ${f(FUR.most2)} ) );
+	// a lock leaves the skin from a narrow root, or its cut end shows as a step on her outline; long hair waves and draws in toward its tip
+	float furV = vFurT.x;
+	float furSway = vFurOwn.y * ${f(FUR.wave[0])} * furV * sin( 6.2832 * ( furV * ${f(FUR.wave[1])} + vFurOwn.x * 7.0 ) );
+	float furU = ( vFurT.y - furSway ) / ( mix( mix( ${f(FUR.root[0])}, ${f(FUR.root[1])}, vFurOwn.y ), 1.0, smoothstep( 0.0, 0.45, furV ) ) * mix( 1.0, mix( 0.7, 0.5, vFurOwn.y ), furV ) );
+	float furAt = ( furU * 0.5 + 0.5 ) * furMany;
+	float furNo = floor( furAt );
+	furId = furHash( vec2( furNo + 1.0, floor( vFurOwn.x * 977.0 ) + furMany ) );
+	float furEnd = mix( ${f(FUR.life)}, 1.0, furHash( vec2( furNo + 31.0, floor( vFurOwn.x * 977.0 ) ) ) );
+	float furR = 0.55 * sqrt( max( 0.0, 1.0 - furV / furEnd ) ) * step( 0.0, furNo ) * step( furNo, furMany - 0.5 );
+	float furOff = abs( furAt - furNo - 0.5 - 0.3 * ( furId - 0.5 ) );
+	float furSoft = clamp( 0.5 * fwidth( furU ) * furMany, 0.03, 0.8 );
+	float furCover = clamp( ( furR - furOff ) / furSoft + 0.5, 0.0, 1.0 ) * step( 1.0e-3, furR );
+	furCover = mix( furCover, clamp( ( 1.0 - 0.7 * furV - abs( vFurT.y ) ) / furAcrossPx + 0.5, 0.0, 1.0 ), furLine );
+	diffuseColor.a *= furCover * smoothstep( 0.0, 0.7, vFurT.z );
+	// no two strands are one tone, and the roots lie in each other's shade
+	diffuseColor.rgb *= mix( ( 1.0 + ${f(FUR.vary)} * ( furId - 0.5 ) ) * mix( ${f(FUR.valley)}, 1.0, smoothstep( 0.0, 0.7, furV ) ), 1.0, furLine );
 `;
 // With multisampling the alpha is the share of a pixel's samples the hair covers; without it the hair ends at its edge.
 const EDGE = `
@@ -235,8 +255,6 @@ const NORMAL = `
 	// a ribbon is seen from both sides: hair rooted on skin that faces away is lit as the hair beside it
 	vec3 furToLens = normalize( vViewPosition );
 	normal -= 2.0 * min( 0.0, dot( normal, furToLens ) ) * furToLens;
-	vec3 furAcross = normalize( vFurW );
-	normal = normalize( normal + ( furAcross * ( 0.3 * vFurT.y ) + cross( normalize( vViewPosition ), furAcross ) * ( 1.1 * ( furTex.b - 0.5 ) ) ) * furTex.a );
 	vec3 nonPerturbedNormal = normal;
 `;
 // as the coat under it (figure.js): light at grazing angles, and black hair that stays black in a warm sun
@@ -246,9 +264,16 @@ const RIM = `
 `;
 const MATTE = `
 	float furDark = 1.0 - smoothstep( 0.01, 0.1, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
-	vec3 furSheen = ${f(FUR.gloss)} * mix( 0.28, 0.36, furDark ) * mix( vec3( 1.0 ), vec3( 0.6, 0.75, 1.0 ), furDark ) * mix( 0.5, mix( 0.4, 1.8, furTex.g ), furTex.a );
-	reflectedLight.directSpecular *= furSheen;
-	reflectedLight.indirectSpecular *= furSheen;
+	// a strand's light is the pelt's: a narrow sheen across its lie, no broad highlight
+	vec3 furAlong = normalize( vFurLie );
+	vec3 furEye = normalize( vViewPosition );
+	float furShift = ( furId - 0.5 ) * 0.3;
+	vec3 furTint = mix( diffuseColor.rgb * ${f(FUR.shine[1] * 8)} + vec3( ${f(FUR.shine[1])} ), vec3( 0.84, 0.9, 1.0 ) * ( ${f(FUR.shine[2] * 3)} * furId * furId ), furDark ) * ( 0.35 + 0.65 * vFurT.x );
+	vec3 furSky = reflectedLight.indirectDiffuse / max( diffuseColor.rgb, vec3( 1.0e-4 ) );
+	vec3 furLit = reflectedLight.directDiffuse / max( diffuseColor.rgb, vec3( 1.0e-4 ) );
+	reflectedLight.directSpecular = vec3( 0.0 );
+	float furUp = dot( furAlong, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz + furEye ) ) + furShift;
+	reflectedLight.indirectSpecular = furSky * furTint * ( ${f(FUR.shine[3])} * 3.1416 * pow( max( 0.0, 1.0 - furUp * furUp ), ${f(FUR.shine[0] / 2)} ) );
 #if NUM_DIR_LIGHTS > 0
 	// hair scatters the sun: no lock is lit harder than a coat a third turned to it, so in a fleck of sun white hair keeps its strands
 	vec3 furSun = directionalLights[ 0 ].color;
@@ -256,11 +281,9 @@ const MATTE = `
 	furSun = max( furSun, directionalLights[ 1 ].color );
 	#endif
 	reflectedLight.directDiffuse = min( reflectedLight.directDiffuse, furSun * diffuseColor.rgb * ${f(FUR.most)} );
+	float furAcr = dot( furAlong, normalize( directionalLights[ 0 ].direction + furEye ) ) + furShift;
+	reflectedLight.directSpecular = furLit * furTint * ( 3.1416 * pow( max( 0.0, 1.0 - furAcr * furAcr ), ${f(FUR.shine[0])} ) );
 #endif
-	// as the coat under it: what the sun adds to black hair is held under a dark grey
-	float furHold = mix( 1.0, min( 1.0, ${f(DARK_MOST)} / max( dot( reflectedLight.directDiffuse + reflectedLight.directSpecular, vec3( 0.3333 ) ), 1.0e-5 ) ), furDark );
-	reflectedLight.directDiffuse *= furHold;
-	reflectedLight.directSpecular *= furHold;
 `;
 
 function furLook(shader, renderer) {
@@ -324,213 +347,6 @@ export function bendPoint(out, carried, grown, axis, axisGrown, normal, t, flex,
   out[4] = y / l;
   out[5] = z / l;
   return out;
-}
-
-// ------------------------------------------------------------------ the strand pattern
-// One strand down a tile (ox, oy, h): cover in R where it is the greater, its shade in G, the lean of its wave in B.
-function strand(data, ox, oy, h, o) {
-  for (let y = 0; y < h; y++) {
-    const v = (y + 0.5) / h;
-    if (v > o.len) break;
-    const s = v / o.len;
-    const swing = o.amp * Math.pow(s, 0.7);
-    const turn = o.phase + 6.2832 * o.freq * v * (1 + o.chirp * v);
-    const cx = clamp(o.x0 + (o.x1 - o.x0) * Math.pow(s, o.bow) + swing * Math.sin(turn), 0.06, 0.94) * TILE_W;
-    const lean = clamp(swing * Math.cos(turn) * o.freq * (1 + 2 * o.chirp * v) * 1.6, -1, 1);
-    const hw = o.w * Math.pow(1 - s * s * s, 0.8);
-    const shade = clamp(o.shade + o.sheen * Math.cos(turn + 0.6), 0, 1);
-    const x1 = Math.min(TILE_W - 1, Math.ceil(cx + hw + 1));
-    for (let x = Math.max(0, Math.floor(cx - hw - 1)); x <= x1; x++) {
-      const cover = Math.round(255 * clamp(hw + 0.5 - Math.abs(x + 0.5 - cx), 0, 1));
-      const i = ((oy + y) * SIZE + ox + x) * 4;
-      if (cover <= data[i]) continue;
-      data[i] = cover;
-      data[i + 1] = Math.round(255 * shade);
-      data[i + 2] = Math.round(127.5 + 127.5 * lean);
-    }
-  }
-}
-
-// How wide the soft edge of a tress is, as a share of the tile's width: the cover falls from 1 to 0 across it, so a lock ends in a soft edge at any size.
-const FEATHER = 0.11;
-
-// One tress of a lock down rows y0 to y1 of a tile (ox, oy, h): a band with soft edges that waves, swells and is drawn to a point. Cover in R where
-// it is the greater; with it in G the tress's shade (dark in the valleys between its strands, light in a band where each wave turns to the light)
-// and in B the lean of its wave.
-function tress(data, ox, oy, h, o, y0, y1) {
-  for (let y = y0; y < y1; y++) {
-    const v = (y + 0.5) / h;
-    if (v > o.len) break;
-    const s = v / o.len;
-    const turn = o.phase + 6.2832 * o.freq * v * (1 + o.chirp * v);
-    const swing = o.amp * Math.pow(s, 0.6);
-    const cx = o.x0 + (o.x1 - o.x0) * s + swing * Math.sin(turn);
-    // full at the root, fullest past the middle, then drawn in to its end
-    const hw = o.w * (0.7 + 0.3 * Math.min(1, s / 0.3)) * (1 + o.swell * Math.sin(2 * turn + 1)) * Math.pow(Math.max(0, 1 - Math.pow(s, o.taper)), 0.6);
-    const lean = clamp(swing * Math.cos(turn) * o.freq * (1 + 2 * o.chirp * v) * 1.6, -1, 1);
-    const crest = Math.pow(Math.max(0, Math.cos(turn - 0.9)), 3);
-    const xa = Math.max(1, Math.floor((cx - hw - FEATHER) * TILE_W));
-    const xb = Math.min(TILE_W - 2, Math.ceil((cx + hw + FEATHER) * TILE_W));
-    for (let x = xa; x <= xb; x++) {
-      const u = (x + 0.5) / TILE_W;
-      const e = clamp((hw - Math.abs(u - cx)) / FEATHER + 0.5, 0, 1);
-      const cover = Math.round(255 * e * e * (3 - 2 * e) * (1 - 0.75 * clamp((s - 0.72) / 0.28, 0, 1) ** 2));
-      const i = ((oy + y) * SIZE + ox + x) * 4;
-      if (cover <= data[i]) continue;
-      const across = clamp((u - cx) / Math.max(hw, 0.02), -1.5, 1.5);
-      // the strands of the tress: fine valleys that run along it and wander
-      const comb = Math.sin(across * o.comb + o.own + 1.7 * Math.sin(0.5 * turn + 2 * across));
-      const shade = clamp(o.shade - 0.14 * across * across + 0.1 * comb + o.sheen * crest * (1 - 0.4 * across * across), 0, 1);
-      data[i] = cover;
-      data[i + 1] = Math.round(255 * shade);
-      data[i + 2] = Math.round(127.5 + 127.5 * lean);
-    }
-  }
-}
-
-// The strands of one tile: each kind of lock its own gathering of them. The long kinds are locks of a few soft tresses, the short kinds single hairs.
-function tile(kind, rnd) {
-  const r = (a, b) => a + (b - a) * rnd();
-  const list = [];
-  const one = (o) => list.push({ bow: 1, chirp: 0, sheen: 0.12, shade: r(0.45, 1), amp: 0, freq: 0, phase: 0, ...o });
-  const phase = r(0, 6.2832);
-  const lock = (o) => list.push({ tress: true, chirp: 0, swell: 0.1, taper: 2.4, sheen: 0.3, shade: r(0.5, 0.62), comb: r(7, 10), own: r(0, 6.2832), ...o });
-  if (kind === 'curl') {
-    // a loose curl: three tresses that wave together and tighten toward the end, a band of sheen on each wave
-    const freq = r(1.5, 1.9);
-    for (let i = 0; i < 3; i++) {
-      const x0 = 0.5 + (i - 1) * r(0.1, 0.13);
-      lock({ x0, x1: x0 + (i - 1) * r(0.02, 0.07), len: i === 1 ? 1 : r(0.78, 0.96), w: i === 1 ? r(0.17, 0.2) : r(0.12, 0.15), amp: r(0.05, 0.07), freq, chirp: 0.5, phase: phase + (i - 1) * r(0.3, 0.6), swell: 0.14, taper: 3, sheen: 0.45 });
-    }
-  } else if (kind === 'ringlet') {
-    // two tresses that cross and cross again, tight to the end
-    const freq = r(2.1, 2.5);
-    for (let i = 0; i < 2; i++) {
-      const x0 = i ? 0.59 : 0.41;
-      lock({ x0, x1: x0 + (i ? 0.04 : -0.04), len: i ? 1 : r(0.85, 0.97), w: r(0.15, 0.18), amp: r(0.085, 0.1), freq, chirp: 0.55, phase: phase + (i ? 3.1416 : 0), swell: 0.16, taper: 3.4, sheen: 0.5 });
-    }
-  } else if (kind === 'wave') {
-    // a wavy lock of three tresses, side by side
-    const freq = r(1.3, 1.7);
-    for (let i = 0; i < 3; i++) {
-      const x0 = 0.5 + (i - 1) * r(0.11, 0.14);
-      lock({ x0, x1: x0 + (i - 1) * r(0, 0.06), len: i === 1 ? 1 : r(0.7, 0.94), w: r(0.13, 0.17), amp: r(0.04, 0.055), freq, phase: phase + (i - 1) * r(0.2, 0.5), taper: 2.2, sheen: 0.28 });
-    }
-  } else if (kind === 'lock') {
-    // one lock: its tresses close in to a point
-    const freq = r(1.1, 1.4);
-    for (let i = 0; i < 3; i++) {
-      const x0 = 0.5 + (i - 1) * r(0.12, 0.15);
-      lock({ x0, x1: 0.5 + (x0 - 0.5) * 0.3, len: i === 1 ? 1 : r(0.75, 0.92), w: r(0.13, 0.16), amp: r(0.04, 0.06), freq, phase: phase + (i - 1) * r(0.2, 0.4), taper: 1.7, sheen: 0.28 });
-    }
-  } else if (kind === 'feather') {
-    // feathering: three thin tresses that spread a little
-    for (let i = 0; i < 3; i++) {
-      const x0 = 0.5 + (i - 1) * r(0.15, 0.19);
-      lock({ x0, x1: x0 + (x0 - 0.5) * 0.35 + r(-0.03, 0.03), len: r(0.66, 1), w: r(0.085, 0.11), amp: r(0.03, 0.045), freq: r(0.8, 1.1), phase: phase + r(-0.7, 0.7), taper: 1.6, sheen: 0.22 });
-    }
-  } else if (kind === 'fringe') {
-    // hair that hangs apart: four thin tresses of unequal length
-    for (let i = 0; i < 4; i++) {
-      const x0 = 0.215 + 0.19 * i + r(-0.02, 0.02);
-      lock({ x0, x1: x0 + r(-0.05, 0.05), len: r(0.5, 1), w: r(0.055, 0.075), amp: r(0.02, 0.035), freq: r(0.7, 1.1), phase: r(0, 6.2832), taper: 1.5, sheen: 0.18 });
-    }
-  } else if (kind === 'wisp') {
-    for (let i = 0; i < 10; i++) {
-      const x0 = r(0.3, 0.7);
-      one({ x0, x1: x0 + r(-0.16, 0.16), len: r(0.55, 1), w: r(0.9, 1.5), amp: r(0, 0.03), freq: r(0.3, 0.6), phase: r(0, 6.2832) });
-    }
-  } else if (kind === 'fuzz') {
-    // many fine hairs of unequal length, side by side: the soft edge of short coat
-    for (let i = 0; i < 15; i++) {
-      const x0 = r(0.14, 0.86);
-      one({ x0, x1: x0 + r(-0.1, 0.1), len: r(0.4, 1), w: r(0.8, 1.3), amp: r(0, 0.02), freq: r(0.3, 0.6), phase: r(0, 6.2832) });
-    }
-  } else if (kind === 'tuft') {
-    for (let i = 0; i < 14; i++) {
-      const x0 = r(0.25, 0.75);
-      one({ x0, x1: x0 + (x0 - 0.5) * 0.5 + r(-0.08, 0.08), len: r(0.45, 1), w: r(1, 1.6), amp: r(0, 0.03), freq: r(0.3, 0.6), phase: r(0, 6.2832), bow: r(1, 1.6) });
-    }
-  } else if (kind === 'sparse') {
-    // a few fine hairs: the pale ones among the dark
-    for (let i = 0; i < 4; i++) {
-      const x0 = r(0.3, 0.7);
-      one({ x0, x1: x0 + r(-0.3, 0.3), len: r(0.6, 1), w: r(1, 1.5), shade: r(0.7, 1) });
-    }
-  } else {
-    // a whisker: one stiff hair, wide in its tile because its card is narrow
-    one({ x0: 0.5, x1: 0.5, len: 1, w: 4.5, shade: 0.95, sheen: 0 });
-  }
-  return list;
-}
-
-// The lock a tile's strands make when they are finer than a pixel, in A: the cover spread over a few texels and raised.
-function soften(data, ox, oy, h, gain, scratch) {
-  const R = 2;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < TILE_W; x++) {
-      let sum = 0;
-      for (let k = Math.max(0, x - R); k <= Math.min(TILE_W - 1, x + R); k++) sum += data[((oy + y) * SIZE + ox + k) * 4];
-      scratch[y * TILE_W + x] = sum / (2 * R + 1);
-    }
-  }
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < TILE_W; x++) {
-      let sum = 0;
-      for (let k = Math.max(0, y - R); k <= Math.min(h - 1, y + R); k++) sum += scratch[k * TILE_W + x];
-      data[((oy + y) * SIZE + ox + x) * 4 + 3] = Math.min(255, Math.round((sum / (2 * R + 1)) * gain));
-    }
-  }
-}
-
-// The whole pattern as bytes, the same for a seed on every engine; a step for every few strands painted and for each tile softened.
-export function* strandSteps(seed = 1) {
-  const data = new Uint8Array(SIZE * SIZE * 4);
-  // where there is no hair the shade is the mean and the lean is none: the smaller sizes of the pattern mix them in at every edge
-  for (let i = 0; i < data.length; i += 4) {
-    data[i + 1] = 140;
-    data[i + 2] = 128;
-  }
-  const scratch = new Float32Array(TILE_W * 256);
-  // B is the lean of a wave: flat where no strand is
-  for (let row = 0; row < SIZE; row++) {
-    for (let i = row * SIZE * 4 + 2, end = (row + 1) * SIZE * 4; i < end; i += 4) data[i] = 128;
-    if ((row & 127) === 127) yield 0;
-  }
-  // the short tiles first: the painter is quick by the time it reaches the long ones
-  for (let col = SIZE / TILE_W - 1; col >= 0; col--) {
-    for (const kind of Object.keys(T)) {
-      const t = T[kind];
-      if (t.col !== col) continue;
-      for (let k = 0; k < t.n; k++) {
-        const oy = (t.at + k) * t.h;
-        const strands = tile(kind, lcg(seed * 977 + col * 131 + (t.at + k) * 17 + 5));
-        for (let i = 0; i < strands.length; i++) {
-          if (strands[i].tress) {
-            // a tress is painted texel by texel: a few rows at a time
-            for (let y = 0; y < t.h; y += 64) {
-              tress(data, col * TILE_W, oy, t.h, strands[i], y, Math.min(t.h, y + 64));
-              yield 0;
-            }
-          } else {
-            strand(data, col * TILE_W, oy, t.h, strands[i]);
-            if ((i & 3) === 3) yield 0;
-          }
-        }
-        yield 0;
-        // a fine hair or a whisker seen small is gone, not a bar
-        soften(data, col * TILE_W, oy, t.h, kind === 'line' || kind === 'sparse' ? 0.9 : 1.9, scratch);
-        yield 0;
-      }
-    }
-  }
-  return data;
-}
-
-// where a tile lies in the pattern: u of its left and right edges, v of its root and tip, a texel inside its border
-function tileRect(kind, k) {
-  const t = T[kind];
-  return [(t.col * TILE_W + 1) / SIZE, ((t.col + 1) * TILE_W - 1) / SIZE, ((t.at + k) * t.h + 1) / SIZE, ((t.at + k + 1) * t.h - 1) / SIZE];
 }
 
 // ------------------------------------------------------------------ the cards
@@ -667,12 +483,13 @@ function* cardSteps({ figure, tier, seed, pelt = false }) {
     return top.length ? top[0][0] : 0;
   };
   // a hair grown from the root: out along the lie of the coat and off the skin, turning to hang, never back into the skin it left
-  const grow = (card, dir, length, segs, droop, sway, swing, keep) => {
+  const grow = (card, dir, length, segs, droop, sway, swing, keep, deep = 0) => {
     const n = card.n;
     const sx = n[1] * dir[2] - n[2] * dir[1];
     const sy = n[2] * dir[0] - n[0] * dir[2];
     const sz = n[0] * dir[1] - n[1] * dir[0];
-    const pts = [card.p[0] + n[0] * 0.001, card.p[1] + n[1] * 0.001, card.p[2] + n[2] * 0.001];
+    const out = 0.001 - deep;
+    const pts = [card.p[0] + n[0] * out, card.p[1] + n[1] * out, card.p[2] + n[2] * out];
     for (let i = 0; i < segs; i++) {
       const s = (i + 0.5) / segs;
       const k = droop * s;
@@ -728,11 +545,12 @@ function* cardSteps({ figure, tier, seed, pelt = false }) {
   const NAPE = restWorld(skeleton).head[0];
   for (let z = 1; z < ZONES.length; z++) {
     const name = ZONES[z];
-    const style = STYLE[name];
+    const deep = pelt === 'deep' && !low ? DEEP[name] : null;
+    const style = deep ? { ...STYLE[name], ...deep, n: [deep.n, 0], segs: deep.segs ? [deep.segs, deep.segs] : STYLE[name].segs } : STYLE[name];
     const list = lists[z];
     zones[name] = 0;
     // pelt: where the pelt of pelt.js carries the short coat, the short cards that stood for it at the outline are not grown
-    if (!style || !style.n[low] || !list.tris.length || (pelt && PELTED.includes(name))) continue;
+    if (!style || !style.n[low] || !list.tris.length || (pelt && pelt !== 'deep' && PELTED.includes(name))) continue;
     const rnd = lcg(seed * 7919 + z * 104729 + 1);
     const first = cards.length;
     const side = [0, 0, 0];
@@ -752,6 +570,9 @@ function* cardSteps({ figure, tier, seed, pelt = false }) {
           coatAt(coat, root.p[0], root.p[1], root.p[2], root.part, C);
           if (C[4] < 0.5 || C[0] + C[1] + C[2] < 0.9) continue;
         }
+        // the sole of a paw is black leather: a hair there would edge the white paw with black
+        // none under a paw, on the fold an ear hangs from or on the back of the skull
+        if (deep && ((name === 'paw' && root.n[1] < 0) || (name === 'ear' && root.n[1] > 0.45) || (name === 'body' && root.p[0] > NAPE - 0.02))) continue;
         // the side of her neck lies under an ear: a lock grown there would stand through the flap
         if (name === 'ruff' && Math.abs(root.p[2]) > 0.03 && root.p[1] > earY[0]) continue;
         let near = Infinity;
@@ -824,27 +645,18 @@ function* cardSteps({ figure, tier, seed, pelt = false }) {
       if (name === 'ear') length = Math.max(0.02, Math.min(length, (root.p[1] - earY[0] + 0.004 + 0.012 * rnd()) / 0.97));
       // at the back of the skull the hair falls onto the nape: laid straight back it would stand out over the neck as spikes
       const falls = name === 'crown' && root.p[0] < NAPE ? 0.9 : style.droop;
-      grow(card, dir, length, style.segs[low], falls, style.sway, rnd() * 6.2832, name === 'ear' ? earKeep : null);
+      grow(card, dir, length, style.segs[low], falls, style.sway, rnd() * 6.2832, name === 'ear' ? earKeep : null, style.deep);
       card.half = style.half * (0.85 + 0.4 * rnd());
       card.flex = style.flex;
       card.fin = style.fin;
       card.own = rnd();
-      card.flip = rnd() < 0.5;
-      card.tile = style.tiles[Math.floor(rnd() * style.tiles.length)];
-      card.pick = Math.floor(rnd() * T[card.tile].n);
-      // the coat's colour at the root, a little deeper than the lit skin for the shade between hairs; some strands of a dark coat are pale
+      // the coat's colour at the root, a little deeper than the lit skin for the shade between hairs
       tone(coat, root, fx, fy, fz, C);
-      const frost = T[card.tile].h === 64 && rnd() < 0.6 * H[2] ? 0.6 : 0;
-      // the pale hairs among the dark are a few fine ones, not a lock
-      if (frost && T[card.tile].h === 64) {
-        card.tile = 'sparse';
-        card.pick = Math.floor(rnd() * T.sparse.n);
-      }
       // long hair comes out of a crease into the light: it keeps little of the crease's shade
       const shade = style.droop >= 0.7 ? 0.92 + 0.08 * root.shade : 0.5 + 0.5 * root.shade;
-      card.c = [(C[0] + (LIN.grey[0] - C[0]) * frost) * shade, (C[1] + (LIN.grey[1] - C[1]) * frost) * shade, (C[2] + (LIN.grey[2] - C[2]) * frost) * shade];
-      // the root's place in the atlas: the baked coat gives the colour there, shaded and frosted as the painted one is
-      card.coat = [ATLAS.none[0], ATLAS.none[1], shade, frost];
+      card.c = [C[0] * shade, C[1] * shade, C[2] * shade];
+      // the root's place in the atlas: the baked coat gives the colour there, shaded as the painted one is; the last number marks a whisker
+      card.coat = [ATLAS.none[0], ATLAS.none[1], shade, 0];
       card.tri = root.tri / 3;
       if (UV) {
         card.coat[0] = 0;
@@ -907,12 +719,9 @@ function* cardSteps({ figure, tier, seed, pelt = false }) {
         card.flex = WHISKER.flex;
         card.fin = 0;
         card.own = rnd();
-        card.flip = false;
-        card.tile = 'line';
-        card.pick = 0;
         card.c = [LIN.white[0] * WHISKER.tone, LIN.white[1] * WHISKER.tone, LIN.white[2] * WHISKER.tone];
         // a whisker is white whatever skin it roots in
-        card.coat = [ATLAS.none[0], ATLAS.none[1], WHISKER.tone, 0];
+        card.coat = [ATLAS.none[0], ATLAS.none[1], WHISKER.tone, 1];
         card.tri = root.tri / 3;
         cards.push(card);
         made++;
@@ -936,7 +745,6 @@ function* geometrySteps(cards) {
   const position = new Float32Array(vertices * 3);
   const normal = new Float32Array(vertices * 3);
   const color = new Float32Array(vertices * 3);
-  const uv = new Float32Array(vertices * 2);
   const furRoot = new Float32Array(vertices * 3);
   const furTan = new Float32Array(vertices * 3);
   const furCard = new Float32Array(vertices * 4);
@@ -955,7 +763,6 @@ function* geometrySteps(cards) {
       yield 0;
       mark = performance.now();
     }
-    const rect = tileRect(c.tile, c.pick);
     for (let i = 0; i <= c.segs; i++) {
       const a = Math.max(0, i - 1) * 3;
       const b = Math.min(c.segs, i + 1) * 3;
@@ -966,17 +773,15 @@ function* geometrySteps(cards) {
       tx /= tl;
       ty /= tl;
       tz /= tl;
-      const along = i / c.segs;
       for (let s = 0; s < 2; s++, v++) {
         position.set([c.pts[i * 3], c.pts[i * 3 + 1], c.pts[i * 3 + 2]], v * 3);
         normal.set(c.n, v * 3);
         color.set(c.c, v * 3);
         furRoot.set(c.p, v * 3);
         furTan.set([tx, ty, tz], v * 3);
-        furCard.set([along, s ? c.half : -c.half, c.region, c.own], v * 4);
+        furCard.set([i / c.segs, s ? c.half : -c.half, c.region, c.own], v * 4);
         furBend.set([c.flex, c.length, c.fin], v * 3);
         furCoat.set(c.coat, v * 4);
-        uv.set([(s === 1) === c.flip ? rect[0] : rect[1], rect[2] + (rect[3] - rect[2]) * along], v * 2);
         skinIndex.set(c.si, v * 4);
         skinWeight.set(c.sw, v * 4);
       }
@@ -992,7 +797,6 @@ function* geometrySteps(cards) {
   geometry.setAttribute('position', new BufferAttribute(position, 3));
   geometry.setAttribute('normal', new BufferAttribute(normal, 3));
   geometry.setAttribute('color', new BufferAttribute(color, 3));
-  geometry.setAttribute('uv', new BufferAttribute(uv, 2));
   geometry.setAttribute('furRoot', new BufferAttribute(furRoot, 3));
   geometry.setAttribute('furTan', new BufferAttribute(furTan, 3));
   geometry.setAttribute('furCard', new BufferAttribute(furCard, 4));
@@ -1248,18 +1052,6 @@ export function* furSteps({ figure, tier = 'desktop', seed = 1, pelt = false }) 
     longest = Math.max(longest, now - mark);
     mark = now;
   };
-  const pattern = strandSteps(seed);
-  let data;
-  for (;;) {
-    const r = pattern.next();
-    lap();
-    if (r.done) {
-      data = r.value;
-      break;
-    }
-    yield 0;
-    mark = performance.now();
-  }
   const grown = cardSteps({ figure, tier, seed, pelt });
   let cards;
   let zones;
@@ -1290,14 +1082,6 @@ export function* furSteps({ figure, tier = 'desktop', seed = 1, pelt = false }) 
   yield 0;
   mark = performance.now();
 
-  const texture = new DataTexture(data, SIZE, SIZE, RGBAFormat, UnsignedByteType);
-  texture.name = 'dogFurStrands';
-  texture.magFilter = LinearFilter;
-  texture.minFilter = LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  // a hair seen along its length is finer across than along: without this the strands blur away
-  texture.anisotropy = 4;
-  texture.needsUpdate = true;
   const lag = new Float32Array(REGIONS.length * 4);
   const air = new Float32Array([1, 0, 0]);
   const clock = new Float32Array(2);
@@ -1313,7 +1097,7 @@ export function* furSteps({ figure, tier = 'desktop', seed = 1, pelt = false }) 
   material.blendDstAlpha = OneFactor;
   // the baked coat is the figure's own uniform: handed in there, it is here in the same instant, and neither material compiles again
   const atlas = figure.atlas ? figure.atlas.uniform : { value: null };
-  material.userData.fur = { uFurMap: { value: texture }, uFurLag: { value: lag }, uFurAir: { value: air }, uFurClock: { value: clock }, uDogAtlas: atlas, uDogFlesh: figure.flesh || fleshUniform() };
+  material.userData.fur = { uFurLag: { value: lag }, uFurAir: { value: air }, uFurClock: { value: clock }, uDogAtlas: atlas, uDogFlesh: figure.flesh || fleshUniform() };
   material.onBeforeCompile = furLook;
   lap();
   yield 0;
@@ -1346,7 +1130,6 @@ export function* furSteps({ figure, tier = 'desktop', seed = 1, pelt = false }) 
   function release() {
     geometry.dispose();
     material.dispose();
-    texture.dispose();
   }
 
   function dispose() {
@@ -1354,10 +1137,10 @@ export function* furSteps({ figure, tier = 'desktop', seed = 1, pelt = false }) 
     release();
   }
 
-  const counts = { cards: cards.length, triangles, vertices, zones, drawCalls: 1, programs: 1, texture: [SIZE, SIZE], buildMs: performance.now() - t0, longestStep: longest };
+  const counts = { cards: cards.length, triangles, vertices, zones, drawCalls: 1, programs: 1, textures: 0, buildMs: performance.now() - t0, longestStep: longest };
   // roots: for every card the triangle of the figure it grows from and its place in the atlas (u, v), for the checks
   const roots = { tri: Uint32Array.from(cards, (c) => c.tri), uv: Float32Array.from(cards.flatMap((c) => [c.coat[0], c.coat[1]])) };
-  return { mesh, material, materials: [material], texture, roots, counts, update, reset, release, dispose };
+  return { mesh, material, materials: [material], roots, counts, update, reset, release, dispose };
 }
 
 // The same in one go.

@@ -3,7 +3,7 @@
 // the bind pose, so they stay put as she moves, and the layers lean with the springs and the air of fur.js. Long hair stays cards (fur.js).
 
 import { AddEquation, BufferAttribute, CustomBlending, InstancedBufferGeometry, MeshStandardMaterial, OneFactor, SkinnedMesh, ZeroFactor } from 'three';
-import { coatAt, hairAt, PART } from './shape.js';
+import { coatAt, hairAt, PART, ZONES } from './shape.js';
 import { ATLAS } from './atlas.js';
 import { FLESH_PARS, FLESH_VERTEX, fleshUniform } from './flesh.js';
 import { FUR, REGIONS, boneRegions } from './fur.js';
@@ -13,7 +13,7 @@ export const PELT = {
   layers: { desktop: 4, phone: 16, low: 6 },
   // layers of strands per pixel that the coat stands off the skin, and that standoff for the count (m); never fewer than `least` while it is drawn.
   // At chase size the desktop and the low tier draw one layer of strands over the undercoat: a ride's worst frame has no room for two.
-  perPixel: { desktop: 1, phone: 1.3, low: 1 },
+  perPixel: { desktop: 1, phone: 2.4, low: 1 },
   rise: 0.006,
   least: { desktop: 1, phone: 2, low: 1 },
   // In a wide shot the whole trail is in the picture and its triangle budget is nearly spent, whatever the screen's pixels: there a tier
@@ -26,24 +26,28 @@ export const PELT = {
   near: [0.3, 0.45],
   // the undercoat: one solid layer this far up the hair, so no skin shows between the roots
   base: 0.07,
+  // a layer is drawn nearer by as much as it stands off this far up the hair, or the skin shows through in facets where her back is hollow
+  pull: 0.25,
   // pixels per metre at her place: below the first the pelt is not drawn, up to the second its hair grows to full length; over the last
   // of the way out (`thin`, a share of the hair's drawing in) the pelt thins to nothing
   gone: 70,
   full: 170,
   thin: 0.7,
   // the pelt's hair from the coat's length of shape.js hairAt (m): the least, the most, the gain over the muzzle's length
-  len: [0.007, 0.028, 1.4],
+  len: [0.007, 0.042, 1.4],
   short: 0.006,
   // the hair of her head is trimmed shorter than her body's, an ear's leather carries this much under its locks (m)
-  head: 0.55,
+  head: 0.42,
+  // and lies flatter: her skull is smooth
+  sleek: 0.4,
   ear: 0.016,
   // hair thins out and shortens toward bare skin (nose, lips, lids, pads, the collar) over this distance (m)
   bare: 0.012,
   // the sine of the angle the hair leaves the skin at: short hair, the body's lying coat, what long fluffy hair adds
-  lift: [0.5, 0.34, 0.14],
+  lift: [0.45, 0.24, 0.14],
   // how far it bends over along its lay as it grows (share of its length at the tip), and the least height of a tip over the skin
-  curve: 0.22,
-  floor: 0.1,
+  curve: 0.24,
+  floor: 0.12,
   // the lean it takes from the springs and the air of fur.js: short hair, what long hair adds
   flex: [0.12, 0.45],
   // gravity's share in the lay: short hair, what long hair adds; the lay wanders this far (rad) over patches this wide (m)
@@ -52,10 +56,18 @@ export const PELT = {
   // a strand: the cell it lives in (m), its radius at the root (cells), the patches of unequal length (m), the least length (share),
   // the share of a strand's own number in its length, how far a strand is drawn out between two layers (share of their slide)
   cell: 0.001,
+  // a strand is never drawn narrower than this many pixels: with distance the cells double, tuft by tuft, so her coat is hair at every size
+  grain: 1.7,
+  // the cosine between the skin and the lens at which the upper layers are gone, and whole
+  turn: [0.18, 0.5],
   radius: 0.4,
   clump: 0.0045,
-  life: 0.35,
-  own: 0.45,
+  // the share of a zone's hair the pelt grows: her paws and hocks are trimmed close
+  trim: { paw: 0.4, hock: 0.5, body: 0.85, belly: 0.7, bib: 0.75, foreFeather: 0.6, breeches: 0.7, tail: 0.5, plume: 0.45, ruff: 0.65 },
+  // an ear's hair grows longer toward its lower end by this much (m)
+  earEnd: 0.022,
+  life: 0.4,
+  own: 0.18,
   // the cells are pushed about by the tufts' noise, this far (m) from one tuft to the next, so their rows do not show as a weave
   warp: 0.0022,
   // a strand is looked for at this many places along its lay, so the layers of a tier join into hairs: more where the layers are few
@@ -79,17 +91,23 @@ export const PELT = {
   // the tilt of light from strand to strand
   under: [0.8, 0.45],
   // pale hair passes light on between its strands: this share of the root's shade is lifted on white hair, none on black
-  pale: 0.7,
+  pale: 0.15,
+  // off her head a grey in the baked coat is light that lay on black hair when it was seen: from the first of these (linear) down it is drawn to black,
+  // from the second up it is left, and so is any colour. The coat gets its light from the scene
+  grey: [0.1, 0.34],
+  // from strand to strand black hair differs by this much in tone (linear): what little shows of it in the shade
+  coal: 0.016,
   vary: 0.36,
   locks: 0.35,
   tilt: 0.5,
   // light: the sheen across the lay (exponent, strength on pale and on dark hair, of the sky's light), light through the tips at the outline
   sheen: [26, 0.05, 0.012, 0.9],
   // seen one by one, dark strands glint each at its own place and strength: the mean strength, and how far a strand's sheen is off its neighbour's
-  glint: [0.034, 0.3],
+  glint: [0.026, 0.3],
   rim: 0.8,
 };
 
+const v3 = (a) => `vec3( ${a.map(f).join(', ')} )`;
 const f = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(+x.toFixed(6)));
 const smooth = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -150,18 +168,18 @@ function cellAt(x, y, z, set, out) {
 
 // The strand above a point of the bind pose: out = [distance from its centre line (cells), its number (0 to 1), its length (share of the
 // coat's length there)]. It takes the skin point alone: every layer above that point asks the same question and gets the same strand.
-// set: which of the two sets of strands (0 or 1); without it, the nearer of the two.
+// set: which of the two sets of strands (0 or 1); without it, the nearer of the two. grain: a half for every time the cells have doubled.
 const OTHER = [0, 0];
 // the slant the cells are pushed along: across every row of both sets
 const WARP = [0.5196, 0.6295, 0.5778];
-export function strandAt(x, y, z, out = [0, 0, 0], set = -1) {
+export function strandAt(x, y, z, out = [0, 0, 0], set = -1, grain = 1) {
   const c = 1 / PELT.clump;
   const tuft = noise3(x * c, y * c, z * c);
   // the cells are pushed along one slant of her body by the tuft's noise
   const push = (tuft - 0.5) * PELT.warp;
-  const wx = x + WARP[0] * push;
-  const wy = y + WARP[1] * push;
-  const wz = z + WARP[2] * push;
+  const wx = (x + WARP[0] * push) * grain;
+  const wy = (y + WARP[1] * push) * grain;
+  const wz = (z + WARP[2] * push) * grain;
   cellAt(wx, wy, wz, set < 0 ? 0 : set, out);
   if (set < 0) {
     cellAt(wx, wy, wz, 1, OTHER);
@@ -208,10 +226,11 @@ attribute vec4 peltLay;
 attribute vec4 peltAt;
 attribute vec3 peltTone;
 uniform vec4 uPelt;
-uniform vec2 uPeltReach;
+uniform vec3 uPeltReach;
 uniform vec4 uFurLag[ ${REGIONS.length} ];
 uniform vec3 uFurAir;
 uniform vec2 uFurClock;
+varying float vPeltBody;
 varying vec2 vDogUv;
 varying vec3 vDogBind;
 varying vec4 vPeltLay;
@@ -222,7 +241,8 @@ varying float vPeltRun;
 `;
 // uPelt: the layers of strands (it may be fractional), how much of the pelt shows (1, less as it leaves with distance), how far the hair has
 // drawn in with distance (0 to 1), the instance that is the undercoat.
-// uPeltReach: the longest a hair is drawn along its lay and the highest it stands off the skin (m), for the layers there are.
+// uPeltReach: the longest a hair is drawn along its lay and the highest it stands off the skin (m), for the layers there are; how many times
+// over the cells of the strands have doubled.
 // peltLay: the lay in the bind pose and the length (m); peltAt: the region of fur.js, the lift (sine), the flex, a number of the vertex's own.
 const LAYER = `
 	float peltBase = step( uPelt.w - 0.5, float( gl_InstanceID ) );
@@ -253,6 +273,7 @@ const LAYER = `
 	vPeltLay = vec4( peltLay.xyz, peltT );
 	vPeltLook = vec4( dogLook.w, dogLook.x, peltBase, peltLay.w );
 	vPeltTone = peltTone;
+	vPeltBody = step( 0.5, peltAt.x );
 	vPeltRun = peltLay.w * peltFit;
 	vPeltDir = ( modelViewMatrix * vec4( peltDir + 2.0 * peltT * peltBend, 0.0 ) ).xyz;
 `;
@@ -260,8 +281,8 @@ const LAYER = `
 const FOLD = `
 #include <project_vertex>
 	// a limb the pose and the flesh have turned slopes otherwise than its hair was laid for, and the hair would dip under the skin in facets: on a limb
-	// a layer's depth comes nearer by as much as it stands off, on the trunk by the undercoat's share, so that no hair of hers is drawn over a leg
-	float peltPull = peltLen * length( peltOff ) * mix( min( 1.0, ${f(PELT.base)} / peltT ), 1.0, dogLimb );
+	// a layer's depth comes nearer by as much as it stands off, on the trunk by a share of it, so that no hair of hers is drawn over a leg
+	float peltPull = peltLen * length( peltOff ) * mix( min( 1.0, ${f(PELT.pull)} / peltT ), 1.0, dogLimb );
 	vec4 peltNear = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 - min( 0.5, peltPull / length( mvPosition.xyz ) ) ), 1.0 );
 	gl_Position.z = peltNear.z / peltNear.w * gl_Position.w;
 	if ( peltT < ${f(PELT.base - 0.0001)} ) gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 );
@@ -269,7 +290,7 @@ const FOLD = `
 const FRAGMENT_PARS = `
 uniform sampler2D uDogAtlas;
 uniform vec4 uPelt;
-uniform vec2 uPeltReach;
+uniform vec3 uPeltReach;
 varying vec2 vDogUv;
 varying vec3 vDogBind;
 varying vec4 vPeltLay;
@@ -277,6 +298,7 @@ varying vec4 vPeltLook;
 varying vec3 vPeltTone;
 varying vec3 vPeltDir;
 varying float vPeltRun;
+varying float vPeltBody;
 float peltHash( vec3 p ) {
 	p = fract( p * 0.3183099 + 0.1 );
 	p *= 17.0;
@@ -299,9 +321,9 @@ vec2 peltCell( vec3 q ) {
 	vec3 o = q - c - 0.5 - 0.28 * ( vec3( h, fract( h * 57.0 ), fract( h * 113.0 ) ) - 0.5 );
 	return vec2( length( o ) / ( 0.65 + 0.35 * fract( h * 29.0 ) ), h );
 }
-vec2 peltStrand( vec3 p ) {
-	vec2 a = peltCell( peltTurnA * p * ${f(1 / PELT.cell)} );
-	vec2 b = peltCell( peltTurnB * p * ${f(1 / (PELT.cell * PELT.second))} + vec3( 31.0, 0.0, 0.0 ) );
+vec2 peltStrand( vec3 p, float grain ) {
+	vec2 a = peltCell( peltTurnA * p * ( ${f(1 / PELT.cell)} * grain ) );
+	vec2 b = peltCell( peltTurnB * p * ( ${f(1 / (PELT.cell * PELT.second))} * grain ) + vec3( 31.0, 0.0, 0.0 ) );
 	return a.x < b.x ? a : b;
 }
 float peltId = 0.5;
@@ -313,10 +335,13 @@ float peltDeep = 0.0;
 const NONE = (ATLAS.none[0] + ATLAS.pad / ATLAS.base) / 2;
 const STRANDS = `
 	float peltT = vPeltLay.w;
-	float peltPx = length( fwidth( vDogBind ) ) * ${f(1 / PELT.cell)};
-	// strands finer than a pixel flicker: there a layer is covered evenly, as much as its strands would cover it
-	peltFar = smoothstep( 0.45, 1.3, peltPx );
 	float peltTuft = peltNoise( vDogBind * ${f(1 / PELT.clump)} );
+	// strands finer than a pixel flicker, and drawn as an even veil they are no hair: the cells are as wide as the picture can show, one size for
+	// all of her, and between two sizes each tuft changes over in its own time
+	float peltGrain = exp2( - floor( uPeltReach.z + peltTuft ) );
+	float peltPx = length( fwidth( vDogBind ) ) * ${f(1 / PELT.cell)} * peltGrain;
+	// at the outline the skin turns away: a strand's edge stays an edge there
+	float peltEdge = clamp( peltPx, 0.05, 0.7 );
 	// locks: hair that lies together is lit together; they run along the lay
 	vec3 peltWay = normalize( vPeltLay.xyz );
 	peltLock = peltNoise( ( vDogBind - peltWay * ( dot( vDogBind, peltWay ) * ${f(1 - 1 / PELT.lock[1])} ) ) * ${f(1 / PELT.lock[0])} + 9.0 );
@@ -329,10 +354,10 @@ const STRANDS = `
 		// the tufts push the cells about, so no rows show
 		vec3 peltWarp = vec3( ${f(0.5196)}, ${f(0.6295)}, ${f(0.5778)} ) * ( ( peltTuft - 0.5 ) * ${f(PELT.warp)} );
 		for ( int i = 0; i < PELT_TAPS; i ++ ) {
-			vec2 peltS = peltStrand( vDogBind + peltStep * ( float( i ) - 0.5 * float( PELT_TAPS - 1 ) ) + peltWarp );
+			vec2 peltS = peltStrand( vDogBind + peltStep * ( float( i ) - 0.5 * float( PELT_TAPS - 1 ) ) + peltWarp, peltGrain );
 			float peltLife = ${f(PELT.life)} + ${f(1 - PELT.life)} * ( ${f(PELT.own)} * peltS.y + ${f(1 - PELT.own)} * ( 0.6 * peltTuft + 0.4 * peltLock ) );
 			float peltR = ${f(PELT.radius)} * sqrt( max( 0.0, 1.0 - peltT / peltLife ) );
-			float peltA = clamp( ( peltR - peltS.x ) / max( peltPx, 0.05 ) + 0.5, 0.0, 1.0 );
+			float peltA = clamp( ( peltR - peltS.x ) / peltEdge + 0.5, 0.0, 1.0 );
 			if ( peltA > peltCover ) {
 				peltCover = peltA;
 				peltId = peltS.y;
@@ -346,6 +371,9 @@ const STRANDS = `
 	peltDeep = step( 0.5, vPeltLook.z );
 	peltCover = max( peltCover, peltDeep );
 	// toward bare skin the hair thins out as well as shortens
+	// seen edge-on a layer is a row of dots, not hair: toward the outline the upper layers thin out, and the cards of fur.js draw the strands there
+	float peltFace = abs( dot( normalize( vViewPosition ), normalize( vNormal ) ) );
+	peltCover *= mix( 1.0, smoothstep( ${f(PELT.turn[0])}, ${f(PELT.turn[1])}, peltFace ), smoothstep( 0.05, 0.4, peltT ) );
 	diffuseColor.a = peltCover * smoothstep( 0.0, 0.0035, vPeltLook.w ) * uPelt.y;
 #ifdef PELT_SAMPLES
 	if ( diffuseColor.a < 0.04 ) discard;
@@ -355,18 +383,28 @@ const STRANDS = `
 	// the coat at the root. The baked file holds the painted coat too, where the bake has no view (its alpha is the bake's cover alone): a tone from
 	// the corners of a large triangle would draw a patch's edge as a wedge. Until the file is there, and on a surface with no chart, the corners' tone
 	vec4 peltBaked = texture2D( uDogAtlas, vDogUv );
+	// no hair of hers is blue: a cool cast in the baked coat is light
+	peltBaked.rgb = min( peltBaked.rgb, peltBaked.r * vec3( 1.0, 1.02, 1.0 ) );
 	float peltHas = step( 1.5, float( textureSize( uDogAtlas, 0 ).x ) ) * step( ${f(NONE)}, max( vDogUv.x, vDogUv.y ) );
 	if ( vPeltLook.y > 0.5 ) {
 		float peltEar = dot( peltBaked.rgb, vec3( 0.3333 ) );
 		peltBaked.rgb *= min( 1.0, ( 0.018 + 0.25 * max( 0.0, peltEar - 0.018 ) ) / max( peltEar, 1.0e-4 ) );
 	}
 	vec3 peltC = vPeltTone + ( peltBaked.rgb - vPeltTone ) * peltHas;
+	float peltLum = dot( peltC, vec3( 0.3333 ) );
+	float peltHue = ( max( peltC.r, max( peltC.g, peltC.b ) ) - min( peltC.r, min( peltC.g, peltC.b ) ) ) / max( peltLum, 1.0e-3 );
+	// where the painted coat is black too, a brighter grey is light as well
+	float peltInk = 1.0 - smoothstep( 0.02, 0.08, dot( vPeltTone, vec3( 0.3333 ) ) );
+	peltC = mix( peltC, ${v3(FUR.black)}, vPeltBody * ( 1.0 - smoothstep( mix( ${f(PELT.grey[0])}, 0.3, peltInk ), mix( ${f(PELT.grey[1])}, 0.6, peltInk ), peltLum ) ) * ( 1.0 - smoothstep( 0.35, 0.8, peltHue ) ) );
+	peltC += ${f(PELT.coal)} * ( peltId * peltId * ( 1.0 - peltDeep ) * peltT + 0.5 * ( peltLock - 0.35 ) ) * ( 1.0 - smoothstep( 0.02, 0.1, peltLum ) );
+	peltC = max( peltC, vec3( 0.004 ) );
 	// long hair shades its own roots, short hair hardly; no two strands are one tone
 	float peltLong = smoothstep( 0.003, 0.014, vPeltLook.w );
 	float peltShade = mix( mix( ${f(PELT.under[0])}, ${f(PELT.under[1])}, peltLong ), 1.0, smoothstep( ${f(PELT.base)}, 0.75, peltT ) );
 	peltShade = mix( peltShade, 1.0, ${f(PELT.pale)} * smoothstep( 0.12, 0.5, dot( peltC, vec3( 0.3333 ) ) ) );
 	peltShade *= 1.0 + ${f(PELT.vary)} * ( peltId - 0.5 ) * ( 1.0 - peltFar ) * ( 1.0 - peltDeep );
 	peltShade *= 1.0 + ${f(PELT.locks)} * ( peltLock - 0.5 ) * peltLong;
+	peltC *= mix( vec3( 1.0 ), ${v3(FUR.white)}, smoothstep( 0.2, 0.6, dot( peltC, vec3( 0.3333 ) ) ) );
 	diffuseColor.rgb = peltC * vPeltLook.x * mix( peltShade, 1.0, uPelt.z );
 `;
 // light falls on a strand as on the coat it lies in, a little differently on each
@@ -382,7 +420,7 @@ const SHINE = `
 	float peltDark = 1.0 - smoothstep( 0.01, 0.1, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
 	float peltNear = ( 1.0 - peltFar ) * ( 1.0 - peltDeep );
 	float peltGlint = mix( ${f(PELT.sheen[2])}, ${f(PELT.glint[0])} * 3.0 * peltId * peltId, peltNear );
-	vec3 peltTint = mix( diffuseColor.rgb * ${f(PELT.sheen[1])} * 8.0 + vec3( ${f(PELT.sheen[1])} ), vec3( 0.72, 0.82, 1.0 ) * peltGlint, peltDark ) * ( 0.35 + 0.65 * vPeltLay.w ) * ( 1.0 - peltDeep );
+	vec3 peltTint = mix( diffuseColor.rgb * ${f(PELT.sheen[1])} * 8.0 + vec3( ${f(PELT.sheen[1])} ), vec3( 0.84, 0.9, 1.0 ) * peltGlint, peltDark ) * ( 0.35 + 0.65 * vPeltLay.w ) * ( 1.0 - peltDeep );
 	float peltShift = ( peltId - 0.5 ) * ${f(PELT.glint[1])} * peltNear;
 	vec3 peltEye = normalize( vViewPosition );
 	vec3 peltOut = reflectedLight.directDiffuse / max( diffuseColor.rgb, vec3( 1.0e-4 ) );
@@ -476,11 +514,12 @@ function* coatSteps(figure) {
     const grown = smooth(0.02, 0.04, hair[0]);
     let len = Math.min(PELT.len[1], Math.max(PELT.len[0], PELT.len[0] + (hair[0] - PELT.short) * PELT.len[2]));
     len *= 1 - (1 - PELT.head) * head;
-    if (part === PART.ear) len = PELT.ear;
+    len *= PELT.trim[ZONES[hair[3]]] || 1;
+    if (part === PART.ear) len = PELT.ear + PELT.earEnd * smooth(coat.ear[1], coat.ear[0], y);
     long[i] = part === PART.ear ? 1 : grown;
     lay[i * 4 + 3] = len;
     at[i * 4] = regions[bone];
-    at[i * 4 + 1] = PELT.lift[0] + (PELT.lift[1] - PELT.lift[0]) * smooth(PELT.short, 0.014, hair[0]) + PELT.lift[2] * long[i];
+    at[i * 4 + 1] = (PELT.lift[0] + (PELT.lift[1] - PELT.lift[0]) * smooth(PELT.short, 0.014, hair[0]) + PELT.lift[2] * long[i]) * (part === PART.ear ? 1 : 1 - (1 - PELT.sleek) * head);
     at[i * 4 + 2] = PELT.flex[0] + PELT.flex[1] * long[i];
     at[i * 4 + 3] = hash3(x * 977, y * 977, z * 977);
     // short steps: the first build runs before the engine has made this loop quick
@@ -595,7 +634,7 @@ export function* peltSteps({ figure, fur = null, tier = 'desktop' }) {
   material.blendSrcAlpha = ZeroFactor;
   material.blendDstAlpha = OneFactor;
   const level = new Float32Array([most - 1, 1, 0, most - 1]);
-  const reach = new Float32Array([1, 1]);
+  const reach = new Float32Array([1, 1, 0]);
   const taps = PELT.taps[tier] || PELT.taps.desktop;
   const shared = fur ? fur.material.userData.fur : null;
   material.userData.pelt = {
@@ -664,6 +703,7 @@ export function* peltSteps({ figure, fur = null, tier = 'desktop' }) {
     seen = seen * seen * (3 - 2 * seen);
     reach[0] = (PELT.bead * lod * taps) / Math.max(seen, 1e-3);
     reach[1] = (PELT.gap * lod) / Math.max(px, 1);
+    reach[2] = Math.max(0, Math.log2(PELT.grain / (Math.max(px, 1) * PELT.cell)));
     said[0] = count;
     said[1] = lod;
     said[2] = count * perLayer;

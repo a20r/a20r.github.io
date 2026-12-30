@@ -19,6 +19,7 @@ const { PELTED, REGIONS, createFur } = await import('../src/trail/dog/fur.js');
 const { PELT, coverAt, createPelt, layerPoint, layersAt, peltSteps, strandAt } = await import('../src/trail/dog/pelt.js');
 
 // FIONA4.md 4: the triangles each tier's worst frame has to spare, which the pelt at its most must fit into
+const DEEP_ROOM = 12000; // triangles of the cards over a deep pelt
 const ROOM = { desktop: 23000, phone: 144000, low: 17375 };
 // The room at a ride's worst frame, which is fuller than the worst of the census views: what a wide shot may add on any screen.
 const WIDE_ROOM = { desktop: 10000, phone: 144000, low: 5000 };
@@ -128,7 +129,7 @@ test('pelt: where there is hair the lay is a unit vector in the skin, and every 
       worstLen = Math.max(worstLen, Math.abs(l - 1));
       worstDot = Math.max(worstDot, Math.abs(d));
       assert.ok(Number.isInteger(AT[i * 4]) && AT[i * 4] >= 0 && AT[i * 4] < REGIONS.length, `region ${AT[i * 4]}`);
-      assert.ok(AT[i * 4 + 1] > 0.2 && AT[i * 4 + 1] < 0.8, `lift ${AT[i * 4 + 1]}`);
+      assert.ok(AT[i * 4 + 1] > 0.05 && AT[i * 4 + 1] < 0.6, `lift ${AT[i * 4 + 1]}`);
       assert.ok(AT[i * 4 + 2] > 0 && AT[i * 4 + 2] <= 0.6, `flex ${AT[i * 4 + 2]}`);
       assert.ok(AT[i * 4 + 3] >= 0 && AT[i * 4 + 3] < 1);
     }
@@ -189,7 +190,7 @@ test('pelt: a strand is the same strand on every layer above a skin point, taper
   assert.ok(checked > 300 && alive > checked * 0.1, `${alive} of ${checked} points lie inside a strand at the root`);
   // the shader asks the same way: the strand's function takes a point of the bind pose, and no layer number reaches it
   const { fragmentShader, vertexShader } = compiled(made.desktop.pelt.material);
-  const body = fragmentShader.slice(fragmentShader.indexOf('vec2 peltStrand( vec3 p )'), fragmentShader.indexOf('float peltId'));
+  const body = fragmentShader.slice(fragmentShader.indexOf('vec2 peltStrand( vec3 p, float grain )'), fragmentShader.indexOf('float peltId'));
   assert.ok(body.length > 100 && !/\bpeltT\b|vPeltLay|uPelt|gl_/.test(body), 'the strand depends on the bind point alone');
   const calls = fragmentShader.match(/peltStrand\( [^;]+;/g).filter((c) => !c.startsWith('peltStrand( vec3'));
   assert.equal(calls.length, 1);
@@ -207,7 +208,7 @@ test('pelt: the hooks find every chunk they replace, and the layers lean with th
     assert.ok(shader.vertexShader.includes('gl_InstanceID') && shader.vertexShader.includes('uFurLag[ int( peltAt.x + 0.5 ) ]'));
     // a strand is looked for at the tier's number of places along its lay, more where the layers are few
     assert.equal(pelt.material.defines.PELT_TAPS, PELT.taps[tier]);
-    assert.ok(shader.fragmentShader.includes('i < PELT_TAPS') && shader.vertexShader.includes('uPeltReach') && shader.uniforms.uPeltReach.value.length === 2);
+    assert.ok(shader.fragmentShader.includes('i < PELT_TAPS') && shader.vertexShader.includes('uPeltReach') && shader.uniforms.uPeltReach.value.length === 3);
     assert.ok(!shader.fragmentShader.includes('#include <map_fragment>') && !shader.fragmentShader.includes('#include <alphatest_fragment>'));
     // the trail's canopy shade hooks the light loop: it has to be there still (atmosphere.js attach)
     assert.ok(shader.fragmentShader.includes('#include <lights_fragment_begin>') && shader.fragmentShader.includes('#include <common>'));
@@ -226,6 +227,22 @@ test('pelt: the hooks find every chunk they replace, and the layers lean with th
   }
   assert.ok(made.desktop.fur.counts.zones.ear > 0 && made.desktop.fur.counts.zones.bib > 0 && made.desktop.fur.counts.triangles < plain.counts.triangles);
   plain.dispose();
+});
+
+test('pelt: over a deep pelt the cards are the strands of her outline: on her back and limbs, none on the skull, the face or the soles', () => {
+  const figure = made.phone.figure;
+  const deep = createFur({ figure, tier: 'phone', seed: 1, pelt: 'deep' });
+  for (const zone of ['body', 'hock', 'paw', 'ear', 'bib', 'belly', 'breeches', 'foreFeather', 'tail', 'plume']) assert.ok(deep.counts.zones[zone] > 40, `${zone}: ${deep.counts.zones[zone]}`);
+  for (const zone of ['crown', 'face']) assert.equal(deep.counts.zones[zone], 0, zone);
+  assert.ok(deep.counts.triangles < DEEP_ROOM, `${deep.counts.triangles} triangles`);
+  // where they stand the skin of the body is seen edge-on: facing the lens they are not there
+  const bend = deep.mesh.geometry.attributes.furBend;
+  assert.ok(Array.from({ length: bend.count }, (_, i) => bend.getZ(i)).filter((fin) => fin === 1).length > bend.count / 2);
+  // the low tier has few layers and no such cards
+  const low = createFur({ figure: made.low.figure, tier: 'low', seed: 1, pelt: 'deep' });
+  assert.ok(low.counts.triangles < deep.counts.triangles / 3);
+  deep.dispose();
+  low.dispose();
 });
 
 test('pelt: on a limb a layer is drawn nearer by as much as it stands off, and the coat file gives every point its colour', () => {
@@ -266,7 +283,7 @@ test('pelt: layers follow her size in the picture without a jump, stop at the ti
         // what these layers can show of a hair: while they follow the lens no hair is drawn shorter than it is on the phone; a tier that
         // counts fewer layers a pixel draws its longest, most lifted hair shorter by that share at the most
         const reach = pelt.material.userData.pelt.uPeltReach.value;
-        assert.ok(reach.length === 2 && reach[0] > 0.003 && reach[1] > 0.0015 && Number.isFinite(reach[0]) && Number.isFinite(reach[1]), `reach ${reach}`);
+        assert.ok(reach.length === 3 && reach[2] >= 0 && reach[0] > 0.003 && reach[1] > 0.0015 && Number.isFinite(reach[0]) && Number.isFinite(reach[1]), `reach ${reach}`);
         if (s.lod < most - 1 && s.lod >= Math.max(PELT.least[tier], s.px * PELT.rise * PELT.perPixel[tier]) - 1e-9) assert.ok(Math.min(reach[0], reach[1] / LIFT_MOST) >= PELT.len[1] * (PELT.perPixel[tier] / PELT.perPixel.phone), `${tier} at ${d.toFixed(2)} m: reach ${reach}`);
         if (layers === 0) assert.ok(u[1] < 0.1 && u[2] > 0.9, 'it comes in thin and drawn in, not in one frame');
         lod = s.lod;
@@ -286,11 +303,11 @@ test('pelt: layers follow her size in the picture without a jump, stop at the ti
     pelt.aim(lens(0.5, 20), 844);
     assert.equal(pelt.state.layers, most);
   }
-  // her body 60 to 100 px tall on the phone (the chase view): the least layers, far inside the room of the desktop and the low tier too
+  // her body 60 to 100 px tall on the phone (the chase view): the least layers or one more, inside the room of a frame
   for (const tier of TIERS) {
     const { pelt } = made[tier];
     pelt.aim(lens(6), 844);
-    assert.equal(pelt.state.layers, PELT.least[tier] + 1);
+    assert.ok(pelt.state.layers >= PELT.least[tier] + 1 && pelt.state.layers <= PELT.least[tier] + 2, `${tier}: ${pelt.state.layers} layers`);
     assert.ok(pelt.state.triangles <= ROOM[tier]);
     // the same shot on a screen with four times the pixels: no more than a wide shot's layers, so the trail's triangles hold on any screen
     pelt.aim(lens(6), 3376);
