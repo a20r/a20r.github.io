@@ -1061,10 +1061,11 @@ test('the blade and toe bones are appended and the bind mesh is unchanged: posit
   for (const b of BONES.slice(27)) assert.ok(before.includes(b.parent), `${b.name} hangs from a bone that was there`);
   for (const b of BONES.slice(0, 27)) assert.ok(!b.parent || before.includes(b.parent), `${b.name} keeps a parent that was there`);
   const md5 = (a) => createHash('md5').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
+  // renewed twice since, each time the collar was set lower on her neck (COLLAR, skeleton.js collar): no corner farther than 27 mm from it moved
   const was = {
-    desktop: { vertices: 3894, position: 'd7aed776d27f57e1228953b59e57c8e2', uv: '2e013279c2bf79676b6f85ad9416b810', index: 'f983aaa37fac155fb9d8a78840a8f3fe' },
-    phone: { vertices: 3894, position: 'd7aed776d27f57e1228953b59e57c8e2', uv: '2e013279c2bf79676b6f85ad9416b810', index: 'f983aaa37fac155fb9d8a78840a8f3fe' },
-    low: { vertices: 1946, position: '631e058db201ba5f23a39ebb8a8f7c29', uv: 'f18acd40c31f9b789a36c893107e7889', index: 'a856cef883284c2835de84828017f392' },
+    desktop: { vertices: 3897, position: 'c398ca266b737c2047a17e2136dd071f', uv: '9ffdca112dba63bb7da219032e10abef', index: '29a68471d71fd2a9317ffdced4335384' },
+    phone: { vertices: 3897, position: 'c398ca266b737c2047a17e2136dd071f', uv: '9ffdca112dba63bb7da219032e10abef', index: '29a68471d71fd2a9317ffdced4335384' },
+    low: { vertices: 1948, position: 'a773ce09972d8edfdbcfcadfa363bd20', uv: 'be212f1ff83048b9b2ebf10c94b0ef86', index: '1fd68a1af6238db6ab4bbf2aaba4b188' },
   };
   for (const [tier, w] of Object.entries(was)) {
     const g = figures[tier].mesh.geometry;

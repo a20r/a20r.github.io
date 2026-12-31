@@ -32,7 +32,7 @@ export function bindPose(skeleton) {
 // Colours (sRGB) and how each takes the light: roughness r, how much it is fur f (1 fur, 0 bare: nose leather, lips, the inside of the mouth).
 export const TONES = {
   white: { c: 0xefebe2, r: 0.9, f: 1 },
-  black: { c: 0x12151a, r: 0.68, f: 1 },
+  black: { c: 0x181717, r: 0.68, f: 1 },
   tan: { c: 0xcba274, r: 0.88, f: 1 },
   cream: { c: 0xdcc39a, r: 0.9, f: 1 },
   grey: { c: 0xa29b92, r: 0.85, f: 1 },
@@ -49,7 +49,7 @@ export const TONES = {
   eye: { c: 0x1c120d, r: 0.14, f: 0 },
   amber: { c: 0x553c2c, r: 0.14, f: 0 },
   lid: { c: 0x070707, r: 0.95, f: 0 },
-  collar: { c: 0xdede6e, r: 0.7, f: 0 },
+  collar: { c: 0xe0d03c, r: 0.7, f: 0 },
   steel: { c: 0xb4b8bd, r: 0.3, f: 0 },
   sun: { c: 0xf0b030, r: 0.7, f: 0 },
   scroll: { c: 0xd9b860, r: 0.7, f: 0 },
@@ -76,7 +76,7 @@ export const onHead = (u, v, z = 0) => [AXIS.o[0] + HS * (u * TC + v * TS), AXIS
 // the lids' opening as half width and half heights up and down, how far the outer corner sits above the inner (per m across), the dark rim's
 // width as a share of the opening, the iris and pupil radii, the catch light as [across, up, radius], what shows of the ball beside the iris (linear).
 // The most that the sun and its sheen add to black hair (linear, before the tone curve): in full sun black hair is still black.
-// The figure and its hair cards hold to the same number.
+// The figure and its strands hold to the same number.
 export const DARK_MOST = 0.03;
 // The hollow of the mouth in the head's design frame, millimetres: cut from the skin, painted and shaded from the same numbers.
 export const MOUTH = { c: [101, -42, 0], r: [37, 16, 24], shade: 0.72 };
@@ -464,7 +464,7 @@ export function surfacesOf(skeleton) {
 
 // The collar's ring: half its width, its radii toward the throat and across, how it is turned about Z in the neck's
 // space, how far its centre sits toward the throat from DIMS.collar, the emblems round it and the radius of one.
-export const COLLAR = { half: 0.0095, rx: 0.064, rz: 0.0552, turn: -58, off: 0.0075, count: 18, emblem: 0.006 };
+export const COLLAR = { half: 0.0095, rx: 0.0755, rz: 0.064, turn: -42, off: 0.001, count: 18, emblem: 0.007 };
 // its frame in the bind pose: centre c, axis a across the band, b toward the throat; the third axis is +Z, her right
 export function collarRing(skeleton) {
   const nk = restWorld(skeleton).neck;

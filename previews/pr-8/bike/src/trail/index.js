@@ -20,6 +20,7 @@ import { figureSteps } from './rider/figure.js';
 import { buildShapeSteps } from './rider/shape.js';
 import { createMotion } from './rider/motion.js';
 import { dogFollow, dogSteps, createDogView } from './dog.js';
+import { loadHead } from './dog/strand-head.js';
 
 const RIDER_MASS = 80; // kg, the rider nobody sees
 const FLOOR = 0.25; // m the camera floor lies above the ground
@@ -311,7 +312,8 @@ export function createTrailScene(ctx) {
   async function dressDog(block, inSlices, report) {
     try {
       const follow = await block('fiona', () => dogFollow({ course, scatter: built.scatter }));
-      dog = await inSlices('fiona', dogSteps({ course, tier: built.tier, view: dogView, follow }), report);
+      const head = await loadHead();
+      dog = await inSlices('fiona', dogSteps({ course, tier: built.tier, head, view: dogView, follow }), report);
     } catch (error) {
       console.error(error);
       dog = null;

@@ -171,7 +171,8 @@ function collarText(skeleton) {
 const colourText = (coat, skeleton) => `
 ${coatText(coat)}
 	// the baked coat: its alpha is how much of it there is here; a surface with no chart reads the corner the bake leaves empty
-	vec4 dogA = texture2D( uDogAtlas, vDogUv );
+	// her skin is seen between hairs only and wears the coat blurred over about 8 mm: a sharp edge of the bake would show through them; the eyes keep it sharp
+	vec4 dogA = textureLod( uDogAtlas, vDogUv, vDogLook.x > ${f(PART.ear + 0.5)} ? 0.0 : log2( float( textureSize( uDogAtlas, 0 ).x ) ) - ${f(Math.log2(ATLAS.base) - ATLAS.cardLod)} );
 	// nothing on her is blue: a cool cast in the baked coat is light
 	dogA.rgb = min( dogA.rgb, dogA.r * vec3( 1.0, 1.02, 1.0 ) );
 	float dogCover = smoothstep( 0.06, 0.94, dogA.a ) * step( ${f((ATLAS.none[0] + ATLAS.pad / ATLAS.base) / 2)}, max( vDogUv.x, vDogUv.y ) );
@@ -301,6 +302,17 @@ const MATTE = `
 	reflectedLight.directSpecular *= dogHold;
 `;
 
+// Skin that carries hair keeps its place in the picture and goes a little deeper: hair that runs along a fold is not cut off on a line there.
+// The collar comes forward by what a strand is let through the skin (strands.js), or the hair it lies on would show through it. m
+const DEEPER = { hairy: 0.006, band: -0.0034 };
+const BEHIND = `
+	if ( dogLook.x < ${f(PART.ear + 0.5)} || dogLook.x > ${f(PART.plain + 0.5)} ) {
+		float dogDeep = dogLook.x > ${f(PART.plain + 0.5)} ? ${f(DEEPER.band)} : ${f(DEEPER.hairy)};
+		vec4 dogBack = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 + dogDeep / max( length( mvPosition.xyz ), 0.05 ) ), 1.0 );
+		gl_Position.z = dogBack.z / dogBack.w * gl_Position.w;
+	}
+`;
+
 function lookOf(shader) {
   const { coat, skeleton, lids, atlas, calm, flesh } = this.userData.dog;
   shader.uniforms.uDogLids = lids;
@@ -312,7 +324,8 @@ function lookOf(shader) {
     .replace('#include <common>', '#include <common>\nattribute vec4 dogLook;\nattribute vec3 dogFlow;\nvarying vec2 vDogUv;\nvarying vec4 vDogLook;\nvarying vec3 vDogBind;\nvarying vec3 vDogFlow;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvDogUv = uv;\n\tvDogLook = dogLook;\n\tvDogBind = position;\n\tvDogFlow = dogFlow;')
     .replace('#include <skinning_pars_vertex>', `#include <skinning_pars_vertex>\n${FLESH_PARS}`)
-    .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${FLESH_VERTEX}`);
+    .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${FLESH_VERTEX}`)
+    .replace('#include <project_vertex>', `#include <project_vertex>\n${BEHIND}`);
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${PARS}`)
     .replace('#include <color_fragment>', `#include <color_fragment>\n${colourText(coat, skeleton)}`)
@@ -417,7 +430,7 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   const none = emptyAtlas();
   const atlas = { value: none };
   const calm = { value: CALM };
-  // how hard her muscles work: this material's uniform, and the pelt's and the hair's
+  // how hard her muscles work: this material's uniform, and the strands'
   const flesh = fleshUniform();
   material.userData.dog = { coat: shape.coat, skeleton, lids, atlas, calm, flesh };
   material.onBeforeCompile = lookOf;
@@ -492,6 +505,16 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
     none.dispose();
   }
 
+  // Leaves the modelled head out of the drawing, for the fitted one of strand-head.js. neck: neckSteps of strand-coat.js, her skin from the neck back
+  // with the edge of the neck carried into the fitted skull. Before the first draw: the renderer would keep the buffers it was given until the
+  // figure goes. The arrays of a tier are shared with her other scene, so none is written to.
+  function wearHead(neck) {
+    for (const [name, [array, size]] of Object.entries(neck.attributes)) geometry.setAttribute(name, new BufferAttribute(array, size));
+    geometry.setIndex(new BufferAttribute(neck.index, 1));
+    counts.triangles = neck.index.length / 3;
+    counts.vertices = neck.attributes.position[0].length / 3;
+  }
+
   // The baked coat, or null for the painted coat alone. Only a value changes hands: no program is made and nothing is compiled.
   function setAtlas(texture) {
     atlas.value = texture || none;
@@ -516,11 +539,13 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
     longestStep: Math.max(shape.counts.longestStep, shadow ? shadow.counts.longestStep : 0),
   };
   // source: what she was made from, for the fur layer: the plain skeleton of skeleton.js and the compiled coat for coatAt and hairAt
-  // layout: the chart of every triangle and of every vertex (atlas.js CHARTS, -1 for none) and the vertex's side of a tube's seam;
+  // layout: every triangle of the whole figure, its surface (atlas.js SURFACES) and its chart, the chart of every vertex (atlas.js CHARTS, -1 for
+  // none) and the vertex's side of a tube's seam;
   // atlas: the uniform, the number that calms the painted hair, the empty texture
   return {
     group, mesh, bones, skeleton: rig, materials: [material], flesh, outline: shadow, source: { skeleton, coat: shape.coat },
-    layout: { chart: layout.chart, chartOfVertex: layout.chartOfVertex, turn: layout.turn }, atlas: { uniform: atlas, calm, none }, setAtlas, setPose, release, dispose, counts,
+    layout: { index: layout.index, surface: layout.surface, chart: layout.chart, chartOfVertex: layout.chartOfVertex, turn: layout.turn }, atlas: { uniform: atlas, calm, none },
+    setAtlas, setPose, wearHead, release, dispose, counts,
   };
 }
 

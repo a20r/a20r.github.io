@@ -21,12 +21,14 @@ const { createCourse } = await import('../src/trail/course.js');
 const { SHOTS, DIRECTOR, evaluate } = await import('../src/trail/shots.js');
 const { createDogView } = await import('../src/trail/dog.js');
 const { WHEELBASE } = await import('../src/trail/course-data.js');
+const { BUDGETS } = await import('../src/trail/tiers.js');
 
 const BODY_CLEAR = 0.15; // m every camera keeps from her body
 const KEEP = 0.5; // m she keeps from the camera at the least on a ride; the follower aims at 0.8
-// triangles of her body with the shade under her, of her hair cards, of her outline; draw calls in the picture: body, cards, shade
-// pelt: one call more for the layers of her short coat, and the most triangles they may be on each tier (FIONA4.md 4: the room in the frame budget)
-const BUDGET = { desktop: 9000, phone: 9000, low: 3500, fur: 5000, furLow: 1000, outline: 300, calls: 4, pelt: { desktop: 23000, phone: 144000, low: 17375 } };
+// triangles of her body with the shade under her, of the skin of her fitted head, of her strands at the most, of her outline; draw calls in the
+// picture: her body, the shade and the strands, and with the fitted head its skin, two eyes with their lids and one for nose and mouth. The head's
+// file is fetched by the page: without one, as here, she keeps the modelled head and grows strands on it
+const BUDGET = { desktop: 9000, phone: 9000, low: 3500, strands: { desktop: 335000, phone: 230000, low: 76000 }, outline: 300, calls: 3 };
 
 // The app around the scenes as far as they reach into it, without a renderer.
 function fakeApp() {
@@ -225,7 +227,7 @@ test('trail dog: the toggle hides her and shows her again by the bike, and leavi
   assert.equal(app.trail.showFiona(false), false);
   assert.equal(app.trail.fionaShown, false);
   const held = figure.matrix.clone();
-  const coat = figure.getObjectByName('dogFur').material.userData.fur;
+  const coat = dog.breeze.uniforms;
   const leant = Array.from(coat.uFurLag.value);
   for (let i = 0; i < 60 * 2; i++) frame(ctx, trail, state);
   assert.equal(figure.visible, false);
@@ -245,26 +247,22 @@ test('trail dog: the toggle hides her and shows her again by the bike, and leavi
 
   // what she draws, against her budgets
   const mesh = figure.getObjectByName('dogBody');
-  const fur = figure.getObjectByName('dogFur');
-  assert.ok(fur && fur.parent === figure, 'her coat of hair cards rides on her figure');
-  assert.equal(fur.skeleton, mesh.skeleton, 'the cards are skinned by her own bones: no second rig');
-  assert.equal(fur.castShadow, false);
-  assert.ok(dog.materials.includes(fur.material) && dog.materials.includes(mesh.material), 'both materials take the light of the trail');
-  assert.ok(fur.geometry.index.count / 3 <= BUDGET.fur, `${fur.geometry.index.count / 3} triangles of hair`);
-  assert.equal(dog.counts.furTriangles, fur.geometry.index.count / 3);
+  const strands = figure.getObjectByName('dogStrands');
+  assert.ok(strands && strands.parent === figure, 'her coat of strands rides on her figure');
+  assert.equal(strands.skeleton, mesh.skeleton, 'the strands hang on her own bones: no second rig');
+  assert.equal(strands.castShadow, false);
+  assert.ok(dog.materials.includes(strands.material) && dog.materials.includes(mesh.material), 'both materials take the light of the trail');
+  assert.ok(dog.counts.strandTriangles > 0 && dog.counts.strandTriangles <= BUDGET.strands.desktop, `${dog.counts.strandTriangles} triangles of hair at the most`);
+  assert.equal(dog.counts.strandTriangles, dog.strands.pool.head.count + dog.strands.pool.coat.count, 'a triangle a strand');
   assert.equal(dog.counts.calls, BUDGET.calls);
-  // pelt: her short coat in layers rides on the same bones, takes the trail's light, and stays inside the tier's room
-  const pelt = figure.getObjectByName('dogPelt');
-  assert.ok(pelt && pelt.parent === figure && pelt.skeleton === mesh.skeleton, 'the pelt is skinned by her own bones');
-  assert.equal(pelt.castShadow, false);
-  assert.ok(dog.materials.includes(pelt.material), 'the pelt takes the light of the trail');
-  assert.ok(dog.counts.peltTriangles > 0 && dog.counts.peltTriangles <= BUDGET.pelt.desktop, `${dog.counts.peltTriangles} triangles of pelt at most`);
-  assert.equal(dog.counts.peltTriangles, (pelt.geometry.index.count / 3) * dog.pelt.counts.layers);
-  // the cards trail her run: the springs have leaned the hair of her ears, and nothing in them is unset
-  const lag = fur.material.userData.fur.uFurLag.value;
+  // she keeps to what the rest of the frame leaves her of the tier's budget
+  assert.equal(dog.strands.state.budget, BUDGETS.desktop[1]);
+  // the hair trails her run: the springs have leaned the hair of her ears, and nothing in them is unset
+  const lag = coat.uFurLag.value;
+  assert.equal(strands.material.uniforms.uFurLag, coat.uFurLag, 'the strands read what the springs write');
   assert.ok(lag.every(Number.isFinite), 'the lean of every region is a number');
   assert.ok(Math.hypot(lag[4], lag[5], lag[6]) > 0.02 && Math.hypot(lag[8], lag[9], lag[10]) > 0.02, `her ears lean ${Math.hypot(lag[4], lag[5], lag[6]).toFixed(3)} and ${Math.hypot(lag[8], lag[9], lag[10]).toFixed(3)} as she runs`);
-  assert.ok(fur.material.userData.fur.uFurClock.value[0] > 0, 'the coat keeps a clock');
+  assert.ok(coat.uFurClock.value[0] > 0, 'the coat keeps a clock');
   const shade = named(stage.scene, 'dogShade');
   const outline = named(stage.scene, 'trail-dog-shadow');
   assert.ok(outline && outline.visible === false, 'her outline is in the scene and drawn in the shadow pass only');
@@ -281,13 +279,13 @@ test('trail dog: the toggle hides her and shows her again by the bike, and leavi
   for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.addEventListener('dispose', () => gone.add(m.name));
   shade.geometry.addEventListener('dispose', () => gone.add('shade'));
   shade.material.addEventListener('dispose', () => gone.add(shade.material.name));
-  fur.geometry.addEventListener('dispose', () => gone.add('cards'));
-  fur.material.addEventListener('dispose', () => gone.add(fur.material.name));
-  pelt.geometry.addEventListener('dispose', () => gone.add('layers'));
-  pelt.material.addEventListener('dispose', () => gone.add(pelt.material.name));
+  strands.geometry.addEventListener('dispose', () => gone.add('corners'));
+  strands.material.addEventListener('dispose', () => gone.add(strands.material.name));
+  dog.strands.pool.texture.addEventListener('dispose', () => gone.add('strands'));
+  dog.strands.orders.forEach((order, k) => order.addEventListener('dispose', () => gone.add(`order ${k}`)));
   outline.children[0].geometry.addEventListener('dispose', () => gone.add('outline'));
   await scenes.go('studio');
-  assert.deepEqual([...gone].sort(), ['cards', 'dogCoat', 'dogFur', 'dogPelt', 'dogShade', 'geometry', 'layers', 'outline', 'shade']);
+  assert.deepEqual([...gone].sort(), ['corners', 'dogCoat', 'dogShade', 'dogStrands', 'geometry', 'order 0', 'order 1', 'outline', 'shade', 'strands']);
   for (const name of ['dog', 'dogShade', 'trail-dog-shadow']) assert.equal(named(stage.scene, name), null, `${name} left the scene`);
   assert.equal(stage.scene.children.length, children);
   assert.equal(app.trail, undefined);
@@ -296,7 +294,7 @@ test('trail dog: the toggle hides her and shows her again by the bike, and leavi
   const again = await scenes.go('trail', { at: 0, tier: 'desktop', fiona: false });
   assert.equal(app.trail.fionaShown, false);
   assert.equal(named(stage.scene, 'dog'), figure, 'the same figure is sent again');
-  assert.equal(figure.getObjectByName('dogFur'), fur, 'with the same coat');
+  assert.equal(figure.getObjectByName('dogStrands'), strands, 'with the same coat');
   assert.equal(figure.visible, false);
   frame(ctx, again, state);
   assert.equal(app.trail.fionaView.shown, false);
@@ -313,8 +311,8 @@ test('trail dog: on the low tier she has no outline to cast with and half the tr
   assert.equal(named(stage.scene, 'trail-dog-shadow'), null, 'no shadow map, no outline');
   assert.equal(dog.cast, false, 'the shade under her is all that plants her');
   assert.ok(figure.getObjectByName('dogBody').geometry.index.count / 3 <= BUDGET.low, `${figure.getObjectByName('dogBody').geometry.index.count / 3} triangles`);
-  const cards = figure.getObjectByName('dogFur').geometry.index.count / 3;
-  assert.ok(cards > 0 && cards <= BUDGET.furLow, `${cards} triangles of hair on the low tier`);
+  const hair = dog.counts.strandTriangles;
+  assert.ok(hair > 0 && hair <= BUDGET.strands.low, `${hair} triangles of hair at the most on the low tier`);
   const state = stateOf(sim);
   for (let i = 0; i < 5; i++) frame(ctx, trail, state);
   assert.equal(ctx.settings.paused, true);

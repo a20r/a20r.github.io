@@ -3,6 +3,7 @@
 
 import { Vector3 } from 'three';
 import { dogSteps, createDogView } from '../trail/dog.js';
+import { loadHead } from '../trail/dog/strand-head.js';
 import { buildShapeSteps } from '../trail/dog/shape.js';
 import { createRiderShadow } from '../trail/bike-shadow.js';
 import { SEED } from '../trail/course-data.js';
@@ -61,9 +62,10 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   const { renderer, scene, camera } = stage;
   const kind = deviceTier(typeof navigator === 'undefined' ? null : navigator, typeof window === 'undefined' ? null : window, tier);
   const pace = createPace({ seed: SEED, at: SPOT });
-  // no forest to draw: on a desktop too she has the deep coat, which the trail's budget leaves to phones
-  const hair = kind === 'desktop' ? 'phone' : kind;
-  const dog = await inSlices(dogSteps({ course: pace.course, tier: kind, hair, view: createDogView(), follow: pace.follow }), job, (done) => onProgress(BUILD * done));
+  const head = await loadHead();
+  if (job.cancelled) return null;
+  // no forest to draw: here she wears all her strands
+  const dog = await inSlices(dogSteps({ course: pace.course, tier: kind, head, budget: 0, view: createDogView(), follow: pace.follow }), job, (done) => onProgress(BUILD * done));
   if (!dog) return null;
   // the studio's sun casts on every tier: where the trail's dog has no outline, hers is made here
   let outline = null;
@@ -73,7 +75,7 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
       dog.dispose();
       return null;
     }
-    outline = createRiderShadow({ outline: shape, skeleton: dog.figure.skeleton, name: 'studio-dog-shadow' });
+    outline = createRiderShadow({ outline: dog.dress.outlined(shape), skeleton: dog.figure.skeleton, name: 'studio-dog-shadow' });
   }
   const shadow = dog.shadow || outline;
   const group = dog.group;
@@ -109,10 +111,10 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   function update(dt, lens) {
     if (gone) return;
     pace.update(dt, dog.gait, dog.pose, lens.position);
-    dog.figure.setPose(dog.pose, pace.world);
+    dog.place(pace.world);
     clock += dt > 0 ? dt : 0;
     // her hair is thrown about on the course she runs, through air that stands still: at a gallop it streams as on the trail
-    dog.fur.update(dt, dog.pose, dog.gait.world, STILL_AIR, clock);
+    dog.breeze.update(dt, dog.pose, dog.gait.world, STILL_AIR, clock);
     // the orbit's centre eases after her face, so a stride does not shake a close view
     const ease = dt > 0 ? 1 - Math.exp(-dt / FOLLOW_S) : 0;
     point.x += (pace.eye[0] - point.x) * ease;
@@ -151,7 +153,7 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   // posed once, so her shaders compile on the bones and the place she is first drawn with
   update(0, camera);
   point.set(pace.eye[0], pace.eye[1], pace.eye[2]);
-  // the baked coat first, then her three programs, off the main thread where the browser can: she is not shown in the painted coat or with a hitch
+  // the baked coat first, then her programs, off the main thread where the browser can: she is not shown in the painted coat or with a hitch
   onProgress(BUILD);
   await Promise.race([dog.coat.load(), wait(COAT_WAIT)]);
   if (!job.cancelled && renderer) {

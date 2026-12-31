@@ -83,7 +83,7 @@ export const DIMS = {
   nose: hs([0.1545, 0.002]), // tip of the nose, head space
   mouth: hs([0.1415, -0.028]), // between the lips at the front, head space
   crown: hs([0.05, 0.0715]), // top of the skull's coat, head space
-  collar: [0.03, 0.02], // centre of the collar's ring round the neck, neck space
+  collar: [0.0227, 0.0011], // centre of the collar's ring round the neck, neck space
   withers: [0.09, 0.057], // top of the coat over the shoulders, chest space
   sit: [-0.045, -0.085, 0.03], // what rests on the ground when she sits, pelvis space
   jawOpen: 0.5, // rad the jaw drops in the open happy mouth the mesh is made in

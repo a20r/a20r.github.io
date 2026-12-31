@@ -1,5 +1,5 @@
 // Fiona's texture layout: every triangle of her coat has a place in one atlas, no chart folds or lies over another, the density of every
-// chart is as stated, the hair cards root inside their charts, she looks as before while no atlas is there, and nothing of it costs a frame.
+// chart is as stated, she looks as before while no atlas is there, and nothing of it costs a frame. Where her strands read it: trail-dog-strands.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,11 +10,12 @@ import { getHeapStatistics } from 'node:v8';
 const vendor = new URL('../vendor/', import.meta.url).href;
 register(`data:text/javascript,${encodeURIComponent(`const V = ${JSON.stringify(vendor)}; export async function resolve(s, c, n) { if (s === 'three') return { url: V + 'three.module.js', shortCircuit: true }; if (s.startsWith('three/addons/')) return { url: V + 'addons/' + s.slice(13), shortCircuit: true }; return n(s, c); }`)}`, import.meta.url);
 
-const { DataTexture, Matrix4, ShaderLib } = await import('three');
+const { ACESFilmicToneMapping, DataTexture, Matrix4, ShaderLib } = await import('three');
 const { POSES, createSkeleton, createPose, setPose } = await import('../src/trail/dog/skeleton.js');
 const { PART, buildShape } = await import('../src/trail/dog/shape.js');
 const { createFigure, CALM } = await import('../src/trail/dog/figure.js');
-const { createFur } = await import('../src/trail/dog/fur.js');
+const { createBreeze } = await import('../src/trail/dog/fur.js');
+const { dressSteps } = await import('../src/trail/dog/dress.js');
 const { createDogCoat } = await import('../src/trail/dog.js');
 const { ATLAS, CHARTS, CHART, MAPS, PLACE, atlasFrame, atlasGlsl, atlasUv, chartRect, layoutOf, surfacesOf } = await import('../src/trail/dog/atlas.js');
 
@@ -24,12 +25,10 @@ const HEAD_CHARTS = [CHART.face, CHART.jaw, CHART.nape, CHART.nose];
 const skeleton = createSkeleton();
 const F = atlasFrame(skeleton);
 const figures = {};
-const furs = {};
 const shapes = {};
 const layouts = {};
 for (const tier of TIERS) {
   figures[tier] = createFigure({ skeleton, tier });
-  furs[tier] = createFur({ figure: figures[tier], tier, seed: 1 });
   shapes[tier] = buildShape({ skeleton, tier });
   layouts[tier] = layoutOf(F, shapes[tier]);
 }
@@ -271,24 +270,30 @@ test('the figure carries the layout: texture coordinates on a mesh cut along the
 });
 
 test('with no atlas she looks as before: an empty texture stands in from the first compile, and the atlas arrives as a value', () => {
-  const fig = figures.desktop;
-  const fur = furs.desktop;
+  const fig = createFigure({ skeleton, tier: 'desktop' });
+  const growing = dressSteps({ figure: fig, tier: 'desktop', rooms: [0, 1000] });
+  let step = growing.next();
+  while (!step.done) step = growing.next();
+  const dress = step.value;
+  const { material: strands } = dress.strands;
   const none = fig.atlas.none;
   assert.ok(none instanceof DataTexture);
   assert.deepEqual([none.image.width, none.image.height, Array.from(none.image.data)], [1, 1, [0, 0, 0, 0]], 'one texel with no cover');
   assert.equal(fig.atlas.uniform.value, none);
-  assert.equal(fig.atlas.calm.value, CALM);
+  assert.equal(figures.desktop.atlas.calm.value, CALM);
   assert.ok(CALM > 0 && CALM <= 1);
+  assert.equal(fig.atlas.calm.value, 1, 'dressed, the hair painted on her skin gives way to the strands');
   // both programs read the same uniform object, and have it from their first compile
   const coat = { uniforms: {}, vertexShader: ShaderLib.standard.vertexShader, fragmentShader: ShaderLib.standard.fragmentShader };
   fig.materials[0].onBeforeCompile(coat);
-  const hair = { uniforms: {}, vertexShader: ShaderLib.standard.vertexShader, fragmentShader: ShaderLib.standard.fragmentShader };
-  fur.material.onBeforeCompile(hair);
+  const hair = { uniforms: { ...strands.uniforms }, vertexShader: strands.vertexShader, fragmentShader: strands.fragmentShader };
+  strands.onBeforeCompile(hair, { toneMapping: ACESFilmicToneMapping });
   assert.equal(coat.uniforms.uDogAtlas, fig.atlas.uniform);
   assert.equal(hair.uniforms.uDogAtlas, fig.atlas.uniform);
   assert.equal(coat.uniforms.uDogCalm, fig.atlas.calm);
   assert.ok(coat.vertexShader.includes('vDogUv = uv'));
-  assert.ok(coat.fragmentShader.includes('texture2D( uDogAtlas, vDogUv )'));
+  // her skin shows between hairs only and wears the coat blurred: the level is that of the atlas' own size
+  assert.ok(coat.fragmentShader.includes('textureLod( uDogAtlas, vDogUv,'));
   // the cover is the atlas' alpha, and nothing where there is no chart; with no cover every term of the baked coat is nought
   assert.ok(/float dogCover = smoothstep\( [\d.]+, [\d.]+, dogA\.a \) \* step\( [\d.]+, max\( vDogUv\.x, vDogUv\.y \) \);/.test(coat.fragmentShader));
   assert.ok(coat.fragmentShader.includes('dogC += ( dogA.rgb - dogC ) * dogCover'));
@@ -297,21 +302,23 @@ test('with no atlas she looks as before: an empty texture stands in from the fir
   // the collar is drawn after the baked coat is read and never takes it
   const band = coat.fragmentShader.indexOf(`vDogLook.x > ${(PART.plain + 0.5).toFixed(1)}`);
   assert.ok(band > coat.fragmentShader.indexOf('dogCalm = uDogCalm * dogCover') && band < coat.fragmentShader.indexOf('if ( ! dogEye ) dogC +='));
-  assert.ok(hair.vertexShader.includes('textureLod( uDogAtlas, furCoat.xy'));
-  // the colour is swapped in the vertex shader, before the card's own colour reaches the strands: the hair's fragment shader is the one it had
-  assert.ok(hair.vertexShader.includes('vColor.rgb += ( furA.rgb * furCoat.z'));
+  // a strand reads it once, at its root, in the vertex shader, and not at all from the texture of one texel that stands in for it
+  assert.ok(hair.vertexShader.includes('textureLod( uDogAtlas, uv,'));
+  assert.ok(hair.vertexShader.includes('step( 1.5, float( textureSize( uDogAtlas, 0 ).x ) )'));
   assert.ok(!hair.fragmentShader.includes('uDogAtlas'));
   for (const text of [coat.vertexShader, coat.fragmentShader, hair.vertexShader, hair.fragmentShader]) assert.ok(!/NaN|undefined|Infinity/.test(text));
   // handing the atlas in changes a value and nothing else: no material is marked for a new program
-  const versions = [fig.materials[0].version, fur.material.version];
+  const versions = [fig.materials[0].version, strands.version];
   const atlas = new DataTexture(new Uint8Array(4 * 4 * 4).fill(255), 4, 4);
   fig.setAtlas(atlas);
   assert.equal(fig.atlas.uniform.value, atlas);
   assert.equal(hair.uniforms.uDogAtlas.value, atlas, 'the hair reads it in the same instant');
   fig.setAtlas(null);
   assert.equal(fig.atlas.uniform.value, none);
-  assert.deepEqual([fig.materials[0].version, fur.material.version], versions);
+  assert.deepEqual([fig.materials[0].version, strands.version], versions);
   atlas.dispose();
+  dress.dispose();
+  fig.dispose();
 });
 
 test('under node nothing is loaded and nothing is asked for', async () => {
@@ -328,63 +335,9 @@ test('under node nothing is loaded and nothing is asked for', async () => {
   fig.dispose();
 });
 
-test('every hair card reads the atlas at its root: inside the chart of the triangle it grows from, whiskers nowhere', (ctx) => {
-  for (const tier of TIERS) {
-    const fig = figures[tier];
-    const fur = furs[tier];
-    const g = fig.mesh.geometry;
-    const UV = g.attributes.uv.array;
-    const I = g.index.array;
-    const coat = fur.mesh.geometry.attributes.furCoat;
-    assert.equal(coat.itemSize, 4);
-    assert.equal(coat.count, fur.mesh.geometry.attributes.position.count);
-    const n = fur.roots.tri.length;
-    assert.equal(n, fur.counts.cards);
-    let charted = 0;
-    let bare = 0;
-    for (let i = 0; i < n; i++) {
-      const t = fur.roots.tri[i];
-      const c = fig.layout.chart[t];
-      const u = fur.roots.uv[i * 2] * B;
-      const v = fur.roots.uv[i * 2 + 1] * B;
-      const isNone = Math.abs(u - ATLAS.none[0] * B) < 1e-3 && Math.abs(v - ATLAS.none[1] * B) < 1e-3;
-      if (c < 0) {
-        assert.ok(isNone, 'a root on skin with no chart reads the empty corner');
-        bare++;
-        continue;
-      }
-      if (isNone) {
-        // a whisker keeps its own white
-        bare++;
-        continue;
-      }
-      charted++;
-      const r = chartRect(c);
-      assert.ok(u >= r.x && u <= r.x + r.w && v >= r.y && v <= r.y + r.h, `${tier}: a root outside the chart ${CHARTS[c]}`);
-      // inside its own triangle in the atlas
-      const a = [UV[I[t * 3] * 2] * B, UV[I[t * 3] * 2 + 1] * B], b = [UV[I[t * 3 + 1] * 2] * B, UV[I[t * 3 + 1] * 2 + 1] * B], d = [UV[I[t * 3 + 2] * 2] * B, UV[I[t * 3 + 2] * 2 + 1] * B];
-      const det = (b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1]);
-      const l1 = ((u - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (v - a[1])) / det;
-      const l2 = ((b[0] - a[0]) * (v - a[1]) - (u - a[0]) * (b[1] - a[1])) / det;
-      assert.ok(l1 > -1e-3 && l2 > -1e-3 && l1 + l2 < 1 + 1e-3, `${tier}: a root outside its triangle`);
-    }
-    const drawn = n - fur.counts.zones.whisker;
-    assert.ok(charted / drawn > 0.9, `${tier}: ${charted} of ${drawn} cards of the coat read the atlas`);
-    // every vertex of a card carries the card's root, its shade and its frost
-    const A = coat.array;
-    const pos = fur.mesh.geometry.attributes.furRoot.array;
-    for (let v = 1; v < coat.count; v++) {
-      const same = pos[v * 3] === pos[v * 3 - 3] && pos[v * 3 + 1] === pos[v * 3 - 2] && pos[v * 3 + 2] === pos[v * 3 - 1];
-      if (same) for (let k = 0; k < 4; k++) assert.equal(A[v * 4 + k], A[v * 4 - 4 + k]);
-      assert.ok(A[v * 4 + 2] > 0 && A[v * 4 + 2] <= 1 && A[v * 4 + 3] >= 0 && A[v * 4 + 3] <= 1);
-    }
-    ctx.diagnostic(`${tier}: ${charted} of ${n} cards read the atlas at their root, ${bare} keep the painted colour`);
-  }
-});
-
 test('the layout costs nothing a frame: a pose and an update allocate nothing', (ctx) => {
   const fig = figures.desktop;
-  const fur = furs.desktop;
+  const breeze = createBreeze(skeleton);
   const pose = createPose(skeleton);
   setPose(skeleton, POSES.stand, pose);
   const world = new Matrix4().elements;
@@ -394,7 +347,7 @@ test('the layout costs nothing a frame: a pose and an update allocate nothing', 
   const run = () => {
     for (let i = 0; i < N; i++) {
       fig.setPose(pose);
-      fur.update(DT, pose, world, null, i);
+      breeze.update(DT, pose, world, null, i);
     }
   };
   run();
@@ -407,12 +360,8 @@ test('the layout costs nothing a frame: a pose and an update allocate nothing', 
   }
   ctx.diagnostic(`a pose and a coat update: ${bytes.toFixed(2)} bytes of heap a frame`);
   assert.ok(bytes < 2, `${bytes.toFixed(2)} bytes a frame`);
-  // one texture more and nothing else: the same two materials, the same draw calls
+  // one texture more and nothing else: the same material, the same draw call
   assert.equal(fig.materials.length, 1);
-  assert.equal(fur.materials.length, 1);
-  assert.equal(fur.counts.drawCalls, 1);
-  assert.equal(fur.counts.programs, 1);
-  fur.reset();
 });
 
 test('the same function as shader text: every chart, the tables of the page, nothing left open', () => {
