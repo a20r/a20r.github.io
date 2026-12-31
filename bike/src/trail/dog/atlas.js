@@ -9,7 +9,7 @@ export const ATLAS = {
   size: { desktop: 1024, phone: 1024, low: 512 },
   pad: 8, // clear texels between two charts at the base size: four mip levels down they still do not mix
   none: [4 / 1024, 4 / 1024], // a surface with no chart samples the middle of a block that the bake leaves transparent
-  cardLod: 3, // the level a hair card reads its root at on the base size, one less on the half size: the mean of a patch as wide as the padding
+  cardLod: 3, // the level the skin under the strands reads at on the base size, one less on the half size: the mean of a patch as wide as the padding
   file: (size) => `coat-${size}.webp`, // the image beside the dog modules, baked from reference photographs of the dog
 };
 
@@ -306,7 +306,7 @@ export function chartRect(chart) {
   return { x: place[0], y: place[1], w: (map.box[2] - map.box[0]) * k, h: (map.box[3] - map.box[1]) * k, density, texelsPerMm: [density * map.range[0], density * map.range[1]] };
 }
 
-const SURFACES = ['head', 'body', 'earR', 'earL', 'eyeR', 'eyeL', 'tongue', 'teeth', 'collar'];
+export const SURFACES = ['head', 'body', 'earR', 'earL', 'eyeR', 'eyeL', 'tongue', 'teeth', 'collar'];
 const COAT = new Float64Array(5);
 
 // The surface name of every triangle of a shape, from the order its parts are written in.

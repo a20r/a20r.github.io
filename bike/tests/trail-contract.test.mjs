@@ -726,6 +726,16 @@ test('trail contract: the textures, the atmosphere and the foliage have their in
   functions(env.atmosphere, ['attach', 'detach', 'prepare', 'update', 'apply', 'counts', 'dispose'], 'atmosphere');
   assert.ok(env.atmosphere.group.isObject3D);
   assert.equal(typeof env.atmosphere.look, 'object');
+  // the least sun a material keeps under the canopy, whole or as much of it as the material says, first hung and hung again
+  const plain = new THREE.MeshStandardMaterial();
+  const shaded = new THREE.MeshStandardMaterial({ userData: { shaded: 0.5 } });
+  for (const least of [0.4, 0.2]) {
+    for (const material of [plain, shaded]) env.atmosphere.attach(material, { minSun: least });
+    assert.equal(plain.onBeforeCompile.trail.floor.value, least);
+    assert.equal(shaded.onBeforeCompile.trail.floor.value, least * 0.5);
+  }
+  for (const material of [plain, shaded]) env.atmosphere.detach(material);
+  assert.equal(shaded.onBeforeCompile.trail, undefined);
   assert.ok(env.foliage.material().isMaterial && env.foliage.card().isBufferGeometry);
   env.foliage.dispose();
   env.atmosphere.dispose();

@@ -1,6 +1,6 @@
-// The two images of Fiona's baked coat, as files: each holds picture data in the layout's size and nothing else, and the text of
-// her modules says of their source only what it may. And the loader that fetches one: when it asks, when it asks again, what a build
-// that is given up leaves behind.
+// The files that lie beside Fiona's modules: the two images of her baked coat hold picture data in the layout's size and nothing else, the file of
+// her head holds the numbers of its strands and nothing else, and the text of her modules says of their source only what it may. And the loader
+// that fetches a coat: when it asks, when it asks again, what a build that is given up leaves behind.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,6 +14,8 @@ const THREE = await import(`${vendor}three.module.js`);
 const { ATLAS } = await import('../src/trail/dog/atlas.js');
 const { createCourse } = await import('../src/trail/course.js');
 const { dogSteps } = await import('../src/trail/dog.js');
+const { HEAD, parseHead, unpack } = await import('../src/trail/dog/strand-head.js');
+const { readFace } = await import('../src/trail/dog/face.js');
 
 const DOG = new URL('../src/trail/dog/', import.meta.url);
 // bytes: more than this and a file has been written without compression or holds something else beside the coat
@@ -69,9 +71,41 @@ test('the baked coat files hold picture data only: colour, cover and the header 
     const text = bytes.toString('latin1');
     for (const mark of ['Exif', 'http', '<x:', 'ICC_PROFILE', 'acsp', 'XML:']) assert.ok(!text.includes(mark), `${file} holds "${mark}"`);
   }
-  // and beside her modules lie the two coats and no other image
+  // and beside her modules lie the two coats, the two files of her head and nothing else
   const others = readdirSync(DOG).filter((name) => !name.endsWith('.js'));
-  assert.deepEqual(others.sort(), sizes.map((size) => ATLAS.file(size)).sort());
+  assert.deepEqual(others.sort(), [...sizes.map((size) => ATLAS.file(size)), HEAD.file, HEAD.meta].sort());
+});
+
+test('the file of her head holds numbers only: strands, the skin under them, her face, from its first byte to its last', async () => {
+  const packed = readFileSync(new URL(HEAD.file, DOG));
+  if (packed[0] === 0x1f && packed[1] === 0x8b) {
+    // a gzip header can carry a name, a remark and an extra field: this one has none of them
+    assert.equal(packed[2], 8);
+    assert.equal(packed[3], 0, `flags ${packed[3].toString(2)}`);
+  }
+  const bytes = await unpack(packed);
+  const file = parseHead(bytes);
+  // the blocks of the format, one after the other, are the whole file: nothing lies between them or behind them
+  const fill = (n) => (n + 3) & ~3;
+  const { count: n, version } = file;
+  const { vertices: v, triangles: t } = file.skin;
+  const strands = [6, 2, 2, 1, 1, 1, 3, 1, 1, 3, ...(version > 1 ? [1, 1] : [])].reduce((sum, size) => sum + fill(n * size), 0);
+  const skin = [6, 3, 1, 1, ...(version > 2 ? [3] : [])].reduce((sum, size) => sum + fill(v * size), 0) + fill(t * 6);
+  const face = file.extra ? readFace(file.extra) : null;
+  assert.ok(!file.extra || face, 'what follows the skin is her face');
+  assert.equal(16 + strands + skin + (face ? face.bytes : 0), bytes.length);
+  // the numbers that go with it: names of measures, one word for the unit and one line on the axes, and else numbers
+  const meta = JSON.parse(readFileSync(new URL(HEAD.meta, DOG), 'utf8'));
+  const words = [];
+  const walk = (x, name) => {
+    if (typeof x === 'number') assert.ok(Number.isFinite(x), name);
+    else if (x && typeof x === 'object') for (const [key, value] of Object.entries(x)) walk(value, Array.isArray(x) ? name : key);
+    else words.push([name, x]);
+  };
+  walk(meta, 'meta');
+  assert.deepEqual(words.map(([name]) => name).sort(), ['frame', 'unit']);
+  assert.equal(meta.unit, 'eye spacing');
+  assert.match(meta.frame, /^x forward, y up, z her right, origin midway between the eyes$/);
 });
 
 test('her modules and their tests say of the coat\'s source that it was baked from reference photographs of the dog, and no more', () => {
@@ -82,7 +116,7 @@ test('her modules and their tests say of the coat\'s source that it was baked fr
     ...readdirSync(DOG).filter((name) => name.endsWith('.js')).map((name) => new URL(name, DOG)),
     ...readdirSync(tests).filter((name) => /^trail-dog-.*\.mjs$/.test(name)).map((name) => new URL(name, tests)),
   ].filter((url) => fileURLToPath(url) !== here);
-  assert.ok(files.length >= 13);
+  assert.ok(files.length >= 24);
   const said = 'baked from reference photographs of the dog';
   let mentions = 0;
   for (const url of files) {

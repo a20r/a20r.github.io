@@ -1,4 +1,4 @@
-// Owner: fiona gait. Her flesh, in the vertex shader of everything that is skinned to her bones (skin, pelt, hair): a limb's skin rides over
+// Owner: fiona gait. Her flesh, in the vertex shader of everything that is skinned to her bones (skin, strands): a limb's skin rides over
 // the ribs and the loin instead of passing through them, and the big muscle bodies swell as they work. No texture, no draw call, no program:
 // a few lines in the programs that are there, and one uniform of twelve numbers (skeleton.js pose.flesh).
 

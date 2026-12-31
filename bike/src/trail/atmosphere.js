@@ -835,13 +835,20 @@ export function createAtmosphere(env) {
     uniforms, look, group, sun,
     // Multiplies the sun of a lit material by the cookie and tints its fog on the sun's side; unlit materials need neither.
     // options.minSun: the least sun the material keeps in canopy shade. Attach first, draw after: a material drawn before it is hooked compiles twice.
+    // A material that lights itself (the dog's strands, in the vertex stage) says so with userData.takeSun and is handed the shade instead; one that
+    // keeps only a share of that least sun says how much with userData.shaded.
     attach(material, options = {}) {
-      if (!isLit(material)) return;
       const minSun = options.minSun === undefined ? 0 : options.minSun;
+      const take = material && material.userData && material.userData.takeSun;
+      if (take) {
+        take(sun, minSun, uniforms.uSunDir);
+        return;
+      }
+      if (!isLit(material)) return;
       const was = material.onBeforeCompile && material.onBeforeCompile.trail;
       if (was && was.owner === id) {
         // hooked already: only the floor can change, and that is a uniform
-        if (options.minSun !== undefined) was.floor.value = minSun;
+        if (options.minSun !== undefined) was.floor.value = minSun * (material.userData.shaded === undefined ? 1 : material.userData.shaded);
         return;
       }
       // a hook left by another atmosphere carries that one's uniforms
@@ -849,7 +856,7 @@ export function createAtmosphere(env) {
       const compile = material.onBeforeCompile;
       const key = material.customProgramCacheKey;
       const hadKey = own(material, 'customProgramCacheKey');
-      const floor = { value: minSun };
+      const floor = { value: minSun * (material.userData.shaded === undefined ? 1 : material.userData.shaded) };
       const hook = function (shader, r) {
         compile.call(this, shader, r);
         patch(shader, floor, this);
@@ -871,6 +878,7 @@ export function createAtmosphere(env) {
     },
     // Undoes attach. The programs the hooked material compiled stay with the renderer until the material is disposed.
     detach(material) {
+      if (material && material.userData && material.userData.takeSun) material.userData.takeSun(null);
       const info = material && material.onBeforeCompile && material.onBeforeCompile.trail;
       if (info) restore(material, info);
     },
