@@ -18,6 +18,7 @@ import { createPose } from '../src/trail/pose.js';
 import { buildScatter, eachCollider } from '../src/trail/scatter.js';
 import { evaluate } from '../src/trail/shots.js';
 import { createFollow, MODES, GOALS, LOOKS, EVENTS, AVOID, TUNE } from '../src/trail/dog/follow.js';
+import { FOLLOW } from '../src/trail/dog/gait.js';
 
 const SLOW = process.env.TRAIL_SLOW === '1' ? false : 'set TRAIL_SLOW=1 to run';
 const DT = 1 / 60;
@@ -600,6 +601,82 @@ test('trail dog follow: she goes round a point she is to keep clear of, and sits
     }
     assert.ok(up > 600, `she looks up at the rider or at the camera ${up} frames of 1200`);
   }
+});
+
+test('trail dog follow: she crosses to the camera at a stop only when she comes to a stand behind the bike, and walks over; where it stops short she sits on the side she is on', (t) => {
+  const p = [0, 0, 0];
+  const told = [];
+  // the bike slows by this many m/s^2 with her on its right and the camera on its left, and the side she is to sit on; she has the numbers the page gives her
+  for (const [brake, side] of [[3, -1], [4, -1], [8, 1], [10, 1], [14, 1]]) {
+    const at = { s: 100, speed: 6 };
+    const w = scripted(() => at, { tune: { ...FOLLOW, ...PLAIN } });
+    w.dog.setSlot({ gap: TUNE.gap, side: 0.45, wander: false });
+    w.run(3, () => (at.s += at.speed * DT));
+    w.dog.setSlot({ gap: TUNE.gap, side: 0.45 });
+    let aside = 0;
+    let steps = 0;
+    let stopped = 0;
+    let sat = 0;
+    let last = [w.st.x, w.st.z];
+    w.run(12, () => {
+      at.speed = Math.max(at.speed - brake * DT, 0);
+      at.s += at.speed * DT;
+      course.toWorld(at.s + 1, -3, p);
+      w.dog.setAvoid(0, p[0], p[1] + 1.2, p[2], 0.8);
+      const [dx, dz] = [w.st.x - last[0], w.st.z - last[1]];
+      last = [w.st.x, w.st.z];
+      const v = Math.hypot(dx, dz) / DT;
+      // her speed across the way she faces, and strides a second at a walk beside the standing bike
+      aside = Math.max(aside, Math.abs(dx * Math.sin(w.st.heading) + dz * Math.cos(w.st.heading)) / DT);
+      if (!at.speed && w.st.mode === 'walk' && v > 0.4 && v < 0.8) steps = Math.max(steps, w.st.cadence);
+      if (!at.speed && !stopped) stopped = w.time;
+      if (w.st.mode === 'sit' && !sat) sat = w.time - stopped;
+    });
+    const what = `the bike slowing by ${brake} m/s^2`;
+    assert.equal(w.st.mode, 'sit', what);
+    assert.equal(Math.sign(w.st.d), side, `${what}: she sits at ${w.st.d.toFixed(2)} m`);
+    assert.ok(aside < 0.7, `${what}: ${aside.toFixed(2)} m/s sideways`);
+    // she neither shuffles over there a hand's breadth at a time nor patters
+    assert.ok(sat < 3.2, `${what}: she sits ${sat.toFixed(1)} s after it stands`);
+    assert.ok(steps < 2.05, `${what}: ${steps.toFixed(2)} strides a second at a walk`);
+    told.push(`${brake} m/s^2: ${aside.toFixed(2)} m/s sideways and ${steps.toFixed(2)} strides/s at the most, sits after ${sat.toFixed(1)} s`);
+  }
+  t.diagnostic(told.join('; '));
+});
+
+test('trail dog follow: turned across the trail she walks forward, and her stride does not run back where that takes her a little back along it', (t) => {
+  const p = [0, 0, 0];
+  let across = 0;
+  let under = 0;
+  // stops from 3 to 8 m/s, slowing by 3 to 6 m/s^2, with the camera on the far side of the bike from her
+  for (let speed = 3; speed <= 8; speed++) {
+    for (let brake = 3; brake <= 6; brake++) {
+      const at = { s: 100, speed };
+      const w = scripted(() => at, { tune: { ...FOLLOW, ...PLAIN } });
+      w.dog.setSlot({ gap: TUNE.gap, side: 0.45, wander: false });
+      w.run(3, () => (at.s += at.speed * DT));
+      w.dog.setSlot({ gap: TUNE.gap, side: 0.45 });
+      let phase = w.st.phase;
+      let s = w.st.s;
+      w.run(8, () => {
+        at.speed = Math.max(at.speed - brake * DT, 0);
+        at.s += at.speed * DT;
+        course.toWorld(at.s + 1, -3, p);
+        w.dog.setAvoid(0, p[0], p[1] + 1.2, p[2], 0.8);
+        const turn = w.st.phase - phase - Math.round(w.st.phase - phase);
+        // forward by where she faces, and back along the trail
+        if (w.st.speed > 0.1) {
+          if (w.st.s < s) under++;
+          across++;
+          assert.ok(turn >= 0, `from ${speed} m/s by ${brake} m/s^2: her stride runs back by ${(-turn).toFixed(3)} at ${w.st.speed.toFixed(2)} m/s forward`);
+        }
+        phase = w.st.phase;
+        s = w.st.s;
+      });
+    }
+  }
+  assert.ok(under > 20, `only ${under} frames of ${across} take her back along the trail`);
+  t.diagnostic(`${under} of ${across} frames take her back along the trail as she walks forward`);
 });
 
 test('trail dog follow: frame times from 1/120 s to a hitch of 0.25 s give the same run within a stride, with no jump', (t) => {

@@ -19,6 +19,8 @@ export const HEAD = {
   fit: [262, 0.22],
   still: 2e-5, // m, less than this of a smile is none
   // the inner end of her right brow, how far the hair there goes when she raises it, and how wide about it (eye spacings)
+  // what of her head keeps the light off her throat, as two balls: middle and radius (eye spacings)
+  over: [[0.12, -0.52, 0, 0.46], [-0.55, -0.42, 0, 0.62]],
   brow: { at: [0.074, 0.262, 0.25], up: [-0.015, 0.047, -0.007], wide: 0.12 },
   // between these heights (eye spacings) an ear's strands change over from its first bone to its second
   ear: [-0.2, -0.75],
@@ -38,7 +40,7 @@ export const HEAD = {
 };
 
 const LEN = [0.005, 0.2]; // what a length byte spans, eye spacings, by ratios
-const WID = [0.0015, 0.03];
+const WID = [0.0005, 0.03];
 const RAD = Math.PI / 180;
 
 // The bytes of a file that may be gzipped. A browser without the decompressor can still read a raw file.
@@ -336,6 +338,12 @@ export function browOf(meta) {
     up: [unit * (c * up[0] - s * up[1]), unit * (s * up[0] + c * up[1]), unit * up[2]],
     fade: 0.5 / (wide * unit) ** 2,
   };
+}
+
+// The balls of HEAD.over in the bind space: x, y, z, radius of each.
+export function overOf(meta) {
+  const { c, s, at, unit } = headPlace(meta);
+  return HEAD.over.map(([x, y, z, r]) => [at[0] + unit * (c * x - s * y), at[1] + unit * (s * x + c * y), at[2] + unit * z, unit * r]);
 }
 
 // How many layers of strands lie on the skin about a place: the area of the strands over that of the skin in cells of a tenth of an eye spacing

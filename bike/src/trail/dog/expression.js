@@ -84,7 +84,7 @@ export function* expressionSteps({ file, meta, figure, strands, seed = 1 }) {
     back.copy(group.matrixWorld).invert();
     if (look) {
       point.set(look[0], look[1], look[2]).applyMatrix4(back).toArray(aim);
-      const eye = gaze.step(h, aim, what);
+      const eye = gaze.step(h, aim, what, group.matrixWorld.elements);
       told.gaze = eye.gaze;
       told.near = eye.near;
       told.pupil = eye.pupil;

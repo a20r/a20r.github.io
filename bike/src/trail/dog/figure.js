@@ -1,8 +1,8 @@
 // Owner: fiona look. Fiona as one skinned mesh in one material: the bones of skeleton.js, the surfaces of shape.js, her coat painted
 // per pixel from where each point lay in the bind pose, so the patches keep soft hairy edges at any size and stay put as she moves.
 
-import { Bone, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, DataTexture, Group, LinearFilter, MeshStandardMaterial, RGBAFormat, SRGBColorSpace, Skeleton, SkinnedMesh, UnsignedByteType, Vector2 } from 'three';
-import { buildShapeSteps, collarRing, eyeBall, eyeFrame, COLLAR, DARK_MOST, EYE, FRINGE, LIN, PART, STREAK, TONES } from './shape.js';
+import { Bone, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, DataTexture, Group, LinearFilter, MeshStandardMaterial, NoBlending, RGBAFormat, SRGBColorSpace, Skeleton, SkinnedMesh, UnsignedByteType, Vector2 } from 'three';
+import { buildShapeSteps, collarRing, eyeBall, eyeFrame, COLLAR, DARK_MOST, EYE, FOLD, FRINGE, LIN, PART, STREAK, TONES } from './shape.js';
 import { atlasFrame, layoutSteps, ATLAS } from './atlas.js';
 import { FLESH_PARS, FLESH_VERTEX, fleshUniform } from './flesh.js';
 import { tinted } from './tint.js';
@@ -18,15 +18,18 @@ const EAR_SHEEN = [0.018, 0.25];
 
 const f = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(+x.toFixed(6)));
 const v3 = (a) => `vec3( ${a.map(f).join(', ')} )`;
+const v2 = (a) => `vec2( ${a.map(f).join(', ')} )`;
 
 const PARS = `
 uniform vec2 uDogLids;
 uniform sampler2D uDogAtlas;
 uniform float uDogCalm;
+uniform float uDogBare;
 varying vec2 vDogUv;
 varying vec4 vDogLook;
 varying vec3 vDogBind;
 varying vec3 vDogFlow;
+varying vec3 vDogLie; // the same, as the lens sees it
 float dogHash( vec3 p ) {
 	p = fract( p * 0.3183099 + 0.1 );
 	p *= 17.0;
@@ -58,6 +61,7 @@ float dogCatch = 0.0;
 float dogCalm = 0.0;
 float dogFur = 1.0;
 float dogRough = 0.9;
+float dogMetal = 0.0;
 `;
 
 // The coat as shader text: the layers of shape.js in order, each a union of ellipsoids less its cuts, its border moved by noise.
@@ -74,6 +78,7 @@ function coatText(coat) {
 	vec3 dogC = ${v3(LIN.white)};
 	dogRough = ${f(TONES.white.r)};
 	dogFur = 1.0;
+	float dogOwn = 0.0;
 	float dogD;
 	float dogK;
 	vec3 furF = normalize( vDogFlow + vec3( 1e-5 ) );
@@ -98,6 +103,7 @@ function coatText(coat) {
     }
     if (l.a !== 1) text += `\tdogK *= ${f(l.a)};\n`;
     text += `\tdogC = mix( dogC, ${v3(LIN[l.tone])}, dogK );\n\tdogRough = mix( dogRough, ${f(t.r)}, dogK );\n\tdogFur = mix( dogFur, ${f(t.f)}, dogK );\n`;
+    if (l.own) text += '\tdogOwn = mix( dogOwn, 1.0, dogK );\n';
   }
   return text;
 }
@@ -134,8 +140,8 @@ function eyeText(skeleton) {
 `;
 }
 
-// The collar's band round its ring: a pale ribbon, a row of suns, each a golden disc in a wheel of twelve
-// curling flames; smaller than a few pixels a sun goes to a warm dot. shape.js collarAt is its twin.
+// The collar's band round its ring: black webbing, the yellow ribbon on it and its row of suns, and behind her on her right the hair that covers it.
+// shape.js collarAt is its twin.
 function collarText(skeleton) {
   const ring = collarRing(skeleton);
   const k = COLLAR;
@@ -144,26 +150,42 @@ function collarText(skeleton) {
 		vec3 colQ = dogP - ${v3(ring.c)};
 		float colH = dot( colQ, ${v3(ring.a)} );
 		float colB = dot( colQ, ${v3(ring.b)} );
+		float colR = length( vec2( colB, dogP.z ) );
 		float colS = atan( dogP.z, colB ) / ${f(turn)};
-		float colX = ( colS - floor( colS + 0.5 ) ) * ${f(turn)} * length( vec2( colB, dogP.z ) );
-		float colRho = length( vec2( colX, colH ) ) / ${f(k.emblem)};
-		float colE = dogPx / ${f(k.emblem)};
-		float colCurl = cos( 12.0 * atan( colH, colX ) + 5.0 * ( colRho - 0.34 ) );
-		float colThr = - 0.5 + clamp( ( colRho - 0.34 ) / 0.66, 0.0, 1.0 );
-		float colWheel = 1.0 - smoothstep( 0.92 - colE, 1.0 + colE, colRho );
-		float colFlame = colWheel * smoothstep( colThr - 0.06 - 4.0 * colE, colThr + 0.06 + 4.0 * colE, colCurl );
-		float colInner = colWheel * smoothstep( colThr + 0.34 - 4.0 * colE, colThr + 0.46 + 4.0 * colE, colCurl );
-		float colDisc = 1.0 - smoothstep( 0.34 - colE, 0.34 + colE, colRho );
-		float colRim = colDisc * smoothstep( 0.26 - colE, 0.3 + colE, colRho );
-		vec3 colC = mix( ${v3(LIN.collar)}, ${v3(LIN.line)}, colFlame );
-		colC = mix( colC, mix( ${v3(LIN.scroll)}, ${v3(LIN.flame)}, 1.0 - smoothstep( 0.4, 0.7, colRho ) ), colInner );
-		colC = mix( colC, ${v3(LIN.sun)}, colDisc );
-		colC = mix( colC, ${v3(LIN.line)}, colRim );
-		vec3 colFar = mix( ${v3(LIN.collar)}, ${v3(LIN.sun.map((c, i) => c * 0.6 + LIN.flame[i] * 0.4))}, 0.62 * ( 1.0 - smoothstep( 0.55, 1.05, colRho ) ) );
-		colC = mix( colFar, colC, 1.0 - smoothstep( 0.2, 0.55, colE ) );
+		vec2 colU = vec2( ( colS - floor( colS + 0.5 ) ) * ${f(turn)} * colR, colH ) / ${v2(k.emblem)};
+		float colRho = length( colU );
+		// seen along the band a pixel is long and narrow: the mean of the two
+		float colE = sqrt( length( dFdx( dogP ) ) * length( dFdy( dogP ) ) ) / ${f(k.emblem[1])};
+		float colClose = 1.0 - smoothstep( 0.0002, 0.0005, dogPx );
+		float colWeave = colClose * sin( ${f(2 * Math.PI * 17)} * colS ) * sin( ${f((2 * Math.PI) / 0.0011)} * colH );
+		float colWide = max( colRho, 0.15 ) * ${f((2 * Math.PI) / k.flames)};
+		float colTurn = ( atan( colU.y, colU.x ) + 1.1 * ( colRho - 0.5 ) ) * ${f(k.flames / (2 * Math.PI))};
+		float colAcross = ( colTurn - floor( colTurn + 0.5 ) ) * colWide;
+		float colBeside = ( fract( colTurn ) - 0.5 ) * colWide;
+		float colLine = min( abs( length( vec2( colRho - 0.79, colAcross + 0.04 ) ) - 0.14 ) - 0.056, max( abs( colAcross - 0.12 ) - 0.048, abs( colRho - 0.48 ) - 0.3 ) );
+		colLine = min( colLine, min( abs( length( vec2( colRho - 0.5, colBeside ) ) - 0.085 ) - 0.04, abs( colRho - 0.2 ) - 0.065 ) ) + 0.03 * colWeave;
+		vec3 colC = mix( ${v3(LIN.collar)}, ${v3(LIN.sun.map((c, i) => c * 0.4 + LIN.flame[i] * 0.6))}, 1.0 - smoothstep( 0.86 - colE, 0.95 + colE, colRho + 0.03 * colWeave ) );
+		colC = mix( colC, ${v3(LIN.line)}, 1.0 - smoothstep( - 0.02 - 0.7 * colE, 0.02 + 0.7 * colE, colLine ) );
+		vec3 colFar = mix( ${v3(LIN.collar)}, ${v3(LIN.line.map((c, i) => c * 0.58 + LIN.sun[i] * 0.25 + LIN.flame[i] * 0.17))}, 1.0 - smoothstep( 0.72, 1.08, colRho ) );
+		colC = mix( colFar, colC, 1.0 - smoothstep( 0.05, 0.2, colE ) );
+		// a pixel's width across the band: on the band's own thin edge it is next to none, whatever lies beside it
+		float colSoft = 0.5 * fwidth( colH ) + 1.0e-6;
+		colC *= ( 1.0 + 0.12 * colWeave ) * ( 1.0 - 0.35 * smoothstep( ${f(k.ribbon - 0.0012)}, ${f(k.ribbon - 0.0002)}, abs( colH ) ) );
+		colC = mix( ${v3(LIN.webbing)} * ( 1.0 + 0.6 * colClose * sin( ${f(2 * Math.PI * 14)} * colS ) ), colC, 1.0 - smoothstep( ${f(k.ribbon)} - colSoft, ${f(k.ribbon)} + colSoft, abs( colH ) ) );
+		float colHair = ( 1.0 - smoothstep( ${f(k.cover.behind[1])}, ${f(k.cover.behind[0])}, colB / colR ) ) * smoothstep( ${f(k.cover.side[0])}, ${f(k.cover.side[1])}, dogP.z );
+		float colAt = colH + ${f(k.cover.ragged)} * sin( 23.0 * colS ) * sin( 9.0 * colS );
+		float colOpen = ${f(k.half + 2 * k.cover.ragged)} * ( 1.0 - colHair );
+		colC = mix( ${v3(LIN.black)}, colC, smoothstep( ${f(-k.cover.ragged)}, ${f(k.cover.ragged)}, colAt + colOpen - ${f(k.cover.black)} * colHair ) );
+		colC = mix( colC, ${v3(LIN.white.map((c) => c * k.cover.shade))}, smoothstep( ${f(-k.cover.ragged)}, ${f(k.cover.ragged)}, colAt - colOpen - ${f(k.cover.black - k.cover.ragged)} * colHair ) );
 		dogC = colC * vDogLook.w;
 		dogRough = ${f(TONES.collar.r)};
 		dogFur = 0.0;
+		// its buckle and its ring
+		if ( vDogLook.x > ${f(PART.band + 0.5)} ) {
+			dogC = vColor.rgb * vDogLook.w;
+			dogRough = vDogLook.z;
+			dogMetal = vDogLook.y;
+		}
 `;
 }
 
@@ -178,6 +200,9 @@ ${coatText(coat)}
 	dogA.rgb = min( dogA.rgb, dogA.r * vec3( 1.0, 1.02, 1.0 ) );
 	float dogCover = smoothstep( 0.06, 0.94, dogA.a ) * step( ${f((ATLAS.none[0] + ATLAS.pad / ATLAS.base) / 2)}, max( vDogUv.x, vDogUv.y ) );
 	dogCalm = uDogCalm * dogCover;
+	// but for the marks that lie over it, and those are as calm everywhere
+	dogCalm = max( dogCalm, uDogCalm * dogOwn );
+	dogCover *= 1.0 - dogOwn;
 	if ( vDogLook.x > ${f(PART.plain + 0.5)} ) {
 ${collarText(skeleton)}
 	} else if ( vDogLook.x > ${f(PART.eye + 0.5)} ) {
@@ -201,8 +226,9 @@ ${collarText(skeleton)}
 		// fill, the bare skin stays (the lips do not: fur lies over them when the mouth is shut)
 		if ( ! dogEye ) {
 			float dogLeather = ( 1.0 - dogFur ) * ( 1.0 - min( smoothstep( 0.02, 0.06, abs( dogRough - ${f(TONES.nose.r)} ) ), smoothstep( 0.015, 0.04, abs( dogRough - ${f(TONES.mouth.r)} ) ) ) );
-			dogCover *= 1.0 - dogLeather * smoothstep( 0.03, 0.12, dot( dogA.rgb - dogC, vec3( 0.3333 ) ) );
-			dogCalm = uDogCalm * dogCover;
+			float dogBare = 1.0 - dogLeather * smoothstep( 0.03, 0.12, dot( dogA.rgb - dogC, vec3( 0.3333 ) ) );
+			dogCover *= dogBare;
+			dogCalm *= dogBare;
 		}
 		// an ear's hair is black: the baked coat's sheen on it is kept as a quarter of itself, or the ear turns grey in the light
 		if ( vDogLook.x > 0.5 && ! dogEye ) {
@@ -287,13 +313,46 @@ export const SKYLIGHT = `
 	reflectedLight.indirectDiffuse += diffuseColor.rgb * ( dot( skyOn, vec3( 0.3333 ) ) * vec3( 1.12, 1.0, 0.78 ) - skyOn ) * smoothstep( 0.12, 0.45, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
 #endif
 `;
+// Between the strands of her black coat lies more of it: the skin there takes the sheen of the lights and of the sky as they do (strands.js), on the
+// same folds, and less of it, since it lies in their shade. Bare it would show as dark specks in the sun. How wide the sheen of a light is, how much
+// there is of it in the studio and on the trail, and how much of the sky's; and how many times that it is where fewer strands lie over it
+const SATIN = { wide: 0.25, sun: [0.36, 0.18], sky: [0.0062, 0.025], bare: { desktop: 1, phone: 1.4, low: 1.4 } };
+const SHEEN = `
+	vec3 dogSatin = vec3( 0.0 );
+#if NUM_DIR_LIGHTS > 0
+	if ( vDogLook.x < 0.5 && dogFur * dogCalm > 0.01 ) {
+		vec3 satinEye = normalize( vViewPosition );
+		vec3 satinLie = vDogLie - normal * dot( vDogLie, normal );
+		satinLie = normalize( normalize( satinLie + vec3( 1.0e-5 ) ) + normal * ( 0.07 + ${f(2 * FOLD.much)} * ( dogNoise( vDogBind / ${v3([FOLD.long, FOLD.wide, FOLD.wide])} ) - 0.5 ) ) );
+		float satinSum = 1.0e-4;
+		float satinShine = 0.0;
+		#pragma unroll_loop_start
+		for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+			{
+				vec3 way = directionalLights[ i ].direction;
+				float light = dot( directionalLights[ i ].color, vec3( 0.3333 ) ) * max( 0.0, dot( normal, way ) );
+				float off = ( dot( satinLie, way ) + dot( satinLie, satinEye ) + 0.055 ) * ${f(1 / SATIN.wide)};
+				satinSum += light;
+				satinShine += light * ( 0.055 + 0.945 * pow( 1.0 - sqrt( max( 0.0, 0.5 + 0.5 * dot( way, satinEye ) ) ), 5.0 ) ) * exp( - 0.5 * off * off );
+			}
+		}
+		#pragma unroll_loop_end
+		dogSatin = reflectedLight.directDiffuse / max( diffuseColor.rgb, vec3( 1.0e-3 ) ) * ( satinShine / satinSum );
+	#ifdef FOG_EXP2
+		dogSatin = uDogBare * ( dogSatin * ${f(SATIN.sun[1])} + radiance * ${f(SATIN.sky[1])} );
+	#else
+		dogSatin = uDogBare * ( dogSatin * ${f(SATIN.sun[0])} + radiance * ${f(SATIN.sky[0])} );
+	#endif
+	}
+#endif
+`;
 // Hair scatters what a smooth coat would mirror. Black hair gives back little of a warm sun and that little is cool, so it stays
 // black in full light and never turns brown; the nose's leather likewise.
 const MATTE = `
-	float dogDark = 1.0 - smoothstep( 0.01, 0.1, dot( diffuseColor.rgb, vec3( 0.3333 ) ) );
+	float dogDark = ( 1.0 - smoothstep( 0.01, 0.1, dot( diffuseColor.rgb, vec3( 0.3333 ) ) ) ) * step( vDogLook.x, ${f(PART.band + 0.5)} );
 	// an eye is wet, not a mirror: seen from the side it would show the sky as a blue glass ball
 	float dogEyePart = step( 1.5, vDogLook.x ) * step( vDogLook.x, 2.5 );
-	vec3 dogSheen = mix( mix( 1.0, 0.45, dogDark ), mix( 0.28, 0.36, dogDark ) * ( 1.0 - dogCalm ), dogFur ) * mix( vec3( 1.0 ), vec3( 0.6, 0.75, 1.0 ), dogDark * ( 1.0 - dogEyePart ) ) * ( 1.0 - 0.65 * dogEyePart );
+	vec3 dogSheen = mix( mix( 1.0, 0.45, dogDark ), mix( 0.28, 0.36, dogDark ) * ( 1.0 - dogCalm ), dogFur ) * mix( vec3( 1.0 ), vec3( 0.6, 0.75, 1.0 ), dogDark * ( 1.0 - dogEyePart ) ) * ( 1.0 - 0.65 * dogEyePart ) * ( abs( vDogLook.x - ${f(PART.band)} ) < 0.5 ? 0.4 : 1.0 );
 	reflectedLight.directSpecular *= dogSheen;
 	reflectedLight.indirectSpecular *= dogSheen;
 	// what the sun adds to black hair and to the nose leather is held under a dark grey: lit freely, the ears and the saddle turn
@@ -301,6 +360,17 @@ const MATTE = `
 	float dogHold = mix( 1.0, min( 1.0, ${f(DARK_MOST)} / max( dot( reflectedLight.directDiffuse + reflectedLight.directSpecular, vec3( 0.3333 ) ), 1.0e-5 ) ), dogDark * ( 1.0 - dogEyePart ) );
 	reflectedLight.directDiffuse *= dogHold;
 	reflectedLight.directSpecular *= dogHold;
+	reflectedLight.directSpecular += dogSatin * dogDark;
+`;
+// The trail's tone curve pulls what is bright toward white, and in the low sun there the collar's ribbon would turn to cream: it gives back a
+// little less light, and less blue than none, so that it stays a deep yellow.
+const RIBBON = `
+#ifdef FOG_EXP2
+	float dogGold = abs( vDogLook.x - ${f(PART.band)} ) < 0.5 ? clamp( 2.0 * ( diffuseColor.r - diffuseColor.b ), 0.0, 1.0 ) : 0.0;
+	reflectedLight.directDiffuse *= 1.0 - 0.05 * dogGold;
+	reflectedLight.indirectDiffuse *= 1.0 - 0.05 * dogGold;
+	reflectedLight.directDiffuse.b -= 0.035 * dogGold * ( reflectedLight.directDiffuse.r + reflectedLight.indirectDiffuse.r );
+#endif
 `;
 
 // Skin that carries hair keeps its place in the picture and goes a little deeper: hair that runs along a fold is not cut off on a line there.
@@ -314,16 +384,27 @@ const BEHIND = `
 	}
 `;
 
+// The hair of her back lies close, and where she bends, her skin goes straight from corner to corner and stands out over it: it lies so much lower
+// than the hair grows, and more about the place where her neck rises (m); from the second height up, from the root of her tail on and up to the collar.
+const LOWER = { by: [0.002, 0.0035], at: [0.045, 0.335, 0], near: [0.05, 0.1], up: [0.17, 0.23], tail: [-0.2, -0.16], collar: [0.009, 0.013] };
+const lowered = ({ a, c }) => `
+	if ( dogLook.x < 0.5 ) {
+		float dogLower = ${f(LOWER.by[0])} + ${f(LOWER.by[1])} * ( 1.0 - smoothstep( ${f(LOWER.near[0])}, ${f(LOWER.near[1])}, distance( position, ${v3(LOWER.at)} ) ) );
+		dogLower *= smoothstep( ${f(LOWER.up[0])}, ${f(LOWER.up[1])}, position.y ) * smoothstep( ${f(LOWER.tail[0])}, ${f(LOWER.tail[1])}, position.x );
+		transformed -= normal * dogLower * smoothstep( ${f(LOWER.collar[0])}, ${f(LOWER.collar[1])}, dot( ${v3(c)} - position, ${v3(a)} ) );
+	}`;
+
 function lookOf(shader) {
-  const { coat, skeleton, lids, atlas, calm, flesh } = this.userData.dog;
+  const { coat, skeleton, lids, atlas, calm, bare, flesh } = this.userData.dog;
   shader.uniforms.uDogLids = lids;
   shader.uniforms.uDogFlesh = flesh;
   // the uniform is there from the first compile: the baked coat arrives later as a new value, never as a new program
   shader.uniforms.uDogAtlas = atlas;
   shader.uniforms.uDogCalm = calm;
+  shader.uniforms.uDogBare = bare;
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec4 dogLook;\nattribute vec3 dogFlow;\nvarying vec2 vDogUv;\nvarying vec4 vDogLook;\nvarying vec3 vDogBind;\nvarying vec3 vDogFlow;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvDogUv = uv;\n\tvDogLook = dogLook;\n\tvDogBind = position;\n\tvDogFlow = dogFlow;')
+    .replace('#include <common>', '#include <common>\nattribute vec4 dogLook;\nattribute vec3 dogFlow;\nvarying vec2 vDogUv;\nvarying vec4 vDogLook;\nvarying vec3 vDogBind;\nvarying vec3 vDogFlow;\nvarying vec3 vDogLie;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvDogUv = uv;\n\tvDogLook = dogLook;\n\tvDogBind = position;\n\tvDogFlow = dogFlow;\n\tvDogLie = normalMatrix * mat3( skinMatrix ) * dogFlow;' + lowered(collarRing(skeleton)))
     .replace('#include <skinning_pars_vertex>', `#include <skinning_pars_vertex>\n${FLESH_PARS}`)
     .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${FLESH_VERTEX}`)
     .replace('#include <project_vertex>', `#include <project_vertex>\n${BEHIND}`);
@@ -331,10 +412,10 @@ function lookOf(shader) {
     .replace('#include <common>', `#include <common>\n${PARS}`)
     .replace('#include <color_fragment>', `#include <color_fragment>\n${colourText(coat, skeleton)}`)
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = dogRough;')
-    .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.0;')
+    .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = dogMetal;')
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FUR}`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${RIM}`)
-    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${SKYLIGHT}${MATTE}`);
+    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${SKYLIGHT}${SHEEN}${MATTE}${RIBBON}`);
 }
 
 // The shape cut along the seams of its texture layout (atlas.js): a vertex that two charts share is there once for each, with its place
@@ -425,7 +506,9 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   const made = yield* cutSteps(shape, skeleton);
   const layout = made.layout;
   const geometry = skinnedGeometry(made);
-  const material = new MeshStandardMaterial({ name: 'dogCoat', vertexColors: true, roughness: 0.9, metalness: 0 });
+  // Her skin hides what lies behind it, but it is drawn after the shade on the ground, which else would darken her paws up to its own height, and
+  // before her strands (mesh.renderOrder below)
+  const material = new MeshStandardMaterial({ name: 'dogCoat', vertexColors: true, roughness: 0.9, metalness: 0, transparent: true, blending: NoBlending });
   const lids = { value: new Vector2(1, 1) };
   // the baked coat: one uniform that this material and the fur's share, holding the empty texture until the glue hands the image in
   const none = emptyAtlas();
@@ -433,7 +516,7 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   const calm = { value: CALM };
   // how hard her muscles work: this material's uniform, and the strands'
   const flesh = fleshUniform();
-  material.userData.dog = { coat: shape.coat, skeleton, lids, atlas, calm, flesh };
+  material.userData.dog = { coat: shape.coat, skeleton, lids, atlas, calm, bare: { value: SATIN.bare[tier] }, flesh };
   material.onBeforeCompile = lookOf;
   const group = new Group();
   group.name = 'dog';
@@ -451,6 +534,7 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   mesh.frustumCulled = false;
   mesh.castShadow = false;
   mesh.receiveShadow = true;
+  mesh.renderOrder = -0.5;
   group.add(mesh);
   // bind at the pose the surfaces were made in
   for (let i = 0; i < bones.length; i++) bones[i].quaternion.fromArray(shape.bind, i * 4);
@@ -512,6 +596,8 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   function wearHead(neck) {
     for (const [name, [array, size]] of Object.entries(neck.attributes)) geometry.setAttribute(name, new BufferAttribute(array, size));
     geometry.setIndex(new BufferAttribute(neck.index, 1));
+    // the fitted head's skin wears this material as well and lies under the strands like the rest
+    for (const child of group.children) if (child.material === material) child.renderOrder = mesh.renderOrder;
     counts.triangles = neck.index.length / 3;
     counts.vertices = neck.attributes.position[0].length / 3;
   }
@@ -539,12 +625,12 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
     shapeMs: shape.counts.ms + (shadow ? shadow.counts.ms : 0),
     longestStep: Math.max(shape.counts.longestStep, shadow ? shadow.counts.longestStep : 0),
   };
-  // source: what she was made from, for the fur layer: the plain skeleton of skeleton.js and the compiled coat for coatAt and hairAt
+  // source: what she was made from, for the fur layer: the plain skeleton of skeleton.js, the compiled coat for coatAt and hairAt, and the tier
   // layout: every triangle of the whole figure, its surface (atlas.js SURFACES) and its chart, the chart of every vertex (atlas.js CHARTS, -1 for
   // none) and the vertex's side of a tube's seam;
   // atlas: the uniform, the number that calms the painted hair, the empty texture
   return {
-    group, mesh, bones, skeleton: rig, materials: [material], flesh, outline: shadow, source: { skeleton, coat: shape.coat },
+    group, mesh, bones, skeleton: rig, materials: [material], flesh, outline: shadow, source: { skeleton, coat: shape.coat, tier },
     layout: { index: layout.index, surface: layout.surface, chart: layout.chart, chartOfVertex: layout.chartOfVertex, turn: layout.turn }, atlas: { uniform: atlas, calm, none },
     setAtlas, setPose, wearHead, release, dispose, counts,
   };

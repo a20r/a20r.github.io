@@ -192,8 +192,8 @@ export function createDogCoat(figure, tier, { url = null } = {}) {
 }
 
 // Builds her in steps for the trail's pacer: yields her progress 0..1, returns the dog.
-// course, scatter: the trail's; tier: 'desktop' | 'phone' | 'low'; head: her fitted head (loadHead of strand-head.js), or null for the modelled one; budget: the triangles a whole frame may have, 0 for no limit: her strands take what the rest leaves; view: createDogView(), which the cameras were given; follow: dogFollow(), made here if not given.
-export function* dogSteps({ course, scatter = null, tier = 'desktop', head = null, budget = BUDGETS[tier][1], view = createDogView(), follow = dogFollow({ course, scatter }) }) {
+// course, scatter: the trail's; tier: 'desktop' | 'phone' | 'low'; head: her fitted head (loadHead of strand-head.js), or null for the modelled one; budget: the triangles a whole frame may have, 0 for no limit: her strands take what the rest leaves; rooms: other numbers of strands than the tier's, [head, body]; view: createDogView(), which the cameras were given; follow: dogFollow(), made here if not given.
+export function* dogSteps({ course, scatter = null, tier = 'desktop', head = null, budget = BUDGETS[tier][1], rooms = null, view = createDogView(), follow = dogFollow({ course, scatter }) }) {
   const skeleton = createSkeleton();
   // the low tier has no shadow map: no outline to cast with
   const casts = tier !== 'low';
@@ -221,7 +221,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
     // the baked coat is asked for when she is first shown, not here: a dog that is built and never seen fetches and decodes nothing
     coat = createDogCoat(figure, tier);
     // her strands, on the figure just made and on its bones
-    const growing = dressSteps({ figure, tier, head, seed: course.seed });
+    const growing = dressSteps({ figure, tier, head, rooms, seed: course.seed });
     for (;;) {
       const step = growing.next();
       if (step.done) {

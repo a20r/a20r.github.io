@@ -3,6 +3,7 @@
 
 import { createBreeze } from './fur.js';
 import { expressionSteps } from './expression.js';
+import { smileOf } from './face.js';
 import { growSteps, neckSteps } from './strand-coat.js';
 import { HEAD, bySize, castOutline, headSkin, mergeSteps, skinSteps } from './strand-head.js';
 import { STRANDS, strandSteps } from './strands.js';
@@ -35,7 +36,7 @@ export function* dressSteps({ figure, tier = 'desktop', head = null, rooms = nul
   // The parts of her face that a pose (skeleton.js createPose) moves; after figure.setPose. h, at, what: as for expression.js.
   function pose(out, h = 0, at = null, what = null) {
     const open = Math.max(0, -2 * Math.asin(Math.min(1, Math.max(-1, out.q[jaw]))));
-    const smile = Math.min(1, open / skeleton.dims.jawOpen);
+    const smile = smileOf(open);
     strands.uniforms.uMouth.value = smile;
     if (skull) skull.userData.smile(smile);
     if (look) look.pose(out, open, h, at, what);
