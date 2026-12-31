@@ -32,7 +32,7 @@ export function bindPose(skeleton) {
 // Colours (sRGB) and how each takes the light: roughness r, how much it is fur f (1 fur, 0 bare: nose leather, lips, the inside of the mouth).
 export const TONES = {
   white: { c: 0xefebe2, r: 0.9, f: 1 },
-  black: { c: 0x181717, r: 0.68, f: 1 },
+  black: { c: 0x141211, r: 0.68, f: 1 },
   tan: { c: 0xcba274, r: 0.88, f: 1 },
   cream: { c: 0xdcc39a, r: 0.9, f: 1 },
   grey: { c: 0xa29b92, r: 0.85, f: 1 },

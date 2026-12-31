@@ -210,8 +210,9 @@ export function createPose(skeleton) {
   for (let i = 0; i < skeleton.count; i++) q[i * 4 + 3] = 1;
   const p = new Float64Array(3);
   p.set(skeleton.rest.pelvis.offset);
-  // face: [blink, squint, 0, 0], each 0 to 1: a blink shuts the lids, a squint narrows the eyes from below
-  return { q, p, tongue: new Float64Array([1]), face: new Float64Array(4), blade: new Float64Array(8), flesh: new Float64Array(12) };
+  // face: [blink, squint, brow, grin, wince], each 0 to 1: a blink shuts the lids, a squint narrows the eyes from below; wince: how far a shake of
+  // her head alone shuts them, for a figure whose eyes blink by themselves
+  return { q, p, tongue: new Float64Array([1]), face: new Float64Array(5), blade: new Float64Array(8), flesh: new Float64Array(12) };
 }
 
 // Hand-set poses for judging and tests, not a gait: degrees about X, Y, Z in that order per bone; a right-side entry mirrors onto the left unless it has its own.

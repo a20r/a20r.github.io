@@ -4,7 +4,7 @@
 // the fitted skull.
 
 import { ATLAS, SURFACES } from './atlas.js';
-import { boneRegions } from './fur.js';
+import { FUR, boneRegions } from './fur.js';
 import { jawTurn } from './strand-head.js';
 import { COLLAR, PART, ZONES, coatAt, collarRing, hairAt } from './shape.js';
 import { restWorld } from './skeleton.js';
@@ -19,7 +19,7 @@ export const COAT = {
   behind: [0.009, 0.011, 0.004],
   // Under the flaps of her ears the neck is black, as they are: from the roots down to so far under the line of her eyes, no nearer to the middle
   // than the second and no further behind the roots than the third (m), and over the last of them it gives way to the coat's own colour
-  ears: { down: 0.039, side: 0.021, behind: 0.02, soft: 0.013, colour: [0.0092, 0.0087, 0.0084] },
+  ears: { down: 0.039, side: 0.021, behind: 0.02, soft: 0.013, colour: FUR.black },
   // m the old skin keeps under the fitted one, how far in a sleeve of it stays, and how deep its open edge ends
   deep: 0.004,
   sleeve: 0.02,

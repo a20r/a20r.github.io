@@ -379,10 +379,13 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
     shade.material.opacity = (alone ? SHADE.alone : SHADE.cast) * (1 - up * up * (3 - 2 * up));
   }
 
-  // Sets her pose on everything that wears it. world: where the figure's space sits in the scene.
-  function place(world) {
+  // Sets her pose on everything that wears it. world: where the figure's space sits in the scene; h: s since the last one; mind: the state of the
+  // follower that says what she looks at, in the space of gait.world.
+  const look = new Float64Array(3);
+  function place(world, h = 0, mind = state) {
     figure.setPose(pose, world);
-    dress.pose(pose);
+    for (let k = 0; k < 3; k++) look[k] = mind.look[k] + world[12 + k] - gait.world[12 + k];
+    dress.pose(pose, h, look, mind.lookAt);
   }
 
   // One frame. dt: s of the sim; bike: { s, speed, phase, lean, air } of the drawn bike; camera: the place the picture was last taken from (x, y, z);
@@ -395,7 +398,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
     avoid[3] = KEEP;
     follow.update(dt, bike);
     gait.update(dt, state, pose);
-    place(gait.world);
+    place(gait.world, dt);
     clock = time === undefined ? clock + dt : time;
     breeze.update(dt, pose, gait.world, wind, clock);
     seen();

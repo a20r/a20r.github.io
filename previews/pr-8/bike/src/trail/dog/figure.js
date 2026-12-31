@@ -5,6 +5,7 @@ import { Bone, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, DataTexture
 import { buildShapeSteps, collarRing, eyeBall, eyeFrame, COLLAR, DARK_MOST, EYE, FRINGE, LIN, PART, STREAK, TONES } from './shape.js';
 import { atlasFrame, layoutSteps, ATLAS } from './atlas.js';
 import { FLESH_PARS, FLESH_VERTEX, fleshUniform } from './flesh.js';
+import { tinted } from './tint.js';
 
 const BLADED = ['scapulaL', 'upperArmL', 'scapulaR', 'upperArmR']; // skeleton.js BLADE, in the order of its places
 const HIDDEN = 1e-4; // the tongue's scale when it is drawn in: its triangles fold to a point inside the mouth
@@ -326,7 +327,7 @@ function lookOf(shader) {
     .replace('#include <skinning_pars_vertex>', `#include <skinning_pars_vertex>\n${FLESH_PARS}`)
     .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${FLESH_VERTEX}`)
     .replace('#include <project_vertex>', `#include <project_vertex>\n${BEHIND}`);
-  shader.fragmentShader = shader.fragmentShader
+  shader.fragmentShader = tinted(shader.fragmentShader, 'dogDark')
     .replace('#include <common>', `#include <common>\n${PARS}`)
     .replace('#include <color_fragment>', `#include <color_fragment>\n${colourText(coat, skeleton)}`)
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = dogRough;')

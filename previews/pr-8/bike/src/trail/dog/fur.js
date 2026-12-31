@@ -10,7 +10,7 @@ export const FUR = {
   // white hair gives back this share of what the baked coat says, a little cream: it keeps room for its own light and shade
   white: [0.9, 0.87, 0.815],
   // dark hair is one soft black: the baked coat's lighter flecks in it are drawn toward this (linear)
-  black: [0.0092, 0.0087, 0.0084],
+  black: [0.0066, 0.0057, 0.0053],
   // the ripple that runs along her with the air: rad per m, rad per s, and its second, quicker part
   ripple: { k: 9, w: 5.2, k2: 2.3, w2: 9.1, gain: 0.5 },
   // the gust of the foliage (foliage.js trailSway), as a share of the steady air

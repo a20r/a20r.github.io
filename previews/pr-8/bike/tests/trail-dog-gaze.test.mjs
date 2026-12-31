@@ -1,0 +1,113 @@
+// How Fiona's eyes live: they hold a point while her head moves, jump from spot to spot, never turn farther than an eye can, blink as often as a dog
+// blinks, and do all of it again the same after a reset.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { GAZE, createGaze } from '../src/trail/dog/gaze.js';
+
+const DEG = Math.PI / 180;
+const H = 1 / 60;
+// a point so far off, seen from her head, in degrees to her right and up
+const seen = (right, up, far = 30) => [far * Math.cos(up * DEG) * Math.cos(right * DEG), far * Math.sin(up * DEG), far * Math.cos(up * DEG) * Math.sin(right * DEG)];
+const deg = (out) => [out.gaze[0] / DEG, out.gaze[1] / DEG];
+
+test('her eyes stay on a point while her head nods and turns under them', () => {
+  const gaze = createGaze(3);
+  let last = null;
+  let still = 0;
+  let worst = 0;
+  for (let i = 0; i < 60 * 60; i++) {
+    const t = i * H;
+    const turn = 5 * Math.sin(2 * Math.PI * 1.9 * t);
+    const nod = 4 * Math.sin(2 * Math.PI * 2.7 * t + 1);
+    const [x, y] = deg(gaze.step(H, seen(2 - turn, 3 - nod), 'rider'));
+    const at = [x + turn, y + nod];
+    const move = last ? Math.hypot(at[0] - last[0], at[1] - last[1]) : 0;
+    // between two jumps
+    if (last && move < 0.4) {
+      still++;
+      worst = Math.max(worst, move);
+    }
+    last = at;
+  }
+  assert.ok(still > 0.7 * 60 * 60, `they rest on a spot for ${still} of ${60 * 60} frames`);
+  assert.ok(worst < 0.4, `at rest they slip by ${worst.toFixed(2)} degrees a frame`);
+});
+
+test('they jump as eyes do: soon, quickly, and to the point', () => {
+  const gaze = createGaze(5);
+  for (let i = 0; i < 90; i++) gaze.step(H, seen(-12, 0), 'trail');
+  let there = 0;
+  for (let i = 1; i <= 60 && !there; i++) {
+    const [x] = deg(gaze.step(H, seen(12, 0), 'trail'));
+    if (Math.abs(x - 12) < 5.5) there = i * H;
+  }
+  assert.ok(there > 0.03 && there < 0.35, `from one point to the other in ${there} s`);
+});
+
+test('no eye turns farther than it can, and a point behind her is given up for the way ahead', () => {
+  const gaze = createGaze(7);
+  for (let i = 0; i < 60 * 40; i++) {
+    const [x, y] = deg(gaze.step(H, seen(48 * Math.sin(i * 0.013), 40 * Math.sin(i * 0.007)), 'trail'));
+    assert.ok(Math.abs(x) <= GAZE.most[0] + 0.2 && Math.abs(y) <= GAZE.most[1] + 0.2, `${x}, ${y} degrees`);
+  }
+  let sum = 0;
+  for (let i = 0; i < 60 * 40; i++) sum += deg(gaze.step(H, seen(150, 10), 'trail'))[0];
+  assert.ok(Math.abs(sum / 2400) < 4, `with the point behind her she looks ${sum / 2400} degrees aside`);
+});
+
+test('she blinks about as often as a dog, mostly not all the way, and her lids and pupils stay in range', (ctx) => {
+  const gaze = createGaze(11);
+  const minutes = 30;
+  let blinks = 0;
+  let whole = 0;
+  let top = 0;
+  let was = 0;
+  for (let i = 0; i < minutes * 60 * 60; i++) {
+    const { blink, pupil, brow, near } = gaze.step(H, seen(3, 4, 40), 'camera');
+    assert.ok(blink[0] >= 0 && blink[0] <= 1 && blink[1] === blink[0], `lids ${blink}`);
+    assert.ok(pupil > 0.4 && pupil < 0.6 && brow >= 0 && brow <= 1 && near >= 0 && near < 0.2, `pupil ${pupil}, brow ${brow}, near ${near}`);
+    if (blink[0] > 0.1 && was <= 0.1) top = 0;
+    top = Math.max(top, blink[0]);
+    if (blink[0] <= 0.1 && was > 0.1) {
+      blinks++;
+      if (top > 0.95) whole++;
+    }
+    was = blink[0];
+  }
+  ctx.diagnostic(`${(blinks / minutes).toFixed(1)} blinks a minute, ${(100 * whole / blinks).toFixed(0)} % of them whole`);
+  assert.ok(blinks / minutes > 7 && blinks / minutes < 18, `${blinks / minutes} blinks a minute`);
+  assert.ok(whole / blinks > 0.2 && whole / blinks < 0.55, `${whole} of ${blinks} shut her eyes`);
+});
+
+test('she raises her brow for a person more often than for the trail', (ctx) => {
+  const lifts = (kind) => {
+    const gaze = createGaze(13);
+    let n = 0;
+    let up = false;
+    for (let i = 0; i < 60 * 60 * 20; i++) {
+      const { brow } = gaze.step(H, seen(0, 0), kind);
+      if (!up && brow > 0.4) n++;
+      up = brow > (up ? 0.2 : 0.4);
+    }
+    return n / 20;
+  };
+  const [person, trail] = [lifts('camera'), lifts('trail')];
+  ctx.diagnostic(`${person} times a minute for a person, ${trail} for the trail`);
+  assert.ok(person > 3 && person < 7 && person > 2 * trail, `${person} and ${trail} times a minute`);
+});
+
+test('a step of no time changes nothing, a reset brings the same looks again, another seed brings others', () => {
+  const run = (gaze) => Array.from({ length: 900 }, (_, i) => {
+    const out = gaze.step(H, seen(5 * Math.sin(i / 50), 3), i % 400 < 200 ? 'rider' : 'trail');
+    return [...out.gaze, ...out.blink, out.pupil, out.brow];
+  });
+  const gaze = createGaze(17);
+  const first = run(gaze);
+  const held = [...gaze.step(0, seen(0, 0), 'rider').gaze];
+  assert.deepEqual(held, first.at(-1).slice(0, 2));
+  gaze.reset();
+  assert.deepEqual(run(gaze), first);
+  assert.notDeepEqual(run(createGaze(18)), first);
+  assert.ok(first.flat().every((x) => x - x === 0));
+});

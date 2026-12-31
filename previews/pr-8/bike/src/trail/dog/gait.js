@@ -1276,11 +1276,12 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     mem[BROW] += (up - mem[BROW]) * (h > 0 ? 1 - Math.exp(-h / T.face.brow[1]) : 0);
     const f = Q.face;
     if (f) {
-      // blink, squint, brow, grin, each 0 to 1
+      // blink, squint, brow, grin, wince, each 0 to 1
       f[0] = Math.max(mem[BLINK] > 0 ? Math.sin(Math.PI * (1 - mem[BLINK] / T.face.blink[2])) : 0, mem[SHAKE]);
       f[1] = Math.min(T.face.squint[0] * wind + T.face.squint[1] * mem[GRIN] + T.face.squint[2] * joy, 1);
       f[2] = mem[BROW];
       f[3] = Math.min(mem[GRIN] + T.face.grin * joy, 1);
+      f[4] = mem[SHAKE];
     }
   }
 

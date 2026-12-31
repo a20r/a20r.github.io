@@ -111,7 +111,7 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   function update(dt, lens) {
     if (gone) return;
     pace.update(dt, dog.gait, dog.pose, lens.position);
-    dog.place(pace.world);
+    dog.place(pace.world, dt, pace.state);
     clock += dt > 0 ? dt : 0;
     // her hair is thrown about on the course she runs, through air that stands still: at a gallop it streams as on the trail
     dog.breeze.update(dt, dog.pose, dog.gait.world, STILL_AIR, clock);

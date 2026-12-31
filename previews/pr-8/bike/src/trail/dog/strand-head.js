@@ -18,6 +18,8 @@ export const HEAD = {
   // the strands were fitted at this many pixels an eye spacing with this much added to their variance (px²): that much is their own size
   fit: [262, 0.22],
   still: 2e-5, // m, less than this of a smile is none
+  // the inner end of her right brow, how far the hair there goes when she raises it, and how wide about it (eye spacings)
+  brow: { at: [0.074, 0.262, 0.25], up: [-0.015, 0.047, -0.007], wide: 0.12 },
   // between these heights (eye spacings) an ear's strands change over from its first bone to its second
   ear: [-0.2, -0.75],
   // the skin under the strands is seen through gaps only: its triangles are merged in cells this wide (eye spacings), the first size close to the
@@ -265,6 +267,49 @@ export function* placeStrands(file, meta, skeleton, put) {
   }
 }
 
+// The colours of the first n strands where they stand for all of a file: each takes the mean of the hair along it, weighed by its area, and keeps a little
+// of its own. A stray dark hair drawn as wide as six would be a spot. own: so many at the start stand for themselves. Steps; returns sRGB bytes.
+const MINGLE = { cell: 0.045, from: [-2.1, -2.3, -1.7], size: [80, 80, 76], keep: 0.3 };
+export function* mingleSteps(file, n, own = 0) {
+  const { cell, from, size: [sx, sy, sz], keep } = MINGLE;
+  const sum = new Float32Array(sx * sy * sz * 4);
+  const linear = Float32Array.from({ length: 256 }, (_, i) => (i <= 10 ? i / 3294.6 : ((i / 255 + 0.055) / 1.055) ** 2.4));
+  const shown = (x) => 255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055);
+  const d = [0, 0, 0];
+  // the cell a share t of its length along strand i
+  const cellOf = (i, t) => {
+    const x = Math.min(sx - 1, Math.max(0, Math.floor((file.position[i * 3] / 8192 + d[0] * t - from[0]) / cell)));
+    const y = Math.min(sy - 1, Math.max(0, Math.floor((file.position[i * 3 + 1] / 8192 + d[1] * t - from[1]) / cell)));
+    const z = Math.min(sz - 1, Math.max(0, Math.floor((file.position[i * 3 + 2] / 8192 + d[2] * t - from[2]) / cell)));
+    return ((x * sy + y) * sz + z) * 4;
+  };
+  for (let i = own; i < file.count; i++) {
+    octOut(file.direction[i * 2] / 127, file.direction[i * 2 + 1] / 127, d);
+    const l = lengthOf(file.length[i]);
+    const area = l * widthOf(file.width[i]) * file.opacity[i];
+    for (let t = -1; t <= 1; t++) {
+      const at = cellOf(i, t * l);
+      for (let k = 0; k < 3; k++) sum[at + k] += area * linear[file.colour[i * 3 + k]];
+      sum[at + 3] += area;
+    }
+    if (i % SLICE === SLICE - 1) yield 0.8 * (i / file.count);
+  }
+  const out = file.colour.slice(0, n * 3);
+  const mean = [0, 0, 0, 0];
+  for (let i = own; i < n; i++) {
+    octOut(file.direction[i * 2] / 127, file.direction[i * 2 + 1] / 127, d);
+    const l = lengthOf(file.length[i]);
+    mean.fill(0);
+    for (let t = -1; t <= 1; t++) {
+      const at = cellOf(i, t * l);
+      for (let k = 0; k < 4; k++) mean[k] += sum[at + k];
+    }
+    for (let k = 0; k < 3; k++) out[i * 3 + k] = Math.round(shown(keep * linear[file.colour[i * 3 + k]] + (1 - keep) * (mean[k] / mean[3])));
+    if (i % SLICE === SLICE - 1) yield 0.8 + 0.2 * (i / n);
+  }
+  return out;
+}
+
 // Her right eye in the bind space: the ball's middle and radius, the axis of the lids from its inner to its outer corner, and how far the upper
 // and the lower lid turn to shut (rad). The left eye is the mirror.
 export function lidsOf(meta) {
@@ -278,6 +323,18 @@ export function lidsOf(meta) {
     axis: [(c * a[0] - s * a[1]) / l, (s * a[0] + c * a[1]) / l, a[2] / l],
     upper: Math.abs((meta && meta.lidUpper) || 0),
     lower: Math.abs((meta && meta.lidLower) || 0),
+  };
+}
+
+// The inner end of her right brow in the bind space, how far the hair there goes up with it (m) and how sharply that fades about it. The left one is the
+// mirror.
+export function browOf(meta) {
+  const { c, s, at, unit } = headPlace(meta);
+  const { at: e, up, wide } = HEAD.brow;
+  return {
+    at: [at[0] + unit * (c * e[0] - s * e[1]), at[1] + unit * (s * e[0] + c * e[1]), at[2] + unit * e[2]],
+    up: [unit * (c * up[0] - s * up[1]), unit * (s * up[0] + c * up[1]), unit * up[2]],
+    fade: 0.5 / (wide * unit) ** 2,
   };
 }
 
