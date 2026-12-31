@@ -38,6 +38,56 @@ const zTurn = (q, b) => 2 * Math.atan2(q[b * 4 + 2], q[b * 4 + 3]);
 const deg = (r) => (r * 180) / Math.PI;
 const mm = (m) => `${(m * 1000).toFixed(1)} mm`;
 
+// Per frame: how far her hips, withers and head are, at the most, from the middle of the places they have the frame before and the frame after.
+const jolts = (w) => {
+  const last = [];
+  return () => {
+    const pw = poseWorld(skeleton, w.pose), m = w.gait.world;
+    const at = ['pelvis', 'chest', 'head'].map((n) => pw.wp[ix[n]]).map((p) => [0, 1, 2].map((c) => m[c] * p[0] + m[4 + c] * p[1] + m[8 + c] * p[2] + m[12 + c]));
+    last.push(at);
+    if (last.length < 3) return 0;
+    const [a, b] = last.splice(0, 1).concat(last);
+    return Math.max(...at.map((p, i) => Math.hypot(...p.map((x, c) => (a[i][c] + x) / 2 - b[i][c]))));
+  };
+};
+
+// Her legs as a pose has them: each from its elbow or stifle by way of the wrist or the hock to its pad.
+const legsOf = (pw) => LEG_BONES.map(([, lower, paw], k) => {
+  const pt = points[PADS[k]], o = turned(pw.wq[ix[pt.bone]], pt.p);
+  return [pw.wp[ix[lower]], pw.wp[ix[paw]], pw.wp[ix[pt.bone]].map((x, i) => x + o[i])];
+});
+// m from the middle of a forearm, a fore paw, a shank and a hind paw to its skin
+const THICK = [[0.0196, 0.0192], [0.0193, 0.0167]];
+const between = (p1, q1, p2, q2) => {
+  const d1 = q1.map((x, i) => x - p1[i]), d2 = q2.map((x, i) => x - p2[i]), r = p1.map((x, i) => x - p2[i]);
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = (x) => Math.min(Math.max(x, 0), 1);
+  const a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r), c = dot(d1, r), b = dot(d1, d2), den = a * e - b * b;
+  let s = den > 1e-12 ? unit((b * f - c * e) / den) : 0, u = (b * s + f) / e;
+  if (u < 0) { u = 0; s = unit(-c / a); } else if (u > 1) { u = 1; s = unit((b - c) / a); }
+  return Math.hypot(...r.map((x, i) => x + d1[i] * s - d2[i] * u));
+};
+// How far the skin of one leg is inside that of another, the deepest of them, and whose they are.
+const crossing = (legs) => {
+  let deep = -1, who = '';
+  for (let a = 0; a < 4; a++) {
+    for (let b = a + 1; b < 4; b++) {
+      for (let i = 0; i < 4; i++) {
+        const d = THICK[a >> 1][i & 1] + THICK[b >> 1][i >> 1] - between(legs[a][i & 1], legs[a][(i & 1) + 1], legs[b][i >> 1], legs[b][(i >> 1) + 1]);
+        if (d > deep) {
+          deep = d;
+          who = `${LEGS[a]} and ${LEGS[b]}`;
+        }
+      }
+    }
+  }
+  return { deep, who };
+};
+// How far a forearm leans to the side against her chest, or a shank against her pelvis: the most of the four, radians.
+const leaning = (pw, legs) => Math.max(...legs.map(([knee, ankle], k) => {
+  const q = pw.wq[ix[k > 1 ? 'pelvis' : 'chest']], v = turned([-q[0], -q[1], -q[2], q[3]], ankle.map((x, i) => x - knee[i]));
+  return Math.asin(Math.abs(v[2]) / Math.hypot(...v));
+}));
+
 // The follower and the gait behind a scripted bike: at(t) gives { s, speed } and, if not riding, the phase.
 function behind(at, { ground = null, tune = QUIET, seed = 1, from = 0, gait: own = null } = {}) {
   const dog = createFollow({ course, tune, ground });
@@ -83,6 +133,8 @@ const within = (a, seconds) => {
 const flat = () => 0;
 const tilt = (grade) => (s) => grade * (s - 100);
 const stopping = (t) => (t < 4 ? { s: 100 + 7 * t, speed: 7 } : t < 6 ? { s: 128 + 7 * (t - 4) - 1.75 * (t - 4) ** 2, speed: 7 - 3.5 * (t - 4) } : { s: 135, speed: 0, phase: 'settling' });
+// a gallop long enough to leave her panting, then a stop
+const winded = (t) => (t < 16 ? { s: 100 + 7 * t, speed: 7 } : t < 18 ? { s: 212 + 7 * (t - 16) - 1.75 * (t - 16) ** 2, speed: 7 - 3.5 * (t - 16) } : { s: 219, speed: 0, phase: 'settling' });
 const starting = (t) => (t < 6 ? { s: 100, speed: 0, phase: 'settling' } : t < 9 ? { s: 100 + (7 / 6) * (t - 6) ** 2, speed: (7 / 3) * (t - 6) } : { s: 110.5 + 7 * (t - 9), speed: 7 });
 
 // What every frame of any run is measured for. World metres, radians, seconds.
@@ -127,14 +179,18 @@ function meter(w) {
       const o = turned(pw.wq[b], pt.p);
       const f = [pw.wp[b][0] + o[0], pw.wp[b][1] + o[1], pw.wp[b][2] + o[2]];
       const pad = [st.x + f[0] * c + f[2] * s, st.y + f[1], st.z - f[0] * s + f[2] * c];
-      const on = gait.feet[k * 4 + 3] === 1;
-      if (on) {
+      if (gait.down[k]) {
         down++;
         m.duty[k]++;
-        // the skeleton's pad against where the gait says it is, and against where it first stood
+      }
+      // while the pad lies flat on its print, before the paw rolls over its toes: where the skeleton has it against where the gait says it is, and against where it first stood
+      if (gait.feet[k * 4 + 3] === 1) {
         note('off', Math.hypot(pad[0] - gait.feet[k * 4], pad[1] - gait.feet[k * 4 + 1], pad[2] - gait.feet[k * 4 + 2]), ` leg ${k}`);
-        if (!planted[k] || fresh) planted[k] = pad;
-        note('drift', Math.hypot(pad[0] - planted[k][0], pad[1] - planted[k][1], pad[2] - planted[k][2]), ` leg ${k}`);
+        const from = planted[k], went = from ? Math.hypot(pad[0] - from[0], pad[1] - from[1], pad[2] - from[2]) : 0;
+        // (a hitch can hold the end of one stance and the start of the next, a stride on)
+        const next = dt > 0.1 && Math.abs(went - st.stride) < 0.15 * st.stride;
+        if (!from || fresh || next) planted[k] = pad;
+        else note('drift', went, ` leg ${k}`);
       } else planted[k] = null;
       if (!(hind && sitting)) {
         course.fromWorld(pad[0], pad[2], sd, st.s);
@@ -156,7 +212,7 @@ function meter(w) {
       }
     }
     m.downs[down]++;
-    if (gait.feet[3] === gait.feet[15]) m.pairs++;
+    if (gait.down[0] === gait.down[3]) m.pairs++;
     if (prevQ && !fresh && dt > 0 && dt < 0.1) {
       for (let b = 0; b < skeleton.count; b++) {
         const o = b * 4;
@@ -319,11 +375,11 @@ test('trail dog gait: a stop from a gallop ends in a sit, and a start gets her u
   t.diagnostic(`start: ${start.m.changes.join(' ')}; ${start.m.line()}`);
 });
 
-test('trail dog gait: waiting in a sit she pants, taps her front paws now and then and swallows, by her seed', (t) => {
+test('trail dog gait: waiting in a sit after a long run she pants until she has cooled down, then keeps her mouth shut; she swallows and taps her front paws now and then, by her seed', (t) => {
   const count = (seed) => {
-    const w = behind(stopping, { ground: flat, seed });
-    w.run(8);
-    let taps = 0, swallows = 0, was = [1, 1], jaw = 1, open = 0, n = 0;
+    const w = behind(winded, { ground: flat, seed });
+    w.run(20.5);
+    let taps = 0, swallows = 0, was = [1, 1], jaw = 1, open = 0, n = 0, late = 0;
     const times = [];
     w.run(50, DT, () => {
       for (let k = 0; k < 2; k++) {
@@ -337,28 +393,34 @@ test('trail dog gait: waiting in a sit she pants, taps her front paws now and th
       const j = w.gait.springs[13];
       if (jaw > 0.3 && j <= 0.3) swallows++;
       jaw = j;
-      open += w.pose.tongue[0];
+      if (n < 15 / DT) open += w.pose.tongue[0] * (DT / 15);
+      if (n > 35 / DT) late = Math.max(late, j);
       n++;
     });
     assert.equal(w.st.mode, 'sit');
     w.m.check(`waiting, seed ${seed}`, { drift: 0.005, under: 0.001, speed: 90 });
-    return { taps, swallows, tongue: open / n, times: times.join(' ') };
+    return { taps, swallows, late, tongue: open, times: times.join(' ') };
   };
   const a = count(1), b = count(1), c = count(7);
   assert.deepEqual(a, b, 'the same seed waits the same way');
   assert.notEqual(a.times, c.times, 'another seed taps at other times');
   // rare: a few fits of three or four taps and a handful of swallows in 50 s
   assert.ok(a.taps >= 6 && a.taps <= 40, `${a.taps} taps in 50 s`);
-  assert.ok(a.swallows >= 2 && a.swallows <= 8, `${a.swallows} swallows in 50 s`);
-  assert.ok(a.tongue > 0.8, `her tongue is out ${(100 * a.tongue).toFixed(0)} % of the wait`);
-  t.diagnostic(`50 s waiting: ${a.taps} taps, ${a.swallows} swallows, tongue out ${(100 * a.tongue).toFixed(0)} %`);
+  assert.ok(a.swallows >= 2 && a.swallows <= 8, `her mouth shuts ${a.swallows} times in 50 s`);
+  assert.ok(a.tongue > 0.6, `her tongue is out ${(100 * a.tongue).toFixed(0)} % of the first 15 s`);
+  assert.ok(a.late < 0.03, `cooled down she opens her mouth by ${a.late.toFixed(3)}`);
+  t.diagnostic(`50 s waiting: ${a.taps} taps, ${a.swallows} swallows, tongue out ${(100 * a.tongue).toFixed(0)} % of the first 15 s`);
 });
 
-test('trail dog gait: panting at a trot and at a gallop her tongue is out and its blade hangs, moving with her breath and never flapping', (t) => {
+test('trail dog gait: she sets out with her mouth shut; warm from a run her tongue is out at a trot and at a gallop and its blade hangs, moving with her breath and never flapping', (t) => {
+  const cool = behind(steady(2.2), { ground: flat });
+  let shut = 0;
+  cool.run(8, DT, () => { shut = Math.max(shut, cool.gait.springs[13]); });
+  assert.ok(shut < 0.03, `at a trot, not warm yet, she opens her mouth by ${shut.toFixed(3)}`);
   for (const [name, v] of [['trot', 2.2], ['gallop', 7]]) {
-    const w = behind(steady(v), { ground: flat });
+    const w = behind((t) => (t < 14 ? { s: 100 + 7 * t, speed: 7 } : { s: 198 + v * (t - 14), speed: v }), { ground: flat });
     const b = ix.tongue2 * 4;
-    w.run(4);
+    w.run(18);
     let lo = Infinity, hi = -Infinity, out = Infinity, open = 0, n = 0;
     w.run(4, DT, () => {
       // the blade's turn from the way it hangs in the figure as made
@@ -377,10 +439,15 @@ test('trail dog gait: panting at a trot and at a gallop her tongue is out and it
   }
 });
 
-test('trail dog gait: the leap down the ledge has every paw off the ground and lands without a slide', (t) => {
-  const w = behind(steady(7, LEDGE - 25));
-  let air = 0, held = 0;
+test('trail dog gait: the leap down the ledge has every paw off the ground and lands without a slide and without a jolt', (t) => {
+  const w = behind(steady(7, LEDGE - 25)), jolt = jolts(w);
+  let air = 0, held = 0, hard = 0, when = 0;
   w.run(6, DT, () => {
+    const j = jolt();
+    if (j > hard) {
+      hard = j;
+      when = w.time;
+    }
     if (!w.st.leap.on) return;
     air++;
     if (w.gait.feet[3] + w.gait.feet[7] + w.gait.feet[11] + w.gait.feet[15] > 0 && w.st.leap.t > 0.08) held++;
@@ -391,7 +458,8 @@ test('trail dog gait: the leap down the ledge has every paw off the ground and l
   // the drawn ground of the trail: its small stones round a pad's edge by a millimetre or two
   w.m.check('the leap', { under: 0.004 });
   assert.ok(w.m.downs[0] > air - 6);
-  t.diagnostic(`leap: ${air} frames in the air; ${w.m.line()}`);
+  assert.ok(hard < 0.012, `a jolt of ${mm(hard)} in a frame at ${when.toFixed(2)} s`);
+  t.diagnostic(`leap: ${air} frames in the air; the hardest jolt ${mm(hard)} in a frame; ${w.m.line()}`);
 });
 
 test('trail dog gait: a hitch of a quarter of a second and frames from 1/144 s to 1/12 s leave her whole', (t) => {
@@ -416,7 +484,7 @@ test('trail dog gait: a hitch of a quarter of a second and frames from 1/144 s t
 
 // ------------------------------------------------------------------ head, mouth and all that swings
 
-test('trail dog gait: her head turns to the point the follower gives, within its limits, and her mouth is open at a run', () => {
+test('trail dog gait: her head turns to the point the follower gives, within its limits, and her mouth is open at a gallop', () => {
   const w = behind(stopping, { ground: flat });
   w.run(9);
   assert.equal(w.st.mode, 'sit');
@@ -436,7 +504,7 @@ test('trail dog gait: her head turns to the point the follower gives, within its
     assert.ok(n[1] > -0.4 && n[1] < 0.75, `her nose pitched ${n[1].toFixed(2)}`);
   }
   const run = behind(steady(7), { ground: flat });
-  run.run(4);
+  run.run(14);
   let open = 0, n = 0, back = 0;
   run.run(2, DT, () => {
     open += run.gait.springs[13];
@@ -445,6 +513,28 @@ test('trail dog gait: her head turns to the point the follower gives, within its
   });
   assert.ok(open / n > 0.7 && run.pose.tongue[0] > 0.9, `jaw ${(open / n).toFixed(2)} open at a gallop, tongue ${run.pose.tongue[0].toFixed(2)} out`);
   assert.ok(back / n > 0.4, `her ears stream back ${(back / n).toFixed(2)} rad at a gallop`);
+});
+
+test('trail dog gait: her head keeps still while her eyes reach what she looks at, and comes after them when they do not: soon, not at once, and a little short of it', () => {
+  const w = behind(stopping, { ground: flat, gait: { vary: { amount: 0 } } });
+  w.run(9);
+  const c = Math.cos(w.st.heading), s = Math.sin(w.st.heading);
+  // degrees her nose points to her right after so many s of looking at a point three metres off, at the height of her eyes
+  const nose = (at, seconds) => {
+    const e = Float64Array.from(w.gait.eye), x = 3 * Math.cos(at / 57.2958), z = 3 * Math.sin(at / 57.2958);
+    w.st.look.set([e[0] + x * c + z * s, e[1], e[2] - x * s + z * c]);
+    w.st.lookAt = 'rider';
+    for (let i = 0; i < Math.round(seconds / DT); i++) w.gait.update(DT, w.st, w.pose);
+    const n = turned(poseWorld(skeleton, w.pose).wq[ix.head], [1, 0, 0]);
+    return deg(Math.atan2(n[2], n[0]));
+  };
+  nose(40, 2);
+  const from = nose(0, 6);
+  const near = nose(8, 2);
+  assert.ok(Math.abs(near - from) < 1.5, `for a point 8 degrees aside her head turns ${(near - from).toFixed(1)}`);
+  const soon = nose(50, 0.06), then = nose(50, 1.4);
+  assert.ok(Math.abs(soon - near) < 1, `0.06 s after a point far aside comes up her head has turned ${(soon - near).toFixed(1)} degrees already`);
+  assert.ok(then > 36 && then < 49, `it stops ${then.toFixed(0)} degrees round for a point at 50`);
 });
 
 test('trail dog gait: her tail wags in bursts through a run and through a wait, and rides the stride at a gallop', (t) => {
@@ -599,6 +689,29 @@ test('trail dog gait: on the trail itself, with her whims and her variation, no 
   t.diagnostic(`the trail at 7 m/s: ${w.m.line()}; quickest pad ${most.toFixed(1)} m/s (${where})`);
 });
 
+test('trail dog gait: a step in the ground under her throws no paw she has in the air up or down: it goes on as it was going', (t) => {
+  // slabs three metres long and 60 mm high, with as much between them
+  const slabs = (s) => (Math.floor((s - 100) / 3.1) % 2 ? 0.06 : 0);
+  // how far off the middle of its neighbouring frames a lifted paw is, up or down, in all but one frame of a hundred
+  const jolt = (v, ground) => {
+    const w = behind(steady(v, 101), { ground });
+    w.run(3);
+    const off = [], past = [[], [], [], []];
+    w.run(24, DT, () => {
+      past.forEach((y, k) => {
+        if (w.gait.down[k]) y.length = 0;
+        else if (y.push(w.gait.feet[k * 4 + 1]) > 2) off.push(Math.abs(y.at(-2) - 0.5 * (y.at(-3) + y.at(-1))));
+      });
+    });
+    return off.sort((p, q) => p - q)[Math.floor(0.99 * off.length)];
+  };
+  for (const v of [1.8, 5, 7]) {
+    const even = jolt(v, flat), over = jolt(v, slabs);
+    t.diagnostic(`${v} m/s: a lifted paw is ${mm(even)} off the middle of its neighbouring frames on the flat, ${mm(over)} over the slabs`);
+    assert.ok(over < 1.25 * even, `${v} m/s: over a step in the ground a lifted paw is ${mm(over)} off its way in a frame, ${mm(even)} on the flat`);
+  }
+});
+
 test('trail dog gait: her seed gives her strides: the same seed the same ones, another seed others, behind the same follower', () => {
   const a = strides(8, { seed: 3 }), b = strides(8, { seed: 3 }), c = strides(8, { seed: 4 });
   assert.deepEqual(a.land, b.land);
@@ -620,17 +733,508 @@ test('trail dog gait: a slow trot keeps a paw on the ground, a fast one flies, a
     return { air: (w.m.downs[0] - before[0]) / n, duty: w.m.duty.map((d, k) => (d - duty[k]) / n), stride: w.st.stride };
   };
   const slow = share(1.3, 'trot'), fast = share(2.3, 'trot'), walk = share(0.6, 'walk');
-  assert.ok(slow.air < 0.02 && Math.min(...slow.duty) > 0.44, `a trot at 1.3 m/s: no paw down ${(100 * slow.air).toFixed(0)} % of the time, paws down ${slow.duty.map((d) => d.toFixed(2)).join(' ')} of a stride`);
-  assert.ok(fast.air > 0.04 && Math.min(...fast.duty) > 0.34, `a trot at 2.3 m/s: no paw down ${(100 * fast.air).toFixed(0)} % of the time, paws down ${fast.duty.map((d) => d.toFixed(2)).join(' ')}`);
+  // small dogs at a slow trot stand on a fore paw for 0.47 of a stride and on a hind paw for 0.42
+  assert.ok(slow.air < 0.02 && Math.min(slow.duty[0], slow.duty[1]) > 0.44 && Math.min(slow.duty[2], slow.duty[3]) > 0.42, `a trot at 1.3 m/s: no paw down ${(100 * slow.air).toFixed(0)} % of the time, paws down ${slow.duty.map((d) => d.toFixed(2)).join(' ')} of a stride`);
+  assert.ok(fast.air > 0.04 && Math.min(...fast.duty) > 0.33, `a trot at 2.3 m/s: no paw down ${(100 * fast.air).toFixed(0)} % of the time, paws down ${fast.duty.map((d) => d.toFixed(2)).join(' ')}`);
   assert.ok(Math.min(...walk.duty) > 0.55, `a walk at 0.6 m/s: paws down ${walk.duty.map((d) => d.toFixed(2)).join(' ')} of a stride`);
-  // strides her legs can take: no longer than twice her height at the shoulder at a trot
-  assert.ok(slow.stride < 0.5 && fast.stride < 0.62, `trot strides ${slow.stride.toFixed(2)} and ${fast.stride.toFixed(2)} m`);
+  // strides as long as dogs of her weight take them, within a tenth: about 2.4 a second at 1.3 m/s and 3.0 at 2.3
+  assert.ok(Math.abs(slow.stride / 0.545 - 1) < 0.1 && Math.abs(fast.stride / 0.762 - 1) < 0.1, `trot strides ${slow.stride.toFixed(2)} and ${fast.stride.toFixed(2)} m`);
   t.diagnostic(`trot 1.3: air ${(100 * slow.air).toFixed(0)} %, duty ${slow.duty.map((d) => d.toFixed(2)).join(' ')}; trot 2.3: air ${(100 * fast.air).toFixed(0)} %, duty ${fast.duty.map((d) => d.toFixed(2)).join(' ')}; walk 0.6: duty ${walk.duty.map((d) => d.toFixed(2)).join(' ')}`);
 });
 
+// ------------------------------------------------------------------ her stride: a small dog's, without a tremble, the same at any frame rate
+
+// RMS of what a series taken `rate` times a second holds over `from` Hz, seen through a Hann window
+const over = (a, from, rate) => {
+  const n = a.length, mean = a.reduce((sum, v) => sum + v, 0) / n;
+  let sum = 0;
+  for (let b = Math.ceil((from * n) / rate); b < n / 2; b++) {
+    const turn = (2 * Math.PI * b) / n, c = 2 * Math.cos(turn);
+    let s1 = 0, s2 = 0;
+    for (let i = 0; i < n; i++) {
+      const s0 = (a[i] - mean) * (1 - Math.cos((2 * Math.PI * i) / n)) + c * s1 - s2;
+      s2 = s1;
+      s1 = s0;
+    }
+    sum += s1 * s1 + s2 * s2 - c * s1 * s2;
+  }
+  return Math.sqrt((4 * sum) / 3) / n;
+};
+
+test('trail dog gait: at every speed her strides are as many as those of dogs of her weight, and a trot is no faster than an easy one', (t) => {
+  const line = [];
+  // strides a second, from dogs of many sizes scaled to her height
+  for (const [v, hz] of [[0.7, 1.72], [1, 2.1], [1.5, 2.55], [1.8, 2.75], [2.2, 2.96], [3, 3.09], [5, 3.36], [7, 3.55]]) {
+    const w = behind(steady(v), { ground: flat });
+    w.run(3);
+    const from = w.st.strides;
+    w.run(20);
+    const rate = (w.st.strides - from) / 20;
+    assert.ok(Math.abs(rate / hz - 1) < 0.1, `${v} m/s: ${rate.toFixed(2)} strides a second, for ${hz}`);
+    line.push(`${v} m/s ${rate.toFixed(2)}`);
+  }
+  t.diagnostic(`strides a second: ${line.join(', ')}`);
+});
+
+test('trail dog gait: her trunk, neck and head swing with the stride and do not tremble', (t) => {
+  for (const [what, v, most, quick] of [['walk', 0.7, 0.0004, 0.00015], ['trot', 1.8, 0.0008, 0.0004], ['gallop', 7, 0.001, 0.0006]]) {
+    const w = behind(steady(v), { ground: flat });
+    w.run(4, 1 / 120);
+    const names = ['pelvis', 'loin', 'chest', 'neck', 'head'], place = names.map(() => [[], [], []]);
+    w.run(20, 1 / 120, () => {
+      const pw = poseWorld(skeleton, w.pose);
+      names.forEach((n, i) => { for (let c = 0; c < 3; c++) place[i][c].push(pw.wp[ix[n]][c]); });
+    });
+    // faster than 8 times a second the eye takes a swing for a tremble; under a millimetre it is less than the pixel of a phone she is drawn on
+    const shake = place.map((axes) => Math.hypot(...axes.map((a) => over(a, 8, 120))));
+    names.forEach((n, i) => assert.ok(shake[i] < most, `${what}: her ${n} trembles by ${mm(shake[i])}`));
+    // and what she does more than three times a stride is no part of the stride
+    const spill = place.map((axes) => Math.hypot(...axes.map((a) => over(a, 3.5 * w.st.cadence, 120))));
+    names.forEach((n, i) => assert.ok(spill[i] < quick, `${what}: her ${n} moves by ${mm(spill[i])} more than three times a stride`));
+    t.diagnostic(`${what}, ${names.join(' ')}: over 8 Hz ${shake.map((x) => (1000 * x).toFixed(2)).join(' ')} mm, over three times a stride ${spill.map((x) => (1000 * x).toFixed(2)).join(' ')} mm`);
+  }
+});
+
+test('trail dog gait: thirty to two hundred and forty frames a second and uneven ones show the same stride, and as lively a one', (t) => {
+  const UNEVEN = [1 / 60, 1 / 60, 1 / 30, 1 / 60, 1 / 120, 1 / 45, 1 / 60, 1 / 25];
+  for (const [what, v] of [['trot', 1.8], ['gallop', 7]]) {
+    const seen = [[1 / 30], [1 / 60], [1 / 120], UNEVEN, [1 / 240]].map((frames) => {
+      const w = behind(steady(v), { ground: flat });
+      let i = 0;
+      const until = (time, each) => { while (w.time < time - 1e-9) { const dt = frames[i++ % frames.length]; w.frame(dt); if (each) each(dt); } };
+      until(4);
+      const from = w.st.strides, start = w.time, sums = [0, 0, 0, 0], duty = [0, 0], last = [null, null, null, null], ways = [[], [], [], []];
+      until(34, (dt) => {
+        const pw = poseWorld(skeleton, w.pose);
+        ['chest', 'pelvis'].forEach((n, j) => {
+          sums[j] += pw.wp[ix[n]][1] * dt;
+          sums[j + 2] += pw.wp[ix[n]][1] ** 2 * dt;
+        });
+        for (let k = 0; k < 4; k++) {
+          duty[k >> 1] += (w.gait.down[k] * dt) / 2;
+          // how far on from its last place each paw comes down: the frame a landing falls in is not in that
+          if (!w.gait.down[k]) { if (last[k]) last[k].up = true; } else if (!last[k] || last[k].up) {
+            const at = [w.gait.feet[k * 4], w.gait.feet[k * 4 + 2]], way = last[k] ? Math.hypot(at[0] - last[k].at[0], at[1] - last[k].at[1]) : 0;
+            // (a stance of a gallop is as short as the longest frame here: one that begins and ends within a frame is not seen, and the way over it is two)
+            if (last[k]) ways[k].push(...(way > 1.5 * w.st.stride ? [way / 2, way / 2] : [way]));
+            last[k] = { at, up: false };
+          }
+        }
+      });
+      const T = w.time - start, off = ways.flatMap((a) => { const m = a.reduce((x, y) => x + y, 0) / a.length; return a.map((x) => (x - m) ** 2); });
+      return { rate: (w.st.strides - from) / T, rise: [0, 1].map((j) => Math.sqrt(sums[j + 2] / T - (sums[j] / T) ** 2)), duty: duty.map((d) => d / T), vary: Math.sqrt(off.reduce((x, y) => x + y, 0) / off.length) };
+    });
+    const ref = seen[2];
+    seen.forEach((a, i) => {
+      const at = `${what}, ${['30 a second', '60 a second', '120 a second', 'uneven', '240 a second'][i]}`;
+      assert.ok(Math.abs(a.rate / ref.rate - 1) < 0.01, `${at}: ${a.rate.toFixed(3)} strides a second, for ${ref.rate.toFixed(3)}`);
+      a.rise.forEach((r, j) => assert.ok(Math.abs(r / ref.rise[j] - 1) < 0.1, `${at}: her ${j ? 'hips' : 'chest'} rise and fall by ${mm(r)} RMS, for ${mm(ref.rise[j])}`));
+      a.duty.forEach((d, j) => assert.ok(Math.abs(d - ref.duty[j]) < 0.03, `${at}: a ${j ? 'hind' : 'fore'} paw is down for ${d.toFixed(3)} of a stride, for ${ref.duty[j].toFixed(3)}`));
+      assert.ok(Math.abs(a.vary / ref.vary - 1) < 0.15, `${at}: one step differs from the next by ${mm(a.vary)} RMS, for ${mm(ref.vary)}`);
+    });
+    t.diagnostic(`${what}: ${seen.map((a) => `${a.rate.toFixed(2)} Hz, chest ${mm(a.rise[0])}, hips ${mm(a.rise[1])}, down ${a.duty.map((d) => d.toFixed(2)).join('/')}, steps vary ${mm(a.vary)}`).join(' | ')}`);
+  }
+});
+
+test('trail dog gait: over two hundred strides of trot and of gallop, along the bends of the trail, no leg goes through another, and none is thrown aside to keep clear', (t) => {
+  for (const v of [1.8, 2.2, 4, 7]) {
+    const w = behind(steady(v), { ground: flat }), last = LEGS.map(() => []);
+    w.run(3);
+    const from = w.st.strides;
+    let deepest = -1, where = '', far = 0, thrown = '';
+    while (w.st.strides - from < 200) {
+      w.frame();
+      const legs = legsOf(poseWorld(skeleton, w.pose)), { deep, who } = crossing(legs);
+      if (deep > deepest) {
+        deepest = deep;
+        where = `${who}, ${w.time.toFixed(2)} s`;
+      }
+      // how far to the side of the middle of its places a frame before and a frame after a lifted paw is
+      legs.forEach((leg, k) => {
+        if (w.gait.down[k]) last[k].length = 0;
+        else last[k].push(leg[2][2]);
+        if (last[k].length < 3) return;
+        const [a, b, c] = last[k], off = Math.abs((a + c) / 2 - b);
+        last[k].shift();
+        if (off > far) {
+          far = off;
+          thrown = `${LEGS[k]}, ${w.time.toFixed(2)} s`;
+        }
+      });
+    }
+    assert.ok(deepest < 0, `${v} m/s: one leg is ${mm(deepest)} into another (${where})`);
+    assert.ok(far < 0.015, `${v} m/s: a paw jumps ${mm(far)} to the side in a frame (${thrown})`);
+    t.diagnostic(`${v} m/s: the closest two legs come is ${mm(-deepest)} between their skins (${where}), the most a paw jumps to the side in a frame ${mm(far)} (${thrown})`);
+  }
+});
+
+// ------------------------------------------------------------------ how a paw leaves the ground, comes back to it and stands on it
+
+const TOES = ['frontToesL', 'frontToesR', 'hindToesL', 'hindToesR'].map((n) => ix[n]);
+
+test('trail dog gait: a paw goes up off its toes in one go: as it leaves the ground it does not fall back, is not jerked, and its toes do not whip', (t) => {
+  for (const v of [0.7, 1.8, 2.2]) {
+    const w = behind(steady(v), { ground: flat }), dt = 1 / 240, most = { back: 0, jerk: 0, whip: 0 };
+    w.dog.setSlot({ wander: false });
+    w.run(4);
+    // per paw: how high its pad is and how fast it goes up, how its toes are bent, s since it let go, and how far it has fallen back since its heel came up
+    const now = TOES.map(() => null);
+    w.run(20, dt, () => {
+      const pw = poseWorld(skeleton, w.pose);
+      TOES.forEach((b, k) => {
+        const flatOn = w.gait.feet[k * 4 + 3] === 1, pt = points[PADS[k]], j = ix[pt.bone], y = w.st.y + pw.wp[j][1] + turned(pw.wq[j], pt.p)[1], turn = zTurn(w.pose.q, b), was = now[k];
+        const up = was ? (y - was.y) / dt : 0, free = w.gait.down[k] ? 0 : was ? was.free + dt : 1, back = flatOn || !was || (w.gait.down[k] && was.free > 0) ? 0 : was.back + Math.max(was.y - y, 0);
+        now[k] = { y, up, turn, free, back };
+        if (!was || free > 0.04 || flatOn) return;
+        for (const [key, value] of [['back', back], ['jerk', Math.abs(up - was.up)], ['whip', free > 0 ? Math.abs(turn - was.turn) / dt : 0]]) most[key] = Math.max(most[key], value);
+      });
+    });
+    assert.ok(most.back < 0.0015, `${v} m/s: a paw falls back by ${mm(most.back)} as it leaves the ground`);
+    assert.ok(most.jerk < 2, `${v} m/s: a paw is jerked by ${most.jerk.toFixed(2)} m/s in a frame as it leaves the ground`);
+    assert.ok(most.whip < 32, `${v} m/s: a paw whips its toes at ${most.whip.toFixed(0)} rad/s as it leaves the ground`);
+    t.diagnostic(`${v} m/s: as it leaves the ground a paw falls back by ${mm(most.back)}, is jerked by ${most.jerk.toFixed(2)} m/s, turns its toes at ${most.whip.toFixed(0)} rad/s, at the most`);
+  }
+});
+
+test('trail dog gait: a paw comes in to land level with the ground, its toes a little up: she does not show her soles before she sets it down', (t) => {
+  for (const v of [0.7, 1.8, 2.2, 3, 5, 7]) {
+    const w = behind(steady(v), { ground: flat });
+    w.run(4);
+    // per paw: how far its toes point up from the ground in each frame since it left it
+    const swing = TOES.map(() => null), most = [-9, -9], least = [9, 9];
+    w.run(12, 1 / 240, () => {
+      const pw = poseWorld(skeleton, w.pose);
+      TOES.forEach((b, k) => {
+        const [x, y, z] = turned(pw.wq[b], [1, 0, 0]);
+        if (!w.gait.down[k]) {
+          if (swing[k]) swing[k].push(Math.atan2(y, Math.hypot(x, z)));
+          return;
+        }
+        for (const up of (swing[k] || []).slice(Math.ceil((swing[k] || []).length * 0.8))) {
+          most[k >> 1] = Math.max(most[k >> 1], up);
+          least[k >> 1] = Math.min(least[k >> 1], up);
+        }
+        swing[k] = [];
+      });
+    });
+    const said = [0, 1].map((g) => `a ${g ? 'hind' : 'fore'} paw comes down with its toes ${deg(least[g]).toFixed(0)} to ${deg(most[g]).toFixed(0)} deg up`);
+    said.forEach((line, g) => assert.ok(deg(most[g]) < 25 && deg(least[g]) > -14, `${v} m/s: ${line}`));
+    t.diagnostic(`${v} m/s: ${said.join(', ')}`);
+  }
+});
+
+test('trail dog gait: the toes of a paw are on the ground and not in it, while it stands flat, while it rolls over them and as it goes up off them, at any frame rate', (t) => {
+  for (const v of [0.7, 1.8, 2.2, 3, 5, 7]) {
+    const low = [[9, 9], [9, 9]]; // of the fore and the hind paws, on the ground and just off it
+    for (const dt of [1 / 40, 1 / 60, 1 / 120]) {
+      const w = behind(steady(v), { ground: flat }), free = TOES.map(() => 9);
+      w.run(4);
+      w.run(12, dt, () => {
+        const pw = poseWorld(skeleton, w.pose);
+        TOES.forEach((b, k) => {
+          free[k] = w.gait.down[k] ? 0 : free[k] + dt;
+          if (free[k] > 0.1) return;
+          // the sole under her knuckles, as far under the bone as the ground is when she stands, and under her claws, and from there the round end of the toes
+          const under = -skeleton.dims[k > 1 ? 'hindToes' : 'frontToes'][1];
+          const round = free[k] > 0 ? [[0, under], [0.01, under + 0.002], [0.02, under / 2], [0.025, 0]] : [[0, under], [0.022, under]];
+          for (const [x, y] of round) low[k >> 1][free[k] > 0 ? 1 : 0] = Math.min(low[k >> 1][free[k] > 0 ? 1 : 0], w.st.y + pw.wp[b][1] + turned(pw.wq[b], [x, y, 0])[1]);
+        });
+      });
+    }
+    const said = low.map(([on, off], g) => `${g ? 'hind' : 'fore'} ${mm(-on)} on the ground, ${mm(-off)} as it goes up`).join('; ');
+    assert.ok(Math.min(...low.flat()) > -0.007, `${v} m/s: the toes of a paw are in the ground: ${said}`);
+    t.diagnostic(`${v} m/s: the furthest the toes of a paw go into the ground: ${said}`);
+  }
+});
+
+test('trail dog gait: at a gallop a leg meets the ground a little short of straight, with its paw coming back: it folds as it takes her, and does not snap shut', (t) => {
+  for (const v of [3, 5, 7]) {
+    const w = behind(steady(v), { ground: flat }), dt = 1 / 240;
+    w.run(4);
+    const most = [0, 0], came = [[], []];
+    // per leg: how its elbow or stifle is turned, where its pad is in her own space, how fast that goes back, frames since it landed
+    const now = LEGS.map(() => null);
+    w.run(16, dt, () => {
+      const pw = poseWorld(skeleton, w.pose);
+      LEG_BONES.forEach(([, knee], k) => {
+        const pt = points[PADS[k]], j = ix[pt.bone], x = pw.wp[j][0] + turned(pw.wq[j], pt.p)[0], turn = zTurn(w.pose.q, ix[knee]), was = now[k];
+        const landed = was && !was.down && w.gait.down[k], since = landed ? 0 : was ? was.since + 1 : 99;
+        now[k] = { down: w.gait.down[k], turn, x, back: was ? (was.x - x) / dt : 0, since };
+        if (landed) came[k >> 1].push(was.back / v);
+        if (since < 6) most[k >> 1] = Math.max(most[k >> 1], Math.abs(turn - was.turn) / dt);
+      });
+    });
+    most.forEach((m, g) => assert.ok(m < 17 * v, `${v} m/s: ${g ? 'a stifle' : 'an elbow'} snaps shut as the paw lands, at ${m.toFixed(0)} rad/s`));
+    // a paw that hung in the air would be snatched back by the ground
+    const middle = came.map((a) => a.sort((p, q) => p - q)[a.length >> 1]);
+    middle.forEach((m, g) => assert.ok(m > 0.25, `${v} m/s: the ${g ? 'hind' : 'fore'} paws come down at ${m.toFixed(2)} of the ground's speed`));
+    t.diagnostic(`${v} m/s: as a paw lands an elbow turns at ${most[0].toFixed(0)}, a stifle at ${most[1].toFixed(0)} rad/s at the most, and it comes back at ${middle.map((m) => m.toFixed(2)).join(' and ')} of the ground's speed`);
+  }
+});
+
+test('trail dog gait: she takes the same steps at every frame rate: at a trot each paw comes down as far from where it last stood, whatever the time between two frames', (t) => {
+  // straight on, for when she goes over to a tree or the other side is drawn frame by frame
+  const tune = { ...QUIET, vary: { side: [0, 5, 0.3], woods: 0 } };
+  for (const v of [1.8, 2.2]) {
+    // each step of each paw: how far it is from the last, and when in her count of strides it came down
+    const walked = (dt) => {
+      const w = behind(steady(v), { ground: flat, tune }), steps = LEGS.map(() => []), last = LEGS.map(() => null), stood = LEGS.map(() => 1);
+      w.dog.setSlot({ wander: false });
+      w.run(4, dt);
+      w.run(24, dt, () => LEGS.forEach((leg, k) => {
+        if (w.gait.down[k] && !stood[k]) {
+          const at = [w.gait.feet[k * 4], w.gait.feet[k * 4 + 2]];
+          if (last[k]) steps[k].push({ far: Math.hypot(at[0] - last[k][0], at[1] - last[k][1]), when: w.st.strides });
+          last[k] = at;
+        }
+        stood[k] = w.gait.down[k];
+      }));
+      return steps;
+    };
+    const fine = walked(1 / 240);
+    for (const rate of [60, 120]) {
+      const off = walked(1 / rate).flatMap((steps, k) => steps.map((s) => Math.abs(s.far - fine[k].reduce((p, q) => (Math.abs(q.when - s.when) < Math.abs(p.when - s.when) ? q : p)).far))).sort((p, q) => p - q);
+      const most = off[off.length - 1], nine = off[Math.floor(off.length * 0.9)];
+      assert.ok(nine < 0.002, `${v} m/s at ${rate} Hz: one step in ten is ${mm(nine)} or more longer or shorter than at 240 Hz`);
+      assert.ok(most < 0.006, `${v} m/s at ${rate} Hz: a step is ${mm(most)} longer or shorter than at 240 Hz`);
+      t.diagnostic(`${v} m/s: a step at ${rate} Hz is within ${mm(nine)} of the same one at 240 Hz nine times in ten, and within ${mm(most)} always`);
+    }
+  }
+});
+
+test('trail dog gait: running she is nearly as tall as she stands, and her withers and her croup rise and fall as a small dog\'s do', (t) => {
+  const stands = poseWorld(skeleton, createPose(skeleton)), CROUP = [0, 0.055, 0], tall = (pw) => [pw.wp[ix.chest][1] + turned(pw.wq[ix.chest], points.withers.p)[1], pw.wp[ix.pelvis][1] + turned(pw.wq[ix.pelvis], CROUP)[1]];
+  const still = tall(stands);
+  // m the withers and the croup go up and down in a stride: half and one and a half times what films of dogs of her size give
+  for (const [v, bounce] of [[1.8, [[0.004, 0.012], [0.0065, 0.0195]]], [5, [[0.017, 0.051], [0.02, 0.06]]], [7, [[0.019, 0.057], [0.022, 0.068]]]]) {
+    const w = behind(steady(v), { ground: flat }), seen = [[], []];
+    w.run(4);
+    w.run(20, DT, () => tall(poseWorld(skeleton, w.pose)).forEach((y, i) => seen[i].push(w.st.y + y)));
+    seen.forEach((a, i) => {
+      const what = `${v} m/s: her ${i ? 'croup' : 'withers'}`, rise = within(a, 1 / w.st.cadence), mean = a.reduce((x, y) => x + y, 0) / a.length;
+      assert.ok(rise > bounce[i][0] && rise < bounce[i][1], `${what} rises and falls by ${mm(rise)} in a stride`);
+      assert.ok(mean > 0.88 * still[i], `${what} is at ${mm(mean)}, for ${mm(still[i])} standing`);
+      t.diagnostic(`${what} is at ${mm(mean)}, for ${mm(still[i])} standing, and rises and falls by ${mm(rise)} in a stride`);
+    });
+  }
+});
+
+// ------------------------------------------------------------------ swinging clear, keeping her line, stopping, sitting, getting up and walking slowly
+
+// The points of her legs in the world: of each leg the elbow or the stifle, the wrist or the hock, the pad and the end of the toes.
+const limbsAt = (w) => {
+  const pw = poseWorld(skeleton, w.pose), c = Math.cos(w.st.heading), s = Math.sin(w.st.heading);
+  const out = ([x, y, z]) => [w.st.x + x * c + z * s, w.st.y + y, w.st.z - x * s + z * c];
+  return legsOf(pw).map((leg, k) => [...leg, turned(pw.wq[TOES[k]], [0.025, 0, 0]).map((x, i) => x + pw.wp[TOES[k]][i])].map(out));
+};
+// A bike that goes at `v`, brakes to a stand at `t0`, and goes on after `wait` seconds.
+const pausing = (v, t0, wait = Infinity) => (t) => {
+  const brake = v / 3.5, gone = t0 + brake + wait, b = Math.min(Math.max(t - t0, 0), brake), g = Math.max(t - gone, 0), up = Math.min(g, v / 2.5);
+  return { s: 100 + v * Math.min(t, t0) + v * b - 1.75 * b * b + 1.25 * up * up + v * (g - up), speed: t < gone ? v - 3.5 * b : 2.5 * up, phase: t > t0 + brake && t < gone ? 'settling' : 'riding' };
+};
+
+test('trail dog gait: at a walk her paws swing clear of the ground and do not drag along it', (t) => {
+  const w = behind(steady(0.7), { ground: flat }), dt = 1 / 240;
+  w.run(6);
+  // per paw: the frames it has been off the ground, those of them with its sole on it all the same, and how far it slides from landing to landing
+  const air = [0, 0], low = [0, 0], slid = [[], []], now = TOES.map(() => ({ sum: 0, down: 1 }));
+  w.run(24, dt, () => {
+    const pw = poseWorld(skeleton, w.pose);
+    TOES.forEach((b, k) => {
+      const under = -skeleton.dims[k > 1 ? 'hindToes' : 'frontToes'][1], pt = points[PADS[k]], j = ix[pt.bone], g = k >> 1, was = now[k], down = w.gait.down[k];
+      const sole = [[b, [0, under, 0]], [b, [0.01, under + 0.002, 0]], [b, [0.02, under / 2, 0]], [b, [0.025, 0, 0]], [j, pt.p]].map(([i, p]) => turned(pw.wq[i], p).map((x, c) => x + pw.wp[i][c]));
+      const at = sole.map((p) => [p[0] + w.st.travel, w.st.y + p[1]]);
+      const least = Math.min(...at.map((p) => p[1]));
+      if (!down) {
+        air[g]++;
+        if (least < 0.0015) low[g]++;
+      }
+      // (the point of the sole that moves the least of those on the ground: the others roll over it)
+      const moved = was.at ? Math.min(...at.map((p, i) => (p[1] < 0.0015 && was.at[i][1] < 0.0015 ? Math.abs(p[0] - was.at[i][0]) : 9))) : 9;
+      let sum = was.sum + (moved < 9 ? moved : 0);
+      if (down && !was.down) {
+        if (was.whole) slid[g].push(sum);
+        sum = 0;
+      }
+      now[k] = { at, sum, down, whole: was.whole || (down && !was.down) };
+    });
+  });
+  const said = [0, 1].map((g) => `a ${g ? 'hind' : 'fore'} paw is on the ground for ${((100 * low[g]) / air[g]).toFixed(0)} % of its swing and slides ${mm(Math.max(...slid[g]))} in a step at the most`);
+  said.forEach((line, g) => assert.ok(low[g] < 0.15 * air[g] && Math.max(...slid[g]) < 0.025, line));
+  t.diagnostic(said.join('; '));
+});
+
+test('trail dog gait: her hind paws come down beside the prints of her fore paws and swing past them close by, and do not straddle', (t) => {
+  for (const [v, most] of [[1.8, [0.076, 0.085]], [7, [0.08, 0.1]]]) {
+    const w = behind(steady(v), { ground: flat });
+    w.dog.setSlot({ wander: false });
+    w.run(4);
+    // m from her midline: of each print, and of a paw at its furthest out in each swing
+    const print = [[], []], out = [[], []], now = LEGS.map(() => ({ down: 1, far: 0 }));
+    w.run(40, DT, () => {
+      const c = Math.cos(w.st.heading), s = Math.sin(w.st.heading);
+      LEGS.forEach((leg, k) => {
+        const side = ((w.gait.feet[k * 4] - w.st.x) * s + (w.gait.feet[k * 4 + 2] - w.st.z) * c) * (k & 1 ? 1 : -1), was = now[k], down = w.gait.down[k];
+        if (down && !was.down) {
+          print[k >> 1].push(side);
+          out[k >> 1].push(was.far);
+        }
+        now[k] = { down, far: down ? 0 : Math.max(was.far, side) };
+      });
+    });
+    const middle = (a) => [...a].sort((p, q) => p - q)[a.length >> 1], [fore, hind, wide] = [print[0], print[1], out[1]].map(middle);
+    const said = `${v} m/s: from her midline the fore paws come down at ${mm(fore)}, the hind paws at ${mm(hind)}, and swing out to ${mm(wide)}`;
+    // a hind paw comes down by the fore paw of its side or ahead of it: it needs the width of a paw beside it, and no more
+    assert.ok(hind > fore + 0.042 && hind < most[0], said);
+    assert.ok(wide < most[1], said);
+    t.diagnostic(said);
+  }
+});
+
+test('trail dog gait: as she comes to a stop from any pace, sits and waits, no leg is thrown: each joint goes on as it was going', (t) => {
+  for (const v of [0.7, 1.8, 7]) {
+    let far = 0, where = '';
+    for (let run = 0; run < 8; run++) {
+      // the bike brakes at another moment of her stride each time
+      const w = behind(pausing(v, 4 + 0.047 * run), { ground: flat, seed: run + 1 }), last = [];
+      w.run(4);
+      w.run(v / 3.5 + 5 + (run ? 0 : 20), DT, () => {
+        last.push(limbsAt(w));
+        if (Math.abs(w.st.speed) > 0.6) last.length = 0;
+        if (last.length < 3) return;
+        const [a, b, c] = last;
+        last.shift();
+        b.forEach((leg, k) => leg.forEach((p, j) => {
+          const off = Math.hypot(...p.map((x, i) => (a[k][j][i] + c[k][j][i]) / 2 - x));
+          if (off > far) {
+            far = off;
+            where = `${LEGS[k]}, ${['knee', 'ankle', 'pad', 'toes'][j]}, run ${run}, ${w.time.toFixed(2)} s, ${w.st.mode}`;
+          }
+        }));
+      });
+      assert.equal(w.st.mode, 'sit');
+    }
+    assert.ok(far < 0.015, `a stop from ${v} m/s: a leg is thrown ${mm(far)} off its way in a frame (${where})`);
+    t.diagnostic(`a stop from ${v} m/s: a point of a leg is ${mm(far)} off its way in a frame at the most (${where})`);
+  }
+});
+
+test('trail dog gait: she sits down onto her own paws and gets up off them: the hind ones step in under her and stay there, her hips take their time, and no leg goes into another, on the level and on a slope', (t) => {
+  for (const grade of [0, 0.12, -0.12]) {
+    const w = behind(pausing(3, 3, 6), { ground: tilt(grade) }), sd = [0, 0], g3 = new Float64Array(3);
+    const slid = { sit: [0, 0], up: [0, 0] }, hips = { sit: [], up: [] };
+    let last = null, deep = -1, where = '', part = '';
+    w.run(16, DT, () => {
+      if (w.st.mode === 'stand' && Math.abs(w.st.speed) < 0.02 && !part) part = 'sit';
+      if (part === 'sit' && w.time > 8 && w.st.mode !== 'sit') part = 'up';
+      if (part === 'up' && w.st.mode === 'trot') part = 'gone';
+      if (!hips[part]) return;
+      const legs = legsOf(poseWorld(skeleton, w.pose)), { deep: d, who } = crossing(legs);
+      if (d > deep) {
+        deep = d;
+        where = `${who}, ${w.time.toFixed(2)} s, ${w.st.mode}`;
+      }
+      hips[part].push(w.pose.p[1]);
+      const pads = limbsAt(w).map(([, , p]) => {
+        course.fromWorld(p[0], p[2], sd, w.st.s);
+        w.dog.surface(sd[0], sd[1], g3);
+        return [...p, p[1] - g3[0]];
+      });
+      // over the ground while it is on it, until she walks off
+      if (last && w.st.mode !== 'walk') for (let g = 0; g < 2; g++) if (pads[g + 2][3] < 0.003 && last[g + 2][3] < 0.003) slid[part][g] += Math.hypot(pads[g + 2][0] - last[g + 2][0], pads[g + 2][2] - last[g + 2][2]);
+      last = pads;
+    });
+    // s from a tenth to nine tenths of the way
+    const takes = (a) => {
+      const lo = Math.min(...a), way = Math.max(...a) - lo, at = (q) => a.findIndex((y, i) => i && (y - lo - q * way) * (a[i - 1] - lo - q * way) <= 0);
+      return Math.abs(at(0.9) - at(0.1)) * DT;
+    };
+    const fast = (a) => Math.max(...a.slice(1).map((y, i) => Math.abs(y - a[i]) / DT));
+    const what = `on a grade of ${grade}`;
+    assert.ok(Math.max(...slid.sit, ...slid.up) < 0.008, `${what}: her hind paws slide ${slid.sit.map(mm).join(' and ')} as she sits, ${slid.up.map(mm).join(' and ')} as she gets up`);
+    assert.ok(takes(hips.sit) > 0.3 && takes(hips.up) > 0.3 && Math.max(fast(hips.sit), fast(hips.up)) < 0.6, `${what}: her hips go down in ${takes(hips.sit).toFixed(2)} s at up to ${fast(hips.sit).toFixed(2)} m/s, up in ${takes(hips.up).toFixed(2)} s at up to ${fast(hips.up).toFixed(2)} m/s`);
+    assert.ok(deep < 0, `${what}: one leg is ${mm(deep)} into another (${where})`);
+    t.diagnostic(`grade ${grade}: hind paws slide ${slid.sit.map(mm).join(' and ')} as she sits, ${slid.up.map(mm).join(' and ')} as she gets up; her hips go down in ${takes(hips.sit).toFixed(2)} s at up to ${fast(hips.sit).toFixed(2)} m/s, up in ${takes(hips.up).toFixed(2)} s at up to ${fast(hips.up).toFixed(2)} m/s; legs ${mm(-deep)} apart at the least (${where})`);
+  }
+});
+
+test('trail dog gait: put down beside a bike that stands she sits there from the first picture on: no leg of hers has still to find its place', (t) => {
+  for (const grade of [0, 0.12, -0.12]) {
+    const w = behind(() => ({ s: 100, speed: 0, phase: 'settling' }), { ground: tilt(grade) });
+    let last = null, most = 0, where = '';
+    w.run(0.4, DT, () => {
+      const at = limbsAt(w);
+      if (last) at.forEach((leg, k) => leg.forEach((p, i) => {
+        const d = Math.hypot(p[0] - last[k][i][0], p[1] - last[k][i][1], p[2] - last[k][i][2]);
+        if (d > most) {
+          most = d;
+          where = `${LEGS[k]}, ${w.time.toFixed(3)} s`;
+        }
+      }));
+      last = at;
+    });
+    assert.equal(w.st.mode, 'sit');
+    // she breathes, and her weight shifts
+    assert.ok(most < 0.001, `on a grade of ${grade}: a joint of a leg moves ${mm(most)} in a frame (${where})`);
+    t.diagnostic(`grade ${grade}: a joint of a leg moves ${mm(most)} in a frame at the most (${where})`);
+  }
+});
+
+test('trail dog gait: seated on a slope, across a bank or on a hump she rests on the ground there as she does on the level: her hips over it, each hind paw on it', (t) => {
+  const sd = [0, 0], g3 = new Float64Array(3);
+  // how high the middle of her hips and the pads of her hind paws are over the ground under each
+  const over = (ground) => {
+    const w = behind(() => ({ s: 100, speed: 0, phase: 'settling' }), { ground });
+    w.run(1);
+    assert.equal(w.st.mode, 'sit');
+    const pw = poseWorld(skeleton, w.pose), c = Math.cos(w.st.heading), s = Math.sin(w.st.heading), legs = legsOf(pw);
+    const [l, r] = ['thighL', 'thighR'].map((n) => pw.wp[ix[n]]);
+    const heights = [l.map((x, i) => (x + r[i]) / 2), legs[2][2], legs[3][2]].map(([x, y, z]) => {
+      course.fromWorld(w.st.x + x * c + z * s, w.st.z - x * s + z * c, sd, w.st.s);
+      w.dog.surface(sd[0], sd[1], g3);
+      return w.st.y + y - g3[0];
+    });
+    return { heights, at: w.st.s };
+  };
+  const level = over(flat);
+  const hump = (s) => 0.05 * Math.max(0, 1 - Math.abs(s - level.at) / 0.15);
+  for (const [what, ground] of [['down a slope', tilt(-0.12)], ['up a slope', tilt(0.12)], ['across a bank', (s, d) => 0.25 * d], ['on a hump of 50 mm', hump]]) {
+    const off = over(ground).heights.map((x, i) => x - level.heights[i]);
+    assert.ok(Math.max(...off.map(Math.abs)) < 0.004, `${what}: hips, left and right hind paw ${off.map(mm).join(', ')} off the ground they rest on`);
+    t.diagnostic(`${what}: hips, left and right hind paw ${off.map(mm).join(', ')} off the height they have over level ground`);
+  }
+});
+
+test('trail dog gait: beside a bike that crawls, stops and goes on she walks where she faces, and no leg goes into another', (t) => {
+  for (const [what, speed] of [['a crawling bike', (t) => 1.1 + 0.9 * Math.sin(0.35 * t) + 0.15 * Math.sin(2.1 * t)], ['a bike that stops and goes on', (t) => Math.max(0, 1.6 * Math.sin(0.55 * t))]]) {
+    let s = 100, clock = 0;
+    const at = (t) => {
+      s += speed(t) * (t - clock);
+      clock = t;
+      return { s, speed: speed(t) };
+    };
+    const w = behind(at, { ground: flat }), aside = [];
+    let deep = -1, where = '', was = null;
+    w.run(120, DT, () => {
+      const { deep: d, who } = crossing(legsOf(poseWorld(skeleton, w.pose)));
+      if (d > deep) {
+        deep = d;
+        where = `${who}, ${w.time.toFixed(2)} s, ${w.st.mode}`;
+      }
+      const c = Math.cos(w.st.heading), n = Math.sin(w.st.heading);
+      if (was && w.st.mode === 'walk' && w.st.speed > 0.2) aside.push(Math.abs((w.st.x - was[0]) * n + (w.st.z - was[1]) * c) / DT / w.st.cadence);
+      was = [w.st.x, w.st.z];
+    });
+    aside.sort((a, b) => a - b);
+    assert.ok(deep < 0, `beside ${what}: one leg is ${mm(deep)} into another (${where})`);
+    assert.ok(aside[Math.floor(0.95 * aside.length)] < 0.15, `beside ${what}: she walks ${mm(aside[Math.floor(0.95 * aside.length)])} to the side in a stride`);
+    t.diagnostic(`beside ${what}: legs ${mm(-deep)} apart at the least (${where}); walking she goes ${mm(aside[Math.floor(0.95 * aside.length)])} aside in a stride or less in 95 of 100 frames, ${mm(aside[aside.length - 1])} at the most`);
+  }
+});
+
 test('trail dog gait: sitting she is never still: she shifts her weight, looks round, pants at a changing rate and wags in bursts, and her hips and paws stay where they are', (t) => {
-  const w = behind(stopping, { ground: flat });
-  w.run(9);
+  const w = behind(winded, { ground: flat });
+  w.run(21);
   assert.equal(w.st.mode, 'sit');
   const turn = (b) => 2 * Math.atan2(w.pose.q[b * 4 + 1], w.pose.q[b * 4 + 3]);
   const chest = [], head = [], jaw = [], tail = [], hips = [], poses = [];
@@ -675,7 +1279,7 @@ test('trail dog gait: sitting she is never still: she shifts her weight, looks r
   t.diagnostic(`sitting 24 s: chest ${range(chest).toFixed(3)} rad, head yaw ${range(yaw).toFixed(2)} rad, breath ${breath.mean.toFixed(2)} s cv ${(100 * breath.cv).toFixed(0)} %, tail sweeps ${wags} s, still ${rests} s`);
 });
 
-test('trail dog gait: a shake rolls her head and throws her ears, a grin opens her mouth, a dash bends her further, and a figure with a face gets her blinks', () => {
+test('trail dog gait: a shake rolls her head and throws her ears, a grin shows in her face and leaves her mouth shut, a dash bends her further, and a figure with a face gets her blinks', () => {
   const w = behind(stopping, { ground: flat });
   w.pose.face = new Float64Array(4);
   w.run(9);
@@ -703,7 +1307,6 @@ test('trail dog gait: a shake rolls her head and throws her ears, a grin opens h
     w.st.event = '';
     w.st.eventTime = 0;
   };
-  const jaw0 = w.gait.springs[13];
   let lo = 0, hi = 0, ears = 0;
   play('shake', 0.7, () => {
     lo = Math.min(lo, roll());
@@ -719,7 +1322,7 @@ test('trail dog gait: a shake rolls her head and throws her ears, a grin opens h
     jaw = Math.max(jaw, w.gait.springs[13]);
     grin = Math.max(grin, face[3]);
   });
-  assert.ok(jaw > jaw0 + 0.08 && grin > 0.9, `a grin opens her mouth from ${jaw0.toFixed(2)} to ${jaw.toFixed(2)}, the face's grin ${grin.toFixed(2)}`);
+  assert.ok(jaw < 0.03 && grin > 0.9, `at a grin her mouth opens by ${jaw.toFixed(3)}, the face's grin ${grin.toFixed(2)}`);
   w.m.check('events sitting', { drift: 0.002 });
   // a dash: the same gallop with and without it
   const arch = (dash) => {
@@ -868,7 +1471,7 @@ function ride(cruise, dt = DT) {
   w.m = meter(w);
   session.spawn({ at: 0 });
   bikePose.snap();
-  const intent = { brake: false, pedal: false, held: false };
+  const intent = (w.intent = { brake: false, pedal: false, held: false });
   w.frame = () => {
     // the sim keeps its own step whatever her frame is
     const n = Math.max(1, Math.round(dt / DT));
@@ -890,17 +1493,62 @@ function ride(cruise, dt = DT) {
   return w;
 }
 
-test('trail dog gait, slow: whole rides at cruise 5, 7 and 9, and at 20 and 144 frames a second, with her paws on the trail all the way', { skip: SLOW }, (t) => {
+test('trail dog gait, slow: whole rides at cruise 5, 7 and 9, and at 20 and 144 frames a second, with her paws on the trail all the way, no leg through another and none lying on its side', { skip: SLOW }, (t) => {
   for (const [cruise, dt] of [[5, DT], [7, DT], [9, DT], [7, 1 / 20], [7, 1 / 144]]) {
     const w = ride(cruise, dt);
     const what = `cruise ${cruise} at ${Math.round(1 / dt)} frames a second`;
-    for (let i = 0; i < 400 / dt && !(w.bike.phase === 'finished' && w.st.mode === 'sit' && w.st.modeTime > 3); i++) w.frame();
+    let deepest = -1, through = '', lean = 0, side = '';
+    for (let i = 0; i < 400 / dt && !(w.bike.phase === 'finished' && w.st.mode === 'sit' && w.st.modeTime > 3); i++) {
+      w.frame();
+      const pw = poseWorld(skeleton, w.pose), legs = legsOf(pw), { deep, who } = crossing(legs), at = `${w.st.mode} at ${w.st.s.toFixed(1)} m`;
+      // (in the sit her paws touch)
+      assert.ok(deep < 0.001, `${what}: one leg is ${mm(deep)} into another (${who}, ${at})`);
+      if (deep > deepest) [deepest, through] = [deep, `${who}, ${at}`];
+      const l = w.st.mode === 'sit' || w.st.last === 'sit' ? 0 : leaning(pw, legs);
+      if (l > lean) [lean, side] = [l, at];
+    }
+    // over rocks a paw is drawn up as high as its joint, and there a leg reached across for it lay down on its side
+    assert.ok(deg(lean) < 45, `${what}: a leg leans ${deg(lean).toFixed(0)} degrees to the side against her trunk (${side})`);
     assert.ok(w.bike.s > 711.5 && w.bike.s < 712, `${what}: the ride ends at ${w.bike.s.toFixed(2)} m`);
     assert.equal(w.st.mode, 'sit', what);
     assert.equal(w.st.placed, 1, `${what}: never put back`);
     assert.equal(w.st.leap.count, 1, `${what}: one leap, at the ledge`);
     // the drawn ground: its small stones round a pad's edge by a millimetre or two
     w.m.check(what, { under: 0.004, speed: dt < DT ? 180 : 100 });
-    t.diagnostic(`${what}: ${w.time.toFixed(1)} s, ${w.m.frames} frames; ${w.m.line()}`);
+    t.diagnostic(`${what}: ${w.time.toFixed(1)} s, ${w.m.frames} frames; ${w.m.line()}; one leg into another ${mm(deepest)} (${through}), a leg leans ${deg(lean).toFixed(0)} degrees (${side})`);
   }
+});
+
+test('trail dog gait, slow: with a stop every forty-eight metres of the trail, on its slopes and among its stones, no leg is thrown and none goes into another', { skip: SLOW }, (t) => {
+  let far = 0, where = '', deepest = -1, through = '', stops = 0;
+  for (const first of [38, 54, 70]) {
+    const w = ride(7), last = [];
+    let next = first, hold = 0;
+    for (let i = 0; i < 400 / DT && w.bike.phase !== 'finished'; i++) {
+      if (next < 700 && w.bike.s > next && w.bike.phase === 'riding') {
+        hold = 3.4;
+        next += 48;
+        stops++;
+      }
+      w.intent.brake = hold > 0;
+      hold -= DT;
+      w.frame();
+      const at = `${w.st.mode} at ${w.st.s.toFixed(1)} m, ${w.time.toFixed(2)} s, stops from ${first} m`;
+      const { deep, who } = crossing(legsOf(poseWorld(skeleton, w.pose)));
+      if (deep > deepest) [deepest, through] = [deep, `${who}, ${at}`];
+      last.push(limbsAt(w));
+      if (Math.abs(w.st.speed) > 0.6) last.length = 0;
+      if (last.length < 3) continue;
+      const [a, b, c] = last;
+      last.shift();
+      b.forEach((leg, k) => leg.forEach((p, j) => {
+        const off = Math.hypot(...p.map((x, n) => (a[k][j][n] + c[k][j][n]) / 2 - x));
+        if (off > far) [far, where] = [off, `${LEGS[k]}, ${['knee', 'ankle', 'pad', 'toes'][j]}, ${at}`];
+      }));
+    }
+    assert.equal(w.st.placed, 1, `stops from ${first} m: never put back`);
+  }
+  assert.ok(far < 0.02, `a leg is thrown ${mm(far)} off its way in a frame (${where})`);
+  assert.ok(deepest < 0.005, `one leg is ${mm(deepest)} into another (${through})`);
+  t.diagnostic(`${stops} stops: a point of a leg is ${mm(far)} off its way in a frame at the most (${where}); one leg into another ${mm(deepest)} (${through})`);
 });

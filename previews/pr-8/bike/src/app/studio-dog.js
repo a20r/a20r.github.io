@@ -1,5 +1,5 @@
-// Owner: studio dog. Fiona in the studio: the trail's dog, built here in steps on a level course of her own and drawn on the spot beside the bike
-// under the studio's lights, with her outline in the studio's shadow pass. Fetched when she is first shown: the studio alone asks for no file of hers.
+// Owner: studio dog. Fiona in the studio: the trail's dog, built here in steps on a level course of her own and drawn on the spot beside the bike,
+// on a mat that goes back under her, under the studio's lights, with her outline in the studio's shadow pass. Fetched when she is first shown: the studio alone asks for no file of hers.
 
 import { Vector3 } from 'three';
 import { dogSteps, createDogView } from '../trail/dog.js';
@@ -9,6 +9,7 @@ import { createRiderShadow } from '../trail/bike-shadow.js';
 import { SEED } from '../trail/course-data.js';
 import { deviceTier } from '../trail/tiers.js';
 import { createPace } from './studio-pace.js';
+import { createStudioMat, THICK } from './studio-mat.js';
 
 const SPOT = [0.65, 0.78]; // m on the studio's floor, x and z: on the drive side ahead of the cranks, clear of the drivetrain in the opening view and in the side view
 const SLICE_MS = 8; // ms of building before the page gets a turn
@@ -18,7 +19,32 @@ const BUILD = 0.9; // of her progress line: the building; her coat's image and h
 const COAT_WAIT = 8000; // ms her baked coat is waited for before she shows in the painted one
 const COMPILE_WAIT = 20000; // ms her shaders get before the first frame of her compiles what is left
 const FOLLOW_S = 0.4; // s, how slowly the point the orbit centres on goes after her face
+// the most strands of her head and body, where the tier's own numbers leave room for a forest: here a phone is held close to her face
+const ROOMS = { phone: [250000, 130000], low: [120000, 36000] };
+// so many frames slower than this on average (s) take that share of her strands off, never under so many; where that gains less than the last
+// share of the time, they come back
+const THIN = { frames: 24, slow: 1 / 45, keep: 0.6, least: 60000, gain: 0.08 };
 const STILL_AIR = new Float64Array(3); // the studio has no breeze: her coat moves with her alone
+
+const AHEAD = 0.1; // m she sits and walks ahead of where she runs: she starts at an easy trot and falls back to it, and does not dash after it
+const SPOT_ON = 0.6; // m from there within which she sits down where she has come to a stop: with nothing beside her to say where her place is, a step back to it would be a slide
+
+// Settles her follower into the studio. With no bike to go round she keeps to her side and runs straight on: every turn is a swing round on the spot. And
+// she sits and walks near where she runs, not up at the bike's wheel: on the way from the one place to the other she would brake and step aside on the spot.
+// Nobody sees her fall behind here, so she makes up for it at her ease.
+export function settle(follow) {
+  const { tune } = follow;
+  follow.setSlot({ wander: false });
+  tune.vary.side = [0.05, 8, tune.vary.side[2]];
+  tune.vary.woods = 0.03;
+  tune.sit.back = tune.gap - AHEAD;
+  tune.sit.side = tune.side;
+  tune.sit.spot = [SPOT_ON, tune.sit.spot[1]];
+  tune.sit.leave = [0.2, 1.5 * SPOT_ON];
+  tune.back = [tune.back[0], 0];
+  tune.hold = 1;
+  tune.accel = 4.5;
+}
 
 // Runs a building generator to its end in slices with a turn of the page between two. job.cancelled ends it early: the generator
 // hands back what it had made, and null comes back. report: its progress, 0 to 1.
@@ -54,6 +80,39 @@ async function inSlices(steps, job, report) {
   }
 }
 
+// A device that does not keep up draws fewer of her strands, before the quality ladder takes pixels off the whole picture. Fed the time of every
+// frame she is in (ms). locked: a tier given by hand stays as it is.
+export function createThinning({ state, pool }, locked = false) {
+  let then = 0;
+  let sum = 0;
+  let n = 0;
+  let before = 0; // s a frame took before the last step, 0 while none is on trial
+  let was = 0;
+  let done = locked;
+  return (now) => {
+    const took = (now - then) / 1000;
+    then = now;
+    // the first frame, a hidden page, a shader still compiling
+    if (done || !(took > 0) || took > 0.2) return;
+    sum += took;
+    if (++n < THIN.frames) return;
+    const mean = sum / n;
+    sum = n = 0;
+    if (before > 0 && mean > before * (1 - THIN.gain)) {
+      state.cap = was;
+      done = true;
+      return;
+    }
+    before = 0;
+    if (mean < THIN.slow) return;
+    const drawn = state.share.head * pool.head.count + state.share.coat * pool.coat.count;
+    if (drawn * THIN.keep < THIN.least) return;
+    was = state.cap;
+    before = mean;
+    state.cap = drawn * THIN.keep;
+  };
+}
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms, false));
 
 // stage: the app's ({ renderer, scene, camera }); tier: a tier name from the address, or null for the device's; job: { cancelled }, set to give the
@@ -62,10 +121,11 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   const { renderer, scene, camera } = stage;
   const kind = deviceTier(typeof navigator === 'undefined' ? null : navigator, typeof window === 'undefined' ? null : window, tier);
   const pace = createPace({ seed: SEED, at: SPOT });
+  settle(pace.follow);
   const head = await loadHead();
   if (job.cancelled) return null;
   // no forest to draw: here she wears all her strands
-  const dog = await inSlices(dogSteps({ course: pace.course, tier: kind, head, budget: 0, view: createDogView(), follow: pace.follow }), job, (done) => onProgress(BUILD * done));
+  const dog = await inSlices(dogSteps({ course: pace.course, tier: kind, head, budget: 0, rooms: ROOMS[kind] || null, view: createDogView(), follow: pace.follow }), job, (done) => onProgress(BUILD * done));
   if (!dog) return null;
   // the studio's sun casts on every tier: where the trail's dog has no outline, hers is made here
   let outline = null;
@@ -79,10 +139,12 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   }
   const shadow = dog.shadow || outline;
   const group = dog.group;
+  const mat = createStudioMat({ at: SPOT });
   const point = new Vector3(SPOT[0], dog.skeleton.dims.head[1], SPOT[1]);
   let pass = null; // the renderer's own shadow pass while hers is in it
   let clock = 0;
   let gone = false;
+  const thin = createThinning(dog.dress.strands, tier !== null);
 
   // Her outline is in the scene for the shadow pass only, posed from the bones the renderer has just set for this frame.
   function watch(on) {
@@ -110,7 +172,11 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   // One frame. dt: s of the simulation, so the studio's pause and slow motion are hers too; lens: the camera, which she looks at while she rests.
   function update(dt, lens) {
     if (gone) return;
+    if (group.visible) thin(performance.now());
     pace.update(dt, dog.gait, dog.pose, lens.position);
+    // the mat takes the ground's own step, and she stands on it
+    mat.update(pace.beltX, pace.beltZ, dt);
+    pace.world[13] += THICK;
     dog.place(pace.world, dt, pace.state);
     clock += dt > 0 ? dt : 0;
     // her hair is thrown about on the course she runs, through air that stands still: at a gallop it streams as on the trail
@@ -127,12 +193,14 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   function show(on) {
     if (gone) return;
     dog.show(on);
+    mat.group.visible = group.visible;
   }
 
   // The context went: her buffers, programs and textures are let go while a delete is silent; they are sent again when she is next drawn.
   function release() {
     dog.release();
     if (outline) outline.release();
+    mat.release();
     // the shadow map of the old context goes with it
     pass = null;
   }
@@ -144,23 +212,26 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
     if (shadow.group.parent) shadow.group.parent.remove(shadow.group);
     dog.dispose();
     if (outline) outline.dispose();
+    if (mat.group.parent) mat.group.parent.remove(mat.group);
+    mat.release();
   }
 
   // out of sight until her switch shows her: the trail's dog is made in view, and her coat and her shaders are still to come
-  group.visible = false;
+  group.visible = mat.group.visible = false;
   scene.add(group);
+  scene.add(mat.group);
   scene.add(shadow.group);
   // posed once, so her shaders compile on the bones and the place she is first drawn with
   update(0, camera);
   point.set(pace.eye[0], pace.eye[1], pace.eye[2]);
-  // the baked coat first, then her programs, off the main thread where the browser can: she is not shown in the painted coat or with a hitch
+  // the baked coat first, then her programs and the mat's, off the main thread where the browser can: she is not shown in the painted coat or with a hitch
   onProgress(BUILD);
   await Promise.race([dog.coat.load(), wait(COAT_WAIT)]);
   if (!job.cancelled && renderer) {
     onProgress(BUILD + 0.5 * (1 - BUILD));
     try {
-      if (renderer.extensions.has('KHR_parallel_shader_compile')) await Promise.race([renderer.compileAsync(group, camera, scene), wait(COMPILE_WAIT)]);
-      else renderer.compile(group, camera, scene);
+      if (renderer.extensions.has('KHR_parallel_shader_compile')) await Promise.race([Promise.all([renderer.compileAsync(group, camera, scene), renderer.compileAsync(mat.group, camera, scene)]), wait(COMPILE_WAIT)]);
+      else for (const it of [group, mat.group]) renderer.compile(it, camera, scene);
     } catch {
       // not fatal: her first frame compiles whatever is missing
     }
@@ -181,7 +252,7 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
     setPace: (name) => pace.set(name),
     get pace() { return pace.pace; },
     // for tools and tests: the trail's dog (dog.js), her driver (studio-pace.js) and what she draws
-    dog, driver: pace,
-    counts: { ...dog.counts, shadowTriangles: shadow.triangles, shadowCalls: 1 },
+    dog, driver: pace, mat,
+    counts: { ...dog.counts, shadowTriangles: shadow.triangles, shadowCalls: 1, matTriangles: mat.triangles, matCalls: 2 },
   };
 }

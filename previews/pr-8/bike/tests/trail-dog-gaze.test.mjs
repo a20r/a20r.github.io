@@ -10,6 +10,12 @@ const H = 1 / 60;
 // a point so far off, seen from her head, in degrees to her right and up
 const seen = (right, up, far = 30) => [far * Math.cos(up * DEG) * Math.cos(right * DEG), far * Math.sin(up * DEG), far * Math.cos(up * DEG) * Math.sin(right * DEG)];
 const deg = (out) => [out.gaze[0] / DEG, out.gaze[1] / DEG];
+// her head turned so many degrees to her right and up: the matrix that takes its frame to the world, and a way in the world as that head sees it
+const headed = (right, up) => {
+  const f = seen(right, up, 1), u = [-Math.sin(up * DEG) * Math.cos(right * DEG), Math.cos(up * DEG), -Math.sin(up * DEG) * Math.sin(right * DEG)];
+  const r = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
+  return { turn: [...f, 0, ...u, 0, ...r, 0, 0, 0, 0, 1], from: (w) => [f, u, r].map((a) => a[0] * w[0] + a[1] * w[1] + a[2] * w[2]) };
+};
 
 test('her eyes stay on a point while her head nods and turns under them', () => {
   const gaze = createGaze(3);
@@ -20,7 +26,8 @@ test('her eyes stay on a point while her head nods and turns under them', () => 
     const t = i * H;
     const turn = 5 * Math.sin(2 * Math.PI * 1.9 * t);
     const nod = 4 * Math.sin(2 * Math.PI * 2.7 * t + 1);
-    const [x, y] = deg(gaze.step(H, seen(2 - turn, 3 - nod), 'rider'));
+    const head = headed(turn, nod);
+    const [x, y] = deg(gaze.step(H, head.from(seen(2, 3)), 'rider', head.turn));
     const at = [x + turn, y + nod];
     const move = last ? Math.hypot(at[0] - last[0], at[1] - last[1]) : 0;
     // between two jumps
@@ -32,6 +39,22 @@ test('her eyes stay on a point while her head nods and turns under them', () => 
   }
   assert.ok(still > 0.7 * 60 * 60, `they rest on a spot for ${still} of ${60 * 60} frames`);
   assert.ok(worst < 0.4, `at rest they slip by ${worst.toFixed(2)} degrees a frame`);
+});
+
+test('what moves they follow a little late and catch up with by jumps, and they are on it before her head is', () => {
+  const gaze = createGaze(9);
+  for (let i = 0; i < 90; i++) gaze.step(H, seen(-15, 0), 'trail');
+  let jumps = 0, behind = 0, was = null, late = 0;
+  for (let i = 1; i <= 45; i++) {
+    const at = -15 + 40 * i * H;
+    const [x] = deg(gaze.step(H, seen(at, 0), 'trail'));
+    if (was !== null && x - was > 1.5) jumps++;
+    behind = Math.max(behind, Math.abs(at - x));
+    late += (at - x) / 45;
+    was = x;
+  }
+  assert.ok(jumps >= 1, `${jumps} jumps after a point that moves 40 degrees a second`);
+  assert.ok(behind < 12 && Math.abs(late) < 6, `${behind.toFixed(1)} degrees off at the most, ${late.toFixed(1)} behind on average`);
 });
 
 test('they jump as eyes do: soon, quickly, and to the point', () => {

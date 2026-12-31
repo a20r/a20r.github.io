@@ -1,5 +1,5 @@
-// Owner: fiona strands. How her eyes live: what they rest on, the jumps between, her blinks, her pupils and her brow. The gait turns her head; the
-// eyes take the rest of the way to the point she looks at, and as that point is fixed in the world they turn against every nod of her head.
+// Owner: fiona strands. How her eyes live: what they rest on, the jumps between, her blinks, her pupils and her brow. They go to a point first and
+// the gait turns her head after them. The way they look is fixed in the world, so they turn against every nod of her head and settle as it catches up.
 
 import { lcg } from '../rng.js';
 
@@ -11,6 +11,8 @@ export const GAZE = {
   leap: 15, // degrees a point moves within one frame for it to be another point
   // a jump of the eyes: s it takes and s more for each degree, the share of it at which it is fastest, how sharply
   jump: [0.0715, 0.0045, 0.4, 5.8],
+  // what moves they follow by turning so fast at the most (degrees per s), behind it by so many s; more than so many degrees behind they jump after it, a jump at the most every so many s
+  chase: { most: 24, lag: 0.07, slip: 2.6, again: 0.17 },
   hold: [0.3, 1.2], // s they rest on one spot: the least, and the mean of what comes on top
   // the spots, in degrees from the point, across and up: on a person's face one eye, the other and the mouth; else anywhere about it
   face: [-1.6, 0.8, 1.6, 0.8, 0, -2.4],
@@ -22,13 +24,16 @@ export const GAZE = {
   // way up and all of it in s; the jump in degrees from which every other one goes with a blink
   blink: { every: [0.45, 4.6], full: 0.34, part: [0.4, 0.8], down: 0.07, shut: 0.02, up: [0.055, 0.3], turn: 15 },
   // of the iris: the pupil in soft light, how far it breathes, and how much wider it stands for a person; s it takes
-  pupil: { wide: 0.47, breath: [0.02, 0.012], fond: 0.035, slow: 0.9 },
+  pupil: { wide: 0.5, breath: [0.02, 0.012], fond: 0.035, slow: 0.9 },
   // the inner end of her brow goes up, about five times a minute for a person: the mean s between two, for a person and else; s it stays; s up and down
   brow: { every: [11, 45], last: [0.5, 1.5], ease: [0.08, 0.2], look: 0.03 },
 };
 
 const GX = 0, GY = 1, EX = 2, EY = 3, JUMP = 4, TAKES = 5, OX = 6, OY = 7, HOLD = 8, SPOT = 9, ASIDE = 10, SINCE = 11, FAR = 12, NEXT = 13;
 const CLOCK = 14, BROW_T = 15, BROW_A = 16, BROW_NEXT = 17, WIDE = 18, WX = 19, WY = 20, T = 21, BROW = 22;
+// the way they look and the way to the point a frame ago, on the axes of the world; s since the last jump after something that moves
+const SX = 23, SY = 24, SZ = 25, PX = 26, PY = 27, PZ = 28, CAUGHT = 29;
+const LEVEL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
 // v within `most`: as it is for the first two thirds of it, then ever less of what is asked
 function lean(v, most) {
@@ -38,7 +43,7 @@ function lean(v, most) {
 
 export function createGaze(seed = 1) {
   let rnd = lcg(seed);
-  const mem = new Float64Array(23);
+  const mem = new Float64Array(30);
   let what = null; // the kind of point she looks at
   let lost = false; // it lies too far behind her
   let fresh = true;
@@ -65,6 +70,17 @@ export function createGaze(seed = 1) {
     if (far > GAZE.blink.turn && mem[SINCE] > 0.5 && rnd() < 0.5) blink();
   }
 
+  // Degrees across and up, in the frame of her head as `turn` has it, of a way in the world kept at `at`; in WX and WY.
+  function ways(turn, at) {
+    const x = mem[at], y = mem[at + 1], z = mem[at + 2];
+    const ax = turn[0] * x + turn[1] * y + turn[2] * z, ay = turn[4] * x + turn[5] * y + turn[6] * z, az = turn[8] * x + turn[9] * y + turn[10] * z;
+    mem[WX] = Math.atan2(az, ax) / DEG;
+    mem[WY] = Math.atan2(ay, Math.hypot(ax, az)) / DEG;
+  }
+
+  // degrees between two ways of length 1
+  const apart = (a, x, y, z) => 2 * Math.asin(Math.min(1, 0.5 * Math.hypot(mem[a] - x, mem[a + 1] - y, mem[a + 2] - z))) / DEG;
+
   function spot(person) {
     mem[HOLD] = some(GAZE.hold);
     if (person && mem[ASIDE] <= 0) {
@@ -84,19 +100,51 @@ export function createGaze(seed = 1) {
   }
 
   // h: s since the last step; aim: the point she looks at in the frame of her head (x ahead, y up, z to her right, in the distance of her eyes);
-  // kind: what it is, as the follower says: with another kind she turns to another point
-  function step(h, aim, kind) {
+  // kind: what it is, as the follower says: with another kind she turns to another point; turn: the matrix that takes that frame to the world, columns
+  // first, as three.js keeps them, or none for a head that keeps still
+  function step(h, aim, kind, turn = LEVEL) {
     if (!(h > 0) && !fresh) return out;
     const s = Math.min(h > 0 ? h : 0, 0.1);
     const person = kind === 'camera' || kind === 'rider';
     const flat = Math.hypot(aim[0], aim[2]);
-    let wx = Math.atan2(aim[2], aim[0]) / DEG, wy = Math.atan2(aim[1], flat) / DEG;
-    const off = Math.hypot(wx, wy);
+    const off = Math.hypot(Math.atan2(aim[2], aim[0]), Math.atan2(aim[1], flat)) / DEG;
     const gone = off > GAZE.lost[lost ? 0 : 1] || !(off >= 0);
-    if (gone) wx = wy = 0;
-    const other = kind !== what || gone !== lost || Math.hypot(wx - mem[WX], wy - mem[WY]) > GAZE.leap;
-    mem[WX] = wx;
-    mem[WY] = wy;
+    // the way to the point in the world; to one that is lost it is the way ahead
+    const ax = gone ? 1 : aim[0], ay = gone ? 0 : aim[1], az = gone ? 0 : aim[2];
+    let dx = turn[0] * ax + turn[4] * ay + turn[8] * az, dy = turn[1] * ax + turn[5] * ay + turn[9] * az, dz = turn[2] * ax + turn[6] * ay + turn[10] * az;
+    const long = 1 / (Math.hypot(dx, dy, dz) || 1);
+    dx *= long;
+    dy *= long;
+    dz *= long;
+    const other = kind !== what || gone !== lost || (!gone && apart(PX, dx, dy, dz) > GAZE.leap);
+    let slips = false;
+    if (!fresh) {
+      // where they look now, seen from the head as it has turned since
+      const x = mem[WX], y = mem[WY];
+      ways(turn, SX);
+      mem[GX] += mem[WX] - x;
+      mem[GY] += mem[WY] - y;
+      const c = GAZE.chase, far = apart(SX, dx, dy, dz);
+      mem[CAUGHT] += s;
+      const by = other || gone ? 1 : Math.min(1 - Math.exp(-s / c.lag), (c.most * s) / Math.max(far, 1e-9));
+      slips = by < 1 && far * (1 - by) > c.slip && mem[CAUGHT] > c.again && mem[JUMP] >= mem[TAKES];
+      const go = slips ? 1 : by;
+      mem[SX] += (dx - mem[SX]) * go;
+      mem[SY] += (dy - mem[SY]) * go;
+      mem[SZ] += (dz - mem[SZ]) * go;
+      const n = 1 / (Math.hypot(mem[SX], mem[SY], mem[SZ]) || 1);
+      for (let k = SX; k <= SZ; k++) mem[k] *= n;
+      if (other || slips) mem[CAUGHT] = 0;
+    } else {
+      mem[SX] = dx;
+      mem[SY] = dy;
+      mem[SZ] = dz;
+    }
+    mem[PX] = dx;
+    mem[PY] = dy;
+    mem[PZ] = dz;
+    ways(turn, SX);
+    const wx = mem[WX], wy = mem[WY];
     what = kind;
     lost = gone;
     mem[T] += s;
@@ -116,7 +164,7 @@ export function createGaze(seed = 1) {
     } else if (other || (mem[HOLD] <= 0 && mem[JUMP] >= mem[TAKES])) {
       spot(person && !lost);
       jump();
-    }
+    } else if (slips) jump();
     // what is left of the way: fastest after two fifths of the time
     let left = 0;
     if (mem[JUMP] < mem[TAKES]) {

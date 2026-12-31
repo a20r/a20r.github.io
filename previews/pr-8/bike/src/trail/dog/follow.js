@@ -30,6 +30,7 @@ export const TUNE = {
   tall: 0.9, // a leaning bike reaches this far to its low side per unit of sin(lean)
   accel: 6, // m/s^2, speeding up
   brake: 6, // m/s^2, slowing down
+  halt: [1.5, 3], // the same at a walk, where it takes her a step to stop, and to set off beside a slow bike: m/s^2 from a stand, and more per m/s of her speed
   hard: 9, // m/s^2, slowing down to stay off the bike
   ease: 3.5, // m/s^2 she closes on her slot with
   fall: [1.5, 1.5, 1], // m/s slower than the bike at the most, falling back to her slot; more than this many m ahead of it, slower still by this many m/s per m
@@ -41,19 +42,23 @@ export const TUNE = {
   back: [1, 0.6], // backwards: out of the way of a bike that rolls back, and the last step onto her place at a stop
   swerve: [1.4, 4, 3.5, 14, 1.4], // sideways speed and m/s^2, then both when she has to get out of the way; s ahead she starts round a point in her line
   drift: [0.45, 0.6, 4], // sideways speed as a share of her speed, plus this; 1/s toward the line she wants
-  yaw: [0.6, 0.2], // she turns into a move across the trail as if she went this fast along it at the least; s of smoothing on that turn
+  // she does not walk sideways: the most of it at a slow walk, where she turns and goes where she faces, and as she stands, where she steps aside; m/s^2 of it per m/s of her speed, plus this
+  aside: [0.4, 0.06, 1.5, 0.3],
+  yaw: [0.2, 0.2, 2.2], // she turns into a move across the trail as if she went this fast along it at the least; s of smoothing on that turn; she turns back as her line is less than one part in this of a second away
   gait: [0.25, 0.12, 1.3, 1.05, 3.2, 2.6], // walk from and down to, trot from and down to, gallop from and down to
   dwell: 0.18, // s in a moving gait at the least
   burst: 1.5, // short of the speed she wants by this much, she goes straight into a gallop
   stride: { walk: [0.3, 0.3, 0.66], trot: [0.43, 0.19], gallop: [0.55, 0.1214, 5.5], time: 0.12 }, // per gait: m at no speed and m per m/s; the longest walk stride; gallop strides per s at the most; s of low-pass
   heel: [1.4, 2.2, 0.3, 3], // the bike under this speed has her come up to its rear wheel, over this she is back in her slot; m/s^2 of a bike pulling away that sends her back sooner; the trot she comes up at
-  // back, side: where she sits, behind the rear axle and off the centre line; behind, tuck: the same where the lane is narrow; wait: s settled before she sits; rise: s to spring up
+  // back, side: where she sits, behind the rear axle and off the centre line; behind, tuck: the same where the lane is narrow; wait: s settled before she sits
+  // rise: s to get up; push: m/s^2 she moves off with meanwhile, so that her hips come up over her hind paws, which are well in under her as she sits
+  // start: the stride phase she walks off with: her left fore paw has come down by then, and her right hind paw is the next to go
   // still: the bike under this speed is standing; spot: how near her place along and across before she settles; leave: the bike over this speed, or her place this far off, gets her up
-  sit: { back: 0.5, side: 0.7, behind: 1.45, tuck: 0.3, wait: 0.35, rise: 0.22, still: 0.3, spot: [0.12, 0.1], leave: [0.45, 0.3] },
+  sit: { back: 0.5, side: 0.7, behind: 1.45, tuck: 0.3, wait: 0.35, rise: 0.55, push: 1.15, start: 0.27, still: 0.3, spot: [0.12, 0.1], leave: [0.45, 0.3] },
   // step: the least drop she leaps; lead: launch this far before the lip, plus s of travel; hop: m/s upward at the launch; speed: the most she takes to the lip; least: the least she leaps with
   // commit: within this of the launch she no longer slows under `least`; phase: the stride phase at the launch and at the landing; keep: no stopping from this far before a lip to this far after it
   // lock: strides before the launch over which the stride length is trimmed to meet the launch phase; trim: by this share at the most, and the s of smoothing on the stride while it is trimmed
-  leap: { step: 0.12, lead: [0.25, 0.03], hop: 0.8, speed: 7.5, least: 1.8, commit: 1.5, phase: [0.28, 0.45], keep: [0.7, 1], lock: 5, trim: [0.8, 1.28, 0.03] },
+  leap: { step: 0.12, lead: [0.25, 0.03], hop: 0.8, speed: 7.5, least: 1.8, commit: 1.5, phase: [0.33, 0.44], keep: [0.7, 1], lock: 5, trim: [0.8, 1.28, 0.03] },
   jump: 15, // the bike moves this far in one frame and she is put in her place at once
   // bike, rider: [m ahead of the middle of the bike, m up]; ahead, aside: [m ahead of her, m to the side, m up]; own: how often an aside is at the woods on her own side
   // run, stop: per look in LOOKS order, how likely it is the next one and the s it lasts, from and to
@@ -64,11 +69,11 @@ export const TUNE = {
   },
   // s between two happy moments running and at rest, s to the next try, how long each lasts, her least speed for one, m of wide lane a sprint needs, the speed over which she does not shake her head
   joy: { every: [6, 14], rest: [4, 10], retry: [2, 4], bound: 0.5, glance: 0.8, sprint: 2.2, dash: 0.5, shake: 0.7, grin: 1.4, from: 3, wide: 24, calm: 7.5, lean: 0.2 },
-  // her own variation, smooth noise from the seed. amount: a share of all of it, 0 for none. stride: share its length swings by slowly and from one stride to the next, strides per knot of each
-  // short: how many walk and trot strides are a short quick one, and by what share; gap: m her slot moves along the trail, s per knot
+  // her own variation, smooth noise from the seed. amount: a share of all of it, 0 for none. stride: share its length swings by over many strides and over few, strides per knot of each,
+  // and how much of that a walk and a trot have: they are the steadier gaits; gap: m her slot moves along the trail, s per knot
   // ease: m she drops back now and then before she comes up again in a rush, s each such spell takes, how many of them she takes, the bike's speed from which she does and at which in full
   // side: m her line moves across the trail, s per knot, the least she keeps off the centre line; pace: m/s her speed swings by at this speed of the bike and over, s per knot; woods: m she drifts toward what she looks at beside the trail
-  vary: { amount: 1, stride: [0.11, 0.08, 2.6, 1.1], short: [0.07, 0.25], gap: [0.2, 4.5], ease: [0.55, 5.5, 0.4, 3.5, 5.5], side: [0.15, 5, 0.3], pace: [0.25, 2.2, 6], woods: 0.13 },
+  vary: { amount: 1, stride: [0.095, 0.06, 4.5, 1.7, 0.66], gap: [0.2, 4.5], ease: [0.55, 5.5, 0.4, 3.5, 5.5], side: [0.15, 5, 0.3], pace: [0.25, 2.2, 6], woods: 0.13 },
   step: 1 / 60, // s, the longest step her motion is integrated in
 };
 
@@ -85,9 +90,8 @@ const [SIT, STAND, WALK, TROT, GALLOP, LEAP] = [0, 1, 2, 3, 4, 5];
 const [FOLLOW, HEEL, WAIT] = [0, 1, 2];
 const [BOUND, GLANCE, SPRINT, DASH, SHAKE, GRIN] = [1, 2, 3, 4, 5, 6];
 const [RIDER, CAMERA, AHEAD, ASIDE] = [1, 2, 3, 4];
-const TAU = 2 * Math.PI;
 // channels of her noise: one per quantity that varies
-const N_STRIDE = 0, N_STEP = 1, N_SHORT = 2, N_GAP = 3, N_EASE = 4, N_SIDE = 5, N_PACE = 6, NOISE = 7;
+const N_STRIDE = 0, N_STEP = 1, N_GAP = 2, N_EASE = 3, N_SIDE = 4, N_PACE = 5, NOISE = 6;
 
 // every number that lasts from one frame to the next lives in one array: a number kept in a closure variable is boxed at every write
 // her own motion
@@ -108,7 +112,8 @@ const X = 61, Z = 62, LAST_SPEED = 63, LAST_HEAD = 64, DT = 65, BV_CALM = 66, YA
 // her variation: strides run, the stride's share now, how free it is of a leap's measure, her slot's wander along and across, her pace, the side she looks aside to, a rush under way and a frame ago
 const COUNT = 69, VARY = 70, FREE = 71, W_GAP = 72, W_SIDE = 73, W_PACE = 74, LOOK_SIDE = 75, RUSH = 76, RUSHED = 77;
 const L_AT = 78; // the count of strides at which she launches, while her strides are measured to a lip
-const SLOTS = 79;
+const FACE = 79; // m/s across the trail that she turns for
+const SLOTS = 80;
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 const smoothstep = (a, b, x) => {
@@ -423,9 +428,9 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
     }
   }
 
-  // The stride length of the gait at her speed, into mem[WANT].
+  // The stride length of the gait at her speed over the ground, along the trail and across it, into mem[WANT].
   function stride() {
-    const v = Math.abs(mem[V]);
+    const v = Math.sqrt(mem[V] * mem[V] + mem[VD] * mem[VD]);
     const t = T.stride;
     if (mode === GALLOP || mode === LEAP) mem[WANT] = Math.max(v / t.gallop[2], t.gallop[0] + t.gallop[1] * v);
     else if (mode === TROT) mem[WANT] = t.trot[0] + t.trot[1] * v;
@@ -487,14 +492,7 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
     noise(N_STRIDE);
     mem[AT] = n / R.stride[3] + 7.7;
     noise(N_STEP);
-    let m = R.stride[0] * wave[N_STRIDE] + R.stride[1] * wave[N_STEP];
-    // a short quick step now and then at a walk and a trot
-    if (mode === WALK || mode === TROT) {
-      const i = Math.floor(n);
-      mem[AT] = i;
-      noise(N_SHORT);
-      if (wave[N_SHORT] > 1 - 2 * R.short[0]) m -= R.short[1] * (0.5 - 0.5 * Math.cos(TAU * (n - i)));
-    }
+    const m = (R.stride[0] * wave[N_STRIDE] + R.stride[1] * wave[N_STEP]) * (mode === WALK || mode === TROT ? R.stride[4] : 1);
     mem[VARY] = 1 + m * mem[FREE] * R.amount;
   }
 
@@ -660,16 +658,27 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
 
     const rising = mem[RISE] > 0;
     if (rising) mem[RISE] -= h;
-    const sat = mode === SIT || rising;
+    const sat = mode === SIT;
     const sw = T.swerve;
-    const vdMost = urgent ? sw[2] : Math.min(sw[0], T.drift[0] * Math.abs(mem[V]) + T.drift[1]);
-    const vdWant = sat ? 0 : Math.min(Math.max((goalD - mem[D]) * T.drift[2] * (urgent ? 2.5 : 1), -vdMost), vdMost);
+    // (what is sideways goes by the way she faces: turned across the trail she walks over it forward, and does not shuffle)
+    const cos = Math.cos(mem[YAW]);
+    const sin = goalD > mem[D] ? Math.sin(mem[YAW]) : -Math.sin(mem[YAW]);
+    const going = Math.max(Math.abs(mem[V]), mem[V] * cos - mem[VD] * Math.sin(mem[YAW]));
+    const turned = cos + T.aside[0] * sin;
+    const faced = turned > 0.05 ? (mem[V] * (T.aside[0] * cos - sin) + T.aside[1]) / turned : 1e9;
+    const vdMost = urgent ? sw[2] : Math.min(sw[0], T.drift[0] * Math.abs(mem[V]) + T.drift[1], Math.max(T.aside[0] * Math.abs(mem[V]) + T.aside[1], faced));
+    const vdWant = sat || rising ? 0 : Math.min(Math.max((goalD - mem[D]) * T.drift[2] * (urgent ? 2.5 : 1), -vdMost), vdMost);
     // moving across faster than she can stop on her line at the easy rate, she stops at the quick one
-    const quick = urgent || mem[VD] * mem[VD] > 2 * sw[1] * Math.abs(goalD - mem[D]) + 0.01;
-    const vdStep = (quick ? sw[3] : sw[1]) * h;
+    const easy = Math.min(sw[1], T.aside[2] * going + T.aside[3]);
+    const quick = urgent || mem[VD] * mem[VD] > 2 * easy * Math.abs(goalD - mem[D]) + 0.01;
+    // (and she stops going across as she stops on the trail, or she would glide on sideways when she has no way on her any more)
+    const slows = vdWant * mem[VD] < mem[VD] * mem[VD];
+    const vdStep = (quick ? sw[3] : slows ? Math.max(easy, T.halt[0] + T.halt[1] * Math.abs(mem[VD])) : easy) * h;
     mem[VD] += Math.min(Math.max(vdWant - mem[VD], -vdStep), vdStep);
-    if (sat) mem[VD] = 0;
+    if (sat || rising) mem[VD] = 0;
     mem[D] += mem[VD] * h;
+    // (she faces that way until she is nearly over there, and is back in line as she comes to it)
+    mem[FACE] = Math.min(Math.max(mem[VD], -T.yaw[2] * Math.abs(goalD - mem[D])), T.yaw[2] * Math.abs(goalD - mem[D]));
 
     // ---- along the trail
     const e = mem[GOAL_S] - mem[S];
@@ -718,9 +727,12 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
       want = safe;
       hard = mem[V] - safe > 0.3;
     }
-    if (sat) want = 0;
-    const up = T.accel * h;
-    const down = (hard ? T.hard : T.brake) * h;
+    if (sat || (rising && want < 0)) want = 0;
+    // (getting up she gives up speed as gently as she gathers it: the place she runs to is not the one she sat at)
+    // (beside a bike that hardly moves she sets off as she stops, step by step: how near it lets her come changes with every wobble of it)
+    const step = T.halt[0] + T.halt[1] * Math.abs(mem[V]);
+    const up = (rising ? T.sit.push : goal === FOLLOW || want === floor ? T.accel : Math.min(step, T.accel)) * h;
+    const down = (hard ? T.hard : rising ? T.sit.push : want < safe ? Math.min(step, T.brake) : T.brake) * h;
     mem[V] += Math.min(Math.max(want - mem[V], -down), up);
     // she comes to rest on her place and does not creep onto it
     if (goal !== FOLLOW && Math.abs(vB) < T.sit.still && Math.abs(mem[V]) < 0.1 && Math.abs(e) < T.sit.spot[0]) mem[V] = 0;
@@ -774,8 +786,14 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
     // each stride has its own length, but not the ones she measures to a lip
     mem[FREE] += ((lag === T.stride.time ? 1 : 0) - mem[FREE]) * (1 - Math.exp(-h / 0.12));
     swing();
-    const turn = run / (mem[STRIDE] * mem[VARY]);
-    const ph = mem[PHASE] + (mem[V] < 0 ? -turn : turn);
+    let turn = run / (mem[STRIDE] * mem[VARY]);
+    // (while she gets up her paws step by themselves, and the phase comes round to where her walk begins)
+    if (rising) {
+      const round = T.sit.start - mem[PHASE];
+      turn = ((round - Math.floor(round)) * h) / (mem[RISE] > 0 ? mem[RISE] + h : h);
+    }
+    // (it runs back only as she backs up herself: turned across the trail she walks forward, whichever way that takes her along it)
+    const ph = mem[PHASE] + (mem[V] * Math.cos(mem[YAW]) < mem[VD] * Math.sin(mem[YAW]) ? -turn : turn);
     mem[PHASE] = ph - Math.floor(ph);
     mem[COUNT] += turn;
     mem[TRAVEL] += run;
@@ -808,12 +826,12 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
       return;
     }
     let to = mode;
-    if (mode === STAND) to = v > g[0] ? WALK : STAND;
+    if (mode === STAND) to = v > g[0] && !rising ? WALK : STAND;
     else if (mode === WALK) to = v > g[2] ? TROT : v < g[1] ? STAND : WALK;
     else if (mode === TROT) to = v > g[4] ? GALLOP : v < g[3] ? WALK : TROT;
     else if (mode === GALLOP) to = v < g[5] ? TROT : GALLOP;
     // from a slow gait straight into a gallop when she wants much more speed than she has
-    if (goal === FOLLOW && to !== GALLOP && mode !== GALLOP && want >= g[4] && want - v > T.burst && v > g[0]) to = GALLOP;
+    if (goal === FOLLOW && !rising && to !== GALLOP && mode !== GALLOP && want >= g[4] && want - v > T.burst && v > g[0]) to = GALLOP;
     if (to !== mode && (mem[MODE_T] >= T.dwell || mode === STAND || to === STAND)) setMode(to);
   }
 
@@ -937,6 +955,8 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
     mem[STRIDE] = mem[WANT];
     mem[FREE] = 1;
     swing();
+    // (which leaves mem[AT] elsewhere)
+    mem[AT] = mem[S];
     mem[AD] = mem[D];
     read();
     mem[Y] = mem[GY];
@@ -969,9 +989,10 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
     if (!leaping) mem[Y] = mem[GY];
     // she faces the way she moves; standing, the way the trail runs
     const along = Math.abs(mem[V]) * (1 + mem[KAPPA] * mem[D]);
-    mem[YAW] += (-Math.atan(mem[VD] / Math.max(along, T.yaw[0])) - mem[YAW]) * (dt > 0 ? 1 - Math.exp(-dt / T.yaw[1]) : 0);
+    mem[YAW] += (-Math.atan(mem[FACE] / Math.max(along, T.yaw[0])) - mem[YAW]) * (dt > 0 ? 1 - Math.exp(-dt / T.yaw[1]) : 0);
     mem[HEAD] = mem[PSI] + mem[YAW];
-    const speed = (mem[V] < 0 ? -1 : 1) * Math.sqrt(mem[V] * mem[V] + mem[VD] * mem[VD]);
+    // (her way forward, by where she faces: she crosses the trail forward wherever that takes her along it, and a step aside is neither forward nor back)
+    const speed = mem[V] * Math.cos(mem[YAW]) - mem[VD] * Math.sin(mem[YAW]);
     if (dt > 0) {
       state.accel = (speed - mem[LAST_SPEED]) / dt;
       mem[TURN] += ((mem[HEAD] - mem[LAST_HEAD]) / dt - mem[TURN]) * (1 - Math.exp(-dt / 0.1));
@@ -993,7 +1014,7 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
     state.goal = GOALS[goal];
     state.phase = mem[PHASE];
     state.stride = mem[STRIDE] * mem[VARY];
-    state.cadence = Math.abs(speed) / state.stride;
+    state.cadence = Math.sqrt(mem[V] * mem[V] + mem[VD] * mem[VD]) / state.stride; // (as her phase runs: a step aside is a step)
     state.strides = mem[COUNT];
     state.lookSide = mem[LOOK_SIDE];
     state.travel = mem[TRAVEL];
@@ -1163,9 +1184,10 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
     if (goal !== was) {
       sprinting = false;
       if (goal === HEEL) {
-        // at a stop she sits on the side the camera is on, when she can still get round the bike to it
+        // at a stop she sits on the side the camera is on, when she comes to a stand far enough back to get round the bike to it
         const camera = cameraSide();
-        if (camera !== 0 && mem[S] - sB < BEHIND + 0.4) mem[SIDE] = camera;
+        const halt = mem[S] + (mem[V] * mem[V]) / (2 * T.brake);
+        if (camera !== 0 && halt - sB < BEHIND + 0.4) mem[SIDE] = camera;
       } else if (goal === WAIT && Math.abs(mem[BL]) > 0.3) mem[SIDE] = mem[BL] > 0 ? -1 : 1;
       if (was !== FOLLOW && goal === FOLLOW) mem[JOY] = 1;
     }

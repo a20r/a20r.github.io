@@ -4,9 +4,9 @@
 // the fitted skull.
 
 import { ATLAS, SURFACES } from './atlas.js';
-import { FUR, boneRegions } from './fur.js';
+import { FUR, REGIONS, boneRegions } from './fur.js';
 import { jawTurn } from './strand-head.js';
-import { COLLAR, PART, ZONES, coatAt, collarRing, hairAt } from './shape.js';
+import { COLLAR, FOLD, LIN, PART, TONES, ZONES, coatAt, coatNear, collarRing, coverOf, hairAt, markAt, noise3 } from './shape.js';
 import { restWorld } from './skeleton.js';
 
 export const COAT = {
@@ -18,84 +18,219 @@ export const COAT = {
   // under it and the second to its sides (m). Beside the skull it is neck behind the roots of her ears, and under the skull all of it is
   behind: [0.009, 0.011, 0.004],
   // Under the flaps of her ears the neck is black, as they are: from the roots down to so far under the line of her eyes, no nearer to the middle
-  // than the second and no further behind the roots than the third (m), and over the last of them it gives way to the coat's own colour
-  ears: { down: 0.039, side: 0.021, behind: 0.02, soft: 0.013, colour: FUR.black },
+  // than the second and no further behind the roots than behind (m), and over soft it gives way to the coat's own colour. Where the flaps hang
+  // free of the cheek it is black down to low, but only as far out as out: the throat between them stays white. So is the skin at the back of her
+  // skull, up to so far off the fitted one (m): few hairs cover it there
+  ears: { down: 0.034, side: 0.021, low: 0.078, out: 0.036, behind: 0.008, soft: 0.013, rim: [0.024, 0.038], colour: FUR.black },
   // m the old skin keeps under the fitted one, how far in a sleeve of it stays, and how deep its open edge ends
   deep: 0.004,
   sleeve: 0.02,
   into: 0.012,
-  // a hair is grown on the neck only where it stands this far over the fitted skin (m), or that has fewer layers of strands than the second
-  over: [0.002, 0.7],
+  // from this cosine on between the skin's normal and the way out from the skull's middle the edge follows the normal
+  fold: 0.2,
+  // a hair is grown on the neck only where it stands this far over the fitted skin (m), or that has fewer layers of strands than the second; on her
+  // throat also as deep as the third under it, which shows when she lifts her head
+  over: [0.002, 0.7, -0.008],
+  // Her throat is white, whatever lay at the lip of the old head: from the first two on ahead of the neck, up to the last two over the collar's
+  // middle, fading between them (m)
+  jowl: [[0.025, 0.045], [0.06, 0.075]],
+  // and its skin faces the way it lies: from the first two on over the collar's middle, from the last two on ahead of the neck (m)
+  facing: [[0.014, 0.026], [-0.012, 0.012]],
   // hair: the length of shape.js hairAt that shows as such, by zone (the rest: whole)
-  trim: { body: 0.95, bib: 0.55, belly: 0.75, foreFeather: 0.65, breeches: 0.75, hock: 0.55, paw: 0.45, tail: 0.6, plume: 0.6, ruff: 0.6, ear: 0.32, crown: 0.6, face: 0.5, muzzle: 0.6 },
+  trim: { body: 0.42, bib: 1, belly: 0.75, foreFeather: 0.7, breeches: 0.35, hock: 0.4, paw: 0.36, tail: 0.5, plume: 0.42, ruff: 1, nape: 1, mantle: 1, ear: 0.5, crown: 0.6, face: 0.5, muzzle: 0.6 },
   // toward bare skin and the collar it shortens to nothing over this distance (m); shorter than the second it is not grown
   bare: [0.006, 0.0025],
-  // The collar lies on a neck that grows wider downward: how much its band widens a metre, and at which share of the band's radius the skin lies under
-  // it. Where the band touches the skin no hair grows under it but at its lower edge (from this height over its middle down, m), where hair comes out
-  // from under it. Beside it a hair is this much of its length, over this distance (m). The bake holds the dark edge of a band there: hair rooted under
-  // it, or no farther beside it than this (m), wears so much of the painted coat's tone instead. What grows over the band falls over its upper edge
-  // and ends between the two of lap under it (m), so far off the band as the two of off say; what grows under it begins at its lower edge. Hair that
-  // grows no farther from it than about (m) keeps to that in every pose, and the skin so near it as lead goes along with it. The band has so
-  // many sides and is so thick (m)
-  collar: { wider: 0.6, under: 0.94, edge: -0.0075, short: 0.8, beside: 0.006, hidden: 0.002, tone: 0.75, lap: [0.001, 0.0085], off: [0.0006, 0.002], about: 0.06, lead: 0.04, around: 72, thick: 0.0016 },
-  // Her forelegs are slender: how much of its thickness the skin keeps from the elbow's end to the paw, over which part of the way down it gets there,
-  // and how much of its length the short hair on them keeps
-  foreleg: { thick: 0.7, from: [0.1, 0.45], paw: 0.86, hair: 0.5 },
-  // a strand covers this much of a hair (m): a longer hair is a chain of them; a strand's sigma as a share of its piece
-  piece: 0.0125,
+  collar: {
+    // It lies on a neck that grows wider downward: how much its band widens a metre, how thick that is (m), at which share of its radius the skin lies
+    // under it, and how far from it the skin still goes along with it (m)
+    wider: 0.5,
+    thick: 0.0016,
+    under: 0.94,
+    lead: 0.04,
+    // Where the band touches the skin no hair grows under it but at its lower edge, from this height over its middle down (m), where hair comes out
+    // from under it. Beside it a hair is this much of its length, over this distance (m), and no farther from it than the last it keeps to the band (m)
+    edge: -0.0075,
+    short: 0.8,
+    beside: 0.006,
+    about: 0.06,
+    // the bake holds the dark edge of a band there: hair rooted under it, or no farther beside it than this (m), wears so much of the painted coat's
+    // tone instead
+    hidden: 0.002,
+    tone: 0.9,
+    // Hair from above falls over its upper edge and ends between the two of lap under it (m), so far off the band as the two of off say. That share of
+    // her locks are long there, the others short: the fringe is ragged
+    lap: [0.004, 0.0215],
+    few: 0.42,
+    off: [0.0006, 0.002],
+    // behind her on her left, where shape.js COLLAR.cover does not reach, the band lies open: the hair is short all over there and ends within these
+    // (m) under the edge
+    shown: [0.001, 0.006],
+    // hair from under it stands up to so far over its lower edge (m), if it grows no farther below that than the last (m)
+    over: [0.002, 0.007],
+    near: 0.006,
+    // The hair of her withers stands up over it behind: so far, and so far off it (m). It does so in tufts: the least of it where the band lies open and
+    // where it does not. All of it that grows no farther below the edge than the first of near does, none from the last on (m), and what grows farther
+    // than the second lies on her coat toward the band: no parting runs along under it
+    ruff: { over: [0.002, 0.013], near: [0.003, 0.008, 0.02], off: [0.0008, 0.0026], least: [0.15, 0.6] },
+    // and hair stands so much closer there, the more the fewer strands there are: the band would show through it in windows
+    closer: { desktop: 1.6, phone: 1.8, low: 3.4 },
+    // hair from above goes along with the band in every pose: wholly up to the first height over its edge, not at all from the second on (m)
+    held: [0.002, 0.024],
+  },
+  // What is made for it on each tier: the sides of its band; the stations and the points across of its buckle; the sides of its ring round and across.
+  // On the smallest the ring is no wider than a dot
+  sides: { desktop: { band: 48, buckle: [8, 6], ring: [22, 4] }, phone: { band: 32, buckle: [4, 4], ring: [13, 3] }, low: { band: 24, buckle: [2, 4], ring: null } },
+  // The buckle: how far round from her throat it sits (degrees, to her right), half its length, half its height and how far it stands off the band (m);
+  // then along it, from one end to the other, where a station lies and how high and how thick it is there (shares)
+  buckle: { at: -55, long: 0.011, high: 0.0105, thick: 0.0062, along: [[-1, 0.7, 0.45], [-0.8, 0.95, 1], [-0.2, 1, 1], [-0.12, 0.84, 0.9], [0.3, 0.84, 0.9], [0.4, 0.98, 1], [0.82, 0.92, 1], [1, 0.68, 0.45]] },
+  // The steel ring on the band: where round it, how wide it is and its wire (m), how far under the band's upper edge it is held (m), and how it hangs:
+  // how far it swings out from the band's own plane, and how far it is turned from standing square to it (degrees): so far that none of it lies in her neck
+  ring: { at: -3, across: 0.034, wire: 0.0029, under: 0.005, swing: 25, turn: -68, metal: 0.8 },
+  // Her forelegs are slender: how much of its thickness the skin keeps fore and aft and from side to side, over which part of the way down from the
+  // elbow it gets there and from where to where it turns to the paw (shares of the way to the wrist, where she is narrowest), how much the paw keeps
+  // fore and aft, and how much of its length the short hair on them keeps. That hair parts at the front and lies back round both sides, this way
+  // (ahead, up) by so much: a bar across the leg is a row of strokes and no fringe
+  foreleg: { thick: 0.7, wide: 0.79, from: [0.1, 0.45], foot: [1, 1.3], paw: 0.86, hair: 0.75, back: [-1, -0.25], lies: 1 },
+  // Her shoulders are broad: about this place on each side (ahead, up) the skin stands out to its side by so much, over a reach ahead and up, and
+  // wholly only so far from the middle line (m)
+  shoulder: { at: [0.145, 0.24], by: 0.0145, reach: [0.07, 0.09], from: [0.022, 0.064] },
+  // Her neck fills the room under her ears in the same way, but only so far off the fitted skin (m), and its black hair is so long there (m) and stands
+  // out that way (ahead, up, to its side): no light falls through between neck and ear
+  beneath: { at: [0.172, 0.352], by: 0.009, reach: [0.028, 0.026], from: [0.012, 0.03], off: [0.004, 0.014], hair: 0.022, way: [-0.2, -0.55, 0.81] },
+  // Her tail is a slim tube under its hair: how far its skin lies from the bones at the second joint, where it begins to run to a point, and at its
+  // end (m); where that is, 0 to 1 from the one to the other. Its hair lies along it and is drawn down by so much, since she carries it any way up
+  tail: { skin: [0.0115, 0.0096, 0.006], from: 0.94, droop: 0.25 },
+  // The strands a hair is drawn with, by its kind: short black hair, short white hair, hair in locks, and the silk of throat and breast. How much of a
+  // hair one covers at the most (m): a longer hair is a chain of them. Its sigma across (m), how many layers of them lie over the skin, and what is
+  // left of the difference in tone between one and the next: white hair is what the eye rests on. What the number of strands leaves open, their size
+  // closes, up to so many times their area
+  kinds: { black: [0.0036, 0.00016, 0.8, 1], white: [0.008, 0.0003, 1.4, 0.4], long: [0.0065, 0.00027, 2.4, 0.35], silk: [0.0046, 0.00014, 4.6, 0.2] },
+  most: 5,
+  // from which grey on hair is white in this (linear)
+  white: [0.1, 0.3],
+  // a strand's sigma along the hair as a share of its piece, and by how much one strand's sizes differ from the next's (as a standard deviation of the
+  // logarithm)
   sigma: 0.4,
-  // the sigma across (m), and by how much one strand's sizes differ from the next's (as a standard deviation of the logarithm)
-  width: 0.00036,
   spread: [0.28, 0.3],
-  // layers of strands over the skin, whatever their number: their width gives way
-  cover: 3.2,
   opacity: [0.38, 0.72],
   // the sine of the angle a hair leaves the skin at: lying hair, what loose long hair adds, what one hair differs from the next; it lies down
   // along its length by the last (share)
-  lift: [0.2, 0.2, 0.09, 0.8],
+  lift: [0.12, 0.28, 0.09, 0.8],
   // gravity's share in the lay: short hair, long hair
   droop: [0.12, 0.5],
   // locks: how wide one is on short and on long hair (m), how far its hairs lean together at their tips, how far one lock turns from the next
   // (rad), how far a hair turns from its lock, how far a lock's face tilts to the light
   lock: [0.0075, 0.013],
-  gather: [0.3, 0.62],
-  turn: [0.22, 0.4],
+  gather: [0.05, 0.62],
+  turn: [0.05, 0.4],
   stray: 0.11,
-  tilt: 0.32,
-  // a lock keeps the colour of its roots and lies up to so far to the side of them, a hair so far beside its lock (m): no colour ends on a line
-  beside: [0.004, 0.0012],
-  // Wavy hair lies in broad locks, each a ribbon that winds along its way, stands higher toward its middle and its end, and lies over the next ones
-  // there: the zones that have them and how much each has of the numbers below
-  wavy: { bib: 1, ruff: 1, breeches: 0.55, foreFeather: 0.5, hock: 0.4 },
-  // How long one wave is (least, most) and how far it goes to either side; how wide and how long a lock is, how high it stands and how much higher
-  // than the next it may lie (m); the share of its width that is drawn together at its end, how far one turns from the next and a hair from its
-  // lock (rad), the shade in its valleys and on its crest
-  curl: { wave: [0.045, 0.06], aside: 0.006, wide: 0.021, long: 0.036, high: 0.005, over: 0.0045, gather: 0.62, turn: 0.42, stray: 0.05, shade: [0.62, 1.1] },
-  // On her throat the locks are thin and lie in order: down at the middle line, farther out more and more to both sides, over the collar and under it.
-  // How far the hair has turned in the end, over the collar and under it (rad), over how much of the way from the middle (m), how far from straight
-  // ahead the throat may face (a cosine), how far over the collar's middle it begins and how far under it the last such lock lies among those of the
-  // chest (m), and the radius of the neck it bends round (m)
-  swirl: { turn: [0.9, 0.95], over: 0.017, face: -0.05, from: [0.004, -0.04], round: 0.05 },
-  thin: { aside: 0.001, wide: 0.0075, long: 0.03, high: 0.0022, over: 0.0018, gather: 0.35, turn: 0.13, stray: 0.045, shade: [0.72, 1.08] },
-  // White and wavy hair is what the eye rests on: how much of such a hair one strand covers (m), how much finer it is, and what is left of the
-  // difference between one and the next; in its place the hairs along one line share a tone: so far apart are the lines (m), so strong is it (a
-  // logarithm). From which grey on hair is white in this (linear)
-  fine: [0.006, 0.5, 0.4],
-  line: [0.0008, 0.28],
-  white: [0.1, 0.3],
+  tilt: 0.05,
+  // short black hair is satin (shape.js FOLD): its strands grow no longer where there are too few of them, only wider, one more than the next by this (a
+  // logarithm). Where even that leaves the coat open they are wider still by so much of what is lacking, and shine less: a lit one would stand alone
+  satin: 0.42,
+  open: [0.7, 0.4],
+  // a lock keeps the colour of its roots and lies up to so far to the side of them, a hair so far beside its lock (m): no colour ends on a line. Satin
+  // drifts to the side as a whole, up to the last: locks that part would open dark holes in it
+  beside: [0.004, 0.0012, 0.003],
+  // Long hair lies in locks: all hairs of one run along its middle line, draw together to a few points at its end, and lie over the next lock there.
+  // The zones that have them and how curly each is, 1 at the most: throat and breast, whose hair has ways of its own
+  wavy: { bib: 1, ruff: 1, nape: 0.6, mantle: 0.1, breeches: 0.9, foreFeather: 0.6, belly: 0.5, hock: 0.4, paw: 0, ear: 0.6 },
+  locks: {
+    // how far apart their middles lie, how long they are, over the collar, under it, on the breast and elsewhere (m), and by how much one differs
+    room: [0.0095, 0.0095, 0.0125, 0.0095],
+    long: [0.035, 0.022, 0.021, 0.018],
+    // and elsewhere no longer than so many times the hair there
+    least: 1.7,
+    // how far a hair may stray from its own lock to the next (m), and how far it turns from it (rad)
+    stray: [0.0014, 0.035],
+    differ: [0.18, 0.22],
+    // how far a white one may lie over black hair, and a black one over white (m)
+    past: [0.006, 0.0015],
+    // under the curve of her breast, where the skin faces down by more than the first, one hangs free and goes no nearer to it than it must: up to so
+    // far off it at its end (m)
+    hang: [-0.5, 0.02],
+    // how high one stands over the skin at its end, how much higher than the next it may lie (m), and how much of that a flank falls away
+    high: [0.0038, 0.005, 0.003, 0.0025],
+    over: 0.0028,
+    dome: 0.6,
+    // the points it ends in, how far apart they are and how wide each is, as shares of its width; how much shorter one point is than the next, the
+    // points at its rim than those in its middle, and one hair than the next, as shares of its length
+    points: 3,
+    end: [[0.2, 0.06], [0.6, 0.14], [0.6, 0.16], [0.35, 0.08]],
+    short: [[0.1, 0.5], [0.25, 0.3], [0.25, 0.25], [0.2, 0.3]],
+    fray: [0.1, 0.3, 0.3, 0.15],
+    // how far it bends sideways from its root to its end (rad): the most it differs from the way the hair lies there, and its own curl, that comes the
+    // later along it the higher the power
+    turn: 0.22,
+    curl: [1.1, 1.3, 1.7, 0.8],
+    late: [2, 2.2, 1.3, 1.3],
+    // and how far it swings to both sides of that on its way (rad): an S
+    swing: [0.15, 0.3, 0.6, 0.25],
+    // the shade between the locks of throat and breast, on their tops, and between all others, and how much one lock and one of its points differ in
+    // tone (logarithm)
+    shade: [0.36, 1, 0.82],
+    tone: [0.05, 0.05],
+    // the light in the shade of white hair is warm: what is left of each colour where it is darkest
+    warm: [1, 0.965, 0.89],
+    // how deep under the tops about it a hair lies in full shade, and how high over them it is in full light (m); the tops are taken over so much
+    // of her (m)
+    deep: [0.0024, 0.0006],
+    shadow: 0.005,
+    // so many of the hairs among them are short and lie on the skin, and so many where the locks part and too few lie so far: between these shares of
+    // what is due there, counted over so much of her (m). There a hair is no longer than the last (m): no gap between two locks is bare
+    fill: [0.16, 0.95],
+    due: [0.85, 0.45],
+    count: 0.004,
+    patch: 0.009,
+    // and how much of the turn and the lean that short hair has elsewhere is left to it here
+    alone: 0.2,
+    // its roots lie under the next locks: the strands of a hair crowd toward its end by this power
+    crowd: 0.55,
+    // how much a strand hides, the least and the most, and how much of its width a hair has at its tip
+    opacity: [0.6, 0.92],
+    tip: 0.45,
+    // how much the hair over the collar faces out of her neck, whichever way the skin under it does
+    face: 0.6,
+    // and how much that of her breast faces the sky: its curls stand up and catch the light
+    sky: [0.2, 0.6],
+  },
+  // The way the hair lies on her throat and breast, as an angle from straight down out to its own side
+  sweep: {
+    // far over the collar, just over it, under it and on the breast it comes to so much (rad), over so much of the way from the middle line (m)
+    turn: [1.25, 1.05, 0.45, 0.9],
+    over: [0.02, 0.018, 0.025, 0.016],
+    // over the collar the one goes over into the other between these heights, and under it within that depth (m)
+    from: [0.01, 0.034],
+    under: 0.022,
+    // Right under her jaw and at the edges of her throat it hangs again, since the skin goes with her head there: between these heights over the
+    // collar's middle, and between these distances from the middle line (m), so much is left of the turn, and so much of a lock's length
+    top: [0.034, 0.052, 0.4, 0.5],
+    edge: [0.026, 0.042, 0.6],
+    // at the sides of her breast it goes on back over the shoulder, and low on it, between these heights over the floor (m), it hangs again
+    side: [0.04, 0.07, 1.2],
+    low: [0.195, 0.155, 0.35],
+    // how far it strays from that way, in patches so wide (m)
+    stray: 0.3,
+    wide: 0.024,
+  },
+  // Whorls on her breast, that the hair leaves in a spiral: how high and how far to her right each lies, how far it reaches (m), and how far round the
+  // hair is turned there from straight out (rad), one way or the other
+  whorls: [[0.222, 0.017, 0.017, 1.2], [0.2, -0.019, 0.02, -1.3], [0.174, 0.012, 0.018, 1.2], [0.166, -0.031, 0.015, 1.1]],
+  // in a lock the hairs along one line share a tone: so far apart are the lines (m), so strong is it (a logarithm)
+  line: [0.0009, 0.06],
   // how much of its width a hair has at its root and at its tip
   taper: [1.12, 0.6],
   // under her chin the hair lies in the shade: how dark, and how far from her fitted head that ends (m)
-  under: [0.55, 0.03],
-  // from the breastbone the hair of her chest parts to both sides: how strongly, and how near the middle it hangs straight (m)
-  part: [0.8, 0.018],
+  under: [0.55, 0.034],
   // light and dark: the shade at a hair's root and over its tip, the standard deviation of the logarithm of one strand's tone about the coat's on
   // black, on tan and on white hair, and the share of it that a whole lock has in common
   root: [0.62, 1.12],
-  vary: [0.62, 0.34, 0.15],
-  common: 0.35,
+  vary: [0.4, 0.34, 0.15],
+  common: 0.1,
+  // how much lighter her black strands are than the one black of fur.js: as those of her ears are
+  ink: 1.6,
   // how wet it looks: black hair, white hair
-  gloss: [0.34, 0],
+  gloss: [0.52, 0],
   // the lean it takes from the springs and the air of fur.js: short hair, what long hair adds
   flex: [0.03, 0.59],
 };
@@ -106,7 +241,14 @@ const smooth = (a, b, x) => {
 };
 const mix = (a, b, t) => a + (b - a) * t;
 const lum = (r, g, b) => (r + g + b) / 3;
-const srgb = (x) => Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055));
+// linear 0 to 1 to a byte of sRGB, from a table over its square root
+const BYTES = Uint8Array.from({ length: 4097 }, (_, i) => {
+  const x = (i / 4096) ** 2;
+  return Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055));
+});
+const srgb = (x) => BYTES[Math.round(4096 * Math.sqrt(Math.min(1, Math.max(0, x))))];
+// a cell and those round it, the nearest first
+const AROUND = Int8Array.from([...Array(27).keys()].map((q) => [(q % 3) - 1, (Math.floor(q / 3) % 3) - 1, Math.floor(q / 9) - 1]).sort((a, b) => Math.hypot(...a) - Math.hypot(...b)).flat());
 const LONG = new Set(['bib', 'breeches', 'plume', 'ruff', 'foreFeather', 'belly', 'ear'].map((z) => ZONES.indexOf(z)));
 
 // A stream of numbers from 0 to 1 that is the same at every load.
@@ -130,11 +272,43 @@ function cellHash(x, y, z, out) {
   return out;
 }
 
+// A map from cells of space to a few numbers each (size of them), held in two arrays: it is asked several times for every strand, and a Map would take
+// as long as all the rest. It has room for 2 to the power of bits cells and takes no more once it is nearly full.
+function cellMap(bits, size) {
+  const keys = new Int32Array(1 << bits).fill(-1);
+  const held = new Float32Array(size << bits);
+  const last = keys.length - 1;
+  let used = 0;
+  const find = (key) => {
+    let i = Math.imul(key, 0x9e3779b1) >>> (32 - bits);
+    while (keys[i] !== key && keys[i] !== -1) i = (i + 1) & last;
+    return i;
+  };
+  return {
+    held,
+    size,
+    // where in held the numbers of a cell begin, -1 where it has none; open makes room for them
+    at(key) {
+      const i = find(key);
+      return keys[i] === key ? i * size : -1;
+    },
+    open(key) {
+      const i = find(key);
+      if (keys[i] === key) return i * size;
+      if (used > 0.8 * last) return -1;
+      used++;
+      keys[i] = key;
+      return i * size;
+    },
+  };
+}
+
 // ------------------------------------------------------------------ the neck
 
-// Draws the skin of her forelegs in toward their bones, and shortens the short hair on them. position: the skin's, at the bind pose, changed in place.
-function slender(skeleton, position, skinIndex, skinWeight, hair) {
-  const { thick, from, paw, hair: keep } = COAT.foreleg;
+// Draws the skin of her forelegs in toward their bones, and shortens the short hair on them and lays it back. position: the skin's, at the bind pose,
+// changed in place, as is hair; normal: the skin's.
+function slender(skeleton, position, normal, skinIndex, skinWeight, hair) {
+  const { thick, wide, from, foot: below, paw, hair: keep, back, lies } = COAT.foreleg;
   const rest = restWorld(skeleton);
   for (const side of ['L', 'R']) {
     const upper = skeleton.index[`forearm${side}`];
@@ -150,22 +324,164 @@ function slender(skeleton, position, skinIndex, skinWeight, hair) {
       const p = [0, 1, 2].map((k) => position[v * 3 + k] - elbow[k]);
       const t = Math.max(0, (p[0] * way[0] + p[1] * way[1] + p[2] * way[2]) / long);
       const much = w * smooth(from[0], from[1], t);
-      const by = mix(1, mix(thick, paw, smooth(0.9, 1.15, t)), much);
+      const foot = smooth(below[0], below[1], t);
       const on = Math.min(1, t);
-      for (let k = 0; k < 3; k++) position[v * 3 + k] = elbow[k] + way[k] * on + (p[k] - way[k] * on) * by;
-      if (!(hair.loose[v] > 0) && !(hair.wavy[v] > 0)) hair.lay[v * 4 + 3] *= mix(1, keep, much);
+      for (let k = 0; k < 3; k++) position[v * 3 + k] = elbow[k] + way[k] * on + (p[k] - way[k] * on) * mix(1, mix(k < 2 ? thick : wide, k < 2 ? paw : 1, foot), much);
+      if (hair.loose[v] > 0 || hair.wavy[v] > 0) continue;
+      hair.lay[v * 4 + 3] *= mix(1, keep, much);
+      const [nx, ny] = [normal[v * 3], normal[v * 3 + 1]];
+      const d = back[0] * nx + back[1] * ny;
+      const turn = lies * much * (1 - foot);
+      let l = 0;
+      for (let k = 0; k < 3; k++) {
+        hair.lay[v * 4 + k] = mix(hair.lay[v * 4 + k], (k < 2 ? back[k] : 0) - normal[v * 3 + k] * d, turn);
+        l += hair.lay[v * 4 + k] ** 2;
+      }
+      for (let k = 0; k < 3; k++) hair.lay[v * 4 + k] /= Math.sqrt(l) || 1;
     }
   }
 }
 
-// Fits the figure's neck to the fitted skull and lays her collar on it, in steps. The skull is a closed body: the skin of the old head that comes near it is drawn in and
-// moves with the skull's bones there, what was her face and her chin goes, and the edge that is left open is carried on into the skull, so that
-// the neck runs into the head whatever its shape. skin: skinOf of strand-head.js. Returns the skin she wears from then on, with own arrays (name:
-// [array, numbers a vertex]), its triangles, those of them that may grow hair, the hair of every vertex (hairSteps), and over, how far a
-// vertex stands off the fitted skin (m, minus inside it), and under, the layers of fitted strands there.
+// Lets the skin stand out to both sides about a place. position: the skin's, at the bind pose, changed in place; share: how far it may move each
+// vertex, 0 to 1.
+function broaden(position, share, place) {
+  for (let v = 0; v < position.length / 3; v++) if (share[v]) position[v * 3 + 2] += Math.sign(position[v * 3 + 2]) * place.by * share[v] * nearTo(position, v, place);
+}
+// how near vertex v lies to such a place, 0 to 1
+function nearTo(position, v, { at, reach, from }) {
+  const x = (position[v * 3] - at[0]) / reach[0];
+  const y = (position[v * 3 + 1] - at[1]) / reach[1];
+  return Math.exp(-x * x - y * y) * smooth(from[0], from[1], Math.abs(position[v * 3 + 2]));
+}
+
+// The line of her tail in the bind pose, from its root to its end: for a place beside it how far off the line that is, the nearest place on it, the way
+// it runs there and how far down it that lies, 0 to 1 from its second joint on.
+function tailLine(skeleton) {
+  const rest = restWorld(skeleton);
+  const tip = skeleton.dims.tailTip;
+  const line = [rest.tail1, rest.tail2, rest.tail3, [rest.tail3[0] + tip[0], rest.tail3[1] + tip[1], 0]];
+  const far = [0, 1, 2].map((k) => Math.hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]));
+  return (x, y, z) => {
+    const best = { off: Infinity, at: null, way: null, along: 0 };
+    for (let k = 0; k < 3; k++) {
+      const a = line[k];
+      const way = [(line[k + 1][0] - a[0]) / far[k], (line[k + 1][1] - a[1]) / far[k], 0];
+      const t = Math.min(far[k], Math.max(0, (x - a[0]) * way[0] + (y - a[1]) * way[1]));
+      const at = [a[0] + way[0] * t, a[1] + way[1] * t, 0];
+      const off = Math.hypot(x - at[0], y - at[1], z);
+      if (off < best.off) Object.assign(best, { off, at, way, along: k ? ((k - 1) * far[1] + t) / (far[1] + far[2]) : 0 });
+    }
+    return best;
+  };
+}
+
+// The forms that stood for the long hair of her tail go from its skin, which lies round its bones from the second joint on and runs to a point at
+// its end. position: as above.
+function roundTail(skeleton, position, skinIndex) {
+  const { skin, from } = COAT.tail;
+  const line = tailLine(skeleton);
+  const bones = [skeleton.index.tail2, skeleton.index.tail3];
+  for (let v = 0; v < position.length / 3; v++) {
+    if (!bones.includes(skinIndex[v * 4])) continue;
+    const p = [position[v * 3], position[v * 3 + 1], position[v * 3 + 2]];
+    const { off, at, along } = line(...p);
+    if (along <= 0 || off < 0.001) continue;
+    const thick = along < from ? mix(skin[0], skin[1], along / from) : mix(skin[1], skin[2], (along - from) / (1 - from));
+    const by = mix(1, thick / off, smooth(0, 0.15, along));
+    for (let k = 0; k < 3; k++) position[v * 3 + k] = at[k] + (p[k] - at[k]) * by;
+  }
+}
+
+// Her collar as a mesh in the bind pose: points, each { at, out (its normal), tone, part }, and its faces, three points each. A ribbon that lies on the
+// neck, round, where the modelled hoop has corners, and wider downward as the neck is; on it a buckle, and through it a ring. ring: collarRing of
+// shape.js; sides: one of COAT.sides.
+function collarOf(ring, sides) {
+  const { wider, thick } = COAT.collar;
+  const points = [];
+  const faces = [];
+  // the band's frame at an angle round it from her throat, so high up it: the place on its face, and the ways out, along and up
+  const on = (angle, high) => {
+    const rx = COLLAR.rx - wider * high;
+    const rz = COLLAR.rz - wider * high;
+    const [cs, sn] = [Math.cos(angle), Math.sin(angle)];
+    const l = Math.hypot(cs / rx, sn / rz);
+    const [f, g] = [cs / rx / l, sn / rz / l];
+    const w = Math.hypot(1, wider);
+    return {
+      at: [ring.c[0] + ring.a[0] * high + ring.b[0] * rx * cs, ring.c[1] + ring.a[1] * high + ring.b[1] * rx * cs, rz * sn],
+      out: [(ring.b[0] * f + ring.a[0] * wider) / w, (ring.b[1] * f + ring.a[1] * wider) / w, g / w],
+      along: [-ring.b[0] * g, -ring.b[1] * g, f],
+      up: [(ring.a[0] - ring.b[0] * f * wider) / w, (ring.a[1] - ring.b[1] * f * wider) / w, (-g * wider) / w],
+      far: Math.hypot(rx * sn, rz * cs),
+    };
+  };
+  const put = (at, out, tone, part) => {
+    const l = Math.hypot(...out);
+    points.push({ at, out: out.map((x) => x / l), tone, part });
+  };
+  // rows of points joined to a surface that faces the way they turn in; round: the last row meets the first
+  const join = (first, rows, across, round, closed) => {
+    for (let i = 0; i < (round ? rows : rows - 1); i++) for (let k = 0; k < (closed ? across : across - 1); k++) {
+      const a = first + i * across + k;
+      const b = first + i * across + ((k + 1) % across);
+      const c = first + ((i + 1) % rows) * across + k;
+      const d = first + ((i + 1) % rows) * across + ((k + 1) % across);
+      faces.push(b, a, d, a, c, d);
+    }
+  };
+  // from the back of its upper edge over its face to the back of its lower one, which hair hides on the smallest
+  const rows = sides === COAT.sides.low ? 3 : 4;
+  for (let i = 0; i < sides.band; i++) for (let k = 0; k < rows; k++) {
+    const { at, out, up } = on((2 * Math.PI * i) / sides.band, k < 2 ? COLLAR.half : -COLLAR.half);
+    const back = k === 0 || k === 3;
+    put(at.map((x, q) => x - (back ? thick * out[q] : 0)), back ? up.map((x) => (k ? -x : x)) : out, 'webbing', PART.band);
+  }
+  join(0, sides.band, rows, true, false);
+  // the buckle lies round the band: a box with its long edges cut away, narrower at its waist and its ends
+  const buckle = COAT.buckle;
+  const [stations, over] = sides.buckle;
+  const along = stations === buckle.along.length ? buckle.along : stations === 2 ? [[-1, 0.92, 1], [1, 0.92, 1]] : [buckle.along[0], buckle.along[1], buckle.along[6], buckle.along[7]];
+  const cut = over === 6 ? [[1, -0.1, 1, 0], [1, 0.55, 0.85, 0.5], [0.8, 1, 0.3, 0.95], [-0.8, 1, -0.3, 0.95], [-1, 0.55, -0.85, 0.5], [-1, -0.1, -1, 0]] : [[1, -0.1, 0.9, 0.3], [0.86, 1, 0.5, 0.85], [-0.86, 1, -0.5, 0.85], [-1, -0.1, -0.9, 0.3]];
+  let first = points.length;
+  for (const [s, high, deep] of along) for (const [h, t, u, o] of cut) {
+    const f = on((buckle.at * Math.PI) / 180 + (s * buckle.long) / on((buckle.at * Math.PI) / 180, 0).far, h * high * buckle.high);
+    const end = Math.abs(s) === 1 ? Math.sign(s) * 0.8 : 0;
+    put(f.at.map((x, q) => x + f.out[q] * t * deep * buckle.thick), f.out.map((x, q) => x * o + f.up[q] * u + f.along[q] * end), 'plastic', PART.fitting);
+  }
+  join(first, along.length, cut.length, false, false);
+  for (const [end, turn] of [[first, 0], [points.length - cut.length, 1]]) for (let k = 1; k < cut.length - 1; k++) faces.push(end, end + k + turn, end + k + 1 - turn);
+  if (!sides.ring) return { points, faces };
+  // the ring hangs from the upper half of the band and stands out before it
+  const { at: where, across, wire, under, swing, turn } = COAT.ring;
+  const f = on((where * Math.PI) / 180, COLLAR.half - under);
+  const [cs, sn] = [Math.cos((swing * Math.PI) / 180), Math.sin((swing * Math.PI) / 180)];
+  const down = f.up.map((x, q) => -x * cs + f.out[q] * sn);
+  const face = f.up.map((x, q) => x * sn + f.out[q] * cs);
+  const [ct, st] = [Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180)];
+  const ahead = face.map((x, q) => x * ct + f.along[q] * st);
+  const side = face.map((x, q) => -x * st + f.along[q] * ct);
+  const reach = (across - wire) / 2;
+  first = points.length;
+  const [round, tube] = sides.ring;
+  for (let i = 0; i < round; i++) for (let k = 0; k < tube; k++) {
+    const [ca, sa] = [Math.cos((2 * Math.PI * i) / round), Math.sin((2 * Math.PI * i) / round)];
+    const [cb, sb] = [Math.cos((2 * Math.PI * k) / tube), Math.sin((2 * Math.PI * k) / tube)];
+    const way = down.map((x, q) => x * ca + ahead[q] * sa);
+    const out = way.map((x, q) => x * cb + side[q] * sb);
+    put(f.at.map((x, q) => x + down[q] * reach + way[q] * reach + (out[q] * wire) / 2), out, 'steel', PART.fitting);
+  }
+  join(first, round, tube, true, true);
+  return { points, faces };
+}
+
+// Fits the figure's neck to the fitted skull and lays her collar on it, in steps. The skull is a closed body: the skin of the old head that comes
+// near it is drawn in and moves with the skull's bones there, what was her face and her chin goes, and the edge that is left open is carried on
+// into the skull, so that the neck runs into the head whatever its shape. skin: skinOf of strand-head.js. Returns the skin she wears from then on,
+// with own arrays (name: [array, numbers a vertex]), its triangles, those of them that may grow hair, the hair of every vertex (hairSteps), and
+// over, how far a vertex stands off the fitted skin (m, minus inside it), and under, the layers of fitted strands there.
 export function* neckSteps(figure, skin) {
   const hair = yield* hairSteps(figure);
-  const { skeleton } = figure.source;
+  const { skeleton, tier } = figure.source;
   const { index, surface } = figure.layout;
   const g = figure.mesh.geometry;
   const from = (name) => g.attributes[name].array;
@@ -174,7 +490,7 @@ export function* neckSteps(figure, skin) {
   const skinIndex = Array.from(from('skinIndex'));
   const skinWeight = Array.from(from('skinWeight'));
   const n = position.length / 3;
-  slender(skeleton, position, skinIndex, skinWeight, hair);
+  slender(skeleton, position, normal, skinIndex, skinWeight, hair);
   const { head: headBone, jaw } = skeleton.index;
   const turn = jawTurn(skeleton);
   const { rest, normal: skinNormal, ear, cover, eyes } = skin;
@@ -214,7 +530,13 @@ export function* neckSteps(figure, skin) {
   const mine = new Uint8Array(n); // a vertex of the old head or of the body
   const HEAD_SKIN = SURFACES.indexOf('head');
   const BODY = SURFACES.indexOf('body');
-  for (let t = 0; t < surface.length; t++) if (surface[t] === HEAD_SKIN || surface[t] === BODY) for (let k = 0; k < 3; k++) mine[index[t * 3 + k]] = 1;
+  const body = new Uint8Array(n);
+  for (let t = 0; t < surface.length; t++) if (surface[t] === HEAD_SKIN || surface[t] === BODY) for (let k = 0; k < 3; k++) {
+    mine[index[t * 3 + k]] = 1;
+    if (surface[t] === BODY) body[index[t * 3 + k]] = 1;
+  }
+  broaden(position, body, COAT.shoulder);
+  roundTail(skeleton, position, skinIndex);
   const p = [0, 0, 0];
   const m = [0, 0, 0];
   const [near, most, gone] = COAT.neck;
@@ -283,16 +605,51 @@ export function* neckSteps(figure, skin) {
       normal[v * 3 + a] = m[a] / l;
     }
   }
+  // where it runs in under the skull it stays: its edge would come out from under that
+  broaden(position, Float32Array.from(mine, (own, v) => own * smooth(COAT.beneath.off[0], COAT.beneath.off[1], over[v])), COAT.beneath);
+  // and the black hair there stands out and is long enough to close the room between her neck and her ear
+  const { hair: fill, way } = COAT.beneath;
+  for (let v = 0; v < n; v++) {
+    if (!mine[v]) continue;
+    placed[v * 3 + 2] = position[v * 3 + 2];
+    const much = hair.lay[v * 4 + 3] > 0 ? smooth(0.4, 0.8, nearTo(position, v, COAT.beneath)) * smooth(0.2, 0.05, hair.tone[v * 3]) : 0;
+    if (much <= 0) continue;
+    hair.lay[v * 4 + 3] = mix(hair.lay[v * 4 + 3], Math.max(hair.lay[v * 4 + 3], fill), much);
+    let l = 0;
+    for (let k = 0; k < 3; k++) {
+      hair.lay[v * 4 + k] = mix(hair.lay[v * 4 + k], way[k] * (k === 2 ? Math.sign(position[v * 3 + 2]) : 1), much);
+      l += hair.lay[v * 4 + k] ** 2;
+    }
+    for (let k = 0; k < 3; k++) hair.lay[v * 4 + k] /= Math.sqrt(l) || 1;
+  }
   yield 1;
   // black under the flaps of her ears: 0 to 1 at every corner
   const dark = new Array(n).fill(0);
+  const rim = new Float32Array(n);
+  const nape = new Uint8Array(n); // a corner at the back of her skull
   const flap = COAT.ears;
+  const ring = collarRing(skeleton);
+  const [ahead, high] = COAT.jowl;
+  // how black it is under the flaps at a place of the bind space
+  const blackAt = (x, y, z) => {
+    const patch = (down, side) => smooth(0, flap.soft, y - eyes[1] + down) * smooth(0, flap.soft, z - side);
+    return Math.max(patch(flap.down, flap.side), patch(flap.low, flap.out)) * smooth(0, flap.soft, x - roots + flap.behind);
+  };
   for (let v = 0; v < n; v++) {
     if (!mine[v]) continue;
     const [x, y, z] = [placed[v * 3], placed[v * 3 + 1], Math.abs(placed[v * 3 + 2])];
-    const d = smooth(0, flap.soft, y - eyes[1] + flap.down) * smooth(0, flap.soft, z - flap.side) * smooth(0, flap.soft, x - roots + flap.behind);
+    const d = blackAt(x, y, z);
+    const [px, py] = [x - ring.c[0], y - ring.c[1]];
+    const front = px * ring.b[0] + py * ring.b[1];
+    // the skin of the nape is as dark as the back of her skull where it meets that: few hairs of either cover it there
+    const i = nearest[v] * 3;
+    const back = i >= 0 ? smooth(0, -0.3, skinNormal[i]) * smooth(-0.6, -0.3, skinNormal[i + 1]) * smooth(ahead[0], 0, front) : 0;
+    rim[v] = smooth(flap.rim[1], flap.rim[0], over[v]) * back;
+    nape[v] = back > 0.5 ? 1 : 0;
     dark[v] = d;
-    for (let k = 0; k < 3; k++) hair.tone[v * 3 + k] = mix(hair.tone[v * 3 + k], flap.colour[k], d);
+    // what lay at the cheek and the lip of the old head lies on her throat now
+    const pale = smooth(ahead[0], ahead[1], front) * smooth(high[1], high[0], px * ring.a[0] + py * ring.a[1]);
+    for (let k = 0; k < 3; k++) hair.tone[v * 3 + k] = mix(mix(hair.tone[v * 3 + k], LIN.white[k], pale), flap.colour[k], d);
   }
   // what stays of the old head: fur that is no chin, outside the fitted skin or within the sleeve's reach of what is
   const open = [];
@@ -365,7 +722,7 @@ export function* neckSteps(figure, skin) {
     for (const [array, size] of [...Object.values(arrays), ...Object.values(grown)]) for (let k = 0; k < size; k++) array.push(array[v * size + k]);
     // painted by its vertices: what the coat's painter works out for a place in here is lips and mouth
     arrays.dogLook[0].splice(count * 4, 3, PART.plain, 0, 0.9);
-    arrays.color[0].splice(count * 3, 3, ...hair.tone.subarray(v * 3, v * 3 + 3));
+    for (let k = 0; k < 3; k++) arrays.color[0][count * 3 + k] = mix(hair.tone[v * 3 + k], flap.colour[k], v < n ? rim[v] : 0);
     over.push(over[v]);
     under.push(under[v]);
     dark.push(dark[v]);
@@ -381,7 +738,11 @@ export function* neckSteps(figure, skin) {
     if (inner.has(v)) return inner.get(v);
     const c = copy(v);
     const i = nearest[v];
-    for (let k = 0; k < 3; k++) position[c * 3 + k] = rest[i * 3 + k] - skinNormal[i * 3 + k] * COAT.into;
+    // where the fitted skin folds over and faces inward (at the roots of her ears), the way in is the way to the skull's middle
+    const out = [0, 1, 2].map((k) => rest[i * 3 + k] - middle[k]);
+    const far = Math.hypot(...out) || 1;
+    const outward = out.reduce((sum, x, k) => sum + (x / far) * skinNormal[i * 3 + k], 0) > COAT.fold;
+    for (let k = 0; k < 3; k++) position[c * 3 + k] = rest[i * 3 + k] - (outward ? skinNormal[i * 3 + k] : out[k] / far) * COAT.into;
     blend(skinIndex, skinWeight, c, skin.skinIndex, skin.skinWeight, i, 1);
     over[c] = -COAT.into;
     under[c] = cover[i];
@@ -399,17 +760,17 @@ export function* neckSteps(figure, skin) {
   }
   for (const f of furry) {
     const three = [faces[f * 3], faces[f * 3 + 1], faces[f * 3 + 2]];
+    // at the nape the painter knows what is black and what is white
+    if (three.every((v) => v < n && nape[v] && dark[v] < 0.02)) continue;
     if (three.some((v) => v < n) && three.some((v) => v < n && (edge[place[v]] || chin[v] > 0.02 || dark[v] > 0.02))) three.forEach((v, k) => (faces[f * 3 + k] = v < n ? plain(v) : v));
   }
   yield 1;
-  // The collar anew, a ribbon that lies on the neck: round, where the modelled hoop has corners, and wider downward as the neck is. Four rows of
-  // points, from the back of its upper edge over its face to the back of its lower one
-  const ring = collarRing(skeleton);
+  // The collar anew
   const neckBone = skeleton.index.neck;
   const look = arrays.dogLook[0];
-  const { wider, around, thick } = COAT.collar;
+  // no locks are cut out of the skin's edge where strands grow: they would be holes in it
+  for (let v = 0; v < count; v++) if (look[v * 4] === PART.fur) look[v * 4 + 2] = 0;
   const pattern = look.findIndex((x, k) => k % 4 === 0 && x === PART.band) / 4;
-  const bandLook = look.slice(pattern * 4 + 1, pattern * 4 + 3);
   // the hoop itself becomes skin, and closes the neck behind the ribbon
   for (let v = 0; v < n; v++) {
     if (look[v * 4] !== PART.band) continue;
@@ -417,39 +778,25 @@ export function* neckSteps(figure, skin) {
     look.splice(v * 4, 3, PART.plain, 0, 0.9);
     arrays.color[0].splice(v * 3, 3, ...hair.tone.subarray(v * 3, v * 3 + 3));
   }
-  const ribbon = count;
-  for (let i = 0; i < around * 4; i++) {
-    const angle = (2 * Math.PI * Math.floor(i / 4)) / around;
-    const row = i % 4;
-    const high = row < 2 ? COLLAR.half : -COLLAR.half;
-    const back = row === 0 || row === 3 ? thick : 0;
-    const rx = COLLAR.rx - wider * high - back;
-    const rz = COLLAR.rz - wider * high - back;
-    const [cs, sn] = [Math.cos(angle), Math.sin(angle)];
+  const made = collarOf(ring, COAT.sides[tier]);
+  const strap = count;
+  for (const { at, out, tone, part } of made.points) {
     const v = copy(pattern);
-    look.splice(v * 4, 4, PART.band, ...bandLook, 1);
-    const l = Math.hypot(cs / rx, sn / rz);
-    const m = [cs / rx / l, sn / rz / l, back ? Math.sign(high) : wider];
-    const w = Math.hypot(...m);
-    for (let k = 0; k < 2; k++) {
-      position[v * 3 + k] = ring.c[k] + ring.a[k] * high + ring.b[k] * rx * cs;
-      normal[v * 3 + k] = (ring.b[k] * m[0] + ring.a[k] * m[2]) / w;
-    }
-    position[v * 3 + 2] = rz * sn;
-    normal[v * 3 + 2] = m[1] / w;
+    position.splice(v * 3, 3, ...at);
+    normal.splice(v * 3, 3, ...out);
+    arrays.color[0].splice(v * 3, 3, ...LIN[tone]);
+    look.splice(v * 4, 4, part, tone === 'steel' ? COAT.ring.metal : 0, TONES[tone].r, 1);
     skinIndex.splice(v * 4, 4, neckBone, neckBone, neckBone, neckBone);
     skinWeight.splice(v * 4, 4, 1, 0, 0, 0);
-    if (row === 3) continue;
-    const [a, b] = [v, ribbon + ((i + 4) % (around * 4))];
-    faces.push(a + 1, a, b + 1, a, b, b + 1);
   }
+  for (const v of made.faces) faces.push(strap + v);
   yield 1;
   // and the skin under it lies close behind and moves with it: the folds of the model there would open as dark slits where her neck stretches
   const sunk = new Set(inner.values());
   const bandBone = [neckBone, neckBone, neckBone, neckBone];
   const whole = [1, 0, 0, 0];
   for (let v = 0; v < count; v++) {
-    if (look[v * 4] === PART.band || (v < n && !mine[v]) || sunk.has(v)) continue;
+    if (look[v * 4] >= PART.band || (v < n && !mine[v]) || sunk.has(v)) continue;
     const at = v * 3;
     const high = (position[at] - ring.c[0]) * ring.a[0] + (position[at + 1] - ring.c[1]) * ring.a[1];
     // the skin next to it goes with the band as well, less the farther off: the chest would come through it when she bends her neck, and the hair
@@ -475,6 +822,8 @@ export function* neckSteps(figure, skin) {
     blend(skinIndex, skinWeight, v, bandBone, whole, 0, share);
   }
   yield 1;
+  faceOut(ring, position, normal, faces, furry);
+  yield 1;
   // back to the pose the figure was made in, where the jaw hangs open
   for (let v = 0; v < count; v++) {
     if (v < n && !mine[v]) continue;
@@ -495,8 +844,41 @@ export function* neckSteps(figure, skin) {
   const own = typed(grown);
   return {
     attributes: typed(arrays), index: new (count > 65535 ? Uint32Array : Uint16Array)(faces), furry,
-    hair: { lay: own.lay[0], loose: own.loose[0], region: own.region[0], tone: own.tone[0], wavy: own.wavy[0] }, over: new Float32Array(over), under: new Float32Array(under), dark: new Float32Array(dark),
+    hair: { lay: own.lay[0], loose: own.loose[0], region: own.region[0], tone: own.tone[0], wavy: own.wavy[0] }, over: new Float32Array(over), under: new Float32Array(under), dark: new Float32Array(dark), blackAt,
   };
+}
+
+// The skin of her throat faces the way it lies: near the skull it has taken over that one's, and hair would grow into it. ring: collarRing; position,
+// normal: the skin's; faces: its triangles, furry: those of them that may grow hair.
+function faceOut(ring, position, normal, faces, furry) {
+  const much = new Map(); // by vertex
+  const sum = new Map(); // by place
+  const key = (v) => `${Math.round(position[v * 3] * 2e4)},${Math.round(position[v * 3 + 1] * 2e4)},${Math.round(position[v * 3 + 2] * 2e4)}`;
+  const [from, to] = COAT.facing;
+  for (const f of furry) {
+    const [a, b, c] = [faces[f * 3] * 3, faces[f * 3 + 1] * 3, faces[f * 3 + 2] * 3];
+    const x = position[a] - ring.c[0];
+    const y = position[a + 1] - ring.c[1];
+    if (x * ring.a[0] + y * ring.a[1] < 0 || x * ring.b[0] + y * ring.b[1] < -0.05) continue;
+    const [u, v] = [b, c].map((q) => [0, 1, 2].map((k) => position[q + k] - position[a + k]));
+    const out = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    for (const q of [a, b, c]) {
+      const place = key(q / 3);
+      if (!sum.has(place)) sum.set(place, [0, 0, 0]);
+      const all = sum.get(place);
+      for (let k = 0; k < 3; k++) all[k] += out[k];
+      const [px, py] = [position[q] - ring.c[0], position[q + 1] - ring.c[1]];
+      much.set(q / 3, smooth(from[0], from[1], px * ring.a[0] + py * ring.a[1]) * smooth(to[0], to[1], px * ring.b[0] + py * ring.b[1]));
+    }
+  }
+  for (const [v, share] of much) {
+    if (share <= 0) continue;
+    const all = sum.get(key(v));
+    const l = Math.hypot(...all) || 1;
+    const m = all.map((x, k) => mix(normal[v * 3 + k], x / l, share));
+    const long = Math.hypot(...m) || 1;
+    for (let k = 0; k < 3; k++) normal[v * 3 + k] = m[k] / long;
+  }
 }
 
 const bone8 = new Int16Array(8);
@@ -548,6 +930,8 @@ export function* hairSteps(figure) {
   const tone = new Float32Array(n * 3);
   const wavy = new Float32Array(n);
   const regions = boneRegions(skeleton);
+  const line = tailLine(skeleton);
+  const tail = ['tail1', 'tail2', 'tail3'].map((name) => skeleton.index[name]);
   const hair = [0, 0, 0, 0];
   const paint = [0, 0, 0, 0, 0];
   const bare = [];
@@ -566,7 +950,8 @@ export function* hairSteps(figure) {
       region[i] = regions[SI[i * 4 + k]];
     }
     if (!(hair[0] > 0 && paint[4] > 0.5)) {
-      bare.push(x, y, z);
+      // the modelled hoop of the collar lies under the band's own hair
+      if (part !== PART.band) bare.push(x, y, z);
       continue;
     }
     const zone = hair[3];
@@ -595,7 +980,14 @@ export function* hairSteps(figure) {
     let fx = FLOW[i * 3];
     let fy = FLOW[i * 3 + 1] - mix(COAT.droop[0], COAT.droop[1], loose[i]);
     let fz = FLOW[i * 3 + 2];
-    if (wavy[i] === 1) fz += Math.sign(P[i * 3 + 2]) * smooth(0, COAT.part[1], Math.abs(P[i * 3 + 2])) * COAT.part[0];
+    let own = 0; // how far it goes with her tail
+    for (let k = 0; k < 4; k++) if (tail.includes(SI[i * 4 + k])) own += SW[i * 4 + k];
+    if (own > 0) {
+      const { way } = line(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+      fx = mix(fx, way[0], own);
+      fy = mix(fy, way[1] - COAT.tail.droop * loose[i], own);
+      fz *= 1 - own;
+    }
     let d = fx * nx + fy * ny + fz * nz;
     fx -= nx * d;
     fy -= ny * d;
@@ -618,13 +1010,128 @@ export function* hairSteps(figure) {
 
 // ------------------------------------------------------------------ the strands
 
-const pieceOf = (much) => mix(COAT.piece, COAT.fine[0], much);
+// Her skin as one smooth surface, in steps, from the corners that carry hair and the middles of its large triangles, without which it would drift off
+// those: the function returned looks for it by p on the side that faces n, writes which way it faces there, how its hair lies and how pale it is into out
+// (seven numbers), and returns how far p stands off it (m).
+function* smoothSkin({ P, N, lay, tone, tris }) {
+  const cell = 0.02;
+  const soft = -1 / (2 * 0.0075 * 0.0075);
+  const grid = new Map();
+  const key = (x, y, z) => (x + 64) * 16384 + (y + 64) * 128 + z + 64;
+  // ten numbers of a place: where it is and what out holds
+  const put = (o) => {
+    const at = key(Math.floor(o[0] / cell), Math.floor(o[1] / cell), Math.floor(o[2] / cell));
+    if (!grid.has(at)) grid.set(at, []);
+    grid.get(at).push(o);
+  };
+  const of = new Map();
+  for (const v of tris) {
+    if (of.has(v)) continue;
+    if ((of.size & 255) === 255) yield 0;
+    of.set(v, [P[v * 3], P[v * 3 + 1], P[v * 3 + 2], N[v * 3], N[v * 3 + 1], N[v * 3 + 2], lay[v * 4], lay[v * 4 + 1], lay[v * 4 + 2], (tone[v * 3] + tone[v * 3 + 1] + tone[v * 3 + 2]) / 3]);
+    put(of.get(v));
+  }
+  const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  for (let t = 0; t < tris.length; t += 3) {
+    if (t % 1536 === 1533) yield 0;
+    const [a, b, c] = [of.get(tris[t]), of.get(tris[t + 1]), of.get(tris[t + 2])];
+    if (Math.max(far(a, b), far(b, c), far(c, a)) > cell) put(a.map((x, k) => (x + b[k] + c[k]) / 3));
+  }
+  return (p, n, out) => {
+    const cx = Math.floor(p[0] / cell);
+    const cy = Math.floor(p[1] / cell);
+    const cz = Math.floor(p[2] / cell);
+    let sum = 0;
+    let off = 0;
+    out.fill(0);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+      const near = grid.get(key(cx + i, cy + j, cz + k));
+      for (let q = 0; near && q < near.length; q++) {
+        const o = near[q];
+        const facing = o[3] * n[0] + o[4] * n[1] + o[5] * n[2];
+        if (facing < 0.2) continue;
+        const x = p[0] - o[0];
+        const y = p[1] - o[1];
+        const z = p[2] - o[2];
+        const r = x * x + y * y + z * z;
+        if (r > cell * cell && sum > 0.001) continue;
+        const w = facing * Math.exp(r * soft) + 1e-9;
+        sum += w;
+        off += w * (x * o[3] + y * o[4] + z * o[5]);
+        for (let a = 0; a < 7; a++) out[a] += w * o[a + 3];
+      }
+    }
+    if (sum === 0) {
+      for (let a = 0; a < 3; a++) out[a] = n[a];
+      return 0;
+    }
+    const l = Math.hypot(out[0], out[1], out[2]) || 1;
+    for (let a = 0; a < 3; a++) out[a] /= l;
+    out[6] /= sum;
+    return off / sum;
+  };
+}
 
-// The locks of the wavy hair, scattered over the triangles that carry it (three corners each; ends: the running sum of their room), no two closer
-// than most of a lock's size. at(p, nx, ny, nz) is the lock a hair rooted at p on skin that faces that way belongs to, or null.
-function* lockField({ P, N, lay, wavy, tris, ends, ring, seed }) {
-  const { curl, swirl, thin } = COAT;
+// The two ways laid into the skin at a point of her throat or her breast: down along it, and out from the middle to its own side. Returns which way
+// round the skin's normal the turn from the first to the second goes.
+function throatWays(p, n, down, out) {
+  const d = -0.35 * n[0] - n[1];
+  down[0] = -0.35 - n[0] * d;
+  down[1] = -1 - n[1] * d;
+  down[2] = -n[2] * d;
+  const l = Math.hypot(down[0], down[1], down[2]) || 1;
+  for (let k = 0; k < 3; k++) down[k] /= l;
+  out[0] = n[1] * down[2] - n[2] * down[1];
+  out[1] = n[2] * down[0] - n[0] * down[2];
+  out[2] = n[0] * down[1] - n[1] * down[0];
+  if (out[2] * p[2] >= 0) return 1;
+  for (let k = 0; k < 3; k++) out[k] = -out[k];
+  return -1;
+}
+
+// One number from -1 to 1 for every line of hair, going softly over from one to the next.
+function lineTone(x) {
+  const i = Math.floor(x);
+  const own = (k) => {
+    const h = Math.imul(k ^ 0x5bd1e995, 0x27d4eb2d);
+    return (((h ^ (h >>> 15)) >>> 0) % 4096) / 2047.5 - 1;
+  };
+  return mix(own(i), own(i + 1), smooth(0, 1, x - i));
+}
+
+const SPANS = 10; // the pieces of a lock's middle line
+const ENDS = 9; // the numbers at each end of one: the place, the way across the lock, the way out of the skin
+
+const cellKey = (x, y, z) => (x + 128) * 65536 + (y + 128) * 256 + z + 128;
+const met = new Float64Array(5);
+// What a cellMap holds about a place: into met how much of the eight nearest cells is there, then the sums of what they hold, by how near they are.
+function gather(map, wide, x, y, z) {
+  const fx = x / wide - 0.5;
+  const fy = y / wide - 0.5;
+  const fz = z / wide - 0.5;
+  const ix = Math.floor(fx);
+  const iy = Math.floor(fy);
+  const iz = Math.floor(fz);
+  for (let q = 0; q <= map.size; q++) met[q] = 0;
+  for (let c = 0; c < 8; c++) {
+    const i = c & 1;
+    const j = (c >> 1) & 1;
+    const k = c >> 2;
+    const at = map.at(cellKey(ix + i, iy + j, iz + k));
+    if (at < 0) continue;
+    const w = Math.abs(1 - i - fx + ix) * Math.abs(1 - j - fy + iy) * Math.abs(1 - k - fz + iz);
+    met[0] += w;
+    for (let q = 0; q < map.size; q++) met[q + 1] += w * map.held[at + q];
+  }
+}
+
+// The locks of the long hair, scattered over the triangles that carry it (three corners each; ends: the running sum of their room), no two nearer
+// than the room of one. Each is a middle line laid over the skin. at(p, nx, ny, nz) is the lock a hair rooted at p on skin that faces that way
+// belongs to, or null.
+function* lockField({ P, N, lay, tone, wavy, tris, ends, ring, seed }) {
+  const { locks: L, sweep, collar } = COAT;
   const rnd = stream(seed + 77);
+  const skin = yield* smoothSkin({ P, N, lay, tone, tris });
   const wavier = [];
   let sum = 0;
   for (let t = 0; t < ends.length; t++) {
@@ -632,24 +1139,128 @@ function* lockField({ P, N, lay, wavy, tris, ends, ring, seed }) {
     sum += ends[t] - (t ? ends[t - 1] : 0);
     wavier.push([sum, t]);
   }
+  yield 0;
   const list = [];
-  const cell = 0.02;
+  const cell = 0.012;
   const grid = new Map();
-  const key = (x, y, z) => (Math.floor(x / cell) + 64) * 16384 + (Math.floor(y / cell) + 64) * 128 + Math.floor(z / cell) + 64;
   const far = (o, x, y, z, nx, ny, nz) => {
     if (o.n[0] * nx + o.n[1] * ny + o.n[2] * nz < 0.2) return Infinity;
     x -= o.p[0];
     y -= o.p[1];
     z -= o.p[2];
-    const u = (x * o.g[0] + y * o.g[1] + z * o.g[2]) / (0.5 * o.long);
-    const v = (x * o.b[0] + y * o.b[1] + z * o.b[2]) / (0.5 * o.wide);
-    const h = (x * o.n[0] + y * o.n[1] + z * o.n[2]) / Math.max(o.wide, 0.015);
-    return u * u + v * v + h * h;
+    return (x * x + y * y + z * z) / (o.room * o.room);
   };
-  const tries = Math.min(9000, Math.round((sum / (curl.wide * curl.long)) * 40));
+  const rise = (p) => (p[0] - ring.c[0]) * ring.a[0] + (p[1] - ring.c[1]) * ring.a[1];
+  const down = [0, 0, 0];
+  const out = [0, 0, 0];
+  const found = [0, 0, 0, 0, 0, 0, 0];
   const way = [0, 0, 0];
+  const turned = (k, away) => sweep.turn[k] * (1 - Math.exp(-away / sweep.over[k]));
+
+  // Which way the hair lies at p, into way: on the breast and the throat (front, 0 to 1) as sweep says, elsewhere as found has it. Returns the
+  // sense in which a lock curls outward there.
+  const wayAt = (p, n, front, own) => {
+    let sense = 1;
+    for (let k = 0; k < 3; k++) way[k] = found[k + 3] * (1 - front);
+    if (front > 0) {
+      sense = throatWays(p, n, down, out);
+      const high = rise(p);
+      const away = Math.abs(p[2]);
+      const over = smooth(sweep.from[0], sweep.from[1], high - COLLAR.half);
+      const under = smooth(sweep.under, 0, -COLLAR.half - high);
+      const breast = high > 0 ? 0.12 : mix(1, 0.4, under);
+      const hang = mix(1, sweep.low[2], smooth(sweep.low[0], sweep.low[1], p[1]));
+      const s = 1 / sweep.wide;
+      const hung = mix(1, sweep.top[2], smooth(sweep.top[0], sweep.top[1], high)) * mix(1, sweep.edge[2], smooth(sweep.edge[0], sweep.edge[1], away));
+      const angle = (high > 0 ? mix(turned(1, away), turned(0, away), over) * hung : mix(turned(3, away), turned(2, away), under) * mix(1, sweep.side[2], smooth(sweep.side[0], sweep.side[1], away)) * hang) + own
+        + sweep.stray * breast * hang * 2.4 * (noise3(p[0] * s + 5, p[1] * s, p[2] * s + 9) - 0.5);
+      for (let k = 0; k < 3; k++) way[k] += (down[k] * Math.cos(angle) + out[k] * Math.sin(angle)) * front;
+      if (high < 0) for (const [y, z, reach, round] of COAT.whorls) {
+        const r = [0, p[1] - y, p[2] - z];
+        const d = r[1] * n[1] + r[2] * n[2];
+        const l = Math.hypot(r[0] - n[0] * d, r[1] - n[1] * d, r[2] - n[2] * d) || 1e-6;
+        const much = 0.8 * Math.exp((-l * l) / (reach * reach)) * front;
+        for (let k = 0; k < 3; k++) {
+          const straight = (r[k] - n[k] * d) / l;
+          const beside = (n[(k + 1) % 3] * (r[(k + 2) % 3] - n[(k + 2) % 3] * d) - n[(k + 2) % 3] * (r[(k + 1) % 3] - n[(k + 1) % 3] * d)) / l;
+          way[k] = mix(way[k], straight * Math.cos(round) + beside * Math.sin(round), much);
+        }
+      }
+    }
+    return sense;
+  };
+
+  // The middle line of lock o over so much length: from its root on over the skin, bending as it goes, and out over the collar where that lies in
+  // its way. Returns after how much of its length it has come down as far as it may over the band, or as far over hair of another colour, 1 for not
+  // at all.
+  const lead = (o, long) => {
+    const p = [...o.p];
+    const n = [...o.n];
+    const step = long / SPANS;
+    let passed = 1;
+    let past = 0;
+    let pale = 0;
+    for (let i = 0; i <= SPANS; i++) {
+      const off = skin(p, n, found);
+      if (i === 0) pale = found[6];
+      past = Math.abs(found[6] - pale) > 0.35 ? past + step : 0;
+      if (past > L.past[pale > 0.4 ? 0 : 1] && passed === 1) passed = i / SPANS;
+      const free = o.kind === 2 ? smooth(L.hang[0] + 0.1, L.hang[0] - 0.15, found[1]) : 0;
+      for (let k = 0; k < 3; k++) {
+        n[k] = found[k];
+        p[k] -= n[k] * (off - free * Math.max(0, Math.min(off, (L.hang[1] * i) / SPANS)));
+      }
+      if (free > 0) {
+        // it faces as the skin does where that begins to turn under
+        const ahead = n[0] + 0.5 * free;
+        const flat = Math.sqrt(1 - L.hang[0] * L.hang[0]) / (Math.hypot(ahead, n[2]) || 1);
+        n[0] = mix(n[0], ahead * flat, free);
+        n[1] = mix(n[1], L.hang[0], free);
+        n[2] = mix(n[2], n[2] * flat, free);
+        const ln = Math.hypot(...n) || 1;
+        for (let k = 0; k < 3; k++) n[k] /= ln;
+      }
+      const high = rise(p);
+      if (o.over && high < COLLAR.half - o.lap && passed === 1) passed = i / SPANS;
+      // on the band's face
+      const by = o.over ? smooth(COLLAR.half + 0.009, COLLAR.half + 0.001, high) : smooth(-COLLAR.half - 0.006, -COLLAR.half, high);
+      if (by > 0 && Math.abs(high) < COLLAR.half + 0.01) {
+        const rx = COLLAR.rx - collar.wider * high;
+        const rz = COLLAR.rz - collar.wider * high;
+        const b = (p[0] - ring.c[0]) * ring.b[0] + (p[1] - ring.c[1]) * ring.b[1];
+        const lift = Math.max(0, (1 + collar.off[1] / rz) / Math.max(0.3, Math.hypot(b / rx, p[2] / rz)) - 1) * by;
+        const l = Math.hypot(b / (rx * rx), p[2] / (rz * rz)) || 1;
+        for (let k = 0; k < 3; k++) {
+          const m = ((k < 2 ? ring.b[k] * b : 0) / (rx * rx) + (k < 2 ? 0 : p[2] / (rz * rz))) / l;
+          p[k] += (k < 2 ? ring.b[k] * b : p[2]) * lift;
+          n[k] = mix(n[k], m, by);
+        }
+        const ln = Math.hypot(...n) || 1;
+        for (let k = 0; k < 3; k++) n[k] /= ln;
+      }
+      const x = i / SPANS;
+      const sense = wayAt(p, n, o.front, 0);
+      let d = way[0] * n[0] + way[1] * n[1] + way[2] * n[2];
+      for (let k = 0; k < 3; k++) way[k] -= n[k] * d;
+      const l = Math.hypot(...way) || 1;
+      const angle = sense * (o.own + o.curl * Math.pow(x, L.late[o.kind]) + L.swing[o.kind] * Math.sin(2 * Math.PI * (x + o.rank)));
+      const [c, s] = [Math.cos(angle) / l, Math.sin(angle) / l];
+      const across = [n[1] * way[2] - n[2] * way[1], n[2] * way[0] - n[0] * way[2], n[0] * way[1] - n[1] * way[0]];
+      const t = way.map((w, k) => w * c + across[k] * s);
+      const at = i * ENDS;
+      for (let k = 0; k < 3; k++) {
+        o.line[at + k] = p[k];
+        o.line[at + 3 + k] = n[(k + 1) % 3] * t[(k + 2) % 3] - n[(k + 2) % 3] * t[(k + 1) % 3];
+        o.line[at + 6 + k] = n[k];
+        p[k] += t[k] * step;
+      }
+    }
+    return passed;
+  };
+
+  const tries = Math.min(9000, Math.round((sum / (L.room[0] * L.room[0])) * 9));
   for (let i = 0; i < tries && sum > 0; i++) {
-    if ((i & 63) === 63) yield 0;
+    if ((i & 31) === 31) yield 0;
     const place = rnd() * sum;
     let lo = 0;
     let hi = wavier.length - 1;
@@ -667,40 +1278,68 @@ function* lockField({ P, N, lay, wavy, tris, ends, ring, seed }) {
     const n = [0, 1, 2].map((k) => read(N, 3, k));
     const ln = Math.hypot(...n) || 1;
     for (let q = 0; q < 3; q++) n[q] /= ln;
-    // the throat, over the collar or under it, and in front
-    const high = (p[0] - ring.c[0]) * ring.a[0] + (p[1] - ring.c[1]) * ring.a[1];
-    const throat = rnd() < smooth(swirl.from[1], swirl.from[0], high) && n[0] * ring.b[0] + n[1] * ring.b[1] > swirl.face ? (high > swirl.from[0] ? THROAT[0] : THROAT[1]) : null;
-    const kind = throat ? thin : curl;
-    for (let k = 0; k < 3; k++) way[k] = read(lay, 4, k);
-    if (throat) swirlAt(throat, p, n, way);
-    const angle = kind.turn * 2 * (rnd() - 0.5);
-    const phase = 6.2831853 * rnd();
-    const k = 6.2831853 / mix(curl.wave[0], curl.wave[1], rnd());
-    const rank = rnd();
-    let b = [n[1] * way[2] - n[2] * way[1], n[2] * way[0] - n[0] * way[2], n[0] * way[1] - n[1] * way[0]];
-    const lb = Math.hypot(...b) || 1;
-    b = b.map((x) => x / lb);
-    const w = [b[1] * n[2] - b[2] * n[1], b[2] * n[0] - b[0] * n[2], b[0] * n[1] - b[1] * n[0]];
-    const [c, s] = [Math.cos(angle), Math.sin(angle)];
-    const size = (0.65 + 0.35 * smooth(0.4, 1, read(wavy, 1, 0))) * (0.85 + 0.3 * rnd());
-    const o = { p, n, g: w.map((x, q) => x * c + b[q] * s), b: b.map((x, q) => x * c - w[q] * s), kind, throat, angle, phase, k, rank, wide: kind.wide * size, long: kind.long * size };
-    const close = grid.get(key(...p));
-    if (close && close.some((other) => far(other, ...p, ...n) < 1.05 || far(o, ...other.p, ...other.n) < 1.05)) continue;
+    const high = rise(p);
+    const curly = read(wavy, 1, 0);
+    const front = smooth(0.9, 1, curly) * smooth(-0.35, 0.15, n[0] * ring.b[0] + n[1] * ring.b[1]);
+    const kind = front < 0.5 ? 3 : high > 0 ? 0 : high > -COLLAR.half - sweep.under ? 1 : 2;
+    const o = { p, n, front, kind, curly, over: high > 0, room: L.room[kind] };
+    const at = cellKey(...p.map((x) => Math.floor(x / cell)));
+    const close = grid.get(at);
+    if (close && close.some((other) => far(other, ...p, ...n) < 1)) continue;
+    const s = 1 / (1.2 * sweep.wide);
+    const bend = noise3(p[0] * s + 31, p[1] * s, p[2] * s + 17);
+    // at the sides of her breast it hangs down again at its end
+    const beside = kind === 2 ? smooth(sweep.side[0], sweep.side[1], Math.abs(p[2])) : 0;
+    const one = beside > rnd() ? -1 : kind < 2 ? (Math.abs(p[2]) < 0.004 ? Math.sign(rnd() - 0.5) : 1) : bend > 0.36 ? 1 : -1;
+    o.id = list.length;
+    o.rank = rnd();
+    o.own = L.turn * 2 * (rnd() - 0.5);
+    o.curl = one * L.curl[kind] * (0.7 + 0.6 * rnd()) * (kind === 3 ? curly : (1 - 0.4 * beside) * (kind === 2 ? mix(1, 0.6, smooth(sweep.low[0], sweep.low[1], p[1])) : 1));
+    // over the collar a few long ones hang among short ones, and none is as short at her nape
+    o.lap = mix(collar.lap[0], collar.lap[1], rnd() < collar.few ? 0.75 + 0.25 * rnd() : 0.3 * rnd() + (front < 0.5 ? 0.4 : 0));
+    o.long = Math.min(L.long[kind] * (kind === 0 ? mix(1, sweep.top[3], smooth(sweep.top[0], sweep.top[1], high)) : 1), kind === 3 ? L.least * read(lay, 4, 3) : 1) * (1 + L.differ[0] * 2 * (rnd() - 0.5));
+    o.wide = 0.62 * o.room * (1 + L.differ[1] * 2 * (rnd() - 0.5));
+    o.tone = 2 * (rnd() - 0.5);
+    o.line = new Float32Array((SPANS + 1) * ENDS);
+    let passed = lead(o, o.long);
+    // it ends on the band, and has done its bending there
+    if (passed < 1) {
+      o.long = Math.max(0.009, o.long * passed);
+      passed = lead(o, o.long);
+    }
     list.push(o);
-    const reach = 0.75 * o.long;
+    const reach = 1.5 * o.room;
     const [x0, y0, z0] = p.map((x) => Math.floor((x - reach) / cell));
     const [x1, y1, z1] = p.map((x) => Math.floor((x + reach) / cell));
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
-      const at = (x + 64) * 16384 + (y + 64) * 128 + z + 64;
-      if (!grid.has(at)) grid.set(at, []);
-      grid.get(at).push(o);
+      const q = cellKey(x, y, z);
+      if (!grid.has(q)) grid.set(q, []);
+      grid.get(q).push(o);
+    }
+  }
+  // How high the locks stand over her skin, by cells of space: the shade of a hair is how deep it lies under them
+  const size = L.shadow;
+  const tops = cellMap(15, 1);
+  for (const o of list) {
+    if ((o.id & 31) === 31) yield 0;
+    for (let i = 0; i <= SPANS; i++) for (let j = -2; j <= 2; j++) {
+      const side = (j / 2) * o.wide * mix(1, L.end[o.kind][0] + L.end[o.kind][1], Math.pow(i / SPANS, 1.35));
+      const q = (k) => Math.floor((o.line[i * ENDS + k] + o.line[i * ENDS + 3 + k] * side) / size);
+      const high = L.high[o.kind] * (0.3 + 0.7 * (i / SPANS)) * (1 - L.dome * j * j * 0.25) + L.over * o.rank;
+      const at = tops.open(cellKey(q(0), q(1), q(2)));
+      if (at >= 0 && tops.held[at] < high) tops.held[at] = high;
     }
   }
   return {
     list,
+    // how high they stand about a place on her skin (m)
+    top(x, y, z) {
+      gather(tops, size, x, y, z);
+      return met[0] > 0 ? met[1] / met[0] : 0;
+    },
     at(p, nx, ny, nz) {
-      const near = grid.get(key(p[0], p[1], p[2]));
-      let best = 9;
+      const near = grid.get(cellKey(Math.floor(p[0] / cell), Math.floor(p[1] / cell), Math.floor(p[2] / cell)));
+      let best = 6;
       let o = null;
       for (let i = 0; near && i < near.length; i++) {
         const d = far(near[i], p[0], p[1], p[2], nx, ny, nz);
@@ -714,106 +1353,185 @@ function* lockField({ P, N, lay, wavy, tris, ends, ring, seed }) {
   };
 }
 
-// The throat over the collar and under it: how far the hair has turned out from straight down, so far from the middle line (m), and how far down
-// its line it lies there: what is left of the height names the line.
-const THROAT = COAT.swirl.turn.map((most) => {
-  const turned = (a) => most * (1 - Math.exp(-a / COAT.swirl.over));
-  const table = new Float32Array(61);
-  for (let i = 1; i < 61; i++) table[i] = table[i - 1] + 0.001 / Math.tan(turned(0.0015 + 0.001 * (i - 0.5)));
-  const fell = (a) => {
-    const x = Math.min(59.99, Math.max(0, (a - 0.0015) * 1000));
-    const i = Math.floor(x);
-    return mix(table[i], table[i + 1], x - i);
-  };
-  return { turned, fell };
-});
-
-// One number from -1 to 1 for every line of hair, going softly over from one to the next.
-function lineTone(x) {
-  const i = Math.floor(x);
-  const own = (k) => {
-    const h = Math.imul(k ^ 0x5bd1e995, 0x27d4eb2d);
-    return (((h ^ (h >>> 15)) >>> 0) % 4096) / 2047.5 - 1;
-  };
-  return mix(own(i), own(i + 1), smooth(0, 1, x - i));
+const frame = new Float64Array(ENDS);
+// Lock o so far along its middle line (m), into frame: before its root and past its end it goes on straight.
+function lockAt(o, u) {
+  const x = (u / o.long) * SPANS;
+  const i = Math.min(SPANS - 1, Math.max(0, Math.floor(x)));
+  const f = x - i;
+  for (let k = 0; k < ENDS; k++) frame[k] = o.line[i * ENDS + k] + (o.line[(i + 1) * ENDS + k] - o.line[i * ENDS + k]) * f;
 }
 
-// The two ways laid into the skin at a point of her throat: down along it, and out from the middle to its own side.
-function throatWays(p, n, down, out) {
-  const d = -0.35 * n[0] - n[1];
-  down[0] = -0.35 - n[0] * d;
-  down[1] = -1 - n[1] * d;
-  down[2] = -n[2] * d;
-  const l = Math.hypot(down[0], down[1], down[2]) || 1;
-  for (let k = 0; k < 3; k++) down[k] /= l;
-  out[0] = n[1] * down[2] - n[2] * down[1];
-  out[1] = n[2] * down[0] - n[0] * down[2];
-  out[2] = n[0] * down[1] - n[1] * down[0];
-  if (out[2] * p[2] < 0) for (let k = 0; k < 3; k++) out[k] = -out[k];
+// One hair of a lock, as hairOf makes it: from, long: where along the lock's middle line it begins and how long it is; point: a number of the point
+// it goes to; line: which line of hairs it is one of (m). alongHair adds how steeply the lock falls away to the side there and how far on along it.
+const HAIR = { o: null, side: 0, goal: 0, lift: 0, top: 0, ridge: 0, q: 0, from: 0, long: 0, point: 0, line: 0, flank: 0, crest: 0, high: 0 };
+const cell4 = [0, 0, 0, 0];
+
+// The hair of lock o that grows at root. any, own: two numbers from 0 to 1 of its own.
+function hairOf(o, root, any, own) {
+  const L = COAT.locks;
+  const l = o.line;
+  const [x, y, z] = [root[0] - o.p[0], root[1] - o.p[1], root[2] - o.p[2]];
+  HAIR.o = o;
+  HAIR.side = x * l[3] + y * l[4] + z * l[5];
+  HAIR.lift = x * l[6] + y * l[7] + z * l[8];
+  HAIR.from = x * (l[4] * l[8] - l[5] * l[7]) + y * (l[5] * l[6] - l[3] * l[8]) + z * (l[3] * l[7] - l[4] * l[6]);
+  const q = Math.max(-1.4, Math.min(1.4, HAIR.side / o.wide));
+  // the point it goes to: the one ahead of it, or now and then the next
+  const n = L.points;
+  const at = Math.min(n - 1, Math.max(0, Math.floor((q * 0.5 + 0.5) * n + 0.5 * (any - 0.5))));
+  cellHash(o.id, at, 7, cell4);
+  const middle = ((at + 0.5) / n) * 2 - 1 + 0.4 * (cell4[2] - 0.5);
+  const [end, tight] = L.end[o.kind];
+  const [differ, rim] = L.short[o.kind];
+  HAIR.long = Math.max(0.006, o.long * (1 - differ * cell4[0] - rim * Math.min(1, q * q) - L.fray[o.kind] * own * own) - HAIR.from);
+  HAIR.goal = o.wide * (middle * end + (q - middle) * tight);
+  HAIR.q = q;
+  HAIR.top = L.high[o.kind] * Math.min(1, o.long / 0.016);
+  HAIR.ridge = Math.max(0, 1 - L.dome * Math.min(1.3, q * q));
+  HAIR.point = cell4[1];
+  HAIR.line = q * o.wide + o.id * 0.013;
 }
 
-const DOWN = [0, 0, 0];
-const OUT = [0, 0, 0];
-function swirlAt(throat, p, n, way) {
-  throatWays(p, n, DOWN, OUT);
-  const a = throat.turned(Math.abs(p[2]));
-  for (let k = 0; k < 3; k++) way[k] = DOWN[k] * Math.cos(a) + OUT[k] * Math.sin(a);
+// The place of that hair so far along the middle line of its lock (m), into out.
+function alongHair(u, out) {
+  const { o, top } = HAIR;
+  const L = COAT.locks;
+  lockAt(o, u);
+  const s = Math.min(1, Math.max(0, u / o.long));
+  const drawn = Math.pow(s, 1.35);
+  const t = Math.min(1, Math.max(0, (u - HAIR.from) / HAIR.long));
+  const up = 1 - (1 - t) * (1 - t);
+  const across = mix(HAIR.side, HAIR.goal, drawn);
+  const high = 0.0006 + HAIR.lift * (1 - t) + up * (top * (0.3 + 0.7 * s) * HAIR.ridge + L.over * o.rank);
+  for (let k = 0; k < 3; k++) out[k] = frame[k] + frame[k + 3] * across + frame[k + 6] * high;
+  HAIR.high = high;
+  HAIR.flank = (-2 * L.dome * HAIR.q * top * up * (0.3 + 0.7 * s)) / Math.max(0.0025, o.wide * mix(1, L.end[o.kind][0], drawn));
+  HAIR.crest = s;
 }
 
-// Strand s where it meets the collar: side 1 grows over the band and falls over its upper edge, lying on it, side -1 grows under it and begins at its
-// lower edge. any, own: a number from 0 to 1 of its lock and of its own.
-function atCollar(s, ring, side, any, own) {
+// Strand s laid from the root of its hair to the band's face, so high over the band's middle, so far off it and so far to the side (m).
+function onBand(s, ring, root, high, off, lean) {
   const { a: up, b: ahead, c: mid } = ring;
-  const { wider, lap, off } = COAT.collar;
+  const rb = (root[0] - mid[0]) * ahead[0] + (root[1] - mid[1]) * ahead[1];
+  const rx = COLLAR.rx - COAT.collar.wider * high;
+  const rz = COLLAR.rz - COAT.collar.wider * high;
+  const out = (1 + off / rz) / Math.max(0.2, Math.hypot(rb / rx, root[2] / rz));
+  const far = Math.hypot(rb, root[2]) || 1;
+  const b = rb * out - (lean * root[2]) / far;
+  const to = [mid[0] + up[0] * high + ahead[0] * b, mid[1] + up[1] * high + ahead[1] * b, root[2] * out + (lean * rb) / far];
+  let l = 0;
+  for (let k = 0; k < 3; k++) {
+    s.d[k] = to[k] - root[k];
+    s.p[k] = (to[k] + root[k]) / 2 + s.n[k] * 0.0012;
+    l += s.d[k] * s.d[k];
+  }
+  l = Math.sqrt(l) || 1;
+  for (let k = 0; k < 3; k++) s.d[k] /= l;
+  s.length = l / 3.6;
+}
+
+// Strand s where it meets the collar: side 1 grows over the band and falls over its upper edge, lying on it, side -1 grows under it: it begins at its
+// lower edge or stands a little over that, in some places more than in others. root: where its hair grows; any, own: a number from 0 to 1 of its lock
+// and of its own; rise: how far it may stand over the edge, as a share of the most, where it is the lower part of a hair, else -1; stands: how high
+// over the band's middle that hair is rooted.
+function atCollar(s, ring, side, root, any, own, rise, stands) {
+  const { a: up, b: ahead, c: mid } = ring;
+  const { wider, lap, over, off, near, ruff } = COAT.collar;
   const x = s.p[0] - mid[0];
   const y = s.p[1] - mid[1];
+  const rb = (root[0] - mid[0]) * ahead[0] + (root[1] - mid[1]) * ahead[1];
+  const round = rb / (Math.hypot(rb, root[2]) || 1);
+  const { shown } = COAT.collar;
+  const { behind } = COLLAR.cover;
+  const back = root[2] < 0 ? smooth(0.1, -0.6, round) : smooth(behind[0], behind[1], round);
+  const patch = smooth(0.3, 0.7, noise3(root[0] * 45, root[1] * 45, root[2] * 45));
+  // behind her, on her left, the band lies open
+  const open = back * (1 - coverOf(round, root[2]));
+  // and none lies across the buckle
+  const { buckle } = COAT;
+  const tip = [0, 1, 2].map((k) => s.p[k] + 1.8 * s.length * s.d[k]);
+  const from = Math.atan2(tip[2], (tip[0] - mid[0]) * ahead[0] + (tip[1] - mid[1]) * ahead[1]) - (buckle.at * Math.PI) / 180;
+  const clasp = smooth(buckle.long + 0.006, buckle.long + 0.002, Math.abs(from) * COLLAR.rz);
+  const below = -stands - COLLAR.half;
+  if (side < 0 && below < ruff.near[2]) {
+    // at the back the hair of her withers stands up over the band in tufts, on her right more than on her left
+    const least = mix(ruff.least[1], ruff.least[0], open);
+    const much = least + (1 - least) * patch * (1 - open);
+    const share = back * mix(0.55, 1, much) * smooth(ruff.near[2], ruff.near[0], below);
+    if (own < share && below > ruff.near[1]) {
+      const along = up[0] * s.n[0] + up[1] * s.n[1];
+      const l = Math.sqrt(Math.max(0.04, 1 - along * along));
+      for (let k = 0; k < 3; k++) {
+        s.d[k] = ((k < 2 ? up[k] : 0) - along * s.n[k]) / l + 0.16 * s.n[k] + (k === 2 ? 0.5 * (any - 0.5) : 0);
+        s.p[k] = root[k] + 1.6 * s.length * s.d[k] + 0.001 * s.n[k];
+      }
+      return;
+    }
+    if (own < share) {
+      const tuft = mix(0.5, 1.3, smooth(0.25, 0.75, noise3(root[0] * 150, root[1] * 150, root[2] * 150)));
+      onBand(s, ring, root, mix(ruff.over[0], ruff.over[1], (0.35 + 0.65 * any) * much * (0.4 + (0.6 * own) / share) * tuft) - COLLAR.half, mix(ruff.off[0], ruff.off[1], any), 0.012 * (any - 0.5));
+      // its root goes with her skin and its end with the band: its middle with both
+      s.held = 0.5;
+      return;
+    }
+  }
   let high = x * up[0] + y * up[1];
   const slope = s.d[0] * up[0] + s.d[1] * up[1];
   const half = Math.abs(slope);
+  let tall = 1.8 * s.length * half;
   let go = 0; // along itself
   if (side > 0) {
-    const end = COLLAR.half - mix(lap[0], lap[1], 0.65 * any + 0.35 * own);
+    // behind her every hair reaches some way over it, but where it lies open
+    const much = Math.max(0.65 * any + 0.35 * own, 0.6 * back * (1 - open));
+    const end = COLLAR.half - mix(mix(lap[0], lap[1], much), mix(shown[0], shown[1], much), open) * (1 - clasp);
     if (high - 2 * s.length * half < end) {
       const less = Math.max(0.6, Math.min(1, (high - end) / (2 * half * s.length)));
       s.length *= less;
       s.width *= Math.sqrt(less);
       go = Math.max(0, end - high + 2 * s.length * half) / (Math.sign(slope) * Math.max(half, 0.3));
+    } else if (back > 0.5 && stands < COLLAR.half + 0.012) {
+      // at her nape the last rows all reach over the edge: no gap is left there
+      onBand(s, ring, root, end, mix(off[0], off[1], own), 0.004 * (any - 0.5) + 0.014 * (own - 0.5));
+      return;
     }
   } else {
-    const start = high + 1.8 * s.length * half;
-    if (start < -COLLAR.half) return;
-    if (half > 0.25) go = (-COLLAR.half - start) / slope;
-    else for (let k = 0; k < 2; k++) s.p[k] -= up[k] * (start + 2 * s.width + COLLAR.half);
+    // one that lies along the band stays behind it
+    if (half < 0.25 || ((rise < 0 || -stands > COLLAR.half + near) && high + tall < -COLLAR.half)) return;
+    go = (mix(over[0], over[1], Math.max(0, rise) * patch * (0.35 + 0.65 * own) * (1 - back)) * (1 - clasp) - COLLAR.half - high - tall) / slope;
   }
   for (let k = 0; k < 3; k++) s.p[k] += s.d[k] * go;
   high += slope * go;
-  if (side < 0 || high > COLLAR.half + 0.008) return;
+  // the end that comes to lie on the band lies on its face, the other where it is
+  tall *= side < 0 ? 1 : 0;
+  high += tall;
+  if (Math.abs(high) > COLLAR.half + 0.008) return;
+  const way = tall > 0 ? (1.8 * s.length * Math.sign(slope)) : 0;
   const rx = COLLAR.rx - wider * high;
   const rz = COLLAR.rz - wider * high;
-  const b = (s.p[0] - mid[0]) * ahead[0] + (s.p[1] - mid[1]) * ahead[1];
-  const z = s.p[2];
+  const b = (s.p[0] + way * s.d[0] - mid[0]) * ahead[0] + (s.p[1] + way * s.d[1] - mid[1]) * ahead[1];
+  const z = s.p[2] + way * s.d[2];
   const out = Math.hypot(b / rx, z / rz);
   const lift = (1 + mix(off[0], off[1], own) / rz) / Math.max(out, 1e-3) - 1;
   if (lift <= 0) return;
   // the nearer its edge the more it lies on the band
-  const on = lift * smooth(COLLAR.half + 0.008, COLLAR.half + 0.002, high);
-  s.p[0] += ahead[0] * b * on;
-  s.p[1] += ahead[1] * b * on;
-  s.p[2] += z * on;
-  const l = Math.hypot(b / (rx * rx), z / (rz * rz)) || 1;
-  const n = [(ahead[0] * b) / (rx * rx * l), (ahead[1] * b) / (rx * rx * l), z / (rz * rz * l)];
-  const into = s.d[0] * n[0] + s.d[1] * n[1] + s.d[2] * n[2];
-  if (into < 0) {
-    for (let k = 0; k < 3; k++) s.d[k] -= n[k] * into;
-    const m = Math.hypot(s.d[0], s.d[1], s.d[2]) || 1;
-    for (let k = 0; k < 3; k++) s.d[k] /= m;
+  const on = lift * smooth(COLLAR.half + 0.008, COLLAR.half + 0.002, Math.abs(high)) * (way ? 0.5 : 1);
+  const push = [ahead[0] * b * on, ahead[1] * b * on, z * on];
+  for (let k = 0; k < 3; k++) {
+    s.p[k] += push[k];
+    if (way) s.d[k] = s.d[k] * way + push[k];
   }
+  if (!way) return;
+  const l = Math.hypot(...s.d) * Math.sign(way);
+  for (let k = 0; k < 3; k++) s.d[k] /= l;
 }
 
-// The strands of the coat, in steps: put(i, strand) takes them in the order of their slots, and any first part of that order is spread evenly
-// over her. room: how many; the same seed grows the same coat. neck: neckSteps, when she wears the fitted head; without it the whole figure grows hair, the old head too.
+// The strands of the coat, in steps: put(i, strand) takes them in the order of their slots, and any first part of that order is spread evenly over
+// her. room: how many; the same seed grows the same coat. neck: neckSteps, when she wears the fitted head; without it the whole figure grows hair,
+// the old head too.
 export function* growSteps({ figure, neck = null, room, seed = 1, put }) {
   const { lay, loose, region, tone, wavy } = neck ? neck.hair : yield* hairSteps(figure);
+  const { coat } = figure.source;
   const g = figure.mesh.geometry;
   const read = (name) => (neck ? neck.attributes[name][0] : g.attributes[name].array);
   const P = read('position');
@@ -823,17 +1541,37 @@ export function* growSteps({ figure, neck = null, room, seed = 1, put }) {
   const SW = read('skinWeight');
   const index = neck ? neck.index : figure.layout.index;
   const { surface } = figure.layout;
-  const grown = (v) => lay[v * 4 + 3] > 0 && (!neck || neck.over[v] > COAT.over[0] || neck.under[v] < COAT.over[1]);
-  const fine = new Float32Array(wavy.length);
-  for (let v = 0; v < fine.length; v++) fine[v] = Math.max(smooth(0.15, 0.5, wavy[v]), smooth(COAT.white[0], COAT.white[1], lum(tone[v * 3], tone[v * 3 + 1], tone[v * 3 + 2])));
+  const ring = collarRing(figure.source.skeleton);
+  const least = (x, y) => mix(COAT.over[0], COAT.over[2], smooth(0.01, 0.03, (x - ring.c[0]) * ring.b[0] + (y - ring.c[1]) * ring.b[1]));
+  const grown = (v) => lay[v * 4 + 3] > 0 && (!neck || neck.over[v] > least(P[v * 3], P[v * 3 + 1]) || neck.under[v] < COAT.over[1]);
+  // the k-th number of COAT.kinds for hair so pale and so curly, and those at every corner
+  const { black: short, white, long, silk } = COAT.kinds;
+  const paleAt = (r, g, b) => smooth(COAT.white[0], COAT.white[1], lum(r, g, b));
+  const kindOf = (k, pale, curly) => mix(mix(mix(short[k], white[k], pale), long[k], smooth(0.15, 0.5, curly)), silk[k], smooth(0.92, 1, curly));
+  const [reach, across, cover] = [0, 1, 2].map((k) => Float32Array.from(wavy, (curly, v) => kindOf(k, paleAt(tone[v * 3], tone[v * 3 + 1], tone[v * 3 + 2]), curly)));
 
-  // every triangle that carries hair, by the room it gives: its area, and more under long hair, which is more than one strand deep
+  // how many strands a square metre of such hair takes
+  const needs = (hair, reach, across, cover) => cover / (Math.PI * COAT.sigma * (hair / Math.max(1, Math.round(hair / reach))) * across * (COAT.opacity[0] + COAT.opacity[1]));
+  // the hair that lies over the collar at the back of her neck stands closer
+  const closer = ([x, y, z]) => {
+    const [px, py] = [x - ring.c[0], y - ring.c[1]];
+    const b = px * ring.b[0] + py * ring.b[1];
+    const far = Math.hypot(b, z);
+    if (!neck || far > COLLAR.rx + 0.04) return 1;
+    return mix(1, COAT.collar.closer[figure.source.tier], smooth(0.1, -0.6, b / (far || 1)) * smooth(0.035, 0.015, Math.abs(px * ring.a[0] + py * ring.a[1]) - COLLAR.half));
+  };
+  // every triangle that carries hair, by how many strands it takes to cover it
   const chosen = neck ? neck.furry : Array.from(surface.keys()).filter((t) => SURFACES[surface[t]] !== 'collar');
   const tris = [];
   const ends = [];
+  const due = []; // how many strands a square metre of each takes
+  const painted = []; // what of the painted coat may reach it
+  const marks = []; // and of that the marks that lie over the baked coat, null for none
   let sum = 0;
   let skin = 0;
+  let seen = 0;
   for (const t of chosen) {
+    if ((++seen & 127) === 0) yield 0;
     const a = index[t * 3];
     const b = index[t * 3 + 1];
     const c = index[t * 3 + 2];
@@ -845,24 +1583,33 @@ export function* growSteps({ figure, neck = null, room, seed = 1, put }) {
     const vy = P[c * 3 + 1] - P[a * 3 + 1];
     const vz = P[c * 3 + 2] - P[a * 3 + 2];
     const area = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
-    const much = (fine[a] + fine[b] + fine[c]) / 3;
-    const deep = Math.max(1, (lay[a * 4 + 3] + lay[b * 4 + 3] + lay[c * 4 + 3]) / 3 / pieceOf(much)) / mix(1, COAT.fine[1], much);
     if (!(area > 0)) continue;
-    skin += area * deep;
-    sum += area * deep;
+    const mean = (A, size = 1, k = 0) => (A[a * size + k] + A[b * size + k] + A[c * size + k]) / 3;
+    skin += area;
+    const middle = [0, 1, 2].map((k) => (P[a * 3 + k] + P[b * 3 + k] + P[c * 3 + k]) / 3);
+    const much = closer(middle);
+    let dense = needs(Math.max(COAT.bare[1], mean(lay, 4, 3)), mean(reach), mean(across), mean(cover));
+    // one that reaches from under the band to over it has as many as its hairiest corner asks for
+    if (much > 1) for (const v of [a, b, c]) dense = Math.max(dense, needs(Math.max(COAT.bare[1], lay[v * 4 + 3]), reach[v], across[v], cover[v]));
+    sum += area * dense * much;
+    due.push(dense * much);
     tris.push(a, b, c);
     ends.push(sum);
+    const near = coatNear(coat, ...middle, Math.max(...[a, b, c].map((v) => Math.hypot(P[v * 3] - middle[0], P[v * 3 + 1] - middle[1], P[v * 3 + 2] - middle[2]))));
+    painted.push(near);
+    marks.push(near.some((l) => l.own) ? near.filter((l) => l.own) : null);
   }
   yield 0;
-  const ring = collarRing(figure.source.skeleton);
-  const locks = yield* lockField({ P, N, lay, wavy, tris, ends, ring, seed });
+  const locks = yield* lockField({ P, N, lay, tone, wavy, tris, ends, ring, seed });
   yield 0;
 
-  // as many layers as asked for: what the number of strands leaves open their width closes
-  const pieceArea = 2 * Math.PI * COAT.sigma * Math.min(COAT.piece, 0.0095) * COAT.width * 0.55;
-  const wider = Math.min(3, Math.max(0.6, (COAT.cover * skin) / Math.max(room * pieceArea, 1e-9)));
-  const width = COAT.width * Math.pow(wider, 0.7);
+  const wider = Math.min(COAT.most, Math.max(0.6, sum / room));
+  const width = Math.pow(wider, 0.7);
   const longer = Math.pow(wider, 0.3);
+  // where there are too few strands for their size to close the coat, those that stand over the collar make up for it
+  const lack = Math.sqrt(Math.max(1, sum / room / COAT.most));
+  const broad = wider * mix(1, lack, COAT.open[0]);
+  const dull = Math.pow(lack, -COAT.open[1]);
   const rnd = stream(seed);
   // a step through the slots near the golden section spreads any first part of them evenly
   let step = Math.max(1, Math.round(room * 0.6180339887));
@@ -871,34 +1618,38 @@ export function* growSteps({ figure, neck = null, room, seed = 1, put }) {
 
   const s = {
     p: [0, 0, 0], d: [0, 0, 0], n: [0, 0, 0], length: 0, width: 0, opacity: 0, colour: [0, 0, 0], uv: [0, 0], si: [0, 0, 0, 0], sw: [0, 0, 0, 0],
-    region: 0, sway: [0, 0], shade: 1, gloss: 0, long: false,
+    region: 0, sway: [0, 0], shade: 1, gloss: 0, long: false, band: 0, held: 0,
   };
   const cell = [0, 0, 0, 0];
   const lock = [0, 0, 0, 0];
+  // how many strands grow on each triangle so far, and where hair lies in locks how many lie about a place, and the sum of the ways of the long ones
+  const nth = new Uint32Array(ends.length);
+  const laid = cellMap(16, 4);
+  // the painted coat's colour by cells so wide (m): what the corners of a triangle say of it knows no border that runs between them
+  const hues = cellMap(16, 3);
+  const patch = 0.005;
+  const hue = [0, 0, 0];
+  const flow = [0, 0, 0];
   const axis = [0, 0, 0];
   const root = [0, 0, 0];
-  const down = [0, 0, 0];
-  const out = [0, 0, 0];
-  const face = [0, 0, 0];
-  const bones = new Int16Array(12);
-  const weights = new Float32Array(12);
-  // two numbers of a bell curve at a time
-  let spare = null;
+  const near = [0, 0, 0];
+  const paint = [0, 0, 0, 0, 0];
+  const neckBone = figure.source.skeleton.index.neck;
+  const bones = new Int16Array(13);
+  const weights = new Float32Array(13);
+  // a number of a bell curve: the four bytes of one draw, added up
   const bell = () => {
-    if (spare !== null) {
-      const x = spare;
-      spare = null;
-      return x;
-    }
-    const r = Math.sqrt(-2 * Math.log(Math.max(1e-7, rnd())));
-    const a = 6.2831853 * rnd();
-    spare = r * Math.sin(a);
-    return r * Math.cos(a);
+    const x = Math.floor(rnd() * 4294967296);
+    return ((x & 255) + ((x >>> 8) & 255) + ((x >>> 16) & 255) + (x >>> 24) - 510) / 147.8;
   };
+  // the corners of a strand's triangle, their shares in its root, and what the skin has there
+  const corner = new Int32Array(3);
+  const part = new Float64Array(3);
+  const at = (A, size, k) => A[corner[0] * size + k] * part[0] + A[corner[1] * size + k] * part[1] + A[corner[2] * size + k] * part[2];
 
   let put_ = 0;
   for (let slot = 0; slot < room && ends.length; slot++) {
-    if ((slot & 511) === 511) yield slot / room;
+    if ((slot & 127) === 127) yield slot / room;
     const place = ((((slot * step) % room) + rnd()) / room) * sum;
     let lo = 0;
     let hi = ends.length - 1;
@@ -907,30 +1658,34 @@ export function* growSteps({ figure, neck = null, room, seed = 1, put }) {
       if (ends[mid] < place) lo = mid + 1;
       else hi = mid;
     }
-    const a = tris[lo * 3];
-    const b = tris[lo * 3 + 1];
-    const c = tris[lo * 3 + 2];
-    const r1 = Math.sqrt(rnd());
-    const r2 = rnd();
-    const wa = 1 - r1;
-    const wb = r1 * (1 - r2);
-    const wc = r1 * r2;
-    const at = (A, size, k) => A[a * size + k] * wa + A[b * size + k] * wb + A[c * size + k] * wc;
+    const a = (corner[0] = tris[lo * 3]);
+    const b = (corner[1] = tris[lo * 3 + 1]);
+    const c = (corner[2] = tris[lo * 3 + 2]);
+    // the roots on one triangle keep apart: fewer gaps than by chance
+    const n = nth[lo]++;
+    cellHash(lo, 3, seed, cell);
+    const r1 = Math.sqrt((cell[0] + n * 0.7548776662) % 1);
+    const r2 = (cell[1] + n * 0.5698402910) % 1;
+    const wa = (part[0] = 1 - r1);
+    const wb = (part[1] = r1 * (1 - r2));
+    const wc = (part[2] = r1 * r2);
+    for (let k = 0; k < 3; k++) root[k] = at(P, 3, k);
     let length = at(lay, 4, 3);
     // fitted hair already lies here
-    if (neck && at(neck.over, 1, 0) < COAT.over[0] && at(neck.under, 1, 0) > COAT.over[1]) length = 0;
-    for (let k = 0; k < 3; k++) root[k] = at(P, 3, k);
+    if (neck && at(neck.over, 1, 0) < least(root[0], root[1]) && at(neck.under, 1, 0) > COAT.over[1]) length = 0;
     const rx = root[0] - ring.c[0];
     const ry = root[1] - ring.c[1];
     const rb = rx * ring.b[0] + ry * ring.b[1];
     let hidden = false;
     let band = 0; // 1: it grows over the collar, -1: under it
     const stands = rx * ring.a[0] + ry * ring.a[1];
-    if (Math.hypot(rb, root[2]) < COLLAR.rx + 0.04 && Math.abs(stands) < COAT.collar.about) {
-      const { edge, short, beside } = COAT.collar;
+    // the ears of the modelled head hang beside the band and the marks of her neck, not under them
+    const ear = !neck && REGIONS[region[a]].startsWith('ear');
+    if (!ear && Math.hypot(rb, root[2]) < COLLAR.rx + 0.04 && Math.abs(stands) < COAT.collar.about) {
+      const { edge, short } = COAT.collar;
       const off = Math.abs(stands) - COLLAR.half;
       hidden = off < COAT.collar.hidden;
-      if (off > 0) length *= mix(short, 1, smooth(0, beside, off));
+      if (off > 0) length *= mix(short, 1, smooth(0, COAT.collar.beside, off));
       else if (stands > edge) continue;
       else length *= short;
       band = stands > 0 ? 1 : -1;
@@ -944,206 +1699,244 @@ export function* growSteps({ figure, neck = null, room, seed = 1, put }) {
     nx /= l;
     ny /= l;
     nz /= l;
-    face[0] = nx;
-    face[1] = ny;
-    face[2] = nz;
-
-    // the lock it belongs to: the nearest of the middles scattered in cells of space
-    const size = mix(COAT.lock[0], COAT.lock[1], free);
-    const cx = Math.floor(root[0] / size);
-    const cy = Math.floor(root[1] / size);
-    const cz = Math.floor(root[2] / size);
-    let best = Infinity;
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
-      cellHash(cx + i, cy + j, cz + k, cell);
-      const x = (cx + i + cell[0]) * size - root[0];
-      const y = (cy + j + cell[1]) * size - root[1];
-      const z = (cz + k + cell[2]) * size - root[2];
-      const d = x * x + y * y + z * z;
-      if (d >= best) continue;
-      best = d;
-      axis[0] = x;
-      axis[1] = y;
-      axis[2] = z;
-      for (let q = 0; q < 4; q++) lock[q] = cell[q];
-    }
-
-    // the lay, turned about the skin's normal by the lock's angle and the hair's own
-    let fx = at(lay, 4, 0);
-    let fy = at(lay, 4, 1);
-    let fz = at(lay, 4, 2);
-    let d = fx * nx + fy * ny + fz * nz;
-    fx -= nx * d;
-    fy -= ny * d;
-    fz -= nz * d;
-    l = Math.sqrt(fx * fx + fy * fy + fz * fz) || 1;
-    fx /= l;
-    fy /= l;
-    fz /= l;
-    const angle = mix(COAT.turn[0], COAT.turn[1], free) * 2 * (lock[3] - 0.5) + COAT.stray * bell();
-    const ca = Math.cos(angle);
-    const sa = Math.sin(angle);
-    let bx = ny * fz - nz * fy;
-    let by = nz * fx - nx * fz;
-    let bz = nx * fy - ny * fx;
-    let gx = fx * ca + bx * sa;
-    let gy = fy * ca + by * sa;
-    let gz = fz * ca + bz * sa;
-    // or the way of its lock, where the hair is wavy
-    const curl = at(wavy, 1, 0);
-    const wound = curl > 0.12 ? locks.at(root, nx, ny, nz) : null;
-    const astray = wound ? wound.kind.stray * bell() : 0;
-    if (wound) {
-      const w = smooth(0.12, 0.45, curl);
-      gx = mix(gx, wound.g[0], w);
-      gy = mix(gy, wound.g[1], w);
-      gz = mix(gz, wound.g[2], w);
-      d = gx * nx + gy * ny + gz * nz;
-      gx -= nx * d;
-      gy -= ny * d;
-      gz -= nz * d;
-      l = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
-      gx /= l;
-      gy /= l;
-      gz /= l;
-    }
-
-    // Which piece of the hair this strand is. A hair leaves the skin at its angle and lies down along its length; long hair falls
     length *= Math.exp(0.16 * bell());
-    const much = at(fine, 1, 0);
-    const pieces = Math.max(1, Math.round(length / pieceOf(much)));
-    const piece = Math.min(pieces - 1, Math.floor(rnd() * pieces));
-    const t = (piece + 0.5) / pieces;
-    const rise = Math.min(0.85, Math.max(0.05, COAT.lift[0] + COAT.lift[1] * free + COAT.lift[2] * bell()));
-    const up = rise * (1 - COAT.lift[3] * t);
-    const high = rise * (t - 0.5 * COAT.lift[3] * t * t);
-    const flat = Math.sqrt(Math.max(0.05, 1 - up * up));
-    const fall = free * 0.35 * t;
-    // hairs of one lock lean together toward its middle line
-    d = axis[0] * nx + axis[1] * ny + axis[2] * nz;
-    const ax = axis[0] - nx * d;
-    const ay = axis[1] - ny * d;
-    const az = axis[2] - nz * d;
-    const gather = mix(COAT.gather[0], COAT.gather[1], free);
-    const lean = (gather * 1.3 * Math.pow(t, 0.3)) / length;
-    s.d[0] = gx * flat + nx * up + ax * lean;
-    s.d[1] = gy * flat + ny * up + ay * lean - fall;
-    s.d[2] = gz * flat + nz * up + az * lean;
-    l = Math.sqrt(s.d[0] * s.d[0] + s.d[1] * s.d[1] + s.d[2] * s.d[2]) || 1;
-    const run = length * t * 0.97;
-    const go = gather * Math.pow(t, 1.3);
-    s.p[0] = root[0] + gx * run + nx * high * length + ax * go;
-    s.p[1] = root[1] + gy * run + ny * high * length + ay * go - 0.5 * fall * run;
-    s.p[2] = root[2] + gz * run + nz * high * length + az * go;
-    for (let k = 0; k < 3; k++) s.d[k] /= l;
-    bx = ny * gz - nz * gy;
-    by = nz * gx - nx * gz;
-    bz = nx * gy - ny * gx;
-    const beside = COAT.beside[0] * 2 * (lock[2] - 0.5) + COAT.beside[1] * bell();
-    s.p[0] += bx * beside;
-    s.p[1] += by * beside;
-    s.p[2] += bz * beside;
-    let ta = COAT.tilt * 2 * (lock[1] - 0.5) + 0.12 * bell();
-    let tb = COAT.tilt * 2 * (lock[2] - 0.5) + 0.12 * bell();
-    let crest = 1;
-    let line = 0;
-    if (wound) {
-      // Along its lock (u) and across it (v): its hairs draw together toward its end, and they rise from the skin to the ridge it makes, over the
-      // lock beside it or under it
-      const { kind, wide, long } = wound;
-      const px = root[0] - wound.p[0];
-      const py = root[1] - wound.p[1];
-      const pz = root[2] - wound.p[2];
-      const u0 = px * gx + py * gy + pz * gz;
-      const v0 = px * bx + py * by + pz * bz;
-      const u = u0 + run;
-      const drawn = (x) => kind.gather * smooth(-0.5 * long, 0.6 * long, x);
-      const along = (x) => 0.2 + 0.8 * smooth(-0.6 * long, 0.5 * long, x);
-      const step = 0.001;
-      const v = (v0 * (1 - drawn(u))) / (0.55 * wide);
-      const ridge = Math.max(0, 1 - 0.75 * v * v);
-      const top = (kind.high * along(u) * ridge + kind.over * wound.rank) * curl;
-      const slope = (kind.high * curl * ridge * (along(u + step) - along(u))) / step;
-      const flank = (-1.5 * kind.high * curl * along(u) * v) / (0.55 * wide);
-      const ramp = 1 - (1 - t) * (1 - t);
-      let go = -v0 * (drawn(u) - drawn(u0));
-      let turn = astray - (v0 * (drawn(u + step) - drawn(u))) / step;
-      if (wound.throat) {
-        line = -(root[0] * 0.35 + root[1]) * 0.94 - wound.throat.fell(Math.abs(root[2])) + (root[2] < 0 ? 0.5 : 0);
-        // out from the middle line, bent round the neck
-        throatWays(root, face, down, out);
-        const steps = 5;
-        const from = Math.abs(root[2]);
-        let away = from;
-        let fell = 0;
-        let way = 0;
-        for (let i = 0; i <= steps; i++) {
-          way = wound.throat.turned(away) + wound.angle + astray;
-          if (i === steps) break;
-          away = Math.max(0, away + (Math.sin(way) * run) / steps);
-          fell += (Math.cos(way) * run) / steps;
-        }
-        away -= from;
-        const bend = away / COAT.swirl.round;
-        const climb = slope * ramp + (top * 2 * (1 - t)) / length - bend * Math.sin(way);
-        const lift = top * ramp + 0.0008 - 0.5 * bend * away;
-        for (let k = 0; k < 3; k++) {
-          s.p[k] = root[k] + down[k] * fell + out[k] * away + face[k] * lift;
-          s.d[k] = down[k] * Math.cos(way) + out[k] * Math.sin(way) + face[k] * climb;
-        }
-      } else {
-        // the lock winds from side to side: what it does where the hair is rooted it has done already
-        const { k, phase } = wound;
-        const aside = kind.aside * curl;
-        go += aside * (Math.sin(k * u + phase) - Math.sin(k * u0 + phase));
-        turn += aside * k * Math.cos(k * u + phase);
-        line = v0 - aside * Math.sin(k * u0 + phase) + 7.3 * wound.rank;
-        const climb = slope * ramp + (top * 2 * (1 - t)) / length;
-        const lift = top * ramp + 0.0008;
-        s.p[0] = root[0] + gx * run + bx * go + nx * lift;
-        s.p[1] = root[1] + gy * run + by * go + ny * lift;
-        s.p[2] = root[2] + gz * run + bz * go + nz * lift;
-        s.d[0] = gx + bx * turn + nx * climb;
-        s.d[1] = gy + by * turn + ny * climb;
-        s.d[2] = gz + bz * turn + nz * climb;
+    const curly = at(wavy, 1, 0);
+    // near her head the corners know better: her throat is white there, whatever the old head had
+    if (neck && at(neck.over, 1, 0) < COAT.neck[2]) for (let k = 0; k < 3; k++) hue[k] = at(tone, 3, k);
+    else {
+      const spot = cellKey(Math.floor(root[0] / patch), Math.floor(root[1] / patch), Math.floor(root[2] / patch));
+      const known = hues.at(spot);
+      const from = known < 0 ? hues.open(spot) : known;
+      if (known < 0) {
+        coatAt(painted[lo], root[0], root[1], root[2], PART.fur, paint);
+        if (from >= 0) for (let k = 0; k < 3; k++) hues.held[from + k] = paint[k];
       }
+      for (let k = 0; k < 3; k++) hue[k] = from < 0 ? paint[k] : hues.held[from + k];
+    }
+    const paleHair = paleAt(hue[0], hue[1], hue[2]);
+    const reaches = kindOf(0, paleHair, curly);
+    let wound = null;
+    // where the locks part and leave the skin open it stays short, but for the hair that reaches the collar
+    const nape = band > 0 && rb < 0;
+    let open = 0;
+    if (curly > 0.12) {
+      const { count, due: [enough, few] } = COAT.locks;
+      gather(laid, count, root[0], root[1], root[2]);
+      const most = (due[lo] / sum) * (slot + 1) * count * count;
+      if (most > 1 && (band === 0 || nape || Math.abs(stands) - COLLAR.half > COAT.collar.ruff.near[1])) open = smooth(enough, few, met[1] / most);
+      for (let k = 0; k < 3; k++) flow[k] = met[k + 2];
+    }
+    const fill = mix(band === 0 ? COAT.locks.fill[0] : nape ? 0.42 : 0, COAT.locks.fill[1], open);
+    if (curly > 0.12 + 0.5 * rnd() && rnd() >= fill) {
+      for (let k = 0; k < 3; k++) near[k] = root[k] + COAT.locks.stray[0] * bell();
+      wound = locks.at(near, nx, ny, nz);
+    }
+    if (!wound && curly > 0.12 && !nape) length *= mix(1, 0.45, smooth(0.12, 0.9, curly));
+    if (!wound && open > rnd()) length = Math.min(length, COAT.locks.patch);
+    let pieces = 1;
+    let t = 0.5;
+    let satin = 0;
+    let crest = 1;
+    let common = 0;
+    let warm = 0;
+    if (wound) {
+      // a long hair runs along its lock
+      const L = COAT.locks;
+      hairOf(wound, root, rnd(), rnd());
+      length = HAIR.long;
+      pieces = Math.max(1, Math.round(length / reaches));
+      t = (Math.pow(rnd(), L.crowd) * (pieces - 0.5)) / pieces;
+      const u = HAIR.from + length * t;
+      const half = Math.min(0.0025, 0.45 * (length / pieces));
+      alongHair(u - half, near);
+      alongHair(u + half, s.d);
+      for (let k = 0; k < 3; k++) s.d[k] -= near[k];
       l = Math.sqrt(s.d[0] * s.d[0] + s.d[1] * s.d[1] + s.d[2] * s.d[2]) || 1;
-      for (let q = 0; q < 3; q++) s.d[q] /= l;
-      ta = ta * 0.4 - flank;
-      tb = tb * 0.4 - slope;
-      crest = mix(1, mix(kind.shade[0], kind.shade[1], smooth(0.05, 0.85, along(u) * ridge) * (0.7 + 0.3 * wound.rank)), Math.min(1, 1.4 * curl));
+      const stray = L.stray[1] * bell();
+      for (let k = 0; k < 3; k++) s.d[k] = s.d[k] / l + stray * frame[3 + k];
+      alongHair(u, s.p);
+      const climb = s.d[0] * frame[6] + s.d[1] * frame[7] + s.d[2] * frame[8];
+      const flank = Math.max(-0.9, Math.min(0.9, HAIR.flank));
+      const ta = 0.1 * bell();
+      const tb = 0.1 * bell();
+      // the face it turns to the light is that of its lock
+      for (let k = 0; k < 3; k++) s.n[k] = frame[6 + k] - frame[3 + k] * (0.75 * flank + ta) - s.d[k] * (0.6 * climb + tb);
+      // hair that hangs over her throat faces out of it, though the skin it grows on under her chin faces down
+      if (wound.over) {
+        const [x, y] = [s.p[0] - ring.c[0], s.p[1] - ring.c[1]];
+        const b = x * ring.b[0] + y * ring.b[1];
+        const by = L.face / (Math.hypot(b, s.p[2]) || 1);
+        for (let k = 0; k < 3; k++) s.n[k] = s.n[k] * (1 - L.face) + (k < 2 ? ring.b[k] * b : s.p[2]) * by;
+      }
+      if (!wound.over) s.n[1] += L.sky[0] * wound.front + L.sky[1] * Math.max(0, -s.n[1]);
+      const below = locks.top(s.p[0] - frame[6] * HAIR.high, s.p[1] - frame[7] * HAIR.high, s.p[2] - frame[8] * HAIR.high) - HAIR.high;
+      crest = smooth(L.deep[0], -L.deep[1], below);
+      warm = 1 - crest;
+      crest = mix(mix(L.shade[2], L.shade[0], wound.front), L.shade[1], crest);
+      common = L.tone[0] * wound.tone + L.tone[1] * 2 * (HAIR.point - 0.5) + COAT.line[1] * lineTone(HAIR.line / COAT.line[0]);
+    } else {
+      // the lock it belongs to: the nearest of the middles scattered in cells of space
+      const size = mix(COAT.lock[0], COAT.lock[1], free);
+      const cx = Math.floor(root[0] / size);
+      const cy = Math.floor(root[1] / size);
+      const cz = Math.floor(root[2] / size);
+      // how far off the cells to both sides begin
+      const ox = root[0] / size - cx;
+      const oy = root[1] / size - cy;
+      const oz = root[2] / size - cz;
+      let best = Infinity;
+      for (let q = 0; q < 81; q += 3) {
+        const i = AROUND[q];
+        const j = AROUND[q + 1];
+        const k = AROUND[q + 2];
+        const fx = i < 0 ? ox : i * (1 - ox);
+        const fy = j < 0 ? oy : j * (1 - oy);
+        const fz = k < 0 ? oz : k * (1 - oz);
+        if ((fx * fx + fy * fy + fz * fz) * size * size >= best) continue;
+        cellHash(cx + i, cy + j, cz + k, cell);
+        const x = (cx + i + cell[0]) * size - root[0];
+        const y = (cy + j + cell[1]) * size - root[1];
+        const z = (cz + k + cell[2]) * size - root[2];
+        const d = x * x + y * y + z * z;
+        if (d >= best) continue;
+        best = d;
+        axis[0] = x;
+        axis[1] = y;
+        axis[2] = z;
+        for (let u = 0; u < 4; u++) lock[u] = cell[u];
+      }
+
+      // the lay, turned about the skin's normal by the lock's angle and the hair's own
+      let fx = at(lay, 4, 0);
+      let fy = at(lay, 4, 1);
+      let fz = at(lay, 4, 2);
+      // short hair among locks lies as the long hair about it does, and where there is none yet as its own lock begins
+      const known = curly > 0.12 && flow[0] * flow[0] + flow[1] * flow[1] + flow[2] * flow[2] > 0.25;
+      const over = curly > 0.12 && !known ? locks.at(root, nx, ny, nz) : null;
+      if (known) {
+        fx = flow[0];
+        fy = flow[1];
+        fz = flow[2];
+      } else if (over) {
+        hairOf(over, root, 0.5, 0.5);
+        lockAt(over, HAIR.from);
+        fx = frame[4] * frame[8] - frame[5] * frame[7];
+        fy = frame[5] * frame[6] - frame[3] * frame[8];
+        fz = frame[3] * frame[7] - frame[4] * frame[6];
+      }
+      let d = fx * nx + fy * ny + fz * nz;
+      fx -= nx * d;
+      fy -= ny * d;
+      fz -= nz * d;
+      l = Math.sqrt(fx * fx + fy * fy + fz * fz) || 1;
+      fx /= l;
+      fy /= l;
+      fz /= l;
+      // and it neither turns nor leans together with those next to it, as short hair elsewhere does
+      const alone = mix(1, COAT.locks.alone, smooth(0.12, 0.4, curly));
+      const angle = alone * mix(COAT.turn[0], COAT.turn[1], free) * 2 * (lock[3] - 0.5) + COAT.stray * bell();
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      let bx = ny * fz - nz * fy;
+      let by = nz * fx - nx * fz;
+      let bz = nx * fy - ny * fx;
+      const gx = fx * ca + bx * sa;
+      const gy = fy * ca + by * sa;
+      const gz = fz * ca + bz * sa;
+
+      // Which piece of the hair this strand is. A hair leaves the skin at its angle and lies down along its length; long hair falls
+      pieces = Math.max(1, Math.round(length / reaches));
+      t = (Math.min(pieces - 1, Math.floor(rnd() * pieces)) + 0.5) / pieces;
+      const rise = Math.min(0.85, Math.max(0.05, COAT.lift[0] + COAT.lift[1] * free + COAT.lift[2] * bell()));
+      satin = curly > 0.12 ? 0 : 1 - paleHair;
+      const fold = satin > 0 ? satin * FOLD.much * 2 * (noise3(root[0] / FOLD.long, root[1] / FOLD.wide, root[2] / FOLD.wide) - 0.5) : 0;
+      const drift = satin > 0 ? noise3(root[0] / FOLD.wide + 9, root[1] / FOLD.wide, root[2] / FOLD.wide) : 0;
+      const up = rise * (1 - COAT.lift[3] * t) + fold;
+      const high = rise * (t - 0.5 * COAT.lift[3] * t * t);
+      const flat = Math.sqrt(Math.max(0.05, 1 - up * up));
+      const fall = free * 0.35 * t;
+      // hairs of one lock lean together toward its middle line
+      d = axis[0] * nx + axis[1] * ny + axis[2] * nz;
+      const ax = axis[0] - nx * d;
+      const ay = axis[1] - ny * d;
+      const az = axis[2] - nz * d;
+      const gather = alone * mix(COAT.gather[0], COAT.gather[1], free);
+      const lean = (gather * 1.3 * Math.pow(t, 0.3)) / length;
+      s.d[0] = gx * flat + nx * up + ax * lean;
+      s.d[1] = gy * flat + ny * up + ay * lean - fall;
+      s.d[2] = gz * flat + nz * up + az * lean;
+      const run = length * t * 0.97;
+      const go = gather * Math.pow(t, 1.3);
+      bx = ny * gz - nz * gy;
+      by = nz * gx - nx * gz;
+      bz = nx * gy - ny * gx;
+      const beside = mix(COAT.beside[0] * 2 * (lock[2] - 0.5), COAT.beside[2] * 2 * (drift - 0.5), satin) + COAT.beside[1] * bell();
+      s.p[0] = root[0] + gx * run + nx * high * length + ax * go + bx * beside;
+      s.p[1] = root[1] + gy * run + ny * high * length + ay * go - 0.5 * fall * run + by * beside;
+      s.p[2] = root[2] + gz * run + nz * high * length + az * go + bz * beside;
+      // the face it turns to the light: the skin's, tilted with its lock
+      const ta = COAT.tilt * 2 * (lock[1] - 0.5) + 0.12 * bell();
+      const tb = COAT.tilt * 2 * (lock[2] - 0.5) + 0.12 * bell() - fold;
+      s.n[0] = nx + bx * ta + gx * tb;
+      s.n[1] = ny + by * ta + gy * tb;
+      s.n[2] = nz + bz * ta + gz * tb;
+      if (curly > 0.12) {
+        // between the locks it lies in their shade, but where they part the light comes in
+        const { deep, shade } = COAT.locks;
+        warm = (1 - smooth(deep[0], -deep[1], locks.top(root[0], root[1], root[2]) - 0.001)) * (1 - 0.7 * open);
+        crest = mix(1, mix(shade[1], shade[0], warm), smooth(0.12, 0.6, curly));
+        if (band < 1) s.n[1] += COAT.locks.sky[1] * Math.max(0, -s.n[1]) * smooth(0.6, 1, curly);
+      }
+    }
+    if (curly > 0.12) {
+      const { count } = COAT.locks;
+      const up = wound ? HAIR.high : 0;
+      const under = laid.open(cellKey(Math.floor((s.p[0] - up * frame[6]) / count), Math.floor((s.p[1] - up * frame[7]) / count), Math.floor((s.p[2] - up * frame[8]) / count)));
+      if (under >= 0) {
+        laid.held[under]++;
+        if (wound) for (let k = 0; k < 3; k++) laid.held[under + k + 1] += s.d[k];
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const way = i ? s.n : s.d;
+      l = Math.sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]) || 1;
+      for (let k = 0; k < 3; k++) way[k] /= l;
     }
 
-    // the face it turns to the light: the skin's, tilted with its lock
-    s.n[0] = nx + bx * ta + gx * tb;
-    s.n[1] = ny + by * ta + gy * tb;
-    s.n[2] = nz + bz * ta + gz * tb;
-    l = Math.sqrt(s.n[0] * s.n[0] + s.n[1] * s.n[1] + s.n[2] * s.n[2]) || 1;
-    for (let k = 0; k < 3; k++) s.n[k] /= l;
-
-    s.length = COAT.sigma * (length / pieces) * longer * Math.exp(COAT.spread[0] * bell());
-    s.width = width * Math.exp(COAT.spread[1] * bell()) * mix(COAT.taper[0], COAT.taper[1], t * t) * mix(1, COAT.fine[1], much);
-    s.opacity = mix(COAT.opacity[0], COAT.opacity[1], rnd());
+    // none is far longer than its hair: it would stand out of her outline
+    s.length = COAT.sigma * (length / pieces) * mix(longer, 1, satin) * Math.exp(COAT.spread[0] * Math.min(1.2, bell()));
+    s.width = kindOf(1, paleHair, curly) * mix(width, broad, satin) * Math.exp(mix(COAT.spread[1], COAT.satin, satin) * bell()) * mix(COAT.taper[0], wound ? COAT.locks.tip : COAT.taper[1], t * t);
+    const hides = wound ? COAT.locks.opacity : COAT.opacity;
+    s.opacity = mix(hides[0], hides[1], rnd());
     s.band = band;
-    if (band !== 0) atCollar(s, ring, band, lock[0], rnd());
+    s.held = 0;
+    if (band !== 0) atCollar(s, ring, band, root, wound ? wound.rank : lock[0], rnd(), t < 0.6 ? (wound ? 0.35 : 1) : -1, stands);
+    if (s.held > 0) s.width *= lack;
     let grey = 0;
-    const black = neck !== null && rnd() < at(neck.dark, 1, 0);
+    // a hair that hangs out over her white throat is white there: black ones would stand on it as spikes
+    const black = neck !== null && rnd() < Math.min(at(neck.dark, 1, 0), neck.blackAt(s.p[0], s.p[1], Math.abs(s.p[2])));
+    const mark = marks[lo] && !black && !ear ? markAt(marks[lo], root, s.p, rnd()) : null;
+    const plain = black || hidden || mark !== null;
+    if (hidden && !mark) coatAt(painted[lo], root[0], root[1], root[2], PART.fur, paint);
     for (let k = 0; k < 3; k++) {
-      const x = black ? COAT.ears.colour[k] : at(tone, 3, k) * (hidden ? COAT.collar.tone : 1);
+      const x = black ? COAT.ears.colour[k] : mark ? LIN[mark.tone][k] : hidden ? paint[k] * COAT.collar.tone : hue[k];
       grey += x / 3;
-      s.colour[k] = srgb(x);
+      s.colour[k] = x;
     }
     const pale = smooth(0.2, 0.5, grey);
+    const chin = neck && curly > 0.6 ? 1 - smooth(0, COAT.under[1], at(neck.over, 1, 0)) : 0;
+    warm = Math.max(warm, chin);
+    // the light in the shade of white hair is warm
+    for (let k = 0; k < 3; k++) s.colour[k] = srgb(s.colour[k] * mix(1, COAT.locks.warm[k], warm * pale));
     const vary = grey < 0.12 ? mix(COAT.vary[0], COAT.vary[1], smooth(0.03, 0.12, grey)) : mix(COAT.vary[1], COAT.vary[2], pale);
-    const common = COAT.common * vary * 3.46 * (lock[0] - 0.5);
-    const own = vary * Math.sqrt(1 - COAT.common * COAT.common) * bell() * mix(1, COAT.fine[2], much);
-    if (wound) crest *= Math.exp(COAT.line[1] * lineTone(line / COAT.line[0]) * smooth(0.12, 0.6, curl));
-    if (neck && curl > 0.6) crest *= mix(COAT.under[0], 1, smooth(0, COAT.under[1], at(neck.over, 1, 0)));
+    if (!wound) common = COAT.common * vary * 3.46 * (lock[0] - 0.5);
+    const own = vary * Math.sqrt(1 - COAT.common * COAT.common) * bell() * kindOf(3, paleHair, curly);
+    if (chin) crest = Math.min(crest, mix(1.1, COAT.under[0], chin));
     // the mean of the tones stays the coat's
-    s.shade = mix(mix(COAT.root[0], 1, 0.4 * pale), COAT.root[1], smooth(0, 0.8, t)) * Math.exp(common + own - 0.5 * vary * vary) * crest;
-    s.gloss = mix(COAT.gloss[0], COAT.gloss[1], smooth(0.05, 0.3, grey));
-    s.uv[0] = black || hidden ? ATLAS.none[0] : at(UV, 2, 0);
-    s.uv[1] = black || hidden ? ATLAS.none[1] : at(UV, 2, 1);
+    s.shade = (wound ? 1 : mix(mix(COAT.root[0], 1, 0.4 * pale), COAT.root[1], smooth(0, 0.8, t))) * Math.exp(common + own - 0.5 * vary * vary) * crest * mix(COAT.ink, 1, smooth(0.02, 0.08, grey));
+    s.gloss = mix(COAT.gloss[0], COAT.gloss[1], smooth(0.05, 0.3, grey)) * mix(1, dull, satin);
+    s.uv[0] = plain ? ATLAS.none[0] : at(UV, 2, 0);
+    s.uv[1] = plain ? ATLAS.none[1] : at(UV, 2, 1);
 
     // the bones of the three corners, the four heaviest of them
     let used = 0;
@@ -1162,6 +1955,17 @@ export function* growSteps({ figure, neck = null, room, seed = 1, put }) {
         }
         weights[q] += share;
       }
+    }
+    // the nearer hair on the band lies to it the more it goes along with it
+    if (band > 0) s.held = 1 - smooth(COAT.collar.held[0], COAT.collar.held[1], Math.abs((s.p[0] - ring.c[0]) * ring.a[0] + (s.p[1] - ring.c[1]) * ring.a[1]) - COLLAR.half);
+    if (s.held > 0) {
+      let q = 0;
+      while (q < used && bones[q] !== neckBone) q++;
+      if (q === used) {
+        bones[used] = neckBone;
+        weights[used++] = 0;
+      }
+      for (let k = 0; k < used; k++) weights[k] = weights[k] * (1 - s.held) + (k === q ? s.held : 0);
     }
     let whole = 0;
     for (let k = 0; k < 4; k++) {
@@ -1183,5 +1987,5 @@ export function* growSteps({ figure, neck = null, room, seed = 1, put }) {
     s.long = free > 0.5;
     put(put_++, s);
   }
-  return { strands: put_, area: skin, width, triangles: ends.length, locks: locks.list.length };
+  return { strands: put_, area: skin, wider, triangles: ends.length, locks: locks.list.length };
 }

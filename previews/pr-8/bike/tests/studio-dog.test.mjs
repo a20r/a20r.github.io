@@ -5,10 +5,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { register } from 'node:module';
 import { createSkeleton, createPose, pointsFor, poseWorld } from '../src/trail/dog/skeleton.js';
 import { createGait } from '../src/trail/dog/gait.js';
 import { createPace, PACES } from '../src/app/studio-pace.js';
 import { createFiona, FIONA_SHOWN, PACES as OFFERED } from '../src/app/fiona.js';
+
+// studio-dog.js imports three.js by its bare name, which the page's import map points at the vendored build
+const vendor = new URL('../vendor/', import.meta.url).href;
+register(`data:text/javascript,${encodeURIComponent(`const V = ${JSON.stringify(vendor)}; export async function resolve(s, c, n) { if (s === 'three') return { url: V + 'three.module.js', shortCircuit: true }; if (s.startsWith('three/addons/')) return { url: V + 'addons/' + s.slice(13), shortCircuit: true }; return n(s, c); }`)}`);
+const { settle } = await import('../src/app/studio-dog.js');
 
 const DT = 1 / 60;
 const SPOT = [0.65, 0.78];
@@ -156,6 +162,151 @@ test('studio dog: her planted paws do not slide against the ground that moves un
     assert.ok(Math.abs(w.pace.beltZ) < 0.01, `${name}: the ground slips ${mm(Math.abs(w.pace.beltZ))} sideways in a frame`);
   }
   t.diagnostic(`most a planted paw moved on the ground: ${Object.entries(worst).map(([k, d]) => `${k} ${mm(d)}`).join(', ')}`);
+});
+
+// Her legs from the elbow or the stifle by way of the wrist or the hock to the pad, and m from the middle of each piece to its skin.
+const LEGS = [['forearmL', 'frontPawL'], ['forearmR', 'frontPawR'], ['shankL', 'hindPawL'], ['shankR', 'hindPawR']];
+const THICK = [[0.0196, 0.0192], [0.0193, 0.0167]];
+const between = (p1, q1, p2, q2) => {
+  const d1 = q1.map((x, i) => x - p1[i]), d2 = q2.map((x, i) => x - p2[i]), r = p1.map((x, i) => x - p2[i]);
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = (x) => Math.min(Math.max(x, 0), 1);
+  const a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r), c = dot(d1, r), b = dot(d1, d2), den = a * e - b * b;
+  let s = den > 1e-12 ? unit((b * f - c * e) / den) : 0, u = (b * s + f) / e;
+  if (u < 0) { u = 0; s = unit(-c / a); } else if (u > 1) { u = 1; s = unit((b - c) / a); }
+  return Math.hypot(...r.map((x, i) => x + d1[i] * s - d2[i] * u));
+};
+
+// The buttons of her pace pressed at random moments, at the place the page gives her: how deep a leg is in another, and the hardest jolt of her hips,
+// chest and head, as how much further one of them goes up or down in a sixtieth of a second than in the one before.
+function presses({ seed, seconds, dt = DT }) {
+  const w = studio();
+  settle(w.pace.follow);
+  let n = seed, now = 0, left = 4, count = 0, deep = -1, who = '', jolt = 0, where = '';
+  const rnd = () => (n = (n * 1103515245 + 12345) % 2147483648) / 2147483648;
+  // (over the same time at any frame rate, a sixtieth of a second or a longer frame)
+  const high = [[], [], []], span = Math.max(Math.round(DT / dt), 1), over = 3600 * (span * dt) ** 2;
+  while (w.time < seconds) {
+    left -= dt;
+    if (left < 0) {
+      const next = Math.floor(rnd() * 4);
+      now = next === now ? (next + 1) % 4 : next;
+      w.pace.set(PACES[now]);
+      left = 0.4 + rnd() * rnd() * 9;
+      count++;
+    }
+    w.frame(dt);
+    const pw = poseWorld(skeleton, w.pose), at = `${w.pace.state.mode} at ${w.time.toFixed(2)} s, ${PACES[now]} asked for`;
+    const legs = LEGS.map(([lower, paw], k) => {
+      const pt = points[PADS[k]], o = turned(pw.wq[ix[pt.bone]], pt.p);
+      return [pw.wp[ix[lower]], pw.wp[ix[paw]], pw.wp[ix[pt.bone]].map((x, i) => x + o[i])];
+    });
+    for (let a = 0; a < 4; a++) {
+      for (let b = a + 1; b < 4; b++) {
+        for (let i = 0; i < 4; i++) {
+          const d = THICK[a >> 1][i & 1] + THICK[b >> 1][i >> 1] - between(legs[a][i & 1], legs[a][(i & 1) + 1], legs[b][i >> 1], legs[b][(i >> 1) + 1]);
+          if (d > deep) {
+            deep = d;
+            who = `${LEGS[a][0]} and ${LEGS[b][0]}, ${at}`;
+          }
+        }
+      }
+    }
+    ['pelvis', 'chest', 'head'].forEach((name, i) => {
+      const y = high[i];
+      y.push(pw.wp[ix[name]][1]);
+      if (y.length <= 2 * span) return;
+      const j = Math.abs(y[2 * span] - 2 * y[span] + y[0]) / over;
+      y.shift();
+      if (j > jolt) {
+        jolt = j;
+        where = `${name}, ${at}`;
+      }
+    });
+  }
+  return { count, deep, who, jolt, where };
+}
+
+test('studio dog: whenever her pace is changed, no leg goes into another and her body does not jolt', (t) => {
+  const r = presses({ seed: 11, seconds: 240 });
+  assert.ok(r.count > 60, `${r.count} changes looked at`);
+  assert.ok(r.deep < 0, `a leg is ${mm(r.deep)} into another: ${r.who}`);
+  // 10 mm in a sixtieth of a second is 3.7 times her weight, about what a gallop has at its hardest
+  assert.ok(r.jolt < 0.01, `a jolt of ${mm(r.jolt)}: ${r.where}`);
+  t.diagnostic(`${r.count} changes: legs ${mm(-r.deep)} apart at the least, the hardest jolt ${mm(r.jolt)} (${r.where})`);
+});
+
+test('studio dog, slow: the same for half an hour of changes, at thirty, sixty and a hundred and twenty frames a second', { skip: process.env.TRAIL_SLOW !== '1' }, (t) => {
+  for (const [seed, fps] of [[23, 60], [31, 30], [61, 60], [71, 120]]) {
+    const r = presses({ seed, seconds: 450, dt: 1 / fps });
+    assert.ok(r.deep < 0.001, `seed ${seed}, ${fps} a second: a leg is ${mm(r.deep)} into another: ${r.who}`);
+    assert.ok(r.jolt < 0.01, `seed ${seed}, ${fps} a second: a jolt of ${mm(r.jolt)}: ${r.where}`);
+    t.diagnostic(`seed ${seed}, ${fps} a second, ${r.count} changes: legs ${mm(-r.deep)} apart at the least, the hardest jolt ${mm(r.jolt)} (${r.where})`);
+  }
+});
+
+test('studio dog: from every pace she comes to a stop without a step back, sits, and no leg of hers is thrown up', (t) => {
+  for (const name of ['walk', 'trot', 'gallop']) {
+    const w = studio(), names = LEGS.flatMap(([lower, paw], k) => [[lower, [0, 0, 0]], [paw, [0, 0, 0]], [points[PADS[k]].bone, points[PADS[k]].p]]);
+    settle(w.pace.follow);
+    let back = 0, far = 0, where = '';
+    for (let run = 0; run < 8; run++) {
+      w.pace.set(name);
+      w.run(4.5 + 0.037 * run);
+      w.pace.set('rest');
+      const from = w.time, last = [];
+      let went = 0;
+      w.run(5, () => {
+        const speed = w.pace.state.speed;
+        went += Math.max(-speed, 0) * DT;
+        last.push(names.map(([bone, p]) => w.at(bone, p)));
+        if (speed > 0.6) last.length = 0;
+        if (last.length < 3) return;
+        const [a, b, c] = last;
+        last.shift();
+        b.forEach((p, i) => {
+          const off = Math.hypot(...p.map((x, j) => (a[i][j] + c[i][j]) / 2 - x));
+          if (off > far) {
+            far = off;
+            where = `${names[i][0]}, stop ${run}, ${(w.time - from).toFixed(2)} s after, ${w.pace.state.mode}`;
+          }
+        });
+      });
+      assert.equal(w.pace.state.mode, 'sit', `${name}: 5 s after a stop she is in a ${w.pace.state.mode}`);
+      back = Math.max(back, went);
+    }
+    assert.ok(back < 0.005, `${name} to rest: she goes back ${mm(back)}`);
+    assert.ok(far < 0.015, `${name} to rest: a leg is thrown ${mm(far)} off its way in a frame (${where})`);
+    t.diagnostic(`${name} to rest: she goes back ${mm(back)}, a point of a leg is ${mm(far)} off its way in a frame at the most (${where})`);
+  }
+});
+
+test('studio dog: at a change of pace her legs swing through, and none snaps from behind her to in front of her', (t) => {
+  for (const [from, to] of [['gallop', 'walk'], ['trot', 'gallop'], ['walk', 'gallop'], ['gallop', 'trot'], ['trot', 'walk'], ['gallop', 'rest']]) {
+    const w = studio();
+    settle(w.pace.follow);
+    let most = 0, where = '';
+    for (let run = 0; run < 8; run++) {
+      w.pace.set(from);
+      w.run(4 + 0.071 * run);
+      w.pace.set(to);
+      const start = w.time;
+      let last = null;
+      w.run(1.8, () => {
+        const now = LEGS.map(([, paw]) => w.at(paw, [0, 0, 0])[0]);
+        if (last) now.forEach((x, k) => {
+          const v = (x - last[k]) / DT;
+          if (v > most) {
+            most = v;
+            where = `${LEGS[k][1]}, change ${run}, ${(w.time - start).toFixed(2)} s after`;
+          }
+        });
+        last = now;
+      });
+    }
+    // an ordinary swing at a trot is over in 0.2 s and takes a paw past her at 2 to 3 m/s
+    assert.ok(most < 5, `${from} to ${to}: a paw snaps past her at ${most.toFixed(1)} m/s (${where})`);
+    t.diagnostic(`${from} to ${to}: a paw goes forward past her at ${most.toFixed(1)} m/s at the most (${where})`);
+  }
 });
 
 test('studio dog: at rest she looks at the lens, on whichever side it is, and running she looks where she runs', () => {

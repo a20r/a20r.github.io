@@ -233,9 +233,9 @@ test('the coat: black saddle, skull and ears; white muzzle, bib, legs and tail t
   for (const [x, y, z, n] of dark) assert.ok(luma(x, y, z) < 0.03, `${n} is dark: ${luma(x, y, z)}`);
   for (const [x, y, z, n] of light) assert.ok(luma(x, y, z) > 0.45, `${n} is white: ${luma(x, y, z)}`);
   assert.ok(luma(0.2, 0.25, 0.09, PART.ear) < 0.03, 'an ear is black whatever lies under it');
-  // both sides of the saddle and the legs match; the white band of the neck is on her left only
+  // both sides of the saddle and the legs match; the white of the neck runs up under her left ear, and is black under her right one
   assert.ok(Math.abs(luma(0.05, 0.25, 0.086) - luma(0.05, 0.25, -0.086)) < 1e-9);
-  assert.ok(luma(0.15, 0.345, -0.05) > luma(0.15, 0.345, 0.05) + 0.2, 'white on the left of the neck');
+  assert.ok(luma(0.15, 0.345, -0.05) > luma(0.15, 0.345, 0.05) + 0.2, 'white under the left ear');
   // pale cream to light tan in the white feathering behind the thigh, taken over a patch as it is mixed hair by hair: warmer than the white, far lighter than black
   const patch = [0, 0, 0];
   for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
@@ -329,7 +329,7 @@ test('long hair is a fringe on the outline: marked per vertex from 0 at the body
   assert.ok(seen.size > 8);
 });
 
-test('the collar: a band flat round the neck, a pale ribbon to its edges, a row of suns', () => {
+test('the collar: a band flat round the neck, black webbing with a golden ribbon on it, a close row of dark suns', () => {
   const fig = figures.desktop;
   const pos = fig.mesh.geometry.attributes.position.array;
   const look = fig.mesh.geometry.attributes.dogLook.array;
@@ -345,38 +345,71 @@ test('the collar: a band flat round the neck, a pale ribbon to its edges, a row 
     if (r > COLLAR.rz - 0.006) band++;
   }
   assert.ok(band > 20, `${band} vertices on the face of the band`);
-  // the coat does not stand through the band: the skin under it is inside the ring
+  // the band lies on the modelled neck at its sides and sinks into her coat behind it and at the throat, by less than the hair there is long;
+  // the neck under the fitted head is drawn in below it (strand-coat.js neckSteps), and its own test holds that
   const made = surfacesOf(skeleton);
   const { F } = compile(made.skin, skeleton, bindPose(skeleton), null, 0);
-  for (const deg of [70, 90, 120, 150, 180, 210, 240, 270, 290]) {
+  for (const deg of [70, 80, 90, 105, 120, 150, 180, 210, 240, 255, 270, 280, 290]) {
     const a = (deg * Math.PI) / 180;
     const r = [COLLAR.rx * Math.cos(a), COLLAR.rz * Math.sin(a)];
     const f = field(F, ring.c[0] + ring.b[0] * r[0], ring.c[1] + ring.b[1] * r[0], r[1], null);
-    assert.ok(f > 0 && f < 0.012, `the ring is ${f.toFixed(4)} m off the coat at ${deg} degrees`);
+    const side = Math.abs(Math.sin(a)) > 0.96;
+    assert.ok(f > (side ? 0.001 : -0.0095) && f < 0.012, `the ring is ${f.toFixed(4)} m off the coat at ${deg} degrees`);
   }
-  // the pattern, at the nape where an emblem is centred, between two emblems, and at the edge
-  const at2 = (turns, h) => {
-    const a = Math.PI + (turns * 2 * Math.PI) / COLLAR.count;
+  // the strap is as high as a finger is wide, and the suns stand close on it: a gap between two is less than a quarter of one
+  assert.ok(COLLAR.half * 2 > 0.021 && COLLAR.half * 2 < 0.025 && COLLAR.half - COLLAR.ribbon > 0.002 && COLLAR.half - COLLAR.ribbon < 0.004, 'black shows along both edges of the ribbon');
+  const pitch = (Math.PI * (COLLAR.rx + COLLAR.rz)) / COLLAR.count;
+  assert.ok(pitch > 2 * COLLAR.emblem[0] && pitch < 2.5 * COLLAR.emblem[0], `a sun every ${(pitch * 1000).toFixed(1)} mm`);
+  assert.ok(COLLAR.emblem[1] > 0.8 * COLLAR.ribbon && COLLAR.emblem[1] < COLLAR.ribbon, 'a sun nearly fills the height of the ribbon');
+  // the pattern on her left, where no hair is painted over it: where an emblem is centred, between two emblems, and at the edge
+  const at2 = (turns, h, px = 0) => {
+    const a = Math.PI + ((turns + 4) * 2 * Math.PI) / COLLAR.count;
     const r = COLLAR.rx;
-    return collarAt(ring, ring.c[0] + ring.b[0] * r * Math.cos(a) + ring.a[0] * h, ring.c[1] + ring.b[1] * r * Math.cos(a) + ring.a[1] * h, r * Math.sin(a), 0, [0, 0, 0]);
+    return collarAt(ring, ring.c[0] + ring.b[0] * r * Math.cos(a) + ring.a[0] * h, ring.c[1] + ring.b[1] * r * Math.cos(a) + ring.a[1] * h, r * Math.sin(a), px, [0, 0, 0]);
   };
   const near = (c, t) => Math.hypot(c[0] - LIN[t][0], c[1] - LIN[t][1], c[2] - LIN[t][2]) < 0.02;
-  assert.ok(near(at2(0, 0), 'sun'), 'a golden disc at the centre of an emblem');
-  assert.ok(near(at2(0.5, 0), 'collar'), 'the pale ribbon between two emblems');
-  assert.ok(near(at2(0.5, COLLAR.half - 0.0005), 'collar') && near(at2(0.5, -COLLAR.half + 0.0005), 'collar'), 'the ribbon to both edges');
-  // far off, an emblem is one warm dot on the ribbon
-  const far = collarAt(ring, ring.c[0] - ring.b[0] * COLLAR.rx, ring.c[1] - ring.b[1] * COLLAR.rx, 0, 0.01, [0, 0, 0]);
-  assert.ok(far[0] > far[2] * 2 && far[1] > far[2], `a warm dot ${far}`);
-  assert.ok(LIN.collar[0] > 0.6 && LIN.collar[1] > 0.6 && LIN.collar[2] < 0.25, 'the ribbon is a pale yellow');
+  assert.ok(Math.hypot(...at2(0, 0).map((v, k) => v - 0.4 * LIN.sun[k] - 0.6 * LIN.flame[k])) < 0.02 && at2(0, 0.2 * COLLAR.emblem[1])[1] < 0.5 * LIN.collar[1], 'a golden disc in a dark ring at the centre of an emblem');
+  assert.ok(near(at2(0.5, 0), 'collar') && near(at2(0.5, 0.006), 'collar') && near(at2(0.5, -0.006), 'collar'), 'the ribbon between two emblems');
+  assert.ok(near(at2(0.5, COLLAR.half - 0.0005), 'webbing') && near(at2(0.5, -COLLAR.half + 0.0005), 'webbing'), 'the webbing at both edges');
+  assert.ok(LIN.collar[0] > 0.5 && LIN.collar[1] > 0.6 * LIN.collar[0] && LIN.collar[1] < 0.75 * LIN.collar[0] && LIN.collar[2] < 0.02, 'the ribbon is a deep golden yellow');
+  // the suns are dark and cover a good part of the ribbon, and the strap keeps its brightness from close by to far off, where one is a dark dot
+  const over = (px) => {
+    const sum = [0, 0, 0];
+    let dark = 0;
+    let all = 0;
+    for (let i = 0; i < 60; i++) for (let j = -20; j <= 20; j++) {
+      const h = (j / 20) * COLLAR.half;
+      const c = at2(i / 30, h, px);
+      for (let k = 0; k < 3; k++) sum[k] += c[k] / (60 * 41);
+      if (Math.abs(h) > COLLAR.ribbon - 0.0004) continue;
+      all++;
+      if (c[1] < 0.5 * LIN.collar[1]) dark++;
+    }
+    return { sum, dark: dark / all };
+  };
+  const close = over(0);
+  assert.ok(close.dark > 0.33 && close.dark < 0.6, `dark over ${close.dark.toFixed(2)} of the ribbon`);
+  for (const px of [0.0005, 0.002, 0.005, 0.01]) {
+    const c = over(px).sum;
+    assert.ok(Math.abs(c[0] / close.sum[0] - 1) < 0.12 && Math.abs(c[1] / close.sum[1] - 1) < 0.12, `the strap at ${px * 1000} mm a pixel: ${c.map((v) => v.toFixed(3))}`);
+    assert.ok(c[1] > 0.55 * c[0] && c[2] < 0.05 * c[0], 'and stays yellow');
+  }
+  const dot = at2(0, 0, 0.01).slice();
+  const gap = at2(0.5, 0, 0.01);
+  assert.ok(dot[1] < 0.3 * gap[1] && dot[0] > 1.5 * dot[1], `a warm dark dot ${dot} on yellow ${gap}`);
 });
 
-test('the hindquarters: black over the thighs, white down the front edge, tan behind the thighs and hocks, a pale-centred ring on her left hip, a black patch at her right hock', () => {
+test('the hindquarters: black over the thighs and down their outside, white down the front edge, a narrow light strip under the tail with tan at its top, tan behind the hocks, a black patch at her right hock', () => {
   const coat = compileCoat(skeleton);
   const out = [0, 0, 0, 0, 0];
   const c = (x, y, z) => coatAt(coat, x, y, z, PART.fur, out).slice(0, 3);
   const luma = (x, y, z) => { const v = c(x, y, z); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
   for (const s of [1, -1]) {
     assert.ok(luma(-0.12, 0.2, 0.07 * s) < 0.03 && luma(-0.1, 0.18, 0.07 * s) < 0.03, 'black over the thigh');
+    for (const [x, y] of [[-0.165, 0.23], [-0.165, 0.19], [-0.16, 0.15], [-0.135, 0.12]]) assert.ok(luma(x, y, 0.07 * s) < 0.03, `black down the outside of the leg, ${y} m up`);
+    // seen from behind, the light hair is a strip beside the tail: half of it is as wide as a finger is thick
+    for (const y of [0.21, 0.19]) assert.ok(luma(-0.19, y, 0.01 * s) > 0.45 && luma(-0.19, y, 0.034 * s) < 0.05, `a narrow light strip ${y} m up`);
+    assert.ok(luma(-0.1, 0.16, 0.025 * s) > 0.45 && luma(-0.13, 0.14, 0.025 * s) > 0.45, 'white inside the thigh');
     assert.ok(luma(-0.075, 0.17, 0.07 * s) > 0.45 && luma(-0.07, 0.15, 0.06 * s) > 0.45, 'white down the front edge of the hind leg');
     assert.ok(luma(-0.14, 0.03, 0.05 * s) > 0.45, 'white on the lower hind leg');
     // pale, and mixed hair by hair with white: taken over a patch
@@ -387,10 +420,49 @@ test('the hindquarters: black over the thighs, white down the front edge, tan be
     }
     assert.ok(t[0] > t[2] * 1.4 && t[0] > 0.45, `pale tan behind the thigh ${t}`);
   }
-  assert.ok(luma(-0.19, 0.214, -0.04) > luma(-0.19, 0.214, 0.04) + 0.25, 'the pale centre of the ring is on her left only');
+  // tan at the top of the strip, close under the root of the tail
+  const top = [0, 0, 0];
+  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+    const v = c(-0.19, 0.252 + i * 0.003, j * 0.004);
+    for (let k = 0; k < 3; k++) top[k] += v[k] / 25;
+  }
+  assert.ok(top[0] > 1.3 * top[2] && top[0] > 0.4, `tan under the tail ${top}`);
+  // the tail is black over its first third and white from there to its end
+  for (const x of [-0.235, -0.25, -0.262]) assert.ok(luma(x, 0.285, 0) < 0.03, `the tail is black at ${x}`);
+  for (const [x, y] of [[-0.29, 0.297], [-0.32, 0.31], [-0.36, 0.34]]) assert.ok(luma(x, y, 0) > 0.45, `the tail is white at ${x}`);
   assert.ok(luma(-0.158, 0.088, 0.062) < 0.03 && luma(-0.158, 0.088, -0.062) > 0.1, 'the black patch is at her right hock only');
-  // round black spots on the forelegs: dark at a spot, white beside it
-  assert.ok(luma(0.134, 0.138, 0.046) < 0.2 && luma(0.134, 0.125, 0.046) > 0.45, 'a spot on the foreleg');
+});
+
+test('the neck and the shoulders: a white wedge up the nape on both sides of its middle, with a few flecks; black shoulders beside a white breast, on her right down to the elbow', () => {
+  const coat = compileCoat(skeleton);
+  const ring = collarRing(skeleton);
+  const out = [0, 0, 0, 0, 0];
+  const luma = (x, y, z) => { const v = coatAt(coat, x, y, z, PART.fur, out); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  // a place on the nape, so far over the middle of the collar and to her right
+  const nape = (up, z) => {
+    const back = 0.058 * Math.sqrt(Math.max(0, 1 - (z / 0.066) ** 2));
+    return luma(ring.c[0] + ring.a[0] * up - ring.b[0] * back, ring.c[1] + ring.a[1] * up - ring.b[1] * back, z);
+  };
+  // how much of the nape between 5 cm to her left and to her right is white at a height
+  const white = (up) => {
+    let n = 0;
+    for (let i = -50; i <= 50; i++) if (nape(up, i / 1000) > 0.4) n++;
+    return n / 101;
+  };
+  for (const z of [-0.03, -0.017, -0.01, 0.01, 0.017, 0.03]) assert.ok(nape(0.018, z) > 0.45, `white over the collar at ${z}`);
+  assert.ok(nape(-0.01, 0) < 0.03 && nape(0, 0) < 0.03, 'black under it');
+  assert.ok(white(0.02) > 0.7 && white(0.052) < 0.9 * white(0.02) && white(0.06) < 0.35, `it narrows to a point: ${white(0.02).toFixed(2)}, ${white(0.052).toFixed(2)}, ${white(0.06).toFixed(2)}`);
+  // small flecks: darker than the white round them, and no wider than a pea
+  const fleck = (up, z) => nape(up, z) < 0.6 && nape(up, z - 0.005) > 0.7 && nape(up, z + 0.005) > 0.7;
+  assert.ok(fleck(0.021, 0.006) && fleck(0.03, -0.014) && fleck(0.036, -0.004), 'flecks on the nape');
+  for (const s of [1, -1]) {
+    for (const [x, y, z] of [[0.16, 0.25, 0.08], [0.11, 0.2, 0.08]]) assert.ok(luma(x, y, z * s) < 0.03, 'a black shoulder');
+    for (const [x, y, z] of [[0.19, 0.22, 0.03], [0.195, 0.25, 0.03], [0.2, 0.3, 0.04], [0.2, 0.3, 0]]) assert.ok(luma(x, y, z * s) > 0.45, 'white breast and throat');
+    assert.ok(luma(0.19, 0.25, 0.058 * s) < 0.03, 'the black begins beside the breast');
+  }
+  assert.ok(luma(0.122, 0.135, 0.075) < 0.03 && luma(0.122, 0.135, -0.075) > 0.45, 'the patch at the elbow is on her right only');
+  assert.ok([0.15, 0.165, 0.18, 0.195].every((y) => luma(0.128, y, 0.08) < 0.03), 'and runs into her shoulder: alone it is a black disc');
+  assert.ok(luma(0.165, 0.21, 0.07) < 0.03 && luma(0.165, 0.21, -0.07) > 0.45, 'white sweeps over the point of her left shoulder only');
 });
 
 test('the material draws the coat per pixel from the bind pose in one program', () => {
@@ -402,16 +474,28 @@ test('the material draws the coat per pixel from the bind pose in one program', 
   };
   m.onBeforeCompile(shader);
   assert.ok(shader.vertexShader.includes('vDogBind = position'));
+  // the skin of her back lies under where its hair grows, her coat is still painted where it was, and the collar, its ring and the claws keep their place
+  assert.ok(shader.vertexShader.indexOf('vDogBind = position') < shader.vertexShader.indexOf('transformed -= normal * dogLower'));
+  assert.match(shader.vertexShader, /if \( dogLook\.x < 0\.5 \) \{\s+float dogLower = /);
   assert.ok(!shader.fragmentShader.includes('#include <roughnessmap_fragment>') && !shader.fragmentShader.includes('#include <metalnessmap_fragment>'));
-  for (const word of ['dogEll', 'dogHeight', 'dogCatch', 'diffuseColor.rgb = dogC', 'float roughnessFactor = dogRough']) assert.ok(shader.fragmentShader.includes(word), word);
+  for (const word of ['dogEll', 'dogHeight', 'dogCatch', 'diffuseColor.rgb = dogC', 'float roughnessFactor = dogRough', 'float metalnessFactor = dogMetal']) assert.ok(shader.fragmentShader.includes(word), word);
   assert.ok(!/NaN|undefined|Infinity/.test(shader.fragmentShader));
   // every painted layer is in the text once, in order
   const coat = compileCoat(skeleton);
   assert.equal((shader.fragmentShader.match(/dogC = mix\( dogC,/g) || []).length, coat.length);
+  // the marks lie over the baked coat, and under the strands they are as calm as it is
+  assert.equal((shader.fragmentShader.match(/dogOwn = mix\( dogOwn,/g) || []).length, coat.filter((l) => l.own).length);
+  const [calm, over] = ['dogCalm = max( dogCalm, uDogCalm * dogOwn );', 'dogCover *= 1.0 - dogOwn;'].map((line) => shader.fragmentShader.indexOf(line));
+  assert.ok(calm > 0 && over > calm, 'the marks over the baked coat');
+  // the ribbon keeps its yellow under the trail's tone curve, and the studio, which has no such fog, does without
+  const gold = shader.fragmentShader.indexOf('float dogGold = abs( vDogLook.x - ');
+  assert.ok(gold > 0 && shader.fragmentShader.lastIndexOf('#ifdef FOG_EXP2', gold) > shader.fragmentShader.lastIndexOf('#endif', gold), 'on the trail only');
   // the tiers share the text, so the low tier compiles no second program
   const low = { uniforms: {}, vertexShader: shader.vertexShader, fragmentShader: ['common', 'color_fragment', 'roughnessmap_fragment', 'metalnessmap_fragment', 'normal_fragment_maps', 'emissivemap_fragment', 'lights_fragment_end'].map((c) => `#include <${c}>`).join('\n') };
   figures.low.materials[0].onBeforeCompile(low);
   assert.equal(low.fragmentShader, shader.fragmentShader);
+  // where fewer strands lie over the black skin it shines more, by a number and not by another text
+  assert.ok(low.uniforms.uDogBare.value > shader.uniforms.uDogBare.value && shader.uniforms.uDogBare.value === 1, 'the bare skin of the low tier shines more');
   assert.equal(m.vertexColors, true);
 });
 
@@ -818,7 +902,7 @@ test('the happy face: the mouth open wide and deep, the blade of the tongue over
   pose(fig, POSES.stand);
 });
 
-test('her look: the iris shows whole with a corner each side, the inner corner drawn out; no leg wears the freckles of another', () => {
+test('her look: the iris shows whole with a corner each side, the inner corner drawn out; no leg wears the marks of another; toes and nails show', () => {
   assert.ok(EYE.inner > EYE.open[0] + 0.0005, 'the opening is drawn out toward the nose');
   assert.ok(EYE.iris < EYE.open[0] - 0.001 && EYE.iris < EYE.inner - 0.002 && EYE.iris <= EYE.open[2], 'the iris is smaller than the opening: a corner shows each side of it');
   assert.ok(EYE.pupil < 0.6 * EYE.iris, 'a ring of brown round the pupil');
@@ -828,9 +912,23 @@ test('her look: the iris shows whole with a corner each side, the inner corner d
     coatAt(coat, x, y, z, PART.fur, out);
     return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
   };
-  // a freckle of the right foreleg and one of the left: dark where it is, pale at the same place of the other leg
-  assert.ok(lum(0.134, 0.138, 0.046) < 0.1 && lum(0.134, 0.138, -0.046) > 0.3, 'a freckle of the right foreleg is not on the left');
-  assert.ok(lum(0.129, 0.117, -0.062) < 0.1 && lum(0.129, 0.117, 0.062) > 0.3, 'a freckle of the left foreleg is not on the right');
+  // the bars across each foreleg: dark where one is, pale at the same place of the other leg, and pale over and under it on its own
+  for (const [x, y, z] of [[0.125, 0.112, -0.064], [0.126, 0.079, -0.063], [0.12, 0.107, 0.064], [0.116, 0.095, 0.065]]) {
+    assert.ok(lum(x, y, z) < 0.12 && lum(x, y, -z) > 0.3, `a bar ${y} m up is on one leg only`);
+    assert.ok(Math.max(lum(x, y + 0.0075, z), lum(x, y - 0.0075, z)) > 0.3, 'and is lower than a finger');
+  }
+  // a brown spot on each wrist
+  for (const [x, y, z] of [[0.134, 0.061, -0.053], [0.133, 0.052, 0.056]]) {
+    assert.ok(lum(x, y, z) < 0.25 && lum(x, y, -z) > 0.3, 'a spot on the wrist');
+    lum(x, y, z);
+    assert.ok(out[0] > 1.15 * out[2], 'which is brown');
+  }
+  // four nails and three partings on every paw
+  const { frontPad, hindPad } = skeleton.dims;
+  for (const pad of [frontPad, hindPad]) for (const s of [1, -1]) {
+    for (const k of [-1.5, -0.5, 0.5, 1.5]) assert.ok(lum(pad[0] + (Math.abs(k) > 1 ? 0.0255 : 0.033), 0.0045, (pad[2] + k * 0.0088) * s) < 0.12, 'a nail');
+    for (const k of [-1, 0, 1]) assert.ok(lum(pad[0] + 0.036, 0.0095, (pad[2] + k * 0.0092) * s) < 0.7 * lum(pad[0] + 0.03, 0.013, (pad[2] + (k + 0.5) * 0.0092) * s), 'a parting between two toes');
+  }
 });
 
 test('no hole in her head: from twenty-one directions round her face nothing is seen of the inside of the skin', (ctx) => {
@@ -1061,11 +1159,12 @@ test('the blade and toe bones are appended and the bind mesh is unchanged: posit
   for (const b of BONES.slice(27)) assert.ok(before.includes(b.parent), `${b.name} hangs from a bone that was there`);
   for (const b of BONES.slice(0, 27)) assert.ok(!b.parent || before.includes(b.parent), `${b.name} keeps a parent that was there`);
   const md5 = (a) => createHash('md5').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
-  // renewed twice since, each time the collar was set lower on her neck (COLLAR, skeleton.js collar): no corner farther than 27 mm from it moved
+  // renewed three times since, each time the collar was set lower or its band was changed (COLLAR, skeleton.js collar): no corner of her skin farther
+  // than 34 mm from it moved
   const was = {
-    desktop: { vertices: 3897, position: 'c398ca266b737c2047a17e2136dd071f', uv: '9ffdca112dba63bb7da219032e10abef', index: '29a68471d71fd2a9317ffdced4335384' },
-    phone: { vertices: 3897, position: 'c398ca266b737c2047a17e2136dd071f', uv: '9ffdca112dba63bb7da219032e10abef', index: '29a68471d71fd2a9317ffdced4335384' },
-    low: { vertices: 1948, position: 'a773ce09972d8edfdbcfcadfa363bd20', uv: 'be212f1ff83048b9b2ebf10c94b0ef86', index: '1fd68a1af6238db6ab4bbf2aaba4b188' },
+    desktop: { vertices: 3887, position: 'bfe9c6757dad579ee525ec65d2e23cb0', uv: '0b607e999eaa3739ee459f5c92f92460', index: '3e33e73e792c6fd888befa50e394ddee' },
+    phone: { vertices: 3887, position: 'bfe9c6757dad579ee525ec65d2e23cb0', uv: '0b607e999eaa3739ee459f5c92f92460', index: '3e33e73e792c6fd888befa50e394ddee' },
+    low: { vertices: 1945, position: 'f2ede211c4cd61b1ed2147f95b7449bd', uv: 'da8c622f6570d98d5c4bc5e139173c3c', index: '43e385d0d2d4a45f68d7bc99304f8412' },
   };
   for (const [tier, w] of Object.entries(was)) {
     const g = figures[tier].mesh.geometry;

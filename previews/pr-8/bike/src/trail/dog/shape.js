@@ -49,18 +49,19 @@ export const TONES = {
   eye: { c: 0x1c120d, r: 0.14, f: 0 },
   amber: { c: 0x553c2c, r: 0.14, f: 0 },
   lid: { c: 0x070707, r: 0.95, f: 0 },
-  collar: { c: 0xe0d03c, r: 0.7, f: 0 },
-  steel: { c: 0xb4b8bd, r: 0.3, f: 0 },
-  sun: { c: 0xf0b030, r: 0.7, f: 0 },
-  scroll: { c: 0xd9b860, r: 0.7, f: 0 },
-  line: { c: 0x512a02, r: 0.7, f: 0 },
-  flame: { c: 0xb85630, r: 0.7, f: 0 },
+  collar: { c: 0xc6a50f, r: 0.92, f: 0 },
+  steel: { c: 0x5f605e, r: 0.3, f: 0 },
+  sun: { c: 0xd6a01c, r: 0.92, f: 0 },
+  line: { c: 0x2a1405, r: 0.92, f: 0 },
+  flame: { c: 0x9a5418, r: 0.92, f: 0 },
+  webbing: { c: 0x141414, r: 0.92, f: 0 },
+  plastic: { c: 0x0e0e0f, r: 0.68, f: 0 },
 };
 export const TONE_NAMES = Object.keys(TONES);
 
 // what a vertex is, in dogLook.x: the coat is painted per pixel on fur; an ear is black whatever lies under it; an eye is drawn on
-// its cap; the collar's band is drawn round its ring; the rest wear their vertex colour
-export const PART = { fur: 0, ear: 1, eye: 2, plain: 3, band: 4 };
+// its cap; the collar's band is drawn round its ring; what hangs on it and all the rest wear their vertex colour
+export const PART = { fur: 0, ear: 1, eye: 2, plain: 3, band: 4, fitting: 5 };
 
 // The head is laid out along its own axis, from the back of the skull to the tip of the nose: the axis starts at AXIS.o in the head's
 // space and dips by AXIS.tilt (degrees) in the rest pose. u runs along it, v up from it.
@@ -78,6 +79,9 @@ export const onHead = (u, v, z = 0) => [AXIS.o[0] + HS * (u * TC + v * TS), AXIS
 // The most that the sun and its sheen add to black hair (linear, before the tone curve): in full sun black hair is still black.
 // The figure and its strands hold to the same number.
 export const DARK_MOST = 0.03;
+// Short black hair is satin: broad soft folds run back through it, so long and so wide (m), where it lies so much steeper or flatter (sine). Its strands
+// and the skin between them have the same ones.
+export const FOLD = { long: 0.06, wide: 0.024, much: 0.3 };
 // The hollow of the mouth in the head's design frame, millimetres: cut from the skin, painted and shaded from the same numbers.
 export const MOUTH = { c: [101, -42, 0], r: [37, 16, 24], shade: 0.72 };
 // The tongue's blade: where it bends over the lower front teeth (design frame, jaw shut), how far it hangs as the mesh is made
@@ -98,7 +102,9 @@ export const EYE = {
 
 // Painted volumes in model space at the bind pose, later layers over earlier: ellipsoids (centre, radii, degrees about Z; m mirrored in z) less the cut ones.
 // a: opacity, edge: half width of the soft border, rag: how far noise moves it so no patch has a drawn outline, speck: [scale, level] for dots only,
-// streak: [scale across, scale along, level] with dir, the way the hair lies there, for single pale hairs among the dark.
+// streak: [scale across, scale along, level] with dir, the way the hair lies there, for single pale hairs among the dark. own: it lies over the
+// baked coat as well, which is too coarse for it or holds its shade: the skin and the strands both wear the painted colour there. fine: it is no
+// larger than a hair is long, and what lies in it wears it, wherever it is rooted.
 export function coatLayers(skeleton) {
   const rest = restWorld(skeleton);
   const hj = rest.head;
@@ -132,8 +138,15 @@ export function coatLayers(skeleton) {
     const y = c[1] * k - d.jaw[1];
     return E([hj[0] + d.jaw[0] + x * jc - y * js, hj[1] + d.jaw[1] + x * js + y * jc, c[2] * k], r.map((v) => v * k), rot - (d.jawOpen * 180) / Math.PI);
   };
-  // one freckle on one leg: each leg has its own, no two legs the same
-  const spot = (x, y, z, r) => E([x, y, z], [r, r * 1.15, r]);
+  // a volume about the neck, so far over the collar's middle, its radii along the collar's own axes
+  const ring = collarRing(skeleton);
+  const ROUND = (up, r, ahead = 0) => E([0, 1, 2].map((i) => ring.c[i] + ring.a[i] * up + ring.b[i] * ahead), r, COLLAR.turn);
+  // one bar or fleck across a leg, so far round it and so high, turned about Z: each leg has its own, no two legs the same
+  const BAR = (x, y, z, round, high, rot) => E([x, y, z], [round, high, round], rot);
+  // one on the nape, so far over the collar's middle and to her right
+  const FLECK = (up, z, r) => E([0, 1, 2].map((i) => (i < 2 ? ring.c[i] + ring.a[i] * up - ring.b[i] * 0.058 : z)), [0.02, r * 2.2, r], COLLAR.turn);
+  // the same places on the toes of all four paws, from the middle of the pad: ahead, up, to the side, and the three radii
+  const TOES = (at) => at.flatMap(([x, y, z, ...r]) => [d.frontPad, d.hindPad].map((pad) => M([pad[0] + x, y, pad[2] + z], r)));
   // the outside of the lower jaw under its lip, as the bind pose holds it: no paint of the upper mouth reaches it
   const LOW = EJ([90, -53, 0], [80, 16, 60], 7);
   // the way the hair lies: up and back over the forehead and skull, back and down on the cheeks, forward down the muzzle
@@ -164,8 +177,8 @@ export function coatLayers(skeleton) {
     },
     // the outside of the thighs is black down to the hocks behind a white front edge
     { tone: 'black', edge: 0.004, rag: 0.008, shapes: [M([-0.112, 0.172, 0.074], [0.027, 0.098, 0.03], -20)], cut: [] },
-    // a clean wedge of white up the left of the neck, and on over the collar as a band up the left of the nape to the skull
-    { tone: 'white', edge: 0.003, rag: 0.004, shapes: [E([0.15, 0.318, -0.042], [0.034, 0.062, 0.044], 32), E([0.157, 0.353, -0.03], [0.03, 0.03, 0.033], 32)], cut: [] },
+    // a clean wedge of white up the nape to the skull
+    { tone: 'white', edge: 0.003, rag: 0.004, shapes: [E([0.15, 0.318, 0], [0.034, 0.062, 0.055], 32), E([0.156, 0.345, -0.004], [0.03, 0.03, 0.026], 32), E([0.163, 0.366, -0.007], [0.026, 0.026, 0.011], 32)], cut: [] },
     // the black of the cheek is brown in the sun under the ear and below the eye, and a little over the brow: never orange
     { tone: 'cheek', a: 0.8, edge: 0.014, rag: 0.012, shapes: [M(A(0.052, -0.03, 0.046), [0.03, 0.032, 0.02], tilt)], cut: [] },
     { tone: 'cheek', a: 0.45, edge: 0.01, rag: 0.008, shapes: [M(A(0.088, -0.02, 0.04), [0.018, 0.013, 0.012], tilt), M(A(0.099, 0.024, 0.033), [0.009, 0.006, 0.009], tilt)], cut: [] },
@@ -181,8 +194,6 @@ export function coatLayers(skeleton) {
     },
     { tone: 'white', a: 0.5, edge: 0.004, rag: 0, streak: [520, 60, 0.42], dir: [-0.25, -0.97, 0], shapes: [M([-0.18, 0.17, 0.034], [0.026, 0.09, 0.034]), E([-0.2, 0.25, 0], [0.024, 0.034, 0.034])], cut: [] },
     { tone: 'white', a: 0.85, edge: 0.004, rag: 0.004, shapes: [E([-0.19, 0.214, -0.038], [0.011, 0.023, 0.02])], cut: [] },
-    // a black patch at her right hock
-    { tone: 'black', edge: 0.003, rag: 0.004, shapes: [E([-0.158, 0.088, 0.056], [0.017, 0.024, 0.02])], cut: [] },
     { tone: 'cream', a: 0.8, edge: 0.01, rag: 0.008, shapes: [E([0.19, 0.285, 0.05], [0.02, 0.03, 0.02])], cut: [] },
     // grey where the black of the face runs into the white of the muzzle, and white hairs lying out over the black round it
     { tone: 'grey', a: 0.5, edge: 0.012, rag: 0.012, shapes: [E(A(0.152, -0.034), [0.06, 0.047, 0.043], tilt), E(A(0.128, -0.003), [0.03, 0.018, 0.026], tilt)], cut: [E(A(0.16, -0.036), [0.046, 0.034, 0.029], tilt)] },
@@ -198,22 +209,53 @@ export function coatLayers(skeleton) {
     { tone: 'grey', a: 0.5, edge: 0.008, rag: 0.006, speck: [900, 0.52], shapes: [E(A(0.158, -0.002), [0.02, 0.02, 0.03], tilt), M(A(0.142, -0.042, 0.027), [0.036, 0.011, 0.012], tilt + 11)], cut: [] },
     { tone: 'tick', a: 0.5, edge: 0.004, rag: 0, speck: [330, 0.7], shapes: [M(A(0.156, -0.021, 0.022), [0.017, 0.013, 0.014], tilt)], cut: [] },
     { tone: 'tick', a: 0.7, edge: 0.006, rag: 0.006, speck: [420, 0.56], shapes: [M(A(0.146, -0.004, 0.022), [0.012, 0.008, 0.009], tilt)], cut: [] },
+    // the clean white of her throat up to the jaw and of her breast, on her left back over the upper arm, round the neck over the collar and up the nape
+    // to a point at the back of the skull
+    { tone: 'white', own: true, edge: 0.004, rag: 0.004, shapes: [E([0.2, 0.215, 0], [0.06, 0.11, 0.05]), E([0.162, 0.182, -0.08], [0.037, 0.04, 0.03]), E([0.2, 0.275, 0], [0.06, 0.05, 0.066]), ROUND(0.028, [0.1, 0.024, 0.1]), ROUND(0.06, [0.05, 0.034, 0.052], 0.066), E([0.15, 0.318, 0], [0.034, 0.062, 0.055], 32), E([0.156, 0.345, -0.004], [0.03, 0.03, 0.026], 32), E([0.163, 0.366, -0.007], [0.026, 0.026, 0.011], 32)], cut: [] },
+    // the insides of her thighs are white, and so is the tail but for its root
+    { tone: 'white', own: true, edge: 0.005, rag: 0.006, shapes: [E([-0.115, 0.15, 0], [0.05, 0.12, 0.04]), E([-0.337, 0.32, 0], [0.064, 0.06, 0.05])], cut: [] },
+    // the strip between them under the tail is white with some tan left in it, and a few black hairs run down its middle; its upper edge stays tan
+    { tone: 'white', own: true, a: 0.8, edge: 0.008, rag: 0.008, shapes: [E([-0.185, 0.205, 0], [0.05, 0.05, 0.034]), M([-0.15, 0.13, 0.03], [0.05, 0.05, 0.012])], cut: [] },
+    { tone: 'tan', own: true, a: 0.5, edge: 0.008, rag: 0.01, shapes: [M([-0.172, 0.14, 0.053], [0.03, 0.055, 0.016])], cut: [] },
+    { tone: 'tan', own: true, a: 0.85, edge: 0.004, rag: 0.008, shapes: [E([-0.202, 0.27, 0], [0.03, 0.016, 0.026])], cut: [] },
+    { tone: 'black', own: true, a: 0.75, edge: 0.002, rag: 0.007, shapes: [E([-0.19, 0.224, 0.002], [0.03, 0.03, 0.0035])], cut: [] },
+    // a black patch at her right hock
+    { tone: 'black', own: true, edge: 0.004, rag: 0.005, shapes: [E([-0.162, 0.088, 0.053], [0.018, 0.025, 0.018])], cut: [] },
     {
-      // round black spots down the front of the forelegs and on the lower hind legs
-      tone: 'black', a: 0.9, edge: 0.0012, rag: 0.0015, shapes: [
-        spot(0.134, 0.138, 0.046, 0.0034), spot(0.135, 0.094, 0.044, 0.003), spot(0.121, 0.15, 0.067, 0.0032), spot(0.124, 0.1, 0.066, 0.0026),
-        spot(0.13, 0.064, 0.058, 0.003), spot(0.137, 0.054, 0.051, 0.0026),
-        spot(0.129, 0.117, -0.062, 0.004), spot(0.131, 0.074, -0.058, 0.0036), spot(0.137, 0.047, -0.051, 0.0028), spot(0.134, 0.131, -0.046, 0.0028),
-        spot(0.135, 0.101, -0.044, 0.0032), spot(0.123, 0.108, -0.066, 0.003),
-        spot(-0.134, 0.108, 0.058, 0.0034), spot(-0.137, 0.042, 0.058, 0.0034), spot(-0.139, 0.071, 0.046, 0.0026),
-        spot(-0.139, 0.064, -0.046, 0.003), spot(-0.118, 0.132, -0.062, 0.003), spot(-0.137, 0.05, -0.058, 0.0028),
+      // black shoulders frame the bib and reach down to the elbows, on her left behind a sweep of white over the point of the shoulder, on her right
+      // to a patch at the elbow; the outside of the thigh is black back to a narrow strip beside the tail, and so is the tail up to its white but for
+      // the underside of its root
+      tone: 'black', own: true, edge: 0.006, rag: 0.005, shapes: [
+        E([0.17, 0.262, -0.058], [0.046, 0.036, 0.034]), M([0.158, 0.254, 0.075], [0.05, 0.036, 0.034], -8), E([0.112, 0.204, 0.075], [0.046, 0.054, 0.034]), E([0.097, 0.2, -0.078], [0.031, 0.054, 0.034]), E([0.123, 0.14, 0.076], [0.032, 0.029, 0.033]), E([0.131, 0.166, 0.08], [0.031, 0.04, 0.028]), E([0.15, 0.214, 0.075], [0.026, 0.026, 0.03]),
+        M([-0.112, 0.236, 0.07], [0.05, 0.05, 0.026]), M([-0.118, 0.176, 0.074], [0.033, 0.098, 0.03], -20), M([-0.165, 0.238, 0.064], [0.05, 0.05, 0.043]), M([-0.163, 0.2, 0.055], [0.042, 0.034, 0.048]), M([-0.158, 0.155, 0.088], [0.045, 0.066, 0.038]), E([-0.25, 0.282, 0], [0.03, 0.03, 0.03]), E([-0.212, 0.297, 0], [0.034, 0.02, 0.03]),
+        E([0.155, 0.346, 0.053], [0.05, 0.03, 0.032], 32), E([0.184, 0.383, -0.04], [0.026, 0.02, 0.02], 32), M([0.186, 0.382, 0.024], [0.037, 0.03, 0.029], 32),
+      ],
+      cut: [E([0.2, 0.225, 0.006], [0.06, 0.12, 0.037])],
+    },
+    {
+      // bars across her forelegs, clean ones on her left, broken and slanting ones under the elbow on her right, with small flecks over and beside them;
+      // a few on the lower hind legs
+      tone: 'black', own: true, fine: true, a: 0.9, edge: 0.0011, rag: 0.0014, shapes: [
+        BAR(0.125, 0.112, -0.064, 0.0082, 0.0032, -4), BAR(0.124, 0.097, -0.065, 0.0075, 0.0022, 4), BAR(0.126, 0.079, -0.063, 0.0115, 0.0036, -24),
+        BAR(0.134, 0.151, -0.069, 0.0028, 0.0011, 10), BAR(0.13, 0.133, -0.066, 0.0045, 0.0015, -6), BAR(0.106, 0.139, -0.07, 0.0026, 0.0012, 15),
+        BAR(0.12, 0.107, 0.064, 0.012, 0.0029, -24), BAR(0.116, 0.095, 0.065, 0.0118, 0.003, -28), BAR(0.12, 0.084, 0.063, 0.0105, 0.0026, -20), BAR(0.111, 0.099, 0.065, 0.0026, 0.0014, 25),
+        BAR(0.115, 0.078, 0.063, 0.0032, 0.0013, -12), BAR(0.122, 0.071, 0.06, 0.0026, 0.0013, 10), BAR(0.108, 0.066, 0.062, 0.0024, 0.0012, -8),
+        BAR(-0.134, 0.108, 0.066, 0.0032, 0.0016, 30), BAR(-0.139, 0.052, 0.064, 0.003, 0.0016, 0), BAR(-0.139, 0.066, -0.063, 0.003, 0.0015, 10), BAR(-0.118, 0.132, -0.066, 0.003, 0.0014, 40), BAR(-0.143, 0.046, -0.062, 0.0028, 0.0014, 0),
       ],
       cut: [],
     },
+    // and the soft dark that joins them down the outer back edge of her right leg
+    { tone: 'black', own: true, a: 0.4, edge: 0.005, rag: 0.004, shapes: [E([0.105, 0.095, 0.065], [0.0105, 0.022, 0.014])], cut: [] },
+    // faint ones on the white of the nape
+    { tone: 'tick', own: true, fine: true, a: 0.6, edge: 0.001, rag: 0.001, shapes: [FLECK(0.021, 0.006, 0.0013), FLECK(0.03, -0.014, 0.0014), FLECK(0.036, -0.004, 0.0012), FLECK(0.045, -0.01, 0.0014), FLECK(0.026, -0.022, 0.0012), FLECK(0.041, 0.008, 0.0011)], cut: [] },
+    // a brown spot on each wrist
+    { tone: 'cheek', own: true, fine: true, a: 0.85, edge: 0.0018, rag: 0.0008, shapes: [BAR(0.134, 0.061, -0.053, 0.0048, 0.0029, 0), BAR(0.133, 0.052, 0.056, 0.0046, 0.0028, 0), BAR(0.127, 0.07, 0.061, 0.0034, 0.0022, 0)], cut: [] },
     // dark pads under the paws: the turned-under fur there would catch the light off the ground and draw a pale rim
     { tone: 'black', a: 0.85, edge: 0.003, rag: 0.001, shapes: [M([d.frontPad[0] + 0.008, 0, d.frontPad[2]], [0.04, 0.006, 0.028]), M([d.hindPad[0] + 0.008, 0, d.hindPad[2]], [0.04, 0.006, 0.028])], cut: [] },
-    // toes: the three partings between the four toes of each paw, shaded where the hair parts
-    { tone: 'tick', a: 0.55, edge: 0.0016, rag: 0, shapes: [-1, 0, 1].flatMap((k) => [M([d.frontPad[0] + 0.035, 0.011, d.frontPad[2] + k * 0.0088], [0.012, 0.013, 0.0012]), M([d.hindPad[0] + 0.035, 0.011, d.hindPad[2] + k * 0.0088], [0.012, 0.013, 0.0012])]), cut: [] },
+    // toes: a little tan between the four of each paw, the dark parting there, and the nails
+    { tone: 'tan', own: true, fine: true, a: 0.6, edge: 0.0025, rag: 0.003, shapes: TOES([-1, 0, 1].map((k) => [0.031, 0.013, k * 0.0092, 0.007, 0.007, 0.0022])), cut: [] },
+    { tone: 'tick', own: true, fine: true, a: 0.6, edge: 0.0008, rag: 0, shapes: TOES([-1, 0, 1].map((k) => [0.032, 0.008, k * 0.0092, 0.011, 0.0075, 0.0009])), cut: [] },
+    { tone: 'tick', own: true, fine: true, a: 0.9, edge: 0.0008, rag: 0, shapes: TOES([-1.5, -0.5, 0.5, 1.5].map((k) => [Math.abs(k) > 1 ? 0.0255 : 0.033, 0.0045, k * 0.0088, 0.004, 0.0018, 0.0015])), cut: [] },
     // the short fur under the nose and close round its rim is dark grey: where a seam of the baked coat lets the painted one show, it shows no white dot
     { tone: 'tick', a: 0.92, edge: 0.004 * HS, rag: 0.002, shapes: [EB([152, -11.5, 0], [11, 10, 12.5], 9)], cut: [] },
     { tone: 'nose', edge: 0.0008 * HS, rag: 0, shapes: [EB([145, 4, 0], [12.5, 15.2, 18.9], 9), EB([148.5, -6, 0], [8, 7, 8.2], 9), { ...EB([149, 5.5, 13.2], [6.8, 7.2, 6.2], 9), m: true }], cut: [{ ...EB([146, -9.5, 16], [14, 7.5, 8.5]), m: true }] },
@@ -462,9 +504,15 @@ export function surfacesOf(skeleton) {
   };
 }
 
-// The collar's ring: half its width, its radii toward the throat and across, how it is turned about Z in the neck's
-// space, how far its centre sits toward the throat from DIMS.collar, the emblems round it and the radius of one.
-export const COLLAR = { half: 0.0095, rx: 0.0755, rz: 0.064, turn: -42, off: 0.001, count: 18, emblem: 0.007 };
+// The collar, black webbing with a yellow ribbon sewn on it: half the height of the one and of the other, its radii toward the throat and across, how
+// it is turned about Z in the neck's space, how far its centre sits toward the throat and up the neck from DIMS.collar; the suns round it, half of
+// what one is long and high, and its flames.
+// Behind her on her right the hair of her nape and of her withers closes over it: from the first of behind on to the second (cosines to the way ahead),
+// and from so far beside her middle on to so far (m to her right). Under that hair it wears the two colours, the black up to so far over its middle,
+// soft and ragged by so much (m), and white that lies in the shade: a gap there shows no strap, and what is seen of the ribbon runs to a point.
+export const COLLAR = { half: 0.0114, ribbon: 0.0089, rx: 0.0735, rz: 0.0605, turn: -34, off: -0.0025, up: -0.002, count: 22, emblem: [0.0082, 0.0073], flames: 9, cover: { behind: [-0.2, -0.6], side: [-0.058, 0.004], black: -0.002, ragged: 0.0032, shade: 0.6 } };
+// how far that hair has closed over it at a place round it, 0 to 1: the cosine to the way ahead, and so far to her right (m)
+export const coverOf = (round, z) => smooth(COLLAR.cover.behind[0], COLLAR.cover.behind[1], round) * smooth(COLLAR.cover.side[0], COLLAR.cover.side[1], z);
 // its frame in the bind pose: centre c, axis a across the band, b toward the throat; the third axis is +Z, her right
 export function collarRing(skeleton) {
   const nk = restWorld(skeleton).neck;
@@ -472,38 +520,55 @@ export function collarRing(skeleton) {
   const t = (COLLAR.turn * Math.PI) / 180;
   const a = [-Math.sin(t), Math.cos(t), 0];
   const b = [Math.cos(t), Math.sin(t), 0];
-  return { c: [nk[0] + d.collar[0] + b[0] * COLLAR.off, nk[1] + d.collar[1] + b[1] * COLLAR.off, 0], a, b };
+  return { c: [0, 1, 2].map((k) => nk[k] + (d.collar[k] || 0) + b[k] * COLLAR.off + a[k] * COLLAR.up), a, b };
 }
-// The band's colour at a point of the bind pose, out = [r, g, b (linear)]: a pale ribbon, and round it a row
-// of suns, each a golden disc in a wheel of twelve curling flames. px: the width of a pixel there in metres (0: full detail).
+// The band's colour at a point of the bind pose, out = [r, g, b (linear)]: ribbed webbing, the ribbon on it, a little darker at its edges, and along
+// it a row of suns: scrolls of dark thread on gold, a stem and a curl to each flame, a small curl between two of them and a ring round the middle.
+// px: the width of a pixel there in metres (0: full detail); smaller than a few pixels a sun goes to the mean of its two threads. figure.js collarText
+// is its twin.
 export function collarAt(ring, x, y, z, px, out) {
   const k = COLLAR;
   const qx = x - ring.c[0];
   const qy = y - ring.c[1];
   const h = qx * ring.a[0] + qy * ring.a[1];
   const rb = qx * ring.b[0] + qy * ring.b[1];
-  const R = Math.hypot(rb, z);
   const s = (Math.atan2(z, rb) * k.count) / (2 * Math.PI);
-  const along = ((s - Math.floor(s + 0.5)) * 2 * Math.PI * R) / k.count;
-  const rho = Math.hypot(along, h) / k.emblem;
-  const th = Math.atan2(h, along);
-  const e = px / k.emblem;
-  const curl = Math.cos(12 * th + 5 * (rho - 0.34));
-  const thr = -0.5 + Math.min(1, Math.max(0, (rho - 0.34) / 0.66));
-  const inWheel = 1 - smooth(0.92 - e, 1 + e, rho);
-  const flame = inWheel * smooth(thr - 0.06 - 4 * e, thr + 0.06 + 4 * e, curl);
-  const inner = inWheel * smooth(thr + 0.34 - 4 * e, thr + 0.46 + 4 * e, curl);
-  const disc = 1 - smooth(0.34 - e, 0.34 + e, rho);
-  const rim = disc * smooth(0.26 - e, 0.3 + e, rho);
-  const seen = 1 - smooth(0.2, 0.55, e);
-  const dot = 0.62 * (1 - smooth(0.55, 1.05, rho));
+  const u = ((s - Math.floor(s + 0.5)) * 2 * Math.PI * Math.hypot(rb, z)) / (k.count * k.emblem[0]);
+  const v = h / k.emblem[1];
+  const rho = Math.hypot(u, v);
+  const e = px / k.emblem[1];
+  // the weave is seen from close by only, and breaks every edge
+  const close = 1 - smooth(0.0002, 0.0005, px);
+  const weave = close * Math.sin(2 * Math.PI * 17 * s) * Math.sin((2 * Math.PI * h) / 0.0011);
+  // how far a point lies beside the middle of the flame it is in, and of the gap between two
+  const wide = (2 * Math.PI * Math.max(rho, 0.15)) / k.flames;
+  const turn = (k.flames * (Math.atan2(v, u) + 1.1 * (rho - 0.5))) / (2 * Math.PI);
+  const across = (turn - Math.floor(turn + 0.5)) * wide;
+  const beside = (turn - Math.floor(turn) - 0.5) * wide;
+  const curl = Math.abs(Math.hypot(rho - 0.79, across + 0.04) - 0.14) - 0.056;
+  const stem = Math.max(Math.abs(across - 0.12) - 0.048, Math.abs(rho - 0.48) - 0.3);
+  const small = Math.abs(Math.hypot(rho - 0.5, beside) - 0.085) - 0.04;
+  const heart = Math.abs(rho - 0.2) - 0.065;
+  const dark = 1 - smooth(-0.02 - 0.7 * e, 0.02 + 0.7 * e, Math.min(curl, stem, small, heart) + 0.03 * weave);
+  const gold = 1 - smooth(0.86 - e, 0.95 + e, rho + 0.03 * weave);
+  const seen = 1 - smooth(0.05, 0.2, e);
+  const dot = 1 - smooth(0.72, 1.08, rho);
+  const edge = 1 - 0.35 * smooth(k.ribbon - 0.0012, k.ribbon - 0.0002, Math.abs(h));
+  const rib = 1 + 0.6 * close * Math.sin(2 * Math.PI * 14 * s);
+  const on = 1 - smooth(k.ribbon - 0.6 * px, k.ribbon + 0.6 * px + 1e-6, Math.abs(h));
+  const { black: line, ragged, shade } = k.cover;
+  const hair = coverOf(rb / Math.hypot(rb, z), z);
+  const at = h + ragged * Math.sin(23 * s) * Math.sin(9 * s);
+  const black = 1 - smooth(-ragged, ragged, at + (k.half + 2 * ragged) * (1 - hair) - line * hair);
+  const white = smooth(-ragged, ragged, at - (k.half + 2 * ragged) * (1 - hair) - (line - ragged) * hair);
   for (let i = 0; i < 3; i++) {
-    let c = LIN.collar[i] + (LIN.line[i] - LIN.collar[i]) * flame;
-    c += (LIN.scroll[i] + (LIN.flame[i] - LIN.scroll[i]) * (1 - smooth(0.4, 0.7, rho)) - c) * inner;
-    c += (LIN.sun[i] - c) * disc;
-    c += (LIN.line[i] - c) * rim;
-    const far = LIN.collar[i] + (LIN.sun[i] * 0.6 + LIN.flame[i] * 0.4 - LIN.collar[i]) * dot;
-    out[i] = far + (c - far) * seen;
+    let c = LIN.collar[i] + (LIN.sun[i] * 0.4 + LIN.flame[i] * 0.6 - LIN.collar[i]) * gold;
+    c += (LIN.line[i] - c) * dark;
+    const far = LIN.collar[i] + (LIN.line[i] * 0.58 + LIN.sun[i] * 0.25 + LIN.flame[i] * 0.17 - LIN.collar[i]) * dot;
+    c = (far + (c - far) * seen) * (1 + 0.12 * weave) * edge;
+    c = LIN.webbing[i] * rib + (c - LIN.webbing[i] * rib) * on;
+    c += (LIN.black[i] - c) * black;
+    out[i] = c + (LIN.white[i] * shade - c) * white;
   }
   return out;
 }
@@ -703,12 +768,52 @@ export function compileCoat(skeleton) {
     const az = qrot(q, [0, 0, 1]);
     return { c: e.c, rows: [ax.map((v) => v / e.r[0]), ay.map((v) => v / e.r[1]), az.map((v) => v / e.r[2])], rmin: Math.min(...e.r), m: e.m };
   };
-  const coat = layers.map((l) => ({ tone: l.tone, a: l.a === undefined ? 1 : l.a, edge: l.edge, rag: l.rag, speck: l.speck || null, streak: l.streak ? [...l.streak, ...unit(l.dir || [0, -1, 0])] : null, shapes: l.shapes.map(pack), cut: l.cut.map(pack) }));
+  const coat = layers.map((l) => ({ tone: l.tone, own: !!l.own, fine: !!l.fine, a: l.a === undefined ? 1 : l.a, edge: l.edge, rag: l.rag, speck: l.speck || null, streak: l.streak ? [...l.streak, ...unit(l.dir || [0, -1, 0])] : null, shapes: l.shapes.map(pack), cut: l.cut.map(pack) }));
   // for the fur layer: the volumes of longer and shorter hair, and the heights of the ear's root and lower end
   coat.hair = hairLayers(skeleton).map((l) => ({ zone: ZONE[l.zone], len: l.len, wave: l.wave, frost: l.frost, edge: l.edge, shapes: l.shapes.map(pack) }));
   const top = restWorld(skeleton).head[1] + skeleton.dims.ear[1];
   coat.ear = [top, top + skeleton.dims.earMid[1] + skeleton.dims.earTip[1] - 0.02];
   return coat;
+}
+
+// The painted coat about a point of the bind pose: of its layers and their shapes only those that may reach a hair rooted within r of it.
+export function coatNear(coat, x, y, z, r) {
+  const near = [];
+  for (const l of coat) {
+    const reach = r + l.edge + 0.75 * l.rag + (l.fine ? HAIR.len : 0);
+    const shapes = l.shapes.filter((e) => ellAt(e, x, y, z) < reach);
+    if (shapes.length) near.push({ ...l, shapes, cut: l.cut.filter((e) => ellAt(e, x, y, z) < reach) });
+  }
+  return near;
+}
+
+// Which of the marks that lie over the baked coat a hair wears: its layer, or null where the baked coat has its own way. marks: those of coatNear with
+// own; root, lie: where it is rooted and where it lies in the bind pose; draw: a number of the hair's from 0 to 1: at a mark's soft edge some hairs
+// take it and some do not.
+export function markAt(marks, root, lie, draw) {
+  let n = null;
+  let was = null;
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const l = marks[i];
+    const at = l.fine ? lie : root;
+    const [x, y, z] = at;
+    if (at !== was) n = null;
+    was = at;
+    const rim = l.edge + 0.75 * l.rag;
+    let dd = Infinity;
+    // so far inside one of its shapes the others change nothing, nor does the noise at its edge
+    for (let k = 0; k < l.shapes.length && dd > -rim; k++) dd = Math.min(dd, ellAt(l.shapes[k], x, y, z));
+    for (const e of l.cut) dd = Math.max(dd, -ellAt(e, x, y, z));
+    if (dd > rim) continue;
+    let m = l.a;
+    if (dd > -rim) {
+      if (n === null) n = noise3(x * 55, y * 55, z * 55) - 0.5 + 0.5 * (noise3(x * 210 + 7, y * 210, z * 210) - 0.5);
+      m *= 1 - smooth(-l.edge, l.edge, dd + l.rag * n);
+    }
+    if (draw < m) return l;
+    draw = (draw - m) / (1 - m);
+  }
+  return null;
 }
 
 export const STREAK = 0.12; // how soft a streak's edge is, in the noise's own units
@@ -777,7 +882,7 @@ export function coatAt(coat, x, y, z, part, out) {
 
 // ------------------------------------------------------------------ the hair
 // What the fur layer grows where: the zones of the coat by name; ZONES[hairAt(...)[3]] names the zone a place is in.
-export const ZONES = ['bare', 'body', 'muzzle', 'face', 'crown', 'ear', 'ruff', 'bib', 'belly', 'foreFeather', 'breeches', 'hock', 'paw', 'tail', 'plume'];
+export const ZONES = ['bare', 'body', 'muzzle', 'face', 'crown', 'ear', 'ruff', 'bib', 'belly', 'foreFeather', 'breeches', 'hock', 'paw', 'tail', 'plume', 'nape', 'mantle'];
 const ZONE = Object.fromEntries(ZONES.map((n, i) => [n, i]));
 // the coat everywhere no volume says otherwise: metres, wave 0 straight to 1 loose curls, frost the share of pale grey strands among the dark
 export const HAIR = { len: 0.0095, wave: 0.3, frost: 0, earTop: 0.05, earEnd: 0.09 };
@@ -795,6 +900,7 @@ export function hairLayers(skeleton) {
   };
   const E = (c, r, rot = 0, m = false) => ({ c, r: c.head ? r.map((v) => v * HS) : r, rot, m });
   const M = (c, r, rot = 0) => E(c, r, rot, true);
+  const ring = collarRing(skeleton);
   const tilt = -AXIS.tilt;
   const el = d.elbow;
   const tl = d.tail;
@@ -806,18 +912,21 @@ export function hairLayers(skeleton) {
     { zone: 'crown', len: 0.012, wave: 0.3, frost: 0.06, edge: 0.012, shapes: [E(A(0.04, 0.012), [0.066, 0.052, 0.06], tilt)] },
     { zone: 'face', len: 0.01, wave: 0.3, frost: 0.3, edge: 0.01, shapes: [M(A(0.066, -0.026, 0.034), [0.036, 0.032, 0.022], tilt), M(A(0.086, 0.026, 0.024), [0.022, 0.014, 0.02], tilt)] },
     { zone: 'muzzle', len: 0.006, wave: 0, frost: 0, edge: 0.008, shapes: [E(A(0.128, -0.014), [0.046, 0.04, 0.036], tilt), M(A(0.09, 0.004, 0.032), [0.016, 0.014, 0.014], tilt)] },
-    // the ruff round the neck and the bib down the front of the chest, the fringe of the belly
-    { zone: 'ruff', len: 0.022, wave: 0.9, frost: 0, edge: 0.015, shapes: [E([0.165, 0.288, 0], [0.05, 0.062, 0.062], 30)] },
-    { zone: 'bib', len: 0.026, wave: 1, frost: 0, edge: 0.015, shapes: [E([0.172, 0.212, 0], [0.05, 0.085, 0.052])] },
+    // the fringe of the belly, the thick black hair of the withers under the collar and of the shoulders; the nape over it, the ruff round the neck, the
+    // bib down the front of the chest, in between the forelegs and back over her left upper arm
     { zone: 'belly', len: 0.02, wave: 0.4, frost: 0, edge: 0.012, shapes: [E([0.03, 0.166, 0], [0.125, 0.036, 0.042], -10)] },
-    // feathering down the back of the forelegs, the breeches, the back of the hocks, the tufts of the paws
-    { zone: 'foreFeather', len: 0.018, wave: 0.7, frost: 0, edge: 0.008, shapes: [M([el[0] - 0.018, 0.1, el[2]], [0.022, 0.072, 0.016])] },
+    { zone: 'mantle', len: 0.012, wave: 0.2, frost: 0, edge: 0.024, shapes: [E([0, 1, 2].map((i) => ring.c[i] - ring.a[i] * 0.022), [0.1, 0.022, 0.1], COLLAR.turn), M([0.13, 0.228, 0.08], [0.05, 0.05, 0.034])] },
+    { zone: 'nape', len: 0.018, wave: 0.6, frost: 0, edge: 0.008, shapes: [E([0, 1, 2].map((i) => ring.c[i] + ring.a[i] * 0.024), [0.1, 0.03, 0.1], COLLAR.turn)] },
+    { zone: 'ruff', len: 0.03, wave: 0.9, frost: 0, edge: 0.015, shapes: [E([0.165, 0.288, 0], [0.05, 0.062, 0.062], 30), E([0, 1, 2].map((i) => ring.c[i] + ring.a[i] * 0.055 + ring.b[i] * 0.06), [0.045, 0.034, 0.05], COLLAR.turn)] },
+    { zone: 'bib', len: 0.028, wave: 1, frost: 0, edge: 0.012, shapes: [E([0.172, 0.205, 0], [0.06, 0.1, 0.066]), E([0.11, 0.148, 0], [0.085, 0.05, 0.036]), E([0.158, 0.188, -0.07], [0.036, 0.04, 0.03])] },
+    // feathering down the back of the forelegs and round to their sides, the breeches, the back of the hocks, the tufts of the paws
+    { zone: 'foreFeather', len: 0.015, wave: 0.7, frost: 0, edge: 0.006, shapes: [M([el[0] - 0.02, 0.108, el[2] + 0.004], [0.02, 0.066, 0.02])] },
     { zone: 'breeches', len: 0.022, wave: 0.4, frost: 0, edge: 0.01, shapes: [M([-0.166, 0.198, 0.034], [0.03, 0.072, 0.032])] },
     { zone: 'hock', len: 0.013, wave: 0.5, frost: 0, edge: 0.006, shapes: [M([d.hock[0] - 0.014, 0.05, d.hock[2]], [0.014, 0.044, 0.014])] },
     { zone: 'paw', len: 0.012, wave: 0.5, frost: 0, edge: 0.008, shapes: [M([d.frontPad[0] + 0.006, 0.018, d.frontPad[2]], [0.045, 0.026, 0.032]), M([d.hindPad[0] + 0.006, 0.018, d.hindPad[2]], [0.045, 0.026, 0.032])] },
     // the tail: short above, the plume hanging under it and off its end
     { zone: 'tail', len: 0.013, wave: 0.4, frost: 0, edge: 0.01, shapes: [E(mid, [0.11, 0.03, 0.03], lean)] },
-    { zone: 'plume', len: 0.034, wave: 0.6, frost: 0, edge: 0.012, shapes: [E([mid[0] - 0.012, mid[1] - 0.026, 0], [0.085, 0.026, 0.03], lean), E([tip[0] + 0.012, tip[1] - 0.006, 0], [0.03, 0.03, 0.03])] },
+    { zone: 'plume', len: 0.034, wave: 0.6, frost: 0, edge: 0.012, shapes: [E([mid[0] - 0.042, mid[1] - 0.016, 0], [0.055, 0.026, 0.03], lean)] },
   ];
 }
 
