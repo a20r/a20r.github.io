@@ -51,9 +51,11 @@ export const STRANDS = {
   // each of those so wide (m), but no narrower in the picture than this (px); no fewer and no more of them than these
   hair: [0.00015, 2.4, 3, 12],
   // how far one hair of a strand may differ in tone from the next: in black, tan and white hair. A grey patch of hers is black and pale hairs mixed
-  mixed: [0.62, 0.55, 0.13],
+  mixed: [0.34, 0.55, 0.13],
   // where a strand of the head stands for more than so many, it takes their mean colour
   mingle: 1.6,
+  // how much darker the hair of her cheeks is seen from ahead than from the side
+  cheek: 0.68,
   // hair is black below the first tone and no longer above the second (linear)
   black: [0.015, 0.07],
 };
@@ -625,6 +627,12 @@ void main() {
 	colour *= float( B.y >> 24u ) / 128.0;
 	float rim = 2.83 * thick * whole;
 	float lum = dot( colour, vec3( 0.3333 ) );
+	if ( ! coat ) {
+		// the hair of her cheeks is black at its base and tan further out: seen from ahead, along it, the black shows
+		vec3 c = ( bind * vec3( 1.0, 1.0, bind.z < 0.0 ? - 1.0 : 1.0 ) - uEyeAt.xyz ) * ${f(1 / HEAD.unit)};
+		float cheek = smoothstep( - 0.07, 0.03, c.z ) * ( 1.0 - smoothstep( 0.32, 0.46, c.z ) ) * ( 1.0 - smoothstep( 0.22, 0.36, c.x ) ) * smoothstep( - 0.65, - 0.35, c.x ) * ( 1.0 - smoothstep( - 0.30, - 0.14, c.y ) );
+		colour *= 1.0 - cheek * ${f(STRANDS.cheek)} * smoothstep( 0.015, 0.05, lum ) * ( 1.0 - smoothstep( - 0.45, 0.15, dot( along, normalize( - view ) ) ) );
+	}
 	vStrandLock = vec4( own.x, rim, clamp( min( wid * ${f(5.66 / STRANDS.hair[0])}, rim * ${f(2 / STRANDS.hair[1])} ), ${f(STRANDS.hair[2])}, ${f(STRANDS.hair[3])} ),
 		mix( mix( ${f(STRANDS.mixed[0])}, ${f(STRANDS.mixed[1])}, smoothstep( 0.02, 0.1, lum ) ), ${f(STRANDS.mixed[2])}, smoothstep( 0.1, 0.42, lum ) ) );
 	vec3 world = ( modelMatrix * vec4( p, 1.0 ) ).xyz;

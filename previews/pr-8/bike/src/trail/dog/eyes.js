@@ -14,21 +14,21 @@ export const EYE = {
   centre: 6.463,
   flat: 0.56,
   iris: 7,
-  pupil: 0.47, // of the iris, in soft light; through the cornea it looks a tenth wider
+  pupil: 0.51, // of the iris, in soft light; through the cornea it looks a tenth wider
   // linear colours
   gold: [0.212, 0.146, 0.094], // her iris is patches of these two,
   rust: [0.246, 0.127, 0.088],
   outer: [0.7, 0.66, 0.66], // darker towards the rim
   frill: [0.05, 0.031, 0.023], // the pupil's own edge
-  ring: [0.013, 0.0076, 0.0058], // the dark rim
+  ring: [0.024, 0.0138, 0.0105], // the dark rim
   hole: [0.0225, 0.0172, 0.0158], // the pupil: a little haze in the lens
   haze: [0.006, 0.0062, 0.0092], // what the lens of a grown dog gives back of a sun that shines into it
   white: [0.30, 0.222, 0.206], // the wedge of white in the inner corner
-  far: [0.016, 0.0095, 0.0078], // the same ball on the outer side, pigmented
+  far: [0.046, 0.0275, 0.0225], // the same ball on the outer side, pigmented
   fold: [0.052, 0.027, 0.024], // the wet fold between ball and lid in the inner corner
   lid: [0.0052, 0.0042, 0.0044],
   crease: [0.0085, 0.0062, 0.006], // the skin just past the rim
-  under: [0.026, 0.0185, 0.0178], // the edge of the lower lid, thinner and rosier than the upper
+  under: [0.033, 0.0245, 0.0238], // the edge of the lower lid, thinner and rosier than the upper
   outward: 17, // degrees each eye's axis lies outside the line to what she looks at
   shut: [84, 10], // degrees the upper and the lower lid travel in a blink
   level: 20, // degrees up she looks where the lids lie as measured
@@ -37,6 +37,11 @@ export const EYE = {
   // on the trail: how much of the sun the iris takes, and how that falls as the sun grows stronger (the lids narrow, the lashes shade); of the sky in the mirror
   sun: [0.12, 0.8],
   sky: 0.7,
+  // the bright sky in the gaps of the leaves, as the eye mirrors it: how much brighter than the leaves, and how high the leaves hang (m), so that it runs over the eye as she runs
+  gaps: [2.3, 7],
+  // indoors: how much of the room's light brow and lids let through to the iris
+  room: 0.70,
+  tears: [0.17, 0.05], // how brightly the line of tears along the lower lid mirrors a lamp, and in the woods the sky
 };
 
 const NU = 44; // steps from the inner corner to the outer
@@ -260,7 +265,7 @@ varying vec3 vBallView;
 const float EA = ${f(A)}, EC = ${f(Z)}, EK = ${f(flat)}, EI = ${f(iris)}, ER = ${f(sphere)}, EZ = ${f(apex - sphere)}, EN = 1.336, EF = 0.0207, EB = ${f(Math.hypot(A, Z))};
 ${NOISE}
 vec3 eyeN, eyeV, eyeQ, eyeIris, eyeIrisN, eyeBody, eyeBodyN, eyeUp, eyeSky, eyeRay, eyeAO;
-float eyeHole, eyeWin, eyeOpen, eyeFres, eyeGain, eyeShade, eyePix, eyeSpark;
+float eyeHole, eyeTear, eyeWin, eyeOpen, eyeFres, eyeGain, eyeShade, eyePix, eyeSpark;
 
 float eyeFresnel( float c ) { return EF + ( 1.0 - EF ) * pow( 1.0 - clamp( c, 0.0, 1.0 ), 5.0 ); }
 // elevation of a lid's edge, radians, at u from the inner corner to the outer
@@ -338,10 +343,10 @@ void eyeLook() {
 	vec3 c = mix( ${g3(EYE.gold)}, ${g3(EYE.rust)}, tex.b ) * mix( vec3( 1.0 ), ${g3(EYE.outer)}, smoothstep( 0.45, 1.0, k ) );
 	c *= ( 0.40 + 1.16 * tex.r ) * ( 0.86 + 0.28 * tex.g );
 	c = mix( ${g3(EYE.frill)}, c, smoothstep( 0.02, 0.34, k + 0.16 * ( tex.a - 0.5 ) ) );
-	c = mix( c, ${g3(EYE.ring)}, smoothstep( 0.90, 1.05, x ) );
+	c = mix( c, ${g3(EYE.ring)}, smoothstep( 0.93, 1.07, x ) );
 	eyeHole = 1.0 - smoothstep( uPupil * EI - 0.22 - w, uPupil * EI + 0.40 + w, rq + 0.34 * ( tex.a - 0.5 ) );
 	c = mix( c, ${g3(EYE.hole)}, eyeHole );
-	eyeIris = c * ( 1.0 - eyeFresnel( dot( eyeN, eyeV ) ) );
+	eyeIris = c * ( 1.0 - eyeFresnel( dot( eyeN, eyeV ) ) ) * mix( 1.0, ${f(EYE.room)}, EYE_ROOM );
 
 	// the ball beside the cornea: pigment first, then the white in the inner corner, the fold of the third lid at its end
 	float vein = 1.0 - abs( 2.0 * eyeNoise( vec3( u * 9.0, gap.y * 1.1 + 1.4 * eyeNoise( vec3( u * 16.0, gap.y * 0.8, 4.0 ) ), 9.0 ) ) - 1.0 );
@@ -366,10 +371,11 @@ void eyeLook() {
 	vec3 up = normalize( eyeUp - eyeN * dot( eyeUp, eyeN ) );
 	float wide = 0.36, pw = max( wide, 1.4 * fwidth( gap.y ) );
 	float t = clamp( 1.0 - gap.y / pw, 0.0, 1.0 ) * ( 1.0 - smoothstep( 0.78, 0.95, u ) );
+	eyeTear = t * EYE_ROOM;
 	float ripple = eyeNoise( vec3( u * 46.0, 3.0, 1.0 ) ) - 0.5;
 	vec3 along = cross( up, eyeN );
 	n = normalize( n * sqrt( 1.0 - 0.72 * t * t ) + ( up + along * ripple * 0.7 ) * 0.85 * t ); // the film of tears never stands up on the ball
-	eyeGain = t > 0.0 ? mix( 1.0, 0.45 * wide / pw, smoothstep( 0.0, 0.5, t ) ) : 1.0;
+	eyeGain = t > 0.0 ? mix( 1.0, mix( 0.45, 1.3, EYE_ROOM ) * wide / pw, smoothstep( 0.0, 0.5, t ) ) : 1.0;
 	// what shines under a lid would show along its edge
 	eyeSpark = smoothstep( - 0.3, 0.05, min( gap.x, gap.y ) );
 	eyeRay = reflect( - eyeV, n );
@@ -422,7 +428,7 @@ void RE_Direct_Eye( const in IncidentLight light, const in vec3 gP, const in vec
 	float under = eyeGap( eyeQ + vec3( 0.0, 0.0, EC ) ).x;
 	s *= mix( ${f(EYE.sun[0])} / ( 1.0 + ${f(EYE.sun[1])} * dot( e, vec3( 0.2126, 0.7152, 0.0722 ) ) ) * smoothstep( - 1.5, 6.5, under ), 0.36 * eyeWall( under - 5.4, 2.6 ), EYE_ROOM ); // a window is wide: the lids hide part of it; of the sun the brow takes some
 	refl.directDiffuse += e * ( ( eyeIris * mix( vec3( 1.30, 1.62, 2.40 ) * ( 1.0 - 0.75 * eyeHole ), vec3( 1.0 ), EYE_ROOM ) + eyeHole * ( 1.0 - EYE_ROOM ) * ${g3(EYE.haze)} ) * s * eyeWin + eyeBody * eyeAO * nl * nl * mix( 0.45, 1.11, EYE_ROOM ) * ( 1.0 - eyeWin ) );
-	refl.directSpecular += e * mix( vec3( 1.0 ), vec3( 0.80, 0.98, 1.22 ), EYE_ROOM ) * eyeGlint( l, smoothstep( 0.9, 1.8, light.color.r ) ) * eyeOpen * eyeGain * eyeSpark * min( eyeFres / EF, 12.0 ) * mix( 0.12, 1.0, eyeWin ); // seen edge on, the haze round a lamp would draw a line along the lid
+	refl.directSpecular += e * mix( vec3( 1.0 ), vec3( 0.80, 0.98, 1.22 ), EYE_ROOM ) * eyeGlint( l, smoothstep( 0.9, 1.8, light.color.r ) ) * eyeOpen * eyeGain * eyeSpark * min( eyeFres / EF, 12.0 ) * mix( 0.12, 1.0, max( eyeWin, eyeTear ) ); // seen edge on, the haze round a lamp would draw a line along the lid
 }
 void RE_IndirectDiffuse_Eye( const in vec3 irradiance, const in vec3 gP, const in vec3 gN, const in vec3 gV, const in vec3 gC, const in PhysicalMaterial material, inout ReflectedLight refl ) {
 	refl.indirectDiffuse += irradiance * RECIPROCAL_PI * ( eyeIris * eyeShade * eyeWin + eyeBody * eyeAO * ( 1.0 - eyeWin ) );
@@ -433,9 +439,17 @@ void RE_IndirectSpecular_Eye( const in vec3 radiance, const in vec3 irradiance, 
 #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
 	vec3 way = transformDirectionByInverseViewMatrix( normalize( normalMatrix * eyeRay ), viewMatrix );
 	sky = textureLod( envMap, envMapRotation * way, clamp( log2( eyePix * float( textureSize( envMap, 0 ).x ) * 0.64 ), EYE_ROOM * 1.4, 4.0 ) ).rgb * envMapIntensity;
+#ifdef FOG_EXP2
+	// the sky between the leaves is many times brighter than they are: the page's small picture of the woods has not that range
+	vec3 eyeAt = cameraPosition - ( vec4( vViewPosition, 0.0 ) * viewMatrix ).xyz;
+	vec2 leaf = way.xz / max( way.y, 0.16 ) + eyeAt.xz / ${f(EYE.gaps[1])};
+	float gap = 0.70 * eyeNoise( vec3( leaf * 1.9, 5.0 ) ) + 0.30 * eyeNoise( vec3( leaf * 4.6, 9.0 ) );
+	gap = mix( smoothstep( 0.46, 0.76, gap ), 0.30, smoothstep( 0.06, 0.30, eyePix ) ) * smoothstep( 0.16, 0.55, way.y );
+	sky += vec3( 0.90, 0.90, 0.92 ) * ( ${f(EYE.gaps[0])} * gap );
+#endif
 #endif
 	// what the lids and lashes hide from the mirror is dark fur in the same light
-	refl.indirectSpecular += eyeFres * eyeGain * mix( irradiance * RECIPROCAL_PI * 0.035, sky * mix( ${f(EYE.sky)}, 0.55, EYE_ROOM ) * mix( 0.28 * ( 1.0 - 0.75 * smoothstep( 0.10, 0.5, eyeFres ) ), 1.0, eyeWin ), eyeOpen ); // beside the cornea the ball is no mirror
+	refl.indirectSpecular += eyeFres * eyeGain * mix( irradiance * RECIPROCAL_PI * 0.035, sky * mix( ${f(EYE.sky)}, 0.55, EYE_ROOM ) * mix( 0.28 * ( 1.0 - 0.75 * smoothstep( 0.10, 0.5, eyeFres ) ), 1.0, max( eyeWin, eyeTear ) ), eyeOpen ); // beside the cornea the ball is no mirror
 }
 #undef RE_Direct
 #define RE_Direct RE_Direct_Eye
@@ -478,20 +492,38 @@ vec3 lidGrain( vec3 n, vec3 at, vec3 view, float calm ) {
 }
 `;
 
+// The tears that stand between the lower lid and the ball are a hollow line: it mirrors a lamp wherever it runs square to the middle between lamp and
+// eye, in beads, for the line is never even
+const TEARS = `
+#if NUM_DIR_LIGHTS > 0
+	float tear = smoothstep( 0.92, 0.995, vWet );
+	if ( tear > 0.0 ) {
+		float bead = eyeNoise( vLidAt * 85.0 );
+		tear *= 0.10 + 2.0 * bead * bead * bead;
+#ifdef FOG_EXP2
+		reflectedLight.indirectSpecular += vec3( 0.74, 0.82, 1.0 ) * ( ${f(EYE.tears[1])} * tear );
+#else
+		float square = dot( normalize( cross( normalize( vLidOut ), normal ) ), normalize( directionalLights[ 0 ].direction + normalize( vViewPosition ) ) );
+		reflectedLight.directSpecular += directionalLights[ 0 ].color * ( ${f(EYE.tears[0])} * tear * exp( - square * square / 0.045 ) );
+#endif
+	}
+#endif
+`;
+
 function lidMaterial(m, uniforms) {
   // both sides, or the room behind her shines through between lid and ball
   const material = new MeshStandardMaterial({ name: 'dogLids', vertexColors: true, roughness: 0.4, metalness: 0, side: DoubleSide });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute vec3 eyeLook;\nuniform vec4 uShut;\nvarying float vWet;\nvarying vec3 vLidAt;\n${LID_TURN}`)
+      .replace('#include <common>', `#include <common>\nattribute vec3 eyeLook;\nuniform vec4 uShut;\nvarying float vWet;\nvarying vec3 vLidAt;\nvarying vec3 vLidOut;\n${LID_TURN}`)
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n\tvec2 lidShut = position.z > 0.0 ? uShut.xy : uShut.zw;\n\tfloat lidA = dogLidAngle( eyeLook.x, lidShut );\n\t// a lid that opens wider than at rest stays shut at the corners\n\tif ( ( eyeLook.x > 0.0 ? lidShut.x : lidShut.y ) < 0.0 ) lidA *= eyeLook.z;\n\tobjectNormal = dogLidTurn( objectNormal, lidA * eyeLook.z, position.z );')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\n\tvWet = eyeLook.y;\n\tvLidAt = position;\n\tvec3 lidC = vec3( ${f(m.C[0])}, ${f(m.C[1])}, position.z > 0.0 ? ${f(m.C[2])} : ${f(-m.C[2])} );\n\ttransformed = lidC + dogLidTurn( transformed - lidC, lidA, position.z );`);
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n\tvWet = eyeLook.y * ( eyeLook.x > 0.0 ? 0.88 : 1.0 );\n\tvLidAt = position;\n\tvec3 lidC = vec3( ${f(m.C[0])}, ${f(m.C[1])}, position.z > 0.0 ? ${f(m.C[2])} : ${f(-m.C[2])} );\n\ttransformed = dogLidTurn( transformed - lidC, lidA, position.z );\n\tvLidOut = normalMatrix * transformed;\n\ttransformed += lidC;`);
     shader.fragmentShader = tinted(shader.fragmentShader, '1.0')
-      .replace('#include <common>', `#include <common>\nvarying float vWet;\nvarying vec3 vLidAt;\n${NOISE}${GRAIN}`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( 0.82, 0.36, vWet );')
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n\tmaterial.specularColor *= mix( 0.12, 0.30, vWet );\n\tmaterial.specularColorBlended *= mix( 0.12, 0.30, vWet );\n\tmaterial.specularF90 = 0.12; // or a rim seen edge on would mirror the room in full, as a white line')
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\t// brow and cheek keep half of the sky from the lids, and in the woods the lashes most of the sun\n#ifdef FOG_EXP2\n\treflectedLight.directDiffuse *= 0.3;\n\treflectedLight.directSpecular *= 0.15;\n#endif\n\treflectedLight.indirectDiffuse *= 0.6;\n\treflectedLight.indirectSpecular *= 0.35;')
+      .replace('#include <common>', `#include <common>\nvarying float vWet;\nvarying vec3 vLidAt;\nvarying vec3 vLidOut;\n#ifdef FOG_EXP2\n#define LID_WET 0.30\n#else\n#define LID_WET 0.70\n#endif\n${NOISE}${GRAIN}`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( 0.82, 0.30, vWet );')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n\tmaterial.specularColor *= mix( 0.12, LID_WET, vWet );\n\tmaterial.specularColorBlended *= mix( 0.12, LID_WET, vWet );\n\tmaterial.specularF90 = 0.12; // or a rim seen edge on would mirror the room in full, as a white line')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\t// brow and cheek keep half of the sky from the lids, and in the woods the lashes most of the sun\n#ifdef FOG_EXP2\n\treflectedLight.directDiffuse *= 0.3;\n\treflectedLight.directSpecular *= 0.15;\n#endif\n\treflectedLight.indirectDiffuse *= 0.6;\n\treflectedLight.indirectSpecular *= 0.35;\n' + TEARS)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n\tnormal = lidGrain( normal, vLidAt, - vViewPosition, 1.0 - 0.85 * vWet );\n\tnonPerturbedNormal = normal;');
   };
   material.customProgramCacheKey = () => 'dogLids';
