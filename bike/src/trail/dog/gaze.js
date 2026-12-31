@@ -1,0 +1,171 @@
+// Owner: fiona strands. How her eyes live: what they rest on, the jumps between, her blinks, her pupils and her brow. The gait turns her head; the
+// eyes take the rest of the way to the point she looks at, and as that point is fixed in the world they turn against every nod of her head.
+
+import { lcg } from '../rng.js';
+
+const DEG = Math.PI / 180;
+
+export const GAZE = {
+  most: [21, 18], // degrees an eye turns in her head, across and up; to a point farther out it only leans
+  lost: [38, 50], // degrees off at which she takes a point up again, and at which she gives it up and looks ahead
+  leap: 15, // degrees a point moves within one frame for it to be another point
+  // a jump of the eyes: s it takes and s more for each degree, the share of it at which it is fastest, how sharply
+  jump: [0.0715, 0.0045, 0.4, 5.8],
+  hold: [0.3, 1.2], // s they rest on one spot: the least, and the mean of what comes on top
+  // the spots, in degrees from the point, across and up: on a person's face one eye, the other and the mouth; else anywhere about it
+  face: [-1.6, 0.8, 1.6, 0.8, 0, -2.4],
+  roam: [9, 4],
+  // she looks away from a person now and then: s between two such looks and s one lasts, the least and the mean of the rest; degrees across, from and to, and up
+  aside: { every: [5, 9], last: [0.35, 0.5], across: [8, 14], up: [-4, 3] },
+  tremble: 0.08, // degrees: eyes are never quite still
+  // s between two blinks, the least and the mean of the rest; the share that shuts the eye and how far the others go; s down, s shut, the fall of the
+  // way up and all of it in s; the jump in degrees from which every other one goes with a blink
+  blink: { every: [0.45, 4.6], full: 0.34, part: [0.4, 0.8], down: 0.07, shut: 0.02, up: [0.055, 0.3], turn: 15 },
+  // of the iris: the pupil in soft light, how far it breathes, and how much wider it stands for a person; s it takes
+  pupil: { wide: 0.47, breath: [0.02, 0.012], fond: 0.035, slow: 0.9 },
+  // the inner end of her brow goes up, about five times a minute for a person: the mean s between two, for a person and else; s it stays; s up and down
+  brow: { every: [11, 45], last: [0.5, 1.5], ease: [0.08, 0.2], look: 0.03 },
+};
+
+const GX = 0, GY = 1, EX = 2, EY = 3, JUMP = 4, TAKES = 5, OX = 6, OY = 7, HOLD = 8, SPOT = 9, ASIDE = 10, SINCE = 11, FAR = 12, NEXT = 13;
+const CLOCK = 14, BROW_T = 15, BROW_A = 16, BROW_NEXT = 17, WIDE = 18, WX = 19, WY = 20, T = 21, BROW = 22;
+
+// v within `most`: as it is for the first two thirds of it, then ever less of what is asked
+function lean(v, most) {
+  const a = Math.abs(v), k = 0.66 * most;
+  return a <= k ? v : Math.sign(v) * (k + (most - k) * (1 - Math.exp(-(a - k) / (most - k))));
+}
+
+export function createGaze(seed = 1) {
+  let rnd = lcg(seed);
+  const mem = new Float64Array(23);
+  let what = null; // the kind of point she looks at
+  let lost = false; // it lies too far behind her
+  let fresh = true;
+  // gaze: radians from straight ahead in the frame of her head, to her right and up; near: radians each eye turns in for a point close by; blink: her
+  // right and her left lids, 0 open to 1 shut; pupil: of the iris; brow: 0 to 1
+  const out = { gaze: new Float64Array(2), near: 0, blink: new Float64Array(2), pupil: GAZE.pupil.wide, brow: 0 };
+
+  const some = (range) => range[0] - Math.log(1 - rnd()) * range[1];
+  const from = (range) => range[0] + (range[1] - range[0]) * rnd();
+
+  function blink() {
+    mem[SINCE] = 0;
+    mem[FAR] = rnd() < GAZE.blink.full ? 1 : from(GAZE.blink.part);
+    mem[NEXT] = some(GAZE.blink.every);
+  }
+
+  // the eyes set out from where they stand for the spot they now want
+  function jump() {
+    mem[EX] = mem[GX] - mem[WX] - mem[OX];
+    mem[EY] = mem[GY] - mem[WY] - mem[OY];
+    const far = Math.hypot(mem[EX], mem[EY]);
+    mem[JUMP] = 0;
+    mem[TAKES] = GAZE.jump[0] + GAZE.jump[1] * far;
+    if (far > GAZE.blink.turn && mem[SINCE] > 0.5 && rnd() < 0.5) blink();
+  }
+
+  function spot(person) {
+    mem[HOLD] = some(GAZE.hold);
+    if (person && mem[ASIDE] <= 0) {
+      const to = GAZE.aside;
+      mem[ASIDE] = some(to.every);
+      mem[HOLD] = some(to.last);
+      mem[OX] = from(to.across) * (rnd() < 0.5 ? -1 : 1);
+      mem[OY] = from(to.up);
+    } else if (person) {
+      mem[SPOT] = (mem[SPOT] + 1 + Math.floor(rnd() * 2)) % 3;
+      mem[OX] = GAZE.face[2 * mem[SPOT]];
+      mem[OY] = GAZE.face[2 * mem[SPOT] + 1];
+    } else {
+      mem[OX] = (rnd() + rnd() + rnd() - 1.5) * GAZE.roam[0];
+      mem[OY] = (rnd() + rnd() + rnd() - 1.5) * GAZE.roam[1];
+    }
+  }
+
+  // h: s since the last step; aim: the point she looks at in the frame of her head (x ahead, y up, z to her right, in the distance of her eyes);
+  // kind: what it is, as the follower says: with another kind she turns to another point
+  function step(h, aim, kind) {
+    if (!(h > 0) && !fresh) return out;
+    const s = Math.min(h > 0 ? h : 0, 0.1);
+    const person = kind === 'camera' || kind === 'rider';
+    const flat = Math.hypot(aim[0], aim[2]);
+    let wx = Math.atan2(aim[2], aim[0]) / DEG, wy = Math.atan2(aim[1], flat) / DEG;
+    const off = Math.hypot(wx, wy);
+    const gone = off > GAZE.lost[lost ? 0 : 1] || !(off >= 0);
+    if (gone) wx = wy = 0;
+    const other = kind !== what || gone !== lost || Math.hypot(wx - mem[WX], wy - mem[WY]) > GAZE.leap;
+    mem[WX] = wx;
+    mem[WY] = wy;
+    what = kind;
+    lost = gone;
+    mem[T] += s;
+    mem[HOLD] -= s;
+    mem[ASIDE] -= s;
+    if (fresh) {
+      mem[ASIDE] = some(GAZE.aside.every);
+      mem[NEXT] = some(GAZE.blink.every);
+      mem[BROW_NEXT] = some(GAZE.brow.every);
+      mem[SINCE] = 9;
+      mem[JUMP] = 1;
+      mem[TAKES] = 1;
+      mem[HOLD] = some(GAZE.hold);
+      mem[EX] = mem[EY] = mem[OX] = mem[OY] = 0;
+      mem[WIDE] = person && !lost ? 1 : 0;
+      fresh = false;
+    } else if (other || (mem[HOLD] <= 0 && mem[JUMP] >= mem[TAKES])) {
+      spot(person && !lost);
+      jump();
+    }
+    // what is left of the way: fastest after two fifths of the time
+    let left = 0;
+    if (mem[JUMP] < mem[TAKES]) {
+      mem[JUMP] += s;
+      const u = Math.min(1, mem[JUMP] / mem[TAKES]), k = GAZE.jump[3], c = GAZE.jump[2];
+      left = u >= 1 ? 0 : 1 - (Math.tanh(k * (u - c)) + Math.tanh(k * c)) / (Math.tanh(k * (1 - c)) + Math.tanh(k * c));
+    }
+    mem[GX] = wx + mem[OX] + mem[EX] * left;
+    mem[GY] = wy + mem[OY] + mem[EY] * left;
+    out.gaze[0] = (lean(mem[GX], GAZE.most[0]) + GAZE.tremble * Math.sin(mem[T] * 7.1)) * DEG;
+    out.gaze[1] = (lean(mem[GY], GAZE.most[1]) + GAZE.tremble * Math.sin(mem[T] * 5.3 + 1)) * DEG;
+    out.near = lost ? 0 : Math.min(Math.atan(0.5 / Math.max(1, Math.hypot(flat, aim[1]))), 8 * DEG);
+
+    // the lids: down in one go, up with a long end
+    mem[SINCE] += s;
+    mem[NEXT] -= s;
+    if (mem[NEXT] <= 0) blink();
+    const b = GAZE.blink, t = mem[SINCE], up = t - b.down - b.shut;
+    const d = Math.min(1, t / b.down);
+    const shut = mem[FAR] * (up <= 0 ? d * d * (3 - 2 * d) : Math.exp(-up / b.up[0]) * Math.max(0, 1 - up / b.up[1]));
+    out.blink[0] = out.blink[1] = shut;
+
+    const p = GAZE.pupil;
+    mem[WIDE] += ((person && !lost ? 1 : 0) - mem[WIDE]) * (1 - Math.exp(-s / p.slow));
+    out.pupil = p.wide + p.fond * mem[WIDE] + p.breath[0] * Math.sin(mem[T] * 1.9) + p.breath[1] * Math.sin(mem[T] * 3.7);
+
+    const w = GAZE.brow;
+    mem[BROW_NEXT] -= s;
+    mem[BROW_T] -= s;
+    if (mem[BROW_NEXT] <= 0) {
+      mem[BROW_T] = from(w.last);
+      mem[BROW_A] = 0.5 + 0.5 * rnd();
+      mem[BROW_NEXT] = mem[BROW_T] + 0.5 - Math.log(1 - rnd()) * w.every[person && !lost ? 0 : 1];
+    }
+    // looking up lifts it too
+    const lift = Math.min(1, (mem[BROW_T] > 0 ? mem[BROW_A] : 0) + Math.max(0, mem[GY]) * w.look);
+    mem[BROW] += (lift - mem[BROW]) * (1 - Math.exp(-s / w.ease[lift > mem[BROW] ? 0 : 1]));
+    out.brow = mem[BROW];
+    return out;
+  }
+
+  // as she was made: the same looks and blinks again
+  function reset() {
+    rnd = lcg(seed);
+    mem.fill(0);
+    what = null;
+    lost = false;
+    fresh = true;
+  }
+
+  return { step, reset, out };
+}

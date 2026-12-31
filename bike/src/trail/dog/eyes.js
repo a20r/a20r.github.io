@@ -2,10 +2,8 @@
 // the ball, the line of tears between them. All in the frame of the head's file (eye spacings; x ahead, y up, z to her right). The ball turns with
 // her gaze, the lids with her blinks, and the coat's hairs on the lids take the same turn (shut, LID_TURN).
 
-import {
-  BufferAttribute, BufferGeometry, ClampToEdgeWrapping, DataTexture, Group, LinearFilter, LinearMipmapLinearFilter, Matrix3, Mesh, MeshStandardMaterial, RepeatWrapping, RGBAFormat,
-  UnsignedByteType, Vector3, Vector4,
-} from 'three';
+import { BufferAttribute, BufferGeometry, ClampToEdgeWrapping, DataTexture, DoubleSide, Group, LinearFilter, LinearMipmapLinearFilter, Matrix3, Mesh, MeshStandardMaterial, RGBAFormat, RepeatWrapping, UnsignedByteType, Vector3, Vector4 } from 'three';
+import { tinted } from './tint.js';
 
 const DEG = Math.PI / 180;
 export const EYE = {
@@ -16,28 +14,33 @@ export const EYE = {
   centre: 6.463,
   flat: 0.56,
   iris: 7,
-  pupil: 0.56, // of the iris, in soft light; through the cornea it looks a tenth wider
+  pupil: 0.47, // of the iris, in soft light; through the cornea it looks a tenth wider
   // linear colours
-  amber: [0.262, 0.126, 0.08], // the light ring round the pupil
-  brown: [0.19, 0.086, 0.056], // farther out
-  frill: [0.1, 0.05, 0.035], // the pupil's own edge
-  ring: [0.014, 0.0072, 0.0056], // the dark rim
-  hole: [0.0085, 0.0075, 0.008], // the pupil: a little haze in the lens
-  haze: [0.0125, 0.0115, 0.013], // what the lens of a grown dog gives back of a sun that shines into it
-  white: [0.42, 0.318, 0.3], // the wedge of white in the inner corner
+  gold: [0.212, 0.146, 0.094], // her iris is patches of these two,
+  rust: [0.246, 0.127, 0.088],
+  outer: [0.7, 0.66, 0.66], // darker towards the rim
+  frill: [0.05, 0.031, 0.023], // the pupil's own edge
+  ring: [0.013, 0.0076, 0.0058], // the dark rim
+  hole: [0.0225, 0.0172, 0.0158], // the pupil: a little haze in the lens
+  haze: [0.006, 0.0062, 0.0092], // what the lens of a grown dog gives back of a sun that shines into it
+  white: [0.30, 0.222, 0.206], // the wedge of white in the inner corner
   far: [0.016, 0.0095, 0.0078], // the same ball on the outer side, pigmented
-  fold: [0.2, 0.115, 0.1], // the wet fold between ball and lid in the inner corner
+  fold: [0.052, 0.027, 0.024], // the wet fold between ball and lid in the inner corner
   lid: [0.0052, 0.0042, 0.0044],
   crease: [0.0085, 0.0062, 0.006], // the skin just past the rim
+  under: [0.026, 0.0185, 0.0178], // the edge of the lower lid, thinner and rosier than the upper
   outward: 17, // degrees each eye's axis lies outside the line to what she looks at
   shut: [84, 10], // degrees the upper and the lower lid travel in a blink
   level: 20, // degrees up she looks where the lids lie as measured
   follow: 0.92, // how much of her gaze's rise the upper lid takes along
-  glint: 17, // degrees about the pupil that a window's picture in the cornea never leaves
+  glint: 22, // degrees about the pupil that a window's picture in the cornea never leaves
+  // on the trail: how much of the sun the iris takes, and how that falls as the sun grows stronger (the lids narrow, the lashes shade); of the sky in the mirror
+  sun: [0.12, 0.8],
+  sky: 0.7,
 };
 
 const NU = 44; // steps from the inner corner to the outer
-const ROW = [-1.6, -0.2, 0.7, 2.2, 4.2, 7.5, 12.5, 20, 29, 40]; // degrees past the lid's edge of each row; the last lie under the brow, for a shut eye
+const ROW = [-1.6, -0.2, 0.7, 2.2, 4.2, 7.5, 12.5, 20, 29, 40, 41]; // degrees past the lid's edge of each row; the last lie under the brow, for a shut eye, and close the socket
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
@@ -86,20 +89,21 @@ function lidGeometry(m, side) {
         const az = az0 + off * way * DEG;
         const past7 = Math.max(off, m.off[0]);
         const skin = lerp(skinRadius(m, u, past7, upper), (skinRadius(m, u, past7, true) + skinRadius(m, u, past7, false)) / 2, round);
-        const r = [m.R + 0.0004, m.R + 0.0036, rim - 0.0012, rim + 0.0036, rim + 0.0044, Math.max(skin, rim - 0.002) + 0.0025, skin + 0.0005, skin - 0.012, skin - 0.022, skin - 0.04][j];
+        const r = [m.R + 0.0004, m.R + 0.0036, rim - 0.0012, rim + 0.0036, rim + 0.0044, Math.max(skin, rim - 0.002) + 0.0025, skin + 0.0005, skin - 0.012, skin - 0.022, skin - 0.04, m.R - 0.006][j];
         const a = r * Math.cos(el) * Math.cos(az);
         const o = r * Math.cos(el) * Math.sin(az);
         const h = r * Math.sin(el);
         for (let k = 0; k < 3; k++) pos.push((m.C[k] + m.A0[k] * a + m.O[k] * o + m.U[k] * h) * (k === 2 ? side : 1));
         const past = smooth(2, 5, off) * (1 - smooth(9, 15, off)) * lerp(upper ? 0.8 : 1, 0.9, round);
         for (let k = 0; k < 3; k++) {
-          const skinTone = lerp(EYE.lid[k], EYE.crease[k], past);
-          col.push(j === 0 ? lerp(EYE.lid[k], EYE.fold[k], corner) : j === 1 ? lerp(EYE.lid[k], EYE.fold[k], corner * 0.35) : skinTone);
+          const edge = upper ? EYE.lid[k] : lerp(EYE.lid[k], EYE.under[k], (1 - smooth(2.6, 6, off)) * (1 - round));
+          const skinTone = lerp(edge, EYE.crease[k], past);
+          col.push(j === 0 ? lerp(edge, EYE.fold[k], corner) : j === 1 ? lerp(edge, EYE.fold[k], corner * 0.35) : skinTone);
         }
         // how far it goes along with a blink (minus: the lower lid), and how wet it is
         const w = clamp01(1 - Math.max(0, off) / 46);
         // and how far its normal turns with it: at the corners not at all, or the one normal there would be turned two ways and the seam show
-        look.push(s * w * w * (3 - 2 * w), ([1, 1, 0.9, 0.45, 0.16, 0.06][j] ?? 0) * lerp(1, 0.4, round), 1 - round);
+        look.push(s * w * w * (3 - 2 * w), ([1, 1, 0.8, 0.24, 0.1, 0.04][j] ?? 0) * lerp(1, 0.4, round), 1 - round);
       }
     }
     for (let i = 0; i < NU; i++) for (let j = 0; j < n - 1; j++) {
@@ -167,30 +171,42 @@ function ballGeometry() {
   return g;
 }
 
-// The iris laid flat: across, the angle round the pupil; up, from the pupil to the rim. Red: how light its threads are; green: folds and spots.
+// The iris laid flat: across, the angle round the pupil; up, from the pupil to the rim. Red: how light it is, green: its folds, blue: gold (0) or rust (1),
+// alpha: how far in the pupil's edge reaches. A brown eye is velvet: broad soft patches, threads that hardly show.
 function irisTexture() {
   const W = 512;
   const H = 64;
-  let seed = 7;
+  let seed = 11;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const noise = (n) => {
-    const t = Array.from({ length: n }, rnd);
-    return (x) => { const f = (((x % 1) + 1) % 1) * n; const i = Math.floor(f); const s = f - i; return lerp(t[i], t[(i + 1) % n], s * s * (3 - 2 * s)); };
+  // smooth noise with nx cells round the pupil and ny from pupil to rim
+  const noise = (nx, ny) => {
+    const t = Array.from({ length: nx * (ny + 1) }, rnd);
+    return (a, r) => {
+      const x = (a - Math.floor(a)) * nx;
+      const y = clamp01(r) * ny;
+      const i = Math.floor(x) % nx;
+      const j = Math.min(ny - 1, Math.floor(y));
+      const u = x - Math.floor(x);
+      const v = y - j;
+      const s = u * u * (3 - 2 * u);
+      const w = v * v * (3 - 2 * v);
+      const k = (i + 1) % nx;
+      return lerp(lerp(t[j * nx + i], t[j * nx + k], s), lerp(t[(j + 1) * nx + i], t[(j + 1) * nx + k], s), w);
+    };
   };
-  const [A, B, D, E, F, G] = [170, 96, 41, 13, 64, 29].map(noise);
+  const [patch, patch2, hue, hue2, thread, thread2, nap, fold, edge] = [[7, 2], [17, 4], [5, 1], [13, 3], [150, 3], [83, 4], [190, 26], [19, 9], [23, 1]].map((n) => noise(...n));
   const data = new Uint8Array(W * H * 4);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const a = x / W;
     const r = y / (H - 1);
-    const sway = 0.006 * Math.sin(r * 5 + 9 * E(a));
-    const fine = A(a + sway) * 0.5 + B(a - sway * 1.7 + 0.3) * 0.5;
-    const pit = clamp01((F(a + 0.013 * Math.sin(r * 7)) - 0.62) * 2.6) * Math.exp(-(((r - 0.42) / 0.2) ** 2));
-    const wave = 0.5 + 0.5 * Math.sin((r * 5.2 + G(a) * 1.4) * Math.PI * 2);
+    const sway = 0.012 * (patch2(a + 0.5, r) - 0.5) * r;
+    const broad = 0.62 * (patch(a, r) - 0.5) + 0.5 * (patch2(a, r) - 0.5);
+    const fine = 0.17 * (thread(a + sway, r) - 0.5) + 0.2 * (thread2(a - sway, r) - 0.5) + 0.17 * (nap(a + sway, r) - 0.5);
     const o = (y * W + x) * 4;
-    data[o] = 255 * clamp01(0.5 + (fine - 0.5) * (0.75 + 0.5 * r) + (D(a + sway * 2) - 0.5) * 0.55);
-    data[o + 1] = 255 * clamp01(0.5 + 0.22 * (wave - 0.5) - 0.5 * pit + 0.35 * (E(a + 0.4) - 0.5));
-    data[o + 2] = 128;
-    data[o + 3] = 255;
+    data[o] = 255 * clamp01(0.5 + 0.62 * broad + fine);
+    data[o + 1] = 255 * clamp01(0.5 + 0.55 * (fold(a + sway * 3, r) - 0.5) + 0.3 * (thread2(a + sway + 0.21, r) - 0.5));
+    data[o + 2] = 255 * clamp01(0.5 + 1.15 * (hue(a, r) - 0.5) + 0.75 * (hue2(a, r) - 0.5));
+    data[o + 3] = 255 * clamp01(0.5 + 0.8 * (edge(a, r) - 0.5) + 0.5 * (thread2(a, r) - 0.5));
   }
   const t = new DataTexture(data, W, H, RGBAFormat, UnsignedByteType);
   t.name = 'dogIris';
@@ -244,7 +260,7 @@ varying vec3 vBallView;
 const float EA = ${f(A)}, EC = ${f(Z)}, EK = ${f(flat)}, EI = ${f(iris)}, ER = ${f(sphere)}, EZ = ${f(apex - sphere)}, EN = 1.336, EF = 0.0207, EB = ${f(Math.hypot(A, Z))};
 ${NOISE}
 vec3 eyeN, eyeV, eyeQ, eyeIris, eyeIrisN, eyeBody, eyeBodyN, eyeUp, eyeSky, eyeRay, eyeAO;
-float eyeHole, eyeWin, eyeOpen, eyeFres, eyeGain, eyeShade, eyePix;
+float eyeHole, eyeWin, eyeOpen, eyeFres, eyeGain, eyeShade, eyePix, eyeSpark;
 
 float eyeFresnel( float c ) { return EF + ( 1.0 - EF ) * pow( 1.0 - clamp( c, 0.0, 1.0 ), 5.0 ); }
 // elevation of a lid's edge, radians, at u from the inner corner to the outer
@@ -314,26 +330,27 @@ void eyeLook() {
 	eyeQ = q;
 	float slope = ( irisHeight( rq + 0.06 ) - irisHeight( rq - 0.06 ) ) / 0.12;
 	float k = clamp( ( x - uPupil ) / ( 1.0 - uPupil ), 0.0, 1.0 );
-	vec4 tex = texture2D( uIris, vec2( atan( q.y, q.x ) * 0.15915494, k ) );
+	// the angle jumps from one end of the picture to the other: of its two readings the one that does not jump here
+	float turnA = atan( q.y, q.x ) * 0.15915494, turnB = fract( turnA ), own = 0.17 * uEye.x; // no two eyes have the same patches
+	vec4 tex = texture2D( uIris, vec2( ( fwidth( turnA ) <= fwidth( turnB ) + 1e-4 ? turnA : turnB ) + own, k ) );
 	eyeIrisN = normalize( vec3( - slope * q.xy / max( rq, 0.01 ), 1.0 ) );
-	// from the pupil out: a dark frill, the light ring, brown, the dark rim
-	vec3 c = mix( ${g3(EYE.amber)}, ${g3(EYE.brown)}, smoothstep( 0.55, 1.0, k ) );
-	c = mix( ${g3(EYE.frill)}, c, smoothstep( 0.0, 0.32, k ) );
-	c = mix( c, ${g3(EYE.ring)}, smoothstep( 0.94, 1.05, x ) );
-	c *= 0.86 + 0.28 * tex.r;
-	c *= 0.90 + 0.20 * tex.g;
-	eyeHole = 1.0 - smoothstep( uPupil * EI - 0.10 - w, uPupil * EI + 0.26 + w, rq + 0.12 * ( tex.r - 0.5 ) );
+	// from the pupil out: a dark frill, the light ring with its patches, the dark rim
+	vec3 c = mix( ${g3(EYE.gold)}, ${g3(EYE.rust)}, tex.b ) * mix( vec3( 1.0 ), ${g3(EYE.outer)}, smoothstep( 0.45, 1.0, k ) );
+	c *= ( 0.40 + 1.16 * tex.r ) * ( 0.86 + 0.28 * tex.g );
+	c = mix( ${g3(EYE.frill)}, c, smoothstep( 0.02, 0.34, k + 0.16 * ( tex.a - 0.5 ) ) );
+	c = mix( c, ${g3(EYE.ring)}, smoothstep( 0.90, 1.05, x ) );
+	eyeHole = 1.0 - smoothstep( uPupil * EI - 0.22 - w, uPupil * EI + 0.40 + w, rq + 0.34 * ( tex.a - 0.5 ) );
 	c = mix( c, ${g3(EYE.hole)}, eyeHole );
 	eyeIris = c * ( 1.0 - eyeFresnel( dot( eyeN, eyeV ) ) );
 
 	// the ball beside the cornea: pigment first, then the white in the inner corner, the fold of the third lid at its end
-	float vein = eyeNoise( vec3( vBall.xy * 330.0, vBall.z * 120.0 ) );
-	vec3 white = mix( ${g3(EYE.white)}, ${g3(EYE.far)}, smoothstep( 0.32, 0.55, u ) );
-	white *= mix( vec3( 1.0 ), vec3( 0.95, 0.74, 0.70 ), smoothstep( 0.55, 0.9, vein ) );
+	float vein = 1.0 - abs( 2.0 * eyeNoise( vec3( u * 9.0, gap.y * 1.1 + 1.4 * eyeNoise( vec3( u * 16.0, gap.y * 0.8, 4.0 ) ), 9.0 ) ) - 1.0 );
+	vec3 white = mix( ${g3(EYE.white)}, ${g3(EYE.far)}, smoothstep( 0.24, 0.42, u ) );
+	white *= mix( vec3( 1.0 ), vec3( 0.97, 0.86, 0.84 ), smoothstep( 0.80, 1.0, vein ) );
 	float third = 1.0 - smoothstep( 0.045, 0.065, u + 0.012 * sin( gap.y * 0.9 ) );
 	white = mix( white, ${g3(EYE.fold)}, third );
 	white *= 1.0 - 0.5 * ( 1.0 - third ) * ( 1.0 - smoothstep( 0.055, 0.10, u ) );
-	eyeBody = white * mix( 0.10, 1.0, smoothstep( EA, EA + 0.8, r ) );
+	eyeBody = white * mix( 0.08, 1.0, smoothstep( EA + 0.1, EA + 1.4, r ) );
 	eyeBodyN = eyeN;
 
 	// lids, lashes and brow take light from the ball and more from the iris behind it
@@ -348,11 +365,13 @@ void eyeLook() {
 	vec3 n = normalize( eyeN + 0.05 * ( 1.0 - eyeWin ) * ( vec3( eyeNoise( vBall * 260.0 ), eyeNoise( vBall * 260.0 + 31.0 ), 0.5 ) - 0.5 ) );
 	vec3 up = normalize( eyeUp - eyeN * dot( eyeUp, eyeN ) );
 	float wide = 0.36, pw = max( wide, 1.4 * fwidth( gap.y ) );
-	float t = clamp( 1.0 - gap.y / pw, 0.0, 1.0 );
+	float t = clamp( 1.0 - gap.y / pw, 0.0, 1.0 ) * ( 1.0 - smoothstep( 0.78, 0.95, u ) );
 	float ripple = eyeNoise( vec3( u * 46.0, 3.0, 1.0 ) ) - 0.5;
 	vec3 along = cross( up, eyeN );
 	n = normalize( n * sqrt( 1.0 - 0.72 * t * t ) + ( up + along * ripple * 0.7 ) * 0.85 * t ); // the film of tears never stands up on the ball
 	eyeGain = t > 0.0 ? mix( 1.0, 0.45 * wide / pw, smoothstep( 0.0, 0.5, t ) ) : 1.0;
+	// what shines under a lid would show along its edge
+	eyeSpark = smoothstep( - 0.3, 0.05, min( gap.x, gap.y ) );
 	eyeRay = reflect( - eyeV, n );
 	eyePix = max( length( dFdx( eyeRay ) ), length( dFdy( eyeRay ) ) );
 	eyeFres = eyeFresnel( dot( n, eyeV ) );
@@ -361,11 +380,17 @@ void eyeLook() {
 	float lash = 1.5 + 1.3 * eyeNoise( vec3( u * 27.0, 7.0, 2.0 ) );
 	eyeOpen = rise > 0.0 ? smoothstep( 0.55, 1.35, max( gap.x, 0.0 ) * out1 / ( rise * lash + 0.001 ) ) : smoothstep( 0.55, 1.35, max( gap.y, 0.3 ) * out1 / ( - rise * 0.7 + 0.001 ) );
 	eyeOpen = mix( eyeOpen, 1.0, t );
+	// and the face itself: nothing shines into the eye from behind brow and temple
+	vec3 way = uBallToHead * eyeRay;
+	way.z *= uEye.x;
+	// what runs across her face meets the bridge of the muzzle and the other brow
+	eyeOpen *= 1.0 - 0.94 * smoothstep( 0.30, 0.70, - way.z ) * ( 1.0 - smoothstep( 0.35, 0.72, way.y ) );
+	eyeOpen *= smoothstep( - 0.30, 0.15, dot( way, ${g3(m.A0)} ) );
 }
 
 // the mirror picture of a lamp: the sun as a point with a breath of glare, or indoors a window with its cross bars, a little out of focus as an eye's is
 float eyeGlint( vec3 l, float strong ) {
-	l = normalize( l + EYE_ROOM * 0.55 * ( eyeV - eyeSky * dot( eyeV, eyeSky ) ) - EYE_ROOM * 0.12 * eyeSky );
+	l = normalize( l + EYE_ROOM * 0.55 * ( eyeV - eyeSky * dot( eyeV, eyeSky ) ) + EYE_ROOM * 0.20 * eyeSky );
 #ifndef FOG_EXP2
 	// a window is wide and seldom alone: where one would shine from the rim of the iris the next one shines from beside the pupil
 	vec3 h = normalize( l + eyeV );
@@ -374,14 +399,16 @@ float eyeGlint( vec3 l, float strong ) {
 	if ( dot( h, eyeV ) > 0.05 ) l = 2.0 * dot( h, eyeV ) * h - eyeV;
 #endif
 	float sd = distance( eyeRay, l );
-	float sun = 14.0 * ( 1.0 - smoothstep( 0.012, 0.012 + 1.6 * eyePix, sd ) ) + 0.55 * exp( - sd * sd / 0.0022 );
+	// the sun is far smaller than what a pixel mirrors: the wider that is, the less of it the pixel shows
+	float spot = 0.012 + 1.6 * eyePix, few = 1.0 / ( spot * spot );
+	float sun = min( 14.0, 0.02 * few ) * ( 1.0 - smoothstep( 0.012, spot, sd ) ) + 0.55 * min( 1.0, 0.0022 * few ) * exp( - sd * sd / 0.0022 ) + 0.03 * exp( - sd * sd / 0.03 );
 	vec3 side = normalize( cross( eyeSky, l ) ), top = cross( l, side );
-	vec2 at = vec2( dot( eyeRay, side ), dot( eyeRay, top ) ) / max( dot( eyeRay, l ), 0.05 ) / vec2( 0.25, 0.33 );
+	vec2 at = vec2( dot( eyeRay, side ), dot( eyeRay, top ) ) / max( dot( eyeRay, l ), 0.05 ) / vec2( 0.205, 0.265 );
 	float soft = 0.34 + eyePix * 3.0;
 	vec2 rim = 1.0 - smoothstep( 1.0 - soft, 1.0 + soft, abs( at ) );
 	float bars = ( 1.0 - 0.5 * ( 1.0 - smoothstep( 0.02, 0.14 + soft, abs( at.x + 0.10 ) ) ) ) * ( 1.0 - 0.5 * ( 1.0 - smoothstep( 0.02, 0.13 + soft, abs( at.y - 0.18 ) ) ) );
 	float yard = eyeNoise( vec3( at * vec2( 1.6, 1.9 ) + 11.0, 3.0 ) );
-	float pane = rim.x * rim.y * bars * mix( 0.35 + 0.75 * yard, 1.0, smoothstep( - 0.75, 0.15, at.y ) ) * step( 0.0, dot( eyeRay, l ) );
+	float pane = rim.x * rim.y * bars * mix( 0.12 + 0.80 * yard, 0.72 + 0.42 * at.y + 0.30 * ( yard - 0.5 ), smoothstep( - 0.70, 0.10, at.y ) ) * step( 0.0, dot( eyeRay, l ) );
 	return mix( sun, 2.9 * pane * strong + 0.05 * exp( - sd * sd / 0.3 ), EYE_ROOM );
 }
 
@@ -393,9 +420,9 @@ void RE_Direct_Eye( const in IncidentLight light, const in vec3 gP, const in vec
 	vec3 np = normalize( pe - vec3( 0.0, 0.0, EZ ) );
 	s *= smoothstep( - 0.3, 1.3, eyeGap( pe + vec3( 0.0, 0.0, EC ) ).x * max( dot( l, np ), 0.0 ) - 1.7 * max( dot( l, normalize( eyeUp - np * dot( eyeUp, np ) ) ), 0.0 ) );
 	float under = eyeGap( eyeQ + vec3( 0.0, 0.0, EC ) ).x;
-	s *= mix( 0.92 * smoothstep( - 1.5, 6.5, under ), 0.36 * eyeWall( under - 5.4, 2.6 ), EYE_ROOM ); // a window is wide: the lids hide part of it; of the sun the brow takes some
-	refl.directDiffuse += e * ( ( eyeIris * mix( vec3( 0.80, 1.14, 1.55 ), vec3( 1.0 ), EYE_ROOM ) + eyeHole * ( 1.0 - EYE_ROOM ) * ${g3(EYE.haze)} ) * s * eyeWin + eyeBody * eyeAO * nl * nl * 1.11 * ( 1.0 - eyeWin ) );
-	refl.directSpecular += e * mix( vec3( 1.0 ), vec3( 0.80, 0.98, 1.22 ), EYE_ROOM ) * eyeGlint( l, smoothstep( 0.9, 1.8, light.color.r ) ) * eyeOpen * eyeGain * eyeFres / EF;
+	s *= mix( ${f(EYE.sun[0])} / ( 1.0 + ${f(EYE.sun[1])} * dot( e, vec3( 0.2126, 0.7152, 0.0722 ) ) ) * smoothstep( - 1.5, 6.5, under ), 0.36 * eyeWall( under - 5.4, 2.6 ), EYE_ROOM ); // a window is wide: the lids hide part of it; of the sun the brow takes some
+	refl.directDiffuse += e * ( ( eyeIris * mix( vec3( 1.30, 1.62, 2.40 ) * ( 1.0 - 0.75 * eyeHole ), vec3( 1.0 ), EYE_ROOM ) + eyeHole * ( 1.0 - EYE_ROOM ) * ${g3(EYE.haze)} ) * s * eyeWin + eyeBody * eyeAO * nl * nl * mix( 0.45, 1.11, EYE_ROOM ) * ( 1.0 - eyeWin ) );
+	refl.directSpecular += e * mix( vec3( 1.0 ), vec3( 0.80, 0.98, 1.22 ), EYE_ROOM ) * eyeGlint( l, smoothstep( 0.9, 1.8, light.color.r ) ) * eyeOpen * eyeGain * eyeSpark * min( eyeFres / EF, 12.0 ) * mix( 0.12, 1.0, eyeWin ); // seen edge on, the haze round a lamp would draw a line along the lid
 }
 void RE_IndirectDiffuse_Eye( const in vec3 irradiance, const in vec3 gP, const in vec3 gN, const in vec3 gV, const in vec3 gC, const in PhysicalMaterial material, inout ReflectedLight refl ) {
 	refl.indirectDiffuse += irradiance * RECIPROCAL_PI * ( eyeIris * eyeShade * eyeWin + eyeBody * eyeAO * ( 1.0 - eyeWin ) );
@@ -405,10 +432,10 @@ void RE_IndirectSpecular_Eye( const in vec3 radiance, const in vec3 irradiance, 
 	vec3 sky = radiance;
 #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
 	vec3 way = transformDirectionByInverseViewMatrix( normalize( normalMatrix * eyeRay ), viewMatrix );
-	sky = textureLod( envMap, envMapRotation * way, clamp( log2( eyePix * float( textureSize( envMap, 0 ).x ) * 0.64 ), EYE_ROOM * 3.1, 4.0 ) ).rgb * envMapIntensity;
+	sky = textureLod( envMap, envMapRotation * way, clamp( log2( eyePix * float( textureSize( envMap, 0 ).x ) * 0.64 ), EYE_ROOM * 1.4, 4.0 ) ).rgb * envMapIntensity;
 #endif
 	// what the lids and lashes hide from the mirror is dark fur in the same light
-	refl.indirectSpecular += eyeFres * eyeGain * mix( irradiance * RECIPROCAL_PI * 0.035, sky * mix( 1.15, 0.55, EYE_ROOM ), eyeOpen );
+	refl.indirectSpecular += eyeFres * eyeGain * mix( irradiance * RECIPROCAL_PI * 0.035, sky * mix( ${f(EYE.sky)}, 0.55, EYE_ROOM ) * mix( 0.28 * ( 1.0 - 0.75 * smoothstep( 0.10, 0.5, eyeFres ) ), 1.0, eyeWin ), eyeOpen ); // beside the cornea the ball is no mirror
 }
 #undef RE_Direct
 #define RE_Direct RE_Direct_Eye
@@ -426,7 +453,7 @@ function ballMaterial(m) {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nuniform vec3 uEyeCamera;\nvarying vec3 vBall;\nvarying vec3 vBallView;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvBall = position;\n\tvBallView = uEyeCamera - position;');
-    shader.fragmentShader = shader.fragmentShader
+    shader.fragmentShader = tinted(shader.fragmentShader, 'eyeWin * mix( 0.35, 1.0, eyeHole )')
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${EYE_PARS(m)}`)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n\teyeLook();\n\tnormal = normalize( normalMatrix * eyeN );\n\tnonPerturbedNormal = normal;');
   };
@@ -437,33 +464,35 @@ function ballMaterial(m) {
 // fine folds and pores of wet skin: a bump from a small noise, faded where it would be finer than a pixel
 const GRAIN = /* glsl */ `
 float lidHeight( vec3 at, float fine ) { return 0.0011 * eyeNoise( at * vec3( 62.0, 105.0, 62.0 ) ) + 0.0004 * fine * eyeNoise( at * 150.0 ); }
-vec3 lidGrain( vec3 n, vec3 at, vec3 view ) {
+vec3 lidGrain( vec3 n, vec3 at, vec3 view, float calm ) {
 	vec3 ax = dFdx( at ), ay = dFdy( at );
 	float size = max( length( ax ), length( ay ) ), fine = 1.0 - smoothstep( 0.002, 0.006, size );
+	fine *= calm;
 	float h = lidHeight( at, fine ), hx = lidHeight( at + ax, fine ) - h, hy = lidHeight( at + ay, fine ) - h;
 	vec3 px = dFdx( view ), py = dFdy( view );
 	vec3 r1 = cross( py, n ), r2 = cross( n, px );
 	float det = dot( px, r1 );
 	// heights are in the file's units, the view in the page's: their ratio is that of the two steps
-	float unit = length( px ) / max( length( ax ), 1e-9 ) * ( 1.0 - smoothstep( 0.006, 0.014, size ) );
+	float unit = length( px ) / max( length( ax ), 1e-9 ) * ( 1.0 - smoothstep( 0.006, 0.014, size ) ) * calm;
 	return normalize( abs( det ) * n - sign( det ) * unit * ( hx * r1 + hy * r2 ) );
 }
 `;
 
 function lidMaterial(m, uniforms) {
-  const material = new MeshStandardMaterial({ name: 'dogLids', vertexColors: true, roughness: 0.4, metalness: 0 });
+  // both sides, or the room behind her shines through between lid and ball
+  const material = new MeshStandardMaterial({ name: 'dogLids', vertexColors: true, roughness: 0.4, metalness: 0, side: DoubleSide });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nattribute vec3 eyeLook;\nuniform vec4 uShut;\nvarying float vWet;\nvarying vec3 vLidAt;\n${LID_TURN}`)
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n\tvec2 lidShut = position.z > 0.0 ? uShut.xy : uShut.zw;\n\tfloat lidA = dogLidAngle( eyeLook.x, lidShut );\n\t// a lid that opens wider than at rest stays shut at the corners\n\tif ( ( eyeLook.x > 0.0 ? lidShut.x : lidShut.y ) < 0.0 ) lidA *= eyeLook.z;\n\tobjectNormal = dogLidTurn( objectNormal, lidA * eyeLook.z, position.z );')
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n\tvWet = eyeLook.y;\n\tvLidAt = position;\n\tvec3 lidC = vec3( ${f(m.C[0])}, ${f(m.C[1])}, position.z > 0.0 ? ${f(m.C[2])} : ${f(-m.C[2])} );\n\ttransformed = lidC + dogLidTurn( transformed - lidC, lidA, position.z );`);
-    shader.fragmentShader = shader.fragmentShader
+    shader.fragmentShader = tinted(shader.fragmentShader, '1.0')
       .replace('#include <common>', `#include <common>\nvarying float vWet;\nvarying vec3 vLidAt;\n${NOISE}${GRAIN}`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( 0.82, 0.36, vWet );')
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n\tmaterial.specularColor *= mix( 0.12, 0.55, vWet );\n\tmaterial.specularColorBlended *= mix( 0.12, 0.55, vWet );')
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\t// brow and cheek keep half of the sky from the lids\n\treflectedLight.indirectDiffuse *= 0.6;\n\treflectedLight.indirectSpecular *= 0.35;')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n\tnormal = lidGrain( normal, vLidAt, - vViewPosition );\n\tnonPerturbedNormal = normal;');
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n\tmaterial.specularColor *= mix( 0.12, 0.30, vWet );\n\tmaterial.specularColorBlended *= mix( 0.12, 0.30, vWet );\n\tmaterial.specularF90 = 0.12; // or a rim seen edge on would mirror the room in full, as a white line')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\t// brow and cheek keep half of the sky from the lids, and in the woods the lashes most of the sun\n#ifdef FOG_EXP2\n\treflectedLight.directDiffuse *= 0.3;\n\treflectedLight.directSpecular *= 0.15;\n#endif\n\treflectedLight.indirectDiffuse *= 0.6;\n\treflectedLight.indirectSpecular *= 0.35;')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n\tnormal = lidGrain( normal, vLidAt, - vViewPosition, 1.0 - 0.85 * vWet );\n\tnonPerturbedNormal = normal;');
   };
   material.customProgramCacheKey = () => 'dogLids';
   return material;
@@ -513,7 +542,7 @@ export function createEyes(meta) {
 
   // gaze: [yaw to her right, pitch up] in radians from straight ahead; blink: [right, left], 0 open to 1 shut; soft: 0 alert to 1 content; pupil: its
   // share of the iris; camera: the eye point in the file's frame
-  function update({ gaze = null, blink = null, soft = 0.3, pupil = null, camera = null } = {}) {
+  function update({ gaze = null, near = 0, blink = null, soft = 0.3, pupil = null, camera = null } = {}) {
     const yaw = gaze ? gaze[0] : 0;
     const pitch = gaze ? gaze[1] : 0;
     // the upper lid rides on the ball: it rises and falls with her gaze; the lower one follows less, and lifts when she is content
@@ -524,7 +553,7 @@ export function createEyes(meta) {
     const left = blink ? blink[1] : 0;
     shut.set(lerp(upper, 1, right), lerp(lower, 1, right), lerp(upper, 1, left), lerp(lower, 1, left));
     for (const e of eyes) {
-      const turn = yaw + e.side * EYE.outward * DEG;
+      const turn = yaw + e.side * (EYE.outward * DEG - near);
       z.set(Math.cos(pitch) * Math.cos(turn), Math.sin(pitch), Math.cos(pitch) * Math.sin(turn));
       x.set(0, 1, 0).cross(z).normalize();
       y.crossVectors(z, x);

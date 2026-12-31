@@ -32,13 +32,13 @@ export function* dressSteps({ figure, tier = 'desktop', head = null, rooms = nul
   let look = null; // her eyes, nose and mouth
   let made = false;
 
-  // The parts of her face that a pose (skeleton.js createPose) moves; after figure.setPose.
-  function pose(out) {
+  // The parts of her face that a pose (skeleton.js createPose) moves; after figure.setPose. h, at, what: as for expression.js.
+  function pose(out, h = 0, at = null, what = null) {
     const open = Math.max(0, -2 * Math.asin(Math.min(1, Math.max(-1, out.q[jaw]))));
     const smile = Math.min(1, open / skeleton.dims.jawOpen);
     strands.uniforms.uMouth.value = smile;
     if (skull) skull.userData.smile(smile);
-    if (look) look.pose(out, open);
+    if (look) look.pose(out, open, h, at, what);
   }
 
   function release() {
@@ -66,7 +66,7 @@ export function* dressSteps({ figure, tier = 'desktop', head = null, rooms = nul
       // the jaw's share tells the lips apart
       yield* within(0.4, 0.41, mergeSteps(skull.geometry, HEAD.merged.skin * HEAD.unit, ['skinWeight', 1, 3]));
       bySize(skull, figure.bones[skeleton.index.head]);
-      look = yield* within(0.41, 0.45, expressionSteps({ file, meta, figure, strands }));
+      look = yield* within(0.41, 0.45, expressionSteps({ file, meta, figure, strands, seed }));
     }
     yield* within(0.45, 0.96, strands.takeCoat((put) => growSteps({ figure, neck, room: strands.pool.coat.room, seed, put })));
     yield* within(0.96, 1, strands.warm());

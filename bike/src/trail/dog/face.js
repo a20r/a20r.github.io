@@ -2,6 +2,7 @@
 // and tongue. All of it is wet, all of it moves with the jaw, her smile and her breath. In the frame of the head's file.
 
 import { BufferAttribute, BufferGeometry, Color, DataTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshStandardMaterial, RepeatWrapping, RGBAFormat, UnsignedByteType, Vector2, Vector4 } from 'three';
+import { tinted } from './tint.js';
 
 export const FACE = {
   hinge: [-0.818, -0.398], // the jaw's joint, where the page gives no other
@@ -91,11 +92,11 @@ void facePose() {
 	if ( tongue ) {
 		p += d;
 		d = vec3( 0.0 );
-		// on its way out it first rises over the front teeth, then slides, and the canines hold its sides in while they stand beside it
+		// on its way out it first rises over the front teeth, then slides, and the canines hold its sides in while they stand beside it, less and less beyond them
 		float rise = smoothstep( 0.0, 0.25, uTongue.x );
 		p.y += rise * 0.13 * pow( 1.0 - much, 1.4 ) * smoothstep( 0.40, 0.64, p.x );
-		float room = mix( 0.165, 0.21, clamp( ( p.y + 0.525 ) / 0.183, 0.0, 1.0 ) ) * ( p.z > 0.0 ? 0.86 : 1.0 );
-		float held = rise * smoothstep( 0.08, 0.58, p.x ) * ( 1.0 - smoothstep( 0.66, 0.88, p.x ) ) * ( 1.0 - smoothstep( - 0.385, - 0.315, p.y ) );
+		float room = mix( 0.165, 0.21, clamp( ( p.y + 0.525 ) / 0.183, 0.0, 1.0 ) ) * ( p.z > 0.0 ? 0.88 : 1.0 ) + 1.9 * pow( max( p.x - 0.63, 0.0 ), 1.35 );
+		float held = rise * smoothstep( 0.08, 0.58, p.x ) * ( 1.0 - smoothstep( - 0.385, - 0.3, p.y ) );
 		p.z *= 1.0 - held * ( 1.0 - min( 1.0, room / max( abs( p.z ), 0.001 ) ) );
 		// the blade swings about the edge of the teeth, its tip farthest
 		float k = faceKind.z * faceKind.z;
@@ -173,7 +174,12 @@ void RE_Direct_Face( const in IncidentLight directLight, const in vec3 geometryP
 	RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 	vec3 round = faceFlesh * ${v3(FACE.flesh)};
 	float d = dot( geometryNormal, directLight.direction );
-	reflectedLight.directDiffuse = before + directLight.color * RECIPROCAL_PI * material.diffuseColor * clamp( ( d + round ) / ( 1.0 + round ), 0.0, 1.0 );
+	vec3 lit = directLight.color * RECIPROCAL_PI * material.diffuseColor * clamp( ( d + round ) / ( 1.0 + round ), 0.0, 1.0 );
+#ifdef FOG_EXP2
+	// in the sun of the woods black leather is black under its shine, not grey
+	if ( vKind > 2.5 ) lit *= 0.4;
+#endif
+	reflectedLight.directDiffuse = before + lit;
 	if ( faceFilm > 0.0 ) {
 		vec3 h = normalize( directLight.direction + geometryViewDir );
 		float nl = saturate( dot( faceSmooth, directLight.direction ) ), nv = saturate( dot( faceSmooth, geometryViewDir ) );
@@ -192,7 +198,7 @@ function faceMaterial(texture, uniforms) {
       .replace('#include <common>', `#include <common>\n${VERTEX}`)
       .replace('#include <beginnormal_vertex>', 'facePose();\n\tvColor.rgb = faceTone;\n\tvec3 objectNormal = faceNormal;')
       .replace('#include <begin_vertex>', 'vec3 transformed = facePlace;');
-    shader.fragmentShader = shader.fragmentShader
+    shader.fragmentShader = tinted(shader.fragmentShader, 'vKind > 2.5 ? 1.0 : 1.0 - smoothstep( 0.02, 0.07, max( diffuseColor.r, diffuseColor.g ) )')
       .replace('#include <common>', `#include <common>\n${FRAGMENT}`)
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${LIGHT}`)
       .replace('#include <color_fragment>', `#include <color_fragment>

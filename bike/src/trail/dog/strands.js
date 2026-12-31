@@ -13,11 +13,12 @@ import { FLESH_PARS } from './flesh.js';
 import { COLLAR, DARK_MOST, collarRing } from './shape.js';
 import { FUR, REGIONS } from './fur.js';
 import { COAT as GROWN } from './strand-coat.js';
-import { HEAD, lidsOf, octIn, placeStrands } from './strand-head.js';
+import { HEAD, browOf, lidsOf, mingleSteps, octIn, placeStrands } from './strand-head.js';
+import { TINT_PARS } from './tint.js';
 
 export const STRANDS = {
   // the most strands a tier keeps of her head and of her body
-  head: { desktop: 224000, phone: 120000, low: 40000 },
+  head: { desktop: 250000, phone: 120000, low: 40000 },
   coat: { desktop: 160000, phone: 130000, low: 36000 },
   // where a frame has a budget of triangles, she takes what it leaves: this much of it is kept for what is drawn after her, and she never has fewer
   // strands than the second
@@ -47,6 +48,14 @@ export const STRANDS = {
   shaded: 0.7,
   // a strand wider than the first (px, from its middle to its rim) shows the hairs it stands for, all of them from the second on
   hairs: [2, 5],
+  // each of those so wide (m), but no narrower in the picture than this (px); no fewer and no more of them than these
+  hair: [0.00015, 2.4, 3, 12],
+  // how far one hair of a strand may differ in tone from the next: in black, tan and white hair. A grey patch of hers is black and pale hairs mixed
+  mixed: [0.62, 0.55, 0.13],
+  // where a strand of the head stands for more than so many, it takes their mean colour
+  mingle: 1.6,
+  // hair is black below the first tone and no longer above the second (linear)
+  black: [0.015, 0.07],
 };
 
 const BATCH = 64; // strands an instance: the graphics chip reads a few corners of many instances slower than many corners of a few
@@ -291,15 +300,16 @@ uniform vec2 uFurClock;
 uniform vec4 uLids;
 uniform float uMouth;
 uniform vec4 uEyeAt;
+uniform vec4 uBrow[ 2 ];
 uniform vec3 uLidAxis;
 uniform vec4 uBand[ 4 ];
 uniform vec2 uLidTurn;
 varying vec2 vStrandAt;
 varying vec4 vStrand;
-varying vec2 vStrandLock;
+varying vec4 vStrandLock;
 // vStrandAt: a corner of the triangle in sigmas, along the hair and across it; vStrand: colour as displayed, opacity; vStrandLock: a number of its own, from
-// the middle to its rim (px). The last two are the same at all three corners, and not flat: some drivers rewrite the indices of a draw for a flat one.
-// uEyeAt: the middle of her right eyeball in the bind space and its radius; uBand: bandOf
+// the middle to its rim (px), how many hairs it falls into, how far they differ in tone. The last two are the same at all three corners, and not flat: some drivers rewrite the indices of a draw for a flat one.
+// uEyeAt: the middle of her right eyeball in the bind space and its radius; uBrow: browOf, and how far it is up, 0 to 1; uBand: bandOf
 // uLens: focal lengths (px), two over the picture's width and height (px); uHeadLevel, uCoatLevel: levelAt of strands.js; uEnvLook: the level of
 // the environment's irradiance and its strength; uLids: how far each lid is turned (eyes.js shut): her right eye's upper and lower, then her left's
 vec4 strandBones;
@@ -400,6 +410,10 @@ vec3 strandLight( vec3 albedo, vec3 n, vec3 t, vec3 eye, vec3 world, float wet, 
 	// what the sun adds to black hair is held under a dark grey, as on the rest of her; its sheen is not
 	float dark = 1.0 - smoothstep( 0.01, 0.1, lum );
 	sun *= mix( 1.0, min( 1.0, ${f(DARK_MOST)} / max( dot( sun, vec3( 0.3333 ) ), 1.0e-5 ) ), dark );
+#ifdef FOG_EXP2
+	// the grade of the woods lifts what is dark: with all of that sheen black turns grey in the sun
+	shine *= mix( 1.0, 0.5, dark );
+#endif
 	// the sky in the hair: a hair's mirror follows the hair, not the skin
 	if ( wet > 0.0 ) {
 		vec3 back = eye - 2.0 * sR * t;
@@ -459,7 +473,7 @@ void main() {
 	gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 );
 	vStrandAt = vec2( 0.0 );
 	vStrand = vec4( 0.0 );
-	vStrandLock = vec2( 0.0 );
+	vStrandLock = vec4( 0.0 );
 	if ( slot >= uCount ) return;
 	int id = int( texelFetch( uOrder, ivec2( ( slot >> 2 ) & ${ACROSS - 1}, slot >> ${2 + Math.log2(ACROSS)} ), 0 )[ slot & 3 ] );
 	ivec2 at = ivec2( ( id & ${ACROSS - 1} ) << 1, id >> ${Math.log2(ACROSS)} );
@@ -490,7 +504,7 @@ void main() {
 		vec2 shut = ( p.z < 0.0 ? uLids.zw : uLids.xy ) * uLidTurn;
 		float lid = more.w * ( more.w > 0.0 ? shut.x : shut.y );
 		// the rim of a lid was fitted as one edge
-		if ( more.w != 0.0 ) whole = 0.0;
+		whole = 1.0 - smoothstep( 0.35, 0.8, abs( more.w ) );
 		if ( lid != 0.0 ) {
 			float cs = cos( lid );
 			float sn = - sin( lid );
@@ -500,6 +514,8 @@ void main() {
 			q = n * flip;
 			n = ( q * cs + cross( uLidAxis, q ) * sn + uLidAxis * ( dot( uLidAxis, q ) * ( 1.0 - cs ) ) ) * flip;
 		}
+		q = bind * flip - uBrow[ 0 ].xyz;
+		p += uBrow[ 1 ].xyz * flip * ( uBrow[ 1 ].w * exp( - dot( q, q ) * uBrow[ 0 ].w ) );
 		p += more.xyz * ( ${f(0.5 * HEAD.unit)} * uMouth );
 	}
 	strandBones = vec4( float( B.x & 255u ), float( ( B.x >> 8u ) & 255u ), float( ( B.x >> 16u ) & 255u ), float( B.x >> 24u ) );
@@ -605,11 +621,15 @@ void main() {
 	vec4 front = projectionMatrix * vec4( view.xy, view.z + nearer * smoothstep( 0.0, 0.3, dot( normalAt, normalize( - view ) ) ), 1.0 );
 	gl_Position = vec4( clip.xy + off * uLens.zw * clip.w, front.z / front.w * clip.w, clip.w );
 	vStrandAt = q;
-	vStrandLock = vec2( own.x, 2.83 * thick * whole );
 	vec3 colour = coat ? strandCoat( tone, vec2( float( B.z & 65535u ), float( B.z >> 16u ) ) / 65535.0 ) : tone;
 	colour *= float( B.y >> 24u ) / 128.0;
+	float rim = 2.83 * thick * whole;
+	float lum = dot( colour, vec3( 0.3333 ) );
+	vStrandLock = vec4( own.x, rim, clamp( min( wid * ${f(5.66 / STRANDS.hair[0])}, rim * ${f(2 / STRANDS.hair[1])} ), ${f(STRANDS.hair[2])}, ${f(STRANDS.hair[3])} ),
+		mix( mix( ${f(STRANDS.mixed[0])}, ${f(STRANDS.mixed[1])}, smoothstep( 0.02, 0.1, lum ) ), ${f(STRANDS.mixed[2])}, smoothstep( 0.1, 0.42, lum ) ) );
 	vec3 world = ( modelMatrix * vec4( p, 1.0 ) ).xyz;
-	colour = strandTone( strandLight( colour, normalAt, along, normalize( - view ), world, float( B.w >> 24u ) / 255.0, 2.0 * thick, own ) );
+	vec3 raw = strandLight( colour, normalAt, along, normalize( - view ), world, float( B.w >> 24u ) / 255.0, 2.0 * thick, own );
+	colour = dogTint( raw, strandTone( raw ), 1.0 - smoothstep( ${f(STRANDS.black[0])}, ${f(STRANDS.black[1])}, lum ) );
 	vec4 strandPaint = vec4( strandDisplay( colour ), opacity );
 #ifdef USE_FOG
 	vFogDepth = ahead;
@@ -622,12 +642,12 @@ void main() {
 }
 `;
 
-// The Gaussian. Where a strand is wide in the picture it falls into about five hairs, closer together at the tip, each with its own width and tone; what
-// it covers and its mean tone stay as they were.
+// The Gaussian. Where a strand is wide in the picture it falls into hairs, closer together at the tip, each round and with its own width and tone; what it
+// covers and its mean tone stay as they were.
 const FRAGMENT = `
 varying vec2 vStrandAt;
 varying vec4 vStrand;
-varying vec2 vStrandLock;
+varying vec4 vStrandLock;
 void main() {
 	float q = dot( vStrandAt, vStrandAt );
 	float cover = exp( - 0.5 * q );
@@ -635,13 +655,13 @@ void main() {
 	if ( vStrandLock.y > ${f(STRANDS.hairs[0])} ) {
 		float show = smoothstep( ${f(STRANDS.hairs[0])}, ${f(STRANDS.hairs[1])}, vStrandLock.y );
 		vec2 at = vStrandAt * 0.3535;
-		float x = ( at.y + 0.1 * sin( 2.5 * at.x + 40.0 * vStrandLock.x ) ) / ( 1.0 - 0.3 * at.x ) * 2.5 + 17.0 * vStrandLock.x + 8.0;
+		float x = ( at.y + 0.1 * sin( 2.5 * at.x + 40.0 * vStrandLock.x ) ) / ( 1.0 - 0.3 * at.x ) * 0.5 * vStrandLock.z + 17.0 * vStrandLock.x + 8.0;
 		float hair = floor( x );
 		float size = fract( sin( hair * 12.9898 + vStrandLock.x * 78.233 ) * 437.5453 );
 		float tone = fract( sin( hair * 39.3468 + vStrandLock.x * 11.135 ) * 437.5453 );
 		float side = clamp( ( fract( x ) - 0.5 - 0.24 * ( tone - 0.5 ) ) * 2.3, - 1.0, 1.0 );
 		cover *= mix( 1.0, 1.725 * ( 1.0 - side * side ) * ( 0.55 + 0.9 * size ), 0.85 * show );
-		colour *= mix( 1.0, 0.78 + 0.44 * tone, show );
+		colour = min( colour * mix( 1.0, ( 1.1 - 0.5 * side * side ) * ( 1.0 + vStrandLock.w * ( 3.0 * tone * tone - 1.0 ) ), show ), vec3( 1.0 ) );
 	}
 	float a = q > ${f(STRANDS.reach * STRANDS.reach)} ? 0.0 : min( vStrand.a * cover, 0.995 );
 	gl_FragColor = vec4( colour * a, a );
@@ -665,7 +685,7 @@ function look(shader, renderer) {
     '#include <common>', PARS, '#include <skinning_pars_vertex>', flesh, '#include <lights_pars_begin>', SHADOW_PARS,
     sun ? `${sun.glsl}\nuniform float uTrailFloor;` : '',
     ShaderChunk.tonemapping_pars_fragment, `vec3 strandTone( vec3 c ) { return ${tone ? `${tone}( c )` : 'clamp( c, 0.0, 1.0 )'}; }`,
-    own(ShaderChunk.fog_pars_fragment), COLOUR, LIT, LIGHT, MAIN.replace('STRAND_FOG', () => own(ShaderChunk.fog_fragment)),
+    own(ShaderChunk.fog_pars_fragment), TINT_PARS, COLOUR, LIT, LIGHT, MAIN.replace('STRAND_FOG', () => own(ShaderChunk.fog_fragment)),
   ].join('\n');
 }
 
@@ -713,7 +733,7 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
     uStrands: { value: pool.texture }, uOrder: { value: orders[0] }, uCount: { value: 0 }, uHeadRoom: { value: pool.head.room },
     uLens: { value: new Vector4() }, uHeadLevel: { value: new Vector4() }, uCoatLevel: { value: new Vector4() },
     uEnv: { value: null }, uEnvTurn: { value: new Matrix3() }, uEnvLook: { value: new Vector2() },
-    uLids: { value: new Vector4() }, uMouth: { value: 0 }, uEyeAt: { value: new Vector4() }, uLidAxis: { value: new Vector3(0, 0, 1) }, uLidTurn: { value: new Vector2() },
+    uLids: { value: new Vector4() }, uMouth: { value: 0 }, uEyeAt: { value: new Vector4() }, uLidAxis: { value: new Vector3(0, 0, 1) }, uLidTurn: { value: new Vector2() }, uBrow: { value: [new Vector4(), new Vector4()] },
     uBand: { value: bandOf(figure.source.skeleton) },
   };
   const still = { uFurLag: { value: new Float32Array(REGIONS.length * 4) }, uFurAir: { value: new Float32Array([1, 0, 0]) }, uFurClock: { value: new Float32Array(2) }, uDogAtlas: { value: null }, uDogFlesh: EMPTY_FLESH };
@@ -995,9 +1015,11 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
     const own = (meta && meta.first) || 0; // whiskers and lashes lie first in the file and stand for nobody else
     const each = (file.count - own) / Math.max(1, n - own); // a file with more strands than there is room for: the first of them stand for all
     const ear = [REGIONS.indexOf('earL'), REGIONS.indexOf('earR')];
+    const mean = each > STRANDS.mingle ? yield* mingleSteps(file, n, own) : null;
     const it = placeStrands(file, meta, figure.source.skeleton, (i, s) => {
       if (i >= n) return;
       if (each > 1 && i >= own) widen(s, each);
+      if (mean) for (let k = 0; k < 3; k++) s.colour[k] = mean[i * 3 + k];
       const e = Math.abs(s.ear);
       s.region = e > 0.2 ? ear[s.ear < 0 ? 0 : 1] : 0;
       // the hair of an ear hangs free and long, that of the skull lies close
@@ -1015,6 +1037,9 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
     u.uEyeAt.value.set(...lids.centre, lids.radius);
     u.uLidAxis.value.fromArray(lids.axis);
     u.uLidTurn.value.set(lids.upper, lids.lower);
+    const brow = browOf(meta);
+    u.uBrow.value[0].set(...brow.at, brow.fade);
+    u.uBrow.value[1].set(...brow.up, 0);
     pool.texture.needsUpdate = true;
     yield* measure('head');
   }
