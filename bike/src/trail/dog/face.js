@@ -8,15 +8,19 @@ export const FACE = {
   hinge: [-0.818, -0.398], // the jaw's joint, where the page gives no other
   open: 0.5, // rad the jaw is open in the pose the smile was measured in (skeleton.js, jawOpen)
   // from pebble to pebble, eye spacings, and how high they stand: her nose, her tongue, her lips, the folds of the lower lip's frill
-  cell: [0.0090, 0.0100, 0.0150, 0.0120],
-  relief: [0.00010, 0.00007, 0.00004, 0.00090],
+  cell: [0.0090, 0.0062, 0.0150, 0.0120],
+  relief: [0.00010, 0.000045, 0.00004, 0.00090],
   rough: [0.60, 0.66], // the wet front of the nose, its drier top
   wet: [0.82, 0.24], // the dry and the wet end of lips, tongue and teeth
   film: [0.2, 0.42], // the water that stands on her nose: how rough it lies, how much of it there is
   room: [0.3, 0.42], // what a surface that looks down and one that looks up mirror of the room round her: her own chest, the floor and her brow stand there
   flesh: [0.42, 0.10, 0.13], // how far light goes round in the tongue and the gums
   shade: [[0.262, 0.138, 0.158], [0.350, 0.158, 0.185]], // the tongue behind the teeth, where the sky's light gets and the sun's does not; its side toward the open corner
+  mauve: [1.0, 0.96, 1.24], // of the tongue's colour in the file: her pink leans to blue
+  lips: [0.42, 0.40, 0.44], // of their colour in the file: wet black
+  drool: [0.30, 0.9], // the lower lip's folds: how rough the water on them lies against the lips' own, how much of the light's glint reaches them
   root: [0.70, -0.405], // where the tongue's blade leaves the teeth, the jaw shut
+  droop: 0.36, // rad its tip hangs lower for its own weight, all of it out
 };
 
 const CELLS = 16; // pebbles across the picture, which repeats
@@ -102,8 +106,9 @@ void facePose() {
 		float k = faceKind.z * faceKind.z;
 		vec3 r = vec3( ${f(FACE.root[0])}, ${f(FACE.root[1])}, 0.0 );
 		p -= r;
-		p.xy = faceRound( p.xy, - uTongue.z * k );
-		n.xy = faceRound( n.xy, - uTongue.z * k );
+		float down = ( ${f(FACE.droop)} * much - uTongue.z ) * k;
+		p.xy = faceRound( p.xy, down );
+		n.xy = faceRound( n.xy, down );
 		p.xz = faceRound( p.xz, uTongue.y * k );
 		n.xz = faceRound( n.xz, uTongue.y * k );
 		p += r;
@@ -147,7 +152,7 @@ void faceLook( vec3 tone ) {
 	float relief = nose > 0.5 ? ${f(FACE.relief[0])} * vFace.z : tongue > 0.5 ? ${f(FACE.relief[1])} * smoothstep( - 0.2, 0.5, n.y ) * smoothstep( 0.0, 0.5, vFace.z ) : lip > 0.5 ? mix( ${f(FACE.relief[2])}, ${f(FACE.relief[3])}, frill ) : 0.0;
 	// the grain of the tongue runs along it and outward from its middle, like the barbs of a feather
 	float along = vFaceAt.x - vFaceAt.y, side = abs( vFaceAt.z );
-	vec3 at = ( tongue > 0.5 ? vec3( vec2( 0.28 * ( along + 0.6 * side ) ), side - 0.6 * along ) : vFaceAt ) / ( cell * ${f(CELLS)} );
+	vec3 at = ( tongue > 0.5 ? vec3( vec2( 0.55 * ( along + 0.6 * side ) ), side - 0.6 * along ) : vFaceAt ) / ( cell * ${f(CELLS)} );
 	// they do not stand everywhere alike: worn flat in places, coarser in others
 	if ( nose > 0.5 ) relief *= mix( 0.45, 1.15, smoothstep( 0.35, 0.95, texture2D( uPebbles, at.zy * 0.11 + 0.2 ).b ) );
 	vec4 a = texture2D( uPebbles, at.zy ), b = texture2D( uPebbles, at.xy + 0.37 ), c = texture2D( uPebbles, at.xz + 0.71 );
@@ -203,8 +208,12 @@ function faceMaterial(texture, uniforms) {
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${LIGHT}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 	faceLook( diffuseColor.rgb );
-	diffuseColor.rgb *= vKind > 2.5 ? vec3( mix( 1.0, mix( 0.62, 1.16, smoothstep( 0.2, 0.85, faceHigh ) ), vFace.z * smoothstep( 0.0, 0.00008, faceRelief ) ) ) : vKind > 0.5 && vKind < 1.5 ? mix( vec3( 1.0 ), mix( vec3( 0.86, 0.74, 0.80 ), vec3( 1.01 ), smoothstep( 0.02, 0.34, faceHigh ) ), smoothstep( 0.0, 0.5, vFace.z ) ) : vec3( mix( mix( 0.94, 1.03, faceHigh ), mix( 0.6, 1.35, faceHigh ), step( vKind, 0.5 ) * max( 0.0, - vFace.z ) ) );`)
+	diffuseColor.rgb *= vKind > 2.5 ? vec3( mix( 1.0, mix( 0.62, 1.16, smoothstep( 0.2, 0.85, faceHigh ) ), vFace.z * smoothstep( 0.0, 0.00008, faceRelief ) ) ) : vKind > 0.5 && vKind < 1.5 ? mix( vec3( 1.0 ), mix( vec3( 0.86, 0.74, 0.80 ), vec3( 1.01 ), smoothstep( 0.02, 0.34, faceHigh ) ), smoothstep( 0.0, 0.5, vFace.z ) ) : vec3( mix( mix( 0.94, 1.03, faceHigh ), mix( 0.6, 1.35, faceHigh ), step( vKind, 0.5 ) * max( 0.0, - vFace.z ) ) );
+	if ( vKind > 0.5 && vKind < 1.5 ) diffuseColor.rgb *= ${v3(FACE.mauve)};
+	// her lips are black and wet, only her gums and cheeks are not
+	if ( vKind < 0.5 ) diffuseColor.rgb *= mix( ${v3(FACE.lips)}, vec3( 1.0 ), smoothstep( 0.07, 0.16, diffuseColor.r ) );`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = vKind > 2.5 ? mix( ${f(FACE.rough[0])}, ${f(FACE.rough[1])}, smoothstep( 0.35, 0.95, normalize( vFaceN ).y ) ) : mix( ${f(FACE.wet[0])}, ${f(FACE.wet[1])}, vFace.y ) + ( vKind > 0.5 && vKind < 1.5 ? 0.08 : 0.0 );
+	if ( vKind < 0.5 ) roughnessFactor = mix( roughnessFactor, ${f(FACE.drool[0])}, smoothstep( 0.1, 0.5, - vFace.z ) );
 	roughnessFactor = min( 1.0, pow( pow( roughnessFactor, 4.0 ) + 300.0 * faceBlur * faceBlur, 0.25 ) );`)
       // the slope was laid on the shape at rest: what it does there it does here, about the turned normal
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -230,7 +239,7 @@ function faceMaterial(texture, uniforms) {
 	reflectedLight.indirectDiffuse *= faceDeep;
 	reflectedLight.indirectSpecular *= faceDeep * faceDeep;
 	reflectedLight.directDiffuse *= min( 1.0, 1.25 * vFace.x );
-	reflectedLight.directSpecular *= min( 1.0, 1.25 * vFace.x ) * vFace.x;`);
+	reflectedLight.directSpecular *= mix( min( 1.0, 1.25 * vFace.x ) * vFace.x, ${f(FACE.drool[1])}, step( vKind, 0.5 ) * smoothstep( 0.1, 0.5, - vFace.z ) );`);
   };
   material.customProgramCacheKey = () => 'dogFace';
   return material;
