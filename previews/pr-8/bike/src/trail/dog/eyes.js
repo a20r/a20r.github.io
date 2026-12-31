@@ -14,7 +14,7 @@ export const EYE = {
   centre: 6.463,
   flat: 0.56,
   iris: 7,
-  pupil: 0.51, // of the iris, in soft light; through the cornea it looks a tenth wider
+  pupil: 0.465, // of the iris, in soft light; through the cornea it looks a tenth wider
   // linear colours
   gold: [0.212, 0.146, 0.094], // her iris is patches of these two,
   rust: [0.246, 0.127, 0.088],

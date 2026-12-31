@@ -42,8 +42,9 @@ export const STRANDS = {
   stir: [0.0012, 0.5],
   // and so many more than are drawn are put in order, so that a lens that comes a little nearer needs no new order
   spare: 0.04,
-  // the sheen of a coat at the gloss of black fur, as a share of what clean black dog fur was measured to give back: of the sun, of the sky
-  sheen: [0.13, 0.07],
+  // the sheen of a coat at the gloss of black fur, as a share of what clean black dog fur was measured to give back: of the sun, of the studio's lamps,
+  // of the sky over the woods, without which her shaded side has no hair to be seen
+  sheen: [0.13, 0.07, 0.36],
   // of the least sun the bike keeps in the canopy's shade she keeps this share: that is meant for a dark frame, and white hair would glow
   shaded: 0.7,
   // a strand wider than the first (px, from its middle to its rim) shows the hairs it stands for, all of them from the second on
@@ -421,7 +422,12 @@ vec3 strandLight( vec3 albedo, vec3 n, vec3 t, vec3 eye, vec3 world, float wet, 
 		vec3 back = eye - 2.0 * sR * t;
 		float rough = mix( dot( kind, vec3( 0.45, 0.7, 0.9 ) ), 0.25, smoothstep( 0.35, 0.9, wet ) );
 		vec3 seen = textureLod( uEnv, uEnvTurn * transformNormalByInverseViewMatrix( back, viewMatrix ), uEnvLook.x * rough * ( 2.0 - rough ) ).rgb * uEnvLook.y;
-		shine += seen * ( ${f(4 * 0.07 * STRANDS.sheen[1])} * wet * exp( min( 0.0, 6.0 * dot( n, back ) ) ) );
+		wet *= exp( min( 0.0, 6.0 * dot( n, back ) ) );
+#ifdef FOG_EXP2
+		shine += seen * ( ${f(4 * 0.07 * STRANDS.sheen[2])} * wet );
+#else
+		shine += seen * ( ${f(4 * 0.07 * STRANDS.sheen[1])} * wet );
+#endif
 	}
 	return albedo * RECIPROCAL_PI * sky + sun + shine;
 }
@@ -628,10 +634,11 @@ void main() {
 	float rim = 2.83 * thick * whole;
 	float lum = dot( colour, vec3( 0.3333 ) );
 	if ( ! coat ) {
-		// the hair of her cheeks is black at its base and tan further out: seen from ahead, along it, the black shows
+		// the hair of her cheeks is black at its base and tan further out: seen from ahead, along it or where the cheek turns away, the black shows
+		vec3 back = normalize( - view );
 		vec3 c = ( bind * vec3( 1.0, 1.0, bind.z < 0.0 ? - 1.0 : 1.0 ) - uEyeAt.xyz ) * ${f(1 / HEAD.unit)};
-		float cheek = smoothstep( - 0.07, 0.03, c.z ) * ( 1.0 - smoothstep( 0.32, 0.46, c.z ) ) * ( 1.0 - smoothstep( 0.22, 0.36, c.x ) ) * smoothstep( - 0.65, - 0.35, c.x ) * ( 1.0 - smoothstep( - 0.30, - 0.14, c.y ) );
-		colour *= 1.0 - cheek * ${f(STRANDS.cheek)} * smoothstep( 0.015, 0.05, lum ) * ( 1.0 - smoothstep( - 0.45, 0.15, dot( along, normalize( - view ) ) ) );
+		float cheek = smoothstep( - 0.07, 0.03, c.z ) * ( 1.0 - smoothstep( 0.48, 0.62, c.z ) ) * ( 1.0 - smoothstep( 0.22, 0.36, c.x ) ) * smoothstep( - 0.65, - 0.35, c.x ) * ( 1.0 - smoothstep( - 0.14, - 0.02, c.y ) );
+		colour *= 1.0 - cheek * ${f(STRANDS.cheek)} * smoothstep( 0.015, 0.05, lum ) * max( 1.0 - smoothstep( - 0.45, 0.15, dot( along, back ) ), 1.1 - 1.1 * smoothstep( 0.2, 0.5, dot( normalAt, back ) ) );
 	}
 	vStrandLock = vec4( own.x, rim, clamp( min( wid * ${f(5.66 / STRANDS.hair[0])}, rim * ${f(2 / STRANDS.hair[1])} ), ${f(STRANDS.hair[2])}, ${f(STRANDS.hair[3])} ),
 		mix( mix( ${f(STRANDS.mixed[0])}, ${f(STRANDS.mixed[1])}, smoothstep( 0.02, 0.1, lum ) ), ${f(STRANDS.mixed[2])}, smoothstep( 0.1, 0.42, lum ) ) );

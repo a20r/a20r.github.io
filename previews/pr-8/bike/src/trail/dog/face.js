@@ -15,8 +15,12 @@ export const FACE = {
   film: [0.2, 0.42], // the water that stands on her nose: how rough it lies, how much of it there is
   room: [0.3, 0.42], // what a surface that looks down and one that looks up mirror of the room round her: her own chest, the floor and her brow stand there
   flesh: [0.42, 0.10, 0.13], // how far light goes round in the tongue and the gums
-  shade: [[0.262, 0.138, 0.158], [0.350, 0.158, 0.185]], // the tongue behind the teeth, where the sky's light gets and the sun's does not; its side toward the open corner
+  shade: [[0.400, 0.250, 0.250], [0.420, 0.230, 0.240]], // the tongue behind the teeth, where the sky's light gets and the sun's does not; its side toward the open corner
   mauve: [1.0, 0.96, 1.24], // of the tongue's colour in the file: her pink leans to blue
+  crease: [0.42, 0.0045], // down the middle of her tongue: how dark, how wide (eye spacings, at rest)
+  wrinkle: [0.62, 0.42], // how dark her tongue's wrinkles are, and its dots
+  rim: [1.30, 1.22, 1.06], // of its colour at its smooth edge
+  grey: [0.55, 0.62], // where no light gets: how much of its colour it loses in its middle, how dark that is against its sides
   lips: [0.42, 0.40, 0.44], // of their colour in the file: wet black
   drool: [0.30, 0.9], // the lower lip's folds: how rough the water on them lies against the lips' own, how much of the light's glint reaches them
   root: [0.70, -0.405], // where the tongue's blade leaves the teeth, the jaw shut
@@ -75,7 +79,7 @@ const v3 = (a) => `vec3( ${a.map(f).join(', ')} )`;
 const VERTEX = /* glsl */ `
 attribute vec3 facePush;
 attribute vec3 faceAfter; // the normal once the move is made; normal is the one before it
-attribute vec4 faceKind; // share in the jaw, kind (0 lips and gums, 1 tongue, 2 teeth, 3 nose), how far out on the tongue's blade or how much of a frill the lower lip is, how wet
+attribute vec4 faceKind; // share in the jaw, kind (0 lips and gums, 1 tongue, 2 teeth, 3 nose), how far out on the tongue's blade or how much of a frill the lower lip is, how wet or how near the tongue's rim
 attribute vec2 faceLight; // how much of the light round her reaches it: mouth half open with the tongue in, wide open with it out
 uniform vec4 uJaw; // how far open (rad), the hinge, her smile
 uniform vec4 uTongue; // how far out, to her right, up (rad), how much light the opening lets in
@@ -83,6 +87,7 @@ varying vec3 vFaceAt;
 varying vec3 vFaceN;
 varying vec3 vFace; // light, wet, blade
 varying float vKind;
+varying vec3 vBlade; // on her tongue at rest: how far to a side, how far out along its blade, how near its rim
 vec2 faceRound( vec2 p, float a ) { float c = cos( a ), s = sin( a ); return vec2( c * p.x + s * p.y, c * p.y - s * p.x ); }
 vec3 facePlace;
 vec3 faceNormal;
@@ -124,6 +129,7 @@ void facePose() {
 	vFace = vec3( faceKind.y > 2.5 ? faceLight.x : mix( faceLight.x, faceLight.y, wide ) * uTongue.w, faceKind.w, faceKind.y < 0.5 && share > 0.5 ? - faceKind.z : tongue ? faceKind.z * ( 0.3 + 0.7 * much ) : faceKind.z );
 	faceTone = tongue ? mix( mix( ${v3(FACE.shade[0])}, ${v3(FACE.shade[1])}, smoothstep( 0.14, 0.26, - position.z ) * ( 1.0 - smoothstep( 0.48, 0.60, position.x ) ) ), color, much ) : color;
 	vKind = faceKind.y;
+	vBlade = vec3( position.z, faceKind.z, faceKind.w );
 }
 `;
 
@@ -134,6 +140,7 @@ varying vec3 vFaceAt;
 varying vec3 vFaceN;
 varying vec3 vFace;
 varying float vKind;
+varying vec3 vBlade;
 vec3 faceSlope;
 vec3 faceSmooth; // the normal without the pebbles: water lies over them
 float faceHigh;
@@ -169,6 +176,24 @@ void faceLook( vec3 tone ) {
 	faceHigh = tooth > 0.5 ? 1.0 : w.x * a.z + w.y * c.z + w.z * b.z;
 	faceFlesh = tooth > 0.5 ? 0.35 : clamp( ( tone.r - tone.g ) * 4.0, 0.0, 1.0 ) * ( 1.0 - nose );
 	faceFilm = nose * vFace.y * ${f(FACE.film[1])};
+}
+// her tongue's own marks: a crease down its middle, wrinkles that run from it outward and forward, dots where there are none
+vec3 faceTongue( vec3 tone ) {
+	float far = vBlade.y, side = vBlade.x, along = vFaceAt.x - vFaceAt.y;
+	vec2 at = vec2( side, along );
+	float blot = texture2D( uPebbles, at * 0.45 + 0.13 ).b;
+	float rim = smoothstep( 0.80, 0.97, max( vBlade.z, smoothstep( 0.88, 1.0, far ) ) ) * smoothstep( 0.1, 0.5, far );
+	float inner = smoothstep( - 0.1, 0.4, normalize( vFaceN ).y ) * ( 1.0 - rim ), dark = 1.0 - smoothstep( 0.10, 0.80, vFace.x );
+	float bend = side + 0.012 * ( texture2D( uPebbles, vec2( along * 0.6, 0.4 ) ).b - 0.6 );
+	float middle = exp( - bend * bend * ${f(1 / FACE.crease[1] ** 2)} ) + 0.35 * exp( - bend * bend * ${f(1 / (3.5 * FACE.crease[1]) ** 2)} );
+	tone *= 1.0 - ${f(FACE.crease[0])} * middle * inner * ( 1.0 - smoothstep( 0.72, 0.93, far ) );
+	float aside = abs( side ), smoother = smoothstep( 0.30, 0.75, blot );
+	float line = 1.0 - smoothstep( 0.10, 0.46, texture2D( uPebbles, vec2( ( along - 1.5 * aside ) * 5.4, ( aside + 0.4 * along ) * 1.4 + step( 0.0, side ) * 0.31 ) ).b );
+	float dots = smoothstep( 0.86, 0.97, texture2D( uPebbles, at * 2.5 + 0.37 ).b );
+	tone *= mix( vec3( 1.0 ), vec3( 0.52, 0.36, 0.44 ), inner * smoothstep( 0.05, 0.4, far ) * ( 1.0 - 0.7 * dark ) * ( ${f(FACE.wrinkle[0])} * line * mix( 0.35, 1.0, smoother ) + ${f(FACE.wrinkle[1])} * dots * ( 1.0 - smoother ) ) );
+	tone *= mix( 0.93, 1.05, blot ) * mix( vec3( 1.0 ), ${v3(FACE.rim)}, rim );
+	float deep = dark * ( 1.0 - smoothstep( 0.35, 0.95, max( vBlade.z, far * far ) ) );
+	return mix( tone, vec3( dot( tone, vec3( 0.34, 0.46, 0.20 ) ) ) * vec3( 1.06, 0.97, 1.02 ), ${f(FACE.grey[0])} * max( deep, 0.45 * dark ) ) * mix( 1.0, ${f(FACE.grey[1])}, deep );
 }
 `;
 
@@ -209,10 +234,10 @@ function faceMaterial(texture, uniforms) {
       .replace('#include <color_fragment>', `#include <color_fragment>
 	faceLook( diffuseColor.rgb );
 	diffuseColor.rgb *= vKind > 2.5 ? vec3( mix( 1.0, mix( 0.62, 1.16, smoothstep( 0.2, 0.85, faceHigh ) ), vFace.z * smoothstep( 0.0, 0.00008, faceRelief ) ) ) : vKind > 0.5 && vKind < 1.5 ? mix( vec3( 1.0 ), mix( vec3( 0.86, 0.74, 0.80 ), vec3( 1.01 ), smoothstep( 0.02, 0.34, faceHigh ) ), smoothstep( 0.0, 0.5, vFace.z ) ) : vec3( mix( mix( 0.94, 1.03, faceHigh ), mix( 0.6, 1.35, faceHigh ), step( vKind, 0.5 ) * max( 0.0, - vFace.z ) ) );
-	if ( vKind > 0.5 && vKind < 1.5 ) diffuseColor.rgb *= ${v3(FACE.mauve)};
+	if ( vKind > 0.5 && vKind < 1.5 ) diffuseColor.rgb = faceTongue( diffuseColor.rgb * ${v3(FACE.mauve)} );
 	// her lips are black and wet, only her gums and cheeks are not
 	if ( vKind < 0.5 ) diffuseColor.rgb *= mix( ${v3(FACE.lips)}, vec3( 1.0 ), smoothstep( 0.07, 0.16, diffuseColor.r ) );`)
-      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = vKind > 2.5 ? mix( ${f(FACE.rough[0])}, ${f(FACE.rough[1])}, smoothstep( 0.35, 0.95, normalize( vFaceN ).y ) ) : mix( ${f(FACE.wet[0])}, ${f(FACE.wet[1])}, vFace.y ) + ( vKind > 0.5 && vKind < 1.5 ? 0.08 : 0.0 );
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = vKind > 2.5 ? mix( ${f(FACE.rough[0])}, ${f(FACE.rough[1])}, smoothstep( 0.35, 0.95, normalize( vFaceN ).y ) ) : vKind > 0.5 && vKind < 1.5 ? 0.465 : mix( ${f(FACE.wet[0])}, ${f(FACE.wet[1])}, vFace.y );
 	if ( vKind < 0.5 ) roughnessFactor = mix( roughnessFactor, ${f(FACE.drool[0])}, smoothstep( 0.1, 0.5, - vFace.z ) );
 	roughnessFactor = min( 1.0, pow( pow( roughnessFactor, 4.0 ) + 300.0 * faceBlur * faceBlur, 0.25 ) );`)
       // the slope was laid on the shape at rest: what it does there it does here, about the turned normal
