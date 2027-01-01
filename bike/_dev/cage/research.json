@@ -1,0 +1,114 @@
+{
+ "summary": "The owner's cage is almost certainly a Velocity Bottle Trap in purple (Velocity USA, moulded polypropylene, 32 to 35 g by retailer listings, sold in 17 colours including Purple). I compared the maker's and retailers' product photos with the owner's side and rider-view crops: the Y profile, the web from the junction back to mid base, the small stop at the low end, the narrowing prong and the darker second copy of each arm all match. The product photos settle the open question: the two sides are joined over the top by ONE continuous band of roughly constant width (about 10 mm), with no gap and no tips. So the hoop that commit 046c051 added is topologically right. The cage is mirror-symmetric except for a raised italic \"Velocity\" wordmark on one half of the front band, which falls on the non-drive side for a cage mounted head-up on the down tube (consistent with no logo in the owner's drive-side photos).\n\nThe main errors left in the model are not in the hoop but in the base, head and foot. I rendered the current model with every other mesh hidden (one browser launch, six views, after waiting for another agent's browser to exit) and put it next to the product photos: the model has a 60 mm wide cradle trough along its whole length, no head arch, and a curved sector floor, while the real cage has a narrow slotted spine about 26 mm wide with large open windows on both sides, an arch-shaped head that joins both upper arms across the top end of the spine, and a flat T-shaped shelf with a straight front edge at the low end.\n\nNo true side view, rear view or dimension drawing of the product was found, so all millimetre values below come from proportions in three-quarter product photos scaled against the owner's fitted side photo. Nothing in this report came from memory (the memory index was empty). Possibly worth remembering, learned from this web research plus the owner's photos: the bottle cage on the bike is a purple Velocity Bottle Trap.\n\nFiles (all scratch, nothing in the repository was edited; git was used read-only: log, status, diff --stat):\n- Comparison sheets: /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/research/cmp_model_vs_velocity_1.png and /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/research/cmp_model_vs_velocity_2.png\n- Maker's purple image on grey: /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/research/vusa_purple_crop.png ; enlarged foot, junction with logo, head and slots: /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/research/velocity_purple_details.png\n- Other angles: /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/research/eirin_6_4.png , /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/research/eirin_contact2.png , front lineup with bottles (low resolution): /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/research/eirin7_x2.png\n- Raw downloads (reference only): /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/research/dl/\n- Cage-only render tool (bshot.mjs plus an \"only\": 1 option that hides every non-cage mesh): /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/bshot_iso.mjs with views /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/views_iso.json ; renders iso_prod34.png, iso_front.png, iso_foot.png, iso_axial.png, iso_side.png, iso_nds34.png in /tmp/claude-0/s/474607683141/scratchpad/work/cage-wrap/research/\n- The cage block in /home/user/a20r.github.io/bike/src/model/frame.js (lines 1000 to 1115) is identical to HEAD 046c051.",
+ "candidates": [
+  {
+   "name": "Velocity Bottle Trap, purple (Velocity USA part 100-xx, also listed as \"Velocity Bottle Cage Resin Pur\")",
+   "confidence": "high",
+   "why": "Product photos from the maker and three retailers show the same parts as the owner's side photo: a straight base spine, an upper arm arcing from the top end to a junction at the bottle's side, a leg from that junction down to a small shelf at the low end, a web from the junction back to mid spine, and a band that continues from the junction up and over the front. Seen from the pure side that band is edge-on and its end is cut at an angle, which is exactly the narrowing prong in the owner's photo, and the far half of the band explains the darker strip along the prong's edge. A small triangular window sits in the crotch between band and upper arm in the product photos, and the owner's 14x crop shows a dark spot at the same place. It is a one-piece matte moulded plastic cage, sold in purple, by a US brand whose page says it is a favourite among mountain bikers. The owner's cage reads lighter and greyer (median #8c7aac in the side photo against #a45db7 in the maker's studio image), which I attribute to outdoor light, dust or fading, not verified.",
+   "geometry": "Coordinates as in the model: x in mm along the tube from the boss midpoint, degrees round the bottle from the tube, drive side positive. Values are estimates from perspective photos scaled to the owner's fitted side photo.\n\nSymmetry: mirror-symmetric about the tube's vertical plane, except the wordmark.\n\nSpine (base): a straight bar about 26 mm wide (plus or minus 3), which is only about plus or minus 19 degrees of the bottle, with flat side walls. Depth is about 10 to 12 mm at mid length (the owner's side photo shows a 13 to 14 px band) and about 7 mm near the top end (9 px). The bottle-facing face has a recessed channel about 14 mm wide and about 4 mm deep holding four (possibly five) obround through-slots about 6 mm wide: a short one near x +32 (upper bolt), a second short one just below the web, a long one covering the lower bolt near x -32, and a short one near x -50. There is no cradle wall. Between the spine and the arms and legs there are large open windows on both sides.\n\nHead: at the top end both upper arms merge into one continuous arch across the spine (crown at 0 degrees, x about 66 to 72). The crown is about 20 mm tall along the tube and carries an oval raised pad about 28 by 12 mm on its bottle-facing face. Each arm is about 16 to 18 mm wide where it leaves the crown and about 13 to 14 mm wide at mid length.\n\nSide struts: on each side the upper arm and the leg form one continuous S-shaped band about 3.5 mm thick, lying on the bottle's cylinder, from the crown out to the junction at the bottle's widest point (x about -4, about 85 to 90 degrees) and on down to the end of the foot shelf.\n\nRing: at each junction a ring crosses the strut. Its front half is the hoop: one continuous band about 10 mm wide (9 to 11) that rises from the junctions to the front of the bottle (x about +28 at 180 degrees) with no gap, no tips and no visible flare. The owner's rider-view photo gives about 8 mm where the band is isolated near 150 to 165 degrees. Its back half is a web on each side from the junction to the spine's side wall, meeting the spine at about x +2 to +20, just below the upper slot. A triangular through-window about 5 by 8 mm sits in the crotch between hoop and upper arm at each junction, apex toward the low end.\n\nFoot: a flat plate perpendicular to the tube at the low end, about 7 to 8 mm thick along the tube (x about -73 to -65). Seen along the tube it is a T: a neck as wide as the spine, and a crossbar about 60 mm wide (55 to 66) and about 12 mm deep with a straight front edge that ends about 22 to 25 mm above the spine's bottle face (50 mm above the down tube axis in the owner's photo). The inside corners between neck and crossbar are round scallops of about 8 to 9 mm radius. The legs stand on the two ends of the crossbar. The plate supports only the rear part of the bottle's base. It is not a ring and not a curved lip.\n\nLogo: raised italic \"Velocity\" wordmark, letters about 6 mm tall, on the outer face of the front band on the viewer's left when the cage is seen from the front with the head up. On this bike that is the non-drive side, roughly 195 to 240 degrees, first letter nearest the non-drive junction, letter tops toward the top end. The other half of the band is plain.\n\nWall thickness: about 3.5 mm for all straps (the edge-on arm in the maker's image), which agrees with the model's 3.6 mm.",
+   "sources": [
+    "https://www.velocityusa.com/product/accessories/bottle-trap",
+    "https://velocityusa.com/products/bottle-trap.json",
+    "https://velomine.com/products/bottle-cage-velocity-resin-pur",
+    "https://www.incycle.com/products/velocity-bottle-trap-water-bottle-cage-blk",
+    "https://store-eirin-jp.com/en/products/velocity-bottle-trap",
+    "https://www.treefortbikes.com/Velocity-Bottle-Trap-Water-Bottle-Cage",
+    "https://www.utahtrikes.com/SEARCH-0:99999:038:720:0.search"
+   ]
+  },
+  {
+   "name": "Lezyne Matrix Team Cage, black and purple",
+   "confidence": "low",
+   "why": "It came up in the text search for purple composite cages, so I downloaded one retailer image and looked at it. It is a two-tone side-loading cage with a single open purple loop and a black hook, with no ring round the bottle, no web and no straight slotted spine. It does not match the owner's photos.",
+   "geometry": "Not the owner's cage. One open loop on one side and a hooked bottom, so it does not wrap the whole way round the bottle.",
+   "sources": [
+    "https://cambriabike.com/products/lezyne-matrix-team-water-bottle-cage-black-purple"
+   ]
+  },
+  {
+   "name": "Other purple plastic cages returned by the search (Bontrager Elite Recycled \"Purple Flip\", Blackburn Grid, Blackburn Clutch Comp side entry)",
+   "confidence": "low",
+   "why": "These appeared only as search result titles. I did not open their pages or images because the Velocity Bottle Trap already matched every feature of the owner's photos. They are listed only so that the main session knows they were not examined.",
+   "geometry": "Not examined.",
+   "sources": [
+    "https://www.wheelandsprocket.com/product/bontrager-elite-recycled-water-bottle-cage-400298-1.htm",
+    "https://www.evo.com/products/260235-blackburn-clutch-comp-side-entry-water-bottle-cage"
+   ]
+  }
+ ],
+ "differencesFromModel": [
+  {
+   "what": "How the two sides meet over the top. The model has one continuous hoop from stop to stop. The product has one continuous band across the front with no gap and no tips.",
+   "confidence": "high",
+   "change": "No change to the topology. Keep the single hoop strap."
+  },
+  {
+   "what": "Hoop width over the top. The model tapers the hoop from 13 mm at the sides to 7 mm at 180 degrees. The product band looks close to constant at about 10 mm, and the owner's rider-view photo gives about 8 mm near 150 to 165 degrees. The pointed tip in the side photo is explained by the band being seen edge-on with an angled end, not by a pinch.",
+   "confidence": "medium",
+   "change": "Replace the taper table with about [[0,17],[0.13,13],[0.25,12],[0.36,10.5],[0.5,9.5],[0.64,10.5],[0.75,12],[0.87,13],[1,17]]. Re-run clear.mjs afterwards because the wider top sits under the valve cap (5.2 mm clearance at full travel today)."
+  },
+  {
+   "what": "Base. The model's cradle is a trough whose walls reach 36 to 48 degrees on each side for the whole length (about 55 to 60 mm wide, see iso_axial.png and iso_prod34.png). The real base is a narrow straight spine about 26 mm wide with flat side walls and open windows between it and the arms and legs.",
+   "confidence": "high",
+   "change": "Replace the cradle strap and its wallTop curve with a box-section spine from x -73 to about +60, half width 13 mm (about plus or minus 19 degrees at the bottle surface), flat side walls. Depth about 10 to 11 mm at mid length reducing to about 7 mm at the top end, so the side view still shows the 13 to 14 px band (9 px near the top). The flat pad underneath can stay."
+  },
+  {
+   "what": "Head. The model's two upper arms start separately at [69, plus or minus 24] on the cradle corners. In the product both arms are one arch that crosses the top end of the spine.",
+   "confidence": "high",
+   "change": "Build the two upper arms as one strap from the non-drive junction over 0 degrees to the drive junction, with the crown at about x 66 to 72. Width about 20 mm at the crown, 16 to 18 mm where the arms leave it, 14 mm from a quarter of the way down. Optional: an oval pad about 28 by 12 mm, raised about 0.8 mm, on the bottle-facing face of the crown."
+  },
+  {
+   "what": "Bottom stop. The model has a curved stop band on each side at x -66 from 22 to 68 degrees plus an annular sector floor (inner radius 24 mm, plus or minus 45 degrees). The real stop is a flat T-shaped shelf with a straight front edge.",
+   "confidence": "medium",
+   "change": "Remove both stop bands and the sector floor. Add one flat plate perpendicular to the tube, x -73 to -65: a neck as wide as the spine rising from the spine, and a crossbar about 12 mm deep whose straight front edge is 50 mm above the down tube axis (yAxis minus 15 mm with the current yAxis), spanning between the two leg bottoms (about plus or minus 30 to 34 mm sideways). Round the inside corners between neck and crossbar with about 8 mm radius. The legs can stay where they are, since the foot width is only known to plus or minus 5 mm."
+  },
+  {
+   "what": "Web. The model's web runs from the junction to 30 degrees and lands on the cradle wall. With a narrow spine it would stop short. In the product the web joins the spine's side wall, and it looks about as wide as the hoop band (about 10 to 12 mm), while the owner's side photo was read as 16 to 19 mm.",
+   "confidence": "medium",
+   "change": "Extend each web by one control point to about [10.5, 18, 0.4] so that it reaches the spine's side wall. Leave the 18 mm width unless a re-check of the side photo supports narrowing it toward 12 to 14 mm. The width conflict is not resolved."
+  },
+  {
+   "what": "Bottle axis height and the 3 mm lift at the top of the hoop. A 26 mm spine cannot show a 15 mm band in the side view with the bottle axis at 65 mm above the tube axis, because the bottle would sit inside it. A spine about 10 to 11 mm deep puts the bottle axis about 3 mm higher, and then the hoop reaches the measured 109 mm tip height with no lift. The product photos show no flare at the front of the band.",
+   "confidence": "low",
+   "change": "Consistent option: set spine to about 0.0085 (yAxis rises by 3 mm) and set the lift at [28.5, 180] to about 0 to 0.4. To keep the fitted side view, convert every strap and rib control angle with cos(new) = cos(old) + 3/39. Computed examples, not rendered: 90 becomes 85.6, 58 becomes 52.6, 104 becomes 99.5, 142 becomes 135.3, 162 becomes about 153, and the arm start at 24 becomes about 8, which is the arch crown. Cheaper option: keep yAxis and all straps and only build the deeper narrow spine. That is acceptable only because the page draws no bottle."
+  },
+  {
+   "what": "Mounting slots. The model has a plain cradle floor with two button-head bolts. The real spine has a recessed channel with obround through-slots.",
+   "confidence": "medium",
+   "change": "Recess a channel about 14 mm wide and about 4 mm deep in the spine's bottle face from about x +45 to -60 and seat the two bolts at x plus or minus 32 on its floor. Optional dark obround insets or holes about 6 mm wide at roughly x +27 to +39, +8 to +20, -40 to -8 and -56 to -46. The slot count (four or five) and positions are estimates."
+  },
+  {
+   "what": "Triangular window at each junction. The product has a small through-window in the crotch between the hoop and the upper arm, and the owner's 14x side crop shows a dark spot there. The model has solid overlapping straps.",
+   "confidence": "medium",
+   "change": "Optional detail: a dark triangular inset or a real gap about 5 mm wide and 8 mm long at about x +2 to +9, 93 to 100 degrees on each side, apex toward the low end."
+  },
+  {
+   "what": "Wordmark. The product has a raised italic \"Velocity\" wordmark on the non-drive half of the front band. The model has none.",
+   "confidence": "medium",
+   "change": "Optional and for the main session to decide: a tone-on-tone raised wordmark drawn with the page's own text or decal tools on the hoop between about 195 and 240 degrees (strap parameter about 0.58 to 0.70), letters about 6 mm tall, first letter nearest the non-drive junction, tops toward the top end. Do not use a manufacturer image as a texture."
+  },
+  {
+   "what": "Ribs along the upper arms and legs. The model has them because the owner's side photo shows a bright ridge line. The product photos show mostly inner faces, so they neither confirm nor contradict the ribs.",
+   "confidence": "low",
+   "change": "No change."
+  },
+  {
+   "what": "Colour. The material mats.plasticPurple is 0x573b78 (in materials.js, outside the cage block). Median purple in the owner's side photo cage window is #8c7aac, and in the maker's studio image #a45db7. The model is darker than both.",
+   "confidence": "low",
+   "change": "No change proposed inside the cage block. If the main session revisits the shade, the owner's photo suggests a lighter, greyer lavender. Lighting differences were not corrected for."
+  }
+ ],
+ "notVerified": [
+  "I found no true side view, rear (tube-facing) view or dimension drawing of the Velocity Bottle Trap. Every millimetre value is an estimate from three-quarter product photos with strong perspective, scaled against the owner's fitted side photo.",
+  "The spine width (26 mm plus or minus 3), spine depth (7 to 12 mm), hoop width (9 to 11 mm), foot width (55 to 66 mm) and foot depth were not measured on a real part.",
+  "The slot count (four or five) and slot positions along the spine are read from two photos that disagree slightly. Which slots the bolts use is an assumption.",
+  "The proposal to raise the bottle axis by about 3 mm and remove the hoop's 3 mm lift is an inference from the band height in the side photo, the narrow spine and the 109 mm tip height. The converted angles were computed by hand and were not rendered or checked against the photo cameras.",
+  "No proposed change was applied or rendered, and clear.mjs was not re-run. The valve cap clearance with a wider hoop top is unknown.",
+  "The web width conflict (about 10 to 12 mm in product photos against 16 to 19 mm read from the owner's side photo) is unresolved.",
+  "The shape of the foot scallops comes from one enlarged maker image. The T-shape reading agrees with the owner's side photo but was not confirmed from a view along the tube.",
+  "Whether the ribs on the arms exist on the product was not confirmed, because the product photos do not show the arms' outer faces clearly.",
+  "The colour difference between the owner's cage and the maker's purple was not corrected for lighting. Fading or dust is a guess.",
+  "The Bontrager and Blackburn purple cages from the search results were not opened or compared. One review page (choosemybicycle.com) returned HTTP 404 and was not read.",
+  "The claim that the cage is made in the USA comes from retailer text (Velomine, Utah Trikes). The maker's page does not state the material, weight or dimensions."
+ ]
+}
