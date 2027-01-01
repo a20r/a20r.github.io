@@ -177,7 +177,7 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
     // the mat takes the ground's own step, and she stands on it
     mat.update(pace.beltX, pace.beltZ, dt);
     pace.world[13] += THICK;
-    dog.place(pace.world, dt, pace.state);
+    dog.place(pace.world, dt);
     clock += dt > 0 ? dt : 0;
     // her hair is thrown about on the course she runs, through air that stands still: at a gallop it streams as on the trail
     dog.breeze.update(dt, dog.pose, dog.gait.world, STILL_AIR, clock);

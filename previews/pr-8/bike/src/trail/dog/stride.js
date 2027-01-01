@@ -2,16 +2,15 @@
 // The curves are those measured on dogs (scapula, shoulder, elbow, carpus; hip, stifle, tarsus) fitted to the lengths of her bones, so that the
 // paw they carry stands still through the stance and rolls over its toes at the end of it. The gait lays its own stride over them and leg IK makes up what is left.
 
-export const HARMONICS = 5; // of a stride
-
 // A limb's own stride runs from 0, where its paw lands, over `duty`, where it lifts, to 1.
 // Per bone, from the root down: degrees from plumb, the lower end forward positive: the mean, then a cosine and a sine for each harmonic.
 // root: m its root rides over the ground; bounce: m the root rises and falls about that, how often a stride, the phase it is lowest at
 // (the root is where the blade turns on the ribs, or the hip)
+// glide: m that place goes along the ribs with the paw for each rad the blade turns: the blade is held by muscle alone, and that is worth a good part of a step
 export const CURVES = {
   walk: {
     fore: {
-      duty: 0.66, root: 0.29, bounce: [0.004, 2, 0.15],
+      duty: 0.66, root: 0.29, glide: 0, bounce: [0.004, 2, 0.15],
       bones: [
         [27.6, 9.5, 6.3, 1.2, -1.6, -1.1, -0.5, -0.4, -0.1, -0.2, 0.1], // scapula
         [-37.3, 20.4, 7.2, 9.7, -1, 3.9, -1.1, 1.7, -1.1, 0.4, -0.8], // upperArm
@@ -30,39 +29,59 @@ export const CURVES = {
   },
   trot: {
     fore: {
-      duty: 0.42, root: 0.285, bounce: [0.0045, 2, 0.2],
+      duty: 0.42, root: 0.2814, glide: 0, bounce: [0.0045, 2, 0.2],
       bones: [
-        [26.7, 11.8, -5.3, 0.6, 0.1, 0.3, 1.5, -1, 0.2, -0.8, 0.1], // scapula
-        [-39.7, 27.4, -5.2, 9.8, -9.1, -0.3, -0.1, 1.5, 0.7, 0.7, -0.3], // upperArm
-        [20.5, 21.1, -23.5, -7.1, 5.1, -0.8, 2.5, 2.8, -0.8, -0.1, -1.3], // forearm
-        [-1.9, 65.3, 14.9, -24.8, -19.7, 0.4, 1.1, -2.8, 3.1, 1, 0.8], // paw
+        [26.8, 10.4, -7.6, 0.6, 0.5, 1.4, 0.5, -0.2, 0.1, -0.4, -0.2], // scapula
+        [-40.7, 24.5, -10.9, 6.4, -7.1, 1.1, 0.7, 1, -0.4, 0.5, -0.4], // upperArm
+        [25.8, 16, -30.7, -7.9, 9.3, 0.9, 0.3, 1.3, -0.3, -0.1, -0.6], // forearm
+        [-1.4, 66.2, 9.7, -25.7, -12, 3.5, 2.1, -3.5, 1.4, 0.9, 0.6], // paw
       ],
     },
     hind: {
-      duty: 0.39, root: 0.238, bounce: [0.0055, 2, 0.2],
+      duty: 0.4, root: 0.232, bounce: [0.0055, 2, 0.2],
       bones: [
-        [23.9, 23.1, -13.9, -4.9, 1.3, 1.7, -0.3, 1.1, 1.7, -1.7, -0.5], // thigh
-        [-38, 31.9, -5.2, 7.9, -15.8, -1.7, 0.7, -0.3, 0.6, 1.4, -0.3], // shank
-        [9.1, 40.1, -14.1, -12.7, 3.9, -4.7, 2, 2, -0.5, 0.4, 0.1], // paw
+        [23.9, 21.9, -13.3, -5, 0.2, -0.1, -1.5, 1.1, 1.5, -1.3, -1], // thigh
+        [-41, 33.9, -5.7, 7.4, -15.7, -1.6, 0.8, -0.5, 0.3, 1.2, -0.1], // shank
+        [13, 43.3, -12.6, -9.5, 3.9, -3.2, 1.5, 1.7, 0.5, -0.2, 0], // paw
       ],
     },
   },
   gallop: {
     fore: {
-      duty: 0.21, root: 0.277, bounce: [0.017, 1, 0.12],
+      duty: 0.241, root: 0.2662, glide: 0.035, bounce: [0.011, 1, 0.97],
       bones: [
-        [34.1, 10.5, -17.3, 2.4, 0.7, 1.8, 0.6, 0.6, 1.5, 0.1, 0.2], // scapula
-        [-44.3, 27.1, -32.9, 1.4, -12.1, 5.5, -5.1, 2.7, -0.5, 0.7, -1.3], // upperArm
-        [32, 3.5, -42.2, 6.6, 9.8, 1.3, 0.8, -0.9, 0.8, 0.8, -1.3], // forearm
-        [-19.4, 53.2, -44.7, 3.8, 12.2, 1.9, 7.4, -0.8, 2, 0.4, 0.4], // paw
+        [32.3, 13.7, -19.5, 1.5, 1.9, 3.1, -0.6, -1, 1, 1.9, -1.4, 0.1, -0.3, 0.8, 1.4], // scapula
+        [-49.9, 32.7, -32.7, -0.2, -5.1, 5.5, -5.2, 3.2, -2.4, 2.9, 0.2, 0.1, -1.7, -0.4, -1.7], // upperArm
+        [38, 3, -47.6, 6.8, 7.2, 2.5, 2.2, -1.3, -0.7, 0.1, 0.6, 0.5, -1.2, -0.8, -0.4], // forearm
+        [-9.2, 52.6, -37.3, 1.2, 10.9, -1.2, 7.7, -1.6, -0.3, -0.3, -1.5, 0.1, 1.6, -1.3, 0.9], // paw
       ],
     },
     hind: {
-      duty: 0.21, root: 0.23, bounce: [0.02, 1, 0.12],
+      duty: 0.241, root: 0.2116, bounce: [0.0172, 1, 0.1],
       bones: [
-        [36.8, 12.8, -36.4, 9, 5.1, 3.2, 3.7, 0.6, 2.9, 0, 0.6], // thigh
-        [-41.1, 36.9, -29.4, 1.6, -15.6, 5.9, -2.3, 4.5, -0.1, 1.5, -1.6], // shank
-        [7.5, 32.1, -37.1, 1.5, 9.7, -0.3, 5, -2.8, 0.5, -1, -0.9], // paw
+        [39.3, 23.4, -35.2, 7.5, 4.1, 1.1, 5.9, 0, 2, -1.9, -2, 2.6, 1.9, -0.9, 1.1], // thigh
+        [-50.5, 43, -25.5, 5.6, -17.6, 3.9, -3.3, 5.8, -1.8, 1.8, 0.4, -0.1, -0.5, 0.7, -2.1], // shank
+        [-2, 41.8, -39.5, 1.1, 10.1, 3.3, 7.9, -2.3, -1, -1.6, -0.2, 1.4, 0.5, -0.7, -0.3], // paw
+      ],
+    },
+  },
+  // a quicker trot, 1.8 m/s and on: longer stances, the fore paws reach further ahead
+  quick: {
+    fore: {
+      duty: 0.44, root: 0.2743, glide: 0.04, bounce: [0.0031, 2, 0.2],
+      bones: [
+        [32.4, 14.2, -6.8, 0.4, -0.4, 2.2, 0.9, 0.3, -0.4, -0.1, -0.9, 0.2, 1.5, 0.1, -1.1], // scapula
+        [-42.7, 25.9, -9.6, 4.3, -7.7, 0.2, 1, 2, -0.8, -0.5, -1.3, 0.3, 1.1, 0.8, -0.9], // upperArm
+        [27.7, 16.2, -31.8, -8.7, 7.7, -0.9, 1.1, 1.8, 0.6, -1.2, -0.8, -0.2, 0.4, 0.1, 0.8], // forearm
+        [1.1, 55.4, 15.7, -21.8, -14.9, -0.8, 1.5, -0.4, 3.5, 1.5, -2, -1.1, -1.5, -0.2, 0.5], // paw
+      ],
+    },
+    hind: {
+      duty: 0.395, root: 0.2275, bounce: [0.0048, 2, 0.18],
+      bones: [
+        [28.3, 27.4, -10.6, -1.7, -1.5, -3.5, -3.2, 1.4, 3.7, 0.2, 0.4, 0.6, -0.4, -1, 0.4], // thigh
+        [-47.5, 31.8, 1.5, 10.5, -15.2, -1.2, -1.4, -0.4, 0, 1.4, 0, 0.4, -0.2, -0.1, -0.7], // shank
+        [3.1, 37.9, -8.7, -6.6, 3.2, -2.5, 2.1, 0.9, 0, -0.9, -0.3, 0.5, -0.5, 0.3, -0.3], // paw
       ],
     },
   },
@@ -108,11 +127,12 @@ export function limbTable(limb, lengths, rest, toe) {
     for (let j = 0; j < n; j++) {
       const c = limb.bones[j];
       let a = c[0];
-      for (let k = 1; k <= HARMONICS; k++) a += c[2 * k - 1] * Math.cos(TAU * k * p) + c[2 * k] * Math.sin(TAU * k * p);
+      for (let k = 1; 2 * k < c.length; k++) a += c[2 * k - 1] * Math.cos(TAU * k * p) + c[2 * k] * Math.sin(TAU * k * p);
       turn[j] = (a * Math.PI) / 180;
       x += lengths[j] * Math.sin(turn[j]);
       y -= lengths[j] * Math.cos(turn[j]);
     }
+    x += (limb.glide || 0) * (turn[0] - rest[0]);
     if (!path) return [x, y];
     heel[0] = rest[n - 1] - turn[n - 1];
     rollOver(heel, 0, toe, 0, rolled, 0);

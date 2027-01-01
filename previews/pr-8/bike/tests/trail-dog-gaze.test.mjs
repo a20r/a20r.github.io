@@ -79,6 +79,51 @@ test('no eye turns farther than it can, and a point behind her is given up for t
   assert.ok(Math.abs(sum / 2400) < 4, `with the point behind her she looks ${sum / 2400} degrees aside`);
 });
 
+test('what is out of their reach they go to the end of it for, on its side, and wait for her head to bring them there; only what stays out of it they give up', () => {
+  const gaze = createGaze(4);
+  for (let i = 0; i < 90; i++) gaze.step(H, seen(-8, 0), 'camera');
+  const at = [];
+  for (let i = 0; i < 60 * 5; i++) at.push(deg(gaze.step(H, seen(64, 0), 'camera'))[0]);
+  const wait = at.slice(15, 120), later = at.slice(240);
+  assert.ok(Math.min(...wait) > 0.8 * GAZE.most[0], `for a point 64 degrees to her right they are ${Math.min(...wait).toFixed(0)} degrees round`);
+  assert.ok(Math.max(...later.map(Math.abs)) < 12, `after ${GAZE.patience} s they look ahead: ${Math.max(...later.map(Math.abs)).toFixed(0)} degrees`);
+  // her head comes round: in its frame the point comes back, and they are on it all the way
+  for (let i = 0; i < 90; i++) gaze.step(H, seen(-8, 0), 'camera');
+  let off = 0;
+  for (let i = 0; i < 60; i++) {
+    const turn = 60 * Math.min(i / 30, 1), head = headed(turn, 0), [x] = deg(gaze.step(H, head.from(seen(70, 0)), 'camera', head.turn));
+    if (i > 24) off = Math.max(off, Math.abs(x + turn - 70));
+  }
+  assert.ok(off < 4, `as her head comes round they are ${off.toFixed(1)} degrees off it`);
+});
+
+test('after a point that runs away from them they jump again at once', () => {
+  const gaze = createGaze(9);
+  for (let i = 0; i < 90; i++) gaze.step(H, seen(-25, 0), 'camera');
+  let behind = 0;
+  for (let i = 1; i <= 30; i++) {
+    const at = -25 + 100 * i * H, [x] = deg(gaze.step(H, seen(at, 0), 'camera'));
+    if (i > 12) behind = Math.max(behind, at - x);
+  }
+  assert.ok(behind < 12, `a point that goes 100 degrees a second is ${behind.toFixed(1)} degrees ahead of them at the most`);
+});
+
+test('from a person who moves they do not look away; from one who keeps still they do now and then', (ctx) => {
+  const away = (speed) => {
+    const gaze = createGaze(6);
+    let n = 0, out = 0;
+    for (let i = 0; i < 60 * 180; i++) {
+      const at = speed ? 12 * Math.sin((speed / 12) * i * H) : 0, [x] = deg(gaze.step(H, seen(at, 0), 'camera'));
+      out = Math.abs(x - at) > 6.5 ? out + 1 : 0;
+      if (out === 9) n++;
+    }
+    return n;
+  };
+  const still = away(0), moves = away(14);
+  assert.ok(still >= 6 && moves === 0, `in three minutes they look away from a person ${still} times while he keeps still and ${moves} times while he moves`);
+  ctx.diagnostic(`in three minutes they look away from a person ${still} times while he keeps still and ${moves} times while he moves`);
+});
+
 test('she blinks about as often as a dog, mostly not all the way, and her lids and pupils stay in range', (ctx) => {
   const gaze = createGaze(11);
   const minutes = 30;

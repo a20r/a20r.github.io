@@ -126,7 +126,7 @@ test('under the gait her muscles show in her flesh and move her in every gait: h
   assert.equal(GAIT.body.use, 2, 'her muscles move her: use 1 only shows them');
   for (const [name, speed] of [['walk', 0.7], ['trot', 2.2], ['gallop', 7], ['gallop', 9]]) {
     const w = running(speed);
-    assert.deepEqual(Object.keys(w.gait), ['update', 'reset', 'world', 'feet', 'eye', 'tune', 'down', 'springs']);
+    assert.deepEqual(Object.keys(w.gait), ['update', 'reset', 'world', 'feet', 'eye', 'sight', 'tune', 'down', 'springs']);
     const most = new Float64Array(12);
     let slid = 0;
     for (let i = 0; i < 900; i++) {

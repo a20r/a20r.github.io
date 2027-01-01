@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
 import { createSkeleton, createPose, pointsFor, poseWorld } from '../src/trail/dog/skeleton.js';
 import { createGait } from '../src/trail/dog/gait.js';
+import { createGaze } from '../src/trail/dog/gaze.js';
 import { createPace, PACES } from '../src/app/studio-pace.js';
 import { createFiona, FIONA_SHOWN, PACES as OFFERED } from '../src/app/fiona.js';
 
@@ -71,7 +72,7 @@ test('studio dog: each pace of the control is a gait of the trail, and rest ends
   assert.equal(w.pace.set('canter'), 'rest', 'a pace it does not have changes nothing');
   w.run(4);
   assert.ok(['sit', 'stand'].includes(w.pace.state.mode), `at rest she is in a ${w.pace.state.mode}`);
-  for (const [name, lo, hi] of [['walk', 0.4, 1.0], ['trot', 1.3, 2.3], ['gallop', 6, 8]]) {
+  for (const [name, lo, hi] of [['walk', 0.4, 1.0], ['trot', 1.2, 1.5], ['gallop', 4.5, 5.5]]) {
     assert.equal(w.pace.set(name), name);
     w.run(8);
     assert.equal(w.pace.state.mode, name, `${name}: she is in a ${w.pace.state.mode} at ${w.pace.state.speed.toFixed(2)} m/s`);
@@ -309,7 +310,7 @@ test('studio dog: at a change of pace her legs swing through, and none snaps fro
   }
 });
 
-test('studio dog: at rest she looks at the lens, on whichever side it is, and running she looks where she runs', () => {
+test('studio dog: at rest she looks at the lens, on whichever side it is', () => {
   const side = (lens) => {
     const w = studio();
     for (let i = 0; i < 60 * 6; i++) w.frame(DT, lens);
@@ -325,17 +326,90 @@ test('studio dog: at rest she looks at the lens, on whichever side it is, and ru
   const right = side({ x: 2.5, y: 1.2, z: 4 });
   const left = side({ x: 2.5, y: 1.2, z: -4 });
   assert.ok(right > 0.02 && left < -0.02, `her nose points ${right.toFixed(3)} and ${left.toFixed(3)} m to the side of the lens`);
-  const w = studio();
-  w.pace.set('gallop');
-  w.run(6);
-  assert.notEqual(w.pace.state.lookAt, 'camera', 'at a gallop her eyes are the follower\'s');
+});
+
+// A lens so many degrees to her right, m from her and m over the floor.
+const lensAt = (deg, far = 2.4, up = 0.5) => ({ x: SPOT[0] + far * Math.cos((deg * Math.PI) / 180), y: up, z: SPOT[1] + far * Math.sin((deg * Math.PI) / 180) });
+
+test('studio dog: at a pace she looks where she runs, now and then at a lens that is before her, and never at a rider or a bike that are not there', (t) => {
+  for (const pace of ['walk', 'trot', 'gallop']) {
+    const share = (deg) => {
+      const sees = {}, lens = lensAt(deg, 4, 0.9);
+      let n = 0, up = 0;
+      for (const seed of [1, 2, 3]) {
+        const w = studio({ seed });
+        w.pace.set(pace);
+        for (let i = 0; i < 60 * 65; i++) {
+          w.frame(DT, lens);
+          if (i < 300) continue;
+          const st = w.pace.state;
+          sees[st.lookAt] = (sees[st.lookAt] || 0) + 1;
+          up += Math.atan2(st.look[1] - 0.36, Math.hypot(st.look[0] - st.x, st.look[2] - st.z));
+          n++;
+        }
+      }
+      for (const k of Object.keys(sees)) sees[k] /= n;
+      return { camera: 0, ...sees, up: (up / n) * (180 / Math.PI) };
+    };
+    const before = share(40), behind = share(150), said = `${pace}: ahead ${(100 * before.ahead).toFixed(0)} % of the time, at a lens before her ${(100 * before.camera).toFixed(0)} %, at one behind her ${(100 * behind.camera).toFixed(0)} %, ${before.up.toFixed(1)} deg up on average`;
+    for (const s of [before, behind]) assert.ok(!s.rider && !s.bike && s.ahead > 0.55, said);
+    assert.ok(before.camera > 0.02 && before.camera < 0.35 && behind.camera === 0 && Math.abs(before.up) < 4, said);
+    t.diagnostic(said);
+  }
+});
+
+test('studio dog: before a lens that keeps still something beside it takes her eye now and then, and a lens that moves has all of it', (t) => {
+  const share = (way) => {
+    let off = 0, n = 0;
+    for (const seed of [1, 2, 3]) {
+      const w = studio({ seed });
+      for (let i = 0; i < 60 * 125; i++) {
+        w.frame(DT, lensAt(way(i * DT)));
+        if (i < 300) continue;
+        if (w.pace.state.lookAt !== 'camera') off++;
+        n++;
+      }
+    }
+    return off / n;
+  };
+  const still = share(() => 20), moves = share((s) => 20 * Math.sin(0.5 * s)), said = `she looks beside a lens that keeps still ${(100 * still).toFixed(1)} % of the time, beside one that moves ${(100 * moves).toFixed(1)} %`;
+  assert.ok(still > 0.02 && still < 0.15 && moves < 0.005, said);
+  t.diagnostic(said);
+});
+
+test('studio dog: as the lens swings round her, her eyes are off after it first, and her head comes after them', (t) => {
+  const lates = [];
+  [[-30, 35], [40, -20], [0, 50], [10, -45], [-50, 10], [25, -40], [-10, 45], [50, -10]].forEach(([from, to], i) => {
+    const w = studio({ seed: 7 + i }), gaze = createGaze(7 + i);
+    // where her nose and her eyes point, in degrees to her right
+    const sees = (deg) => {
+      w.frame(DT, lensAt(deg));
+      const o = w.at('head', [0, 0, 0]), axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((a) => w.at('head', a).map((x, k) => x - o[k]));
+      const { look, lookAt } = w.gait.sight, to = o.map((x, k) => look[k] + w.pace.world[12 + k] - w.gait.world[12 + k] - x);
+      const [a, b] = gaze.step(DT, axes.map((e) => e[0] * to[0] + e[1] * to[1] + e[2] * to[2]), lookAt, [...axes[0], 0, ...axes[1], 0, ...axes[2], 0, ...o, 1]).gaze;
+      const way = [0, 2].map((k) => Math.cos(b) * Math.cos(a) * axes[0][k] + Math.sin(b) * axes[1][k] + Math.cos(b) * Math.sin(a) * axes[2][k]);
+      return [Math.atan2(axes[0][2], axes[0][0]), Math.atan2(way[1], way[0])].map((x) => (x * 180) / Math.PI);
+    };
+    let was;
+    for (let s = 0; s < 6; s += DT) was = sees(from);
+    const off = [0, 0];
+    for (let n = 1; n <= 90; n++) {
+      const u = Math.min(1, (n * DT) / 0.25), at = sees(from + (to - from) * u * u * (3 - 2 * u));
+      for (const k of [0, 1]) if (!off[k] && Math.sign(to - from) * (at[k] - was[k]) > 4) off[k] = n * DT;
+    }
+    assert.ok(off[0] && off[1], `from ${from} to ${to} degrees: ${off}`);
+    lates.push(Math.round(1000 * (off[0] - off[1])));
+  });
+  const said = `her head comes ${lates.join(', ')} ms after her eyes`;
+  assert.ok(Math.min(...lates) >= 30 && Math.max(...lates) <= 300, said);
+  t.diagnostic(said);
 });
 
 test('studio dog: the end of her course is not seen: she holds her place and her gallop through it', () => {
   const w = studio();
   w.pace.set('gallop');
   let wraps = 0, last = w.pace.bike.s, since = Infinity, step = 0;
-  w.run(300, () => {
+  w.run(420, () => {
     if (w.pace.bike.s < last) {
       wraps++;
       since = 0;
@@ -348,7 +422,7 @@ test('studio dog: the end of her course is not seen: she holds her place and her
     assert.ok(w.pace.bike.s >= w.pace.course.sMin && w.pace.bike.s <= w.pace.course.sMax);
     if (since > 60 && since < 600) assert.equal(w.pace.state.mode, 'gallop', `${(since * DT).toFixed(1)} s after the end of the course`);
   });
-  assert.ok(wraps >= 1, 'five minutes at a gallop reach the end of the course');
+  assert.ok(wraps >= 1, 'seven minutes at a gallop reach the end of the course');
   assert.ok(step < 0.2, `the ground never jumps: ${step.toFixed(3)} m in a frame at the most`);
 });
 

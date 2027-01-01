@@ -7,18 +7,21 @@ const DEG = Math.PI / 180;
 
 export const GAZE = {
   most: [21, 18], // degrees an eye turns in her head, across and up; to a point farther out it only leans
-  lost: [38, 50], // degrees off at which she takes a point up again, and at which she gives it up and looks ahead
+  lost: [38, 50], // degrees off at which she takes a point up again, and from which it is out of her eyes' reach
   leap: 15, // degrees a point moves within one frame for it to be another point
   // a jump of the eyes: s it takes and s more for each degree, the share of it at which it is fastest, how sharply
   jump: [0.0715, 0.0045, 0.4, 5.8],
-  // what moves they follow by turning so fast at the most (degrees per s), behind it by so many s; more than so many degrees behind they jump after it, a jump at the most every so many s
-  chase: { most: 24, lag: 0.07, slip: 2.6, again: 0.17 },
+  // what moves they follow by turning so fast at the most (degrees per s), behind it by so many s; more than so many degrees behind they jump after it
+  // again: s from one such jump to the next, so much less for each degree they are behind, and the least: after what runs away from them they jump at once
+  chase: { most: 24, lag: 0.07, slip: 2.6, again: [0.17, 0.006, 0.05] },
+  patience: 2.2, // s a point may lie out of their reach before they give it up: her head is on its way to it
   hold: [0.3, 1.2], // s they rest on one spot: the least, and the mean of what comes on top
   // the spots, in degrees from the point, across and up: on a person's face one eye, the other and the mouth; else anywhere about it
   face: [-1.6, 0.8, 1.6, 0.8, 0, -2.4],
   roam: [9, 4],
   // she looks away from a person now and then: s between two such looks and s one lasts, the least and the mean of the rest; degrees across, from and to, and up
-  aside: { every: [5, 9], last: [0.35, 0.5], across: [8, 14], up: [-4, 3] },
+  // still: degrees a second a person may move and still be left for a look away, and s he has to have kept to that
+  aside: { every: [5, 9], last: [0.35, 0.5], across: [8, 14], up: [-4, 3], still: [3, 2] },
   tremble: 0.08, // degrees: eyes are never quite still
   // s between two blinks, the least and the mean of the rest; the share that shuts the eye and how far the others go; s down, s shut, the fall of the
   // way up and all of it in s; the jump in degrees from which every other one goes with a blink
@@ -33,6 +36,7 @@ const GX = 0, GY = 1, EX = 2, EY = 3, JUMP = 4, TAKES = 5, OX = 6, OY = 7, HOLD 
 const CLOCK = 14, BROW_T = 15, BROW_A = 16, BROW_NEXT = 17, WIDE = 18, WX = 19, WY = 20, T = 21, BROW = 22;
 // the way they look and the way to the point a frame ago, on the axes of the world; s since the last jump after something that moves
 const SX = 23, SY = 24, SZ = 25, PX = 26, PY = 27, PZ = 28, CAUGHT = 29;
+const OUT = 30; // s the point has been out of their reach
 const LEVEL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
 // v within `most`: as it is for the first two thirds of it, then ever less of what is asked
@@ -43,7 +47,7 @@ function lean(v, most) {
 
 export function createGaze(seed = 1) {
   let rnd = lcg(seed);
-  const mem = new Float64Array(30);
+  const mem = new Float64Array(31);
   let what = null; // the kind of point she looks at
   let lost = false; // it lies too far behind her
   let fresh = true;
@@ -62,12 +66,13 @@ export function createGaze(seed = 1) {
 
   // the eyes set out from where they stand for the spot they now want
   function jump() {
-    mem[EX] = mem[GX] - mem[WX] - mem[OX];
-    mem[EY] = mem[GY] - mem[WY] - mem[OY];
-    const far = Math.hypot(mem[EX], mem[EY]);
+    // (only as far as they turn: the rest of the way is her head's)
+    mem[EX] = mem[GX] - lean(mem[WX] + mem[OX], GAZE.most[0]);
+    mem[EY] = mem[GY] - lean(mem[WY] + mem[OY], GAZE.most[1]);
     mem[JUMP] = 0;
-    mem[TAKES] = GAZE.jump[0] + GAZE.jump[1] * far;
-    if (far > GAZE.blink.turn && mem[SINCE] > 0.5 && rnd() < 0.5) blink();
+    mem[TAKES] = GAZE.jump[0] + GAZE.jump[1] * Math.hypot(mem[EX], mem[EY]);
+    // every other long way, her head's part of it counted, goes with a blink
+    if (Math.hypot(mem[WX] + mem[OX] - mem[GX], mem[WY] + mem[OY] - mem[GY]) > GAZE.blink.turn && mem[SINCE] > 0.5 && rnd() < 0.5) blink();
   }
 
   // Degrees across and up, in the frame of her head as `turn` has it, of a way in the world kept at `at`; in WX and WY.
@@ -108,7 +113,9 @@ export function createGaze(seed = 1) {
     const person = kind === 'camera' || kind === 'rider';
     const flat = Math.hypot(aim[0], aim[2]);
     const off = Math.hypot(Math.atan2(aim[2], aim[0]), Math.atan2(aim[1], flat)) / DEG;
-    const gone = off > GAZE.lost[lost ? 0 : 1] || !(off >= 0);
+    // what is out of their reach they wait for at the end of it, on that side: her head brings them there. Only what stays out of it is given up
+    mem[OUT] = off > GAZE.lost[lost ? 0 : 1] ? mem[OUT] + s : 0;
+    const gone = (mem[OUT] > 0 && (lost || fresh || mem[OUT] > GAZE.patience)) || !(off >= 0);
     // the way to the point in the world; to one that is lost it is the way ahead
     const ax = gone ? 1 : aim[0], ay = gone ? 0 : aim[1], az = gone ? 0 : aim[2];
     let dx = turn[0] * ax + turn[4] * ay + turn[8] * az, dy = turn[1] * ax + turn[5] * ay + turn[9] * az, dz = turn[2] * ax + turn[6] * ay + turn[10] * az;
@@ -116,25 +123,28 @@ export function createGaze(seed = 1) {
     dx *= long;
     dy *= long;
     dz *= long;
-    const other = kind !== what || gone !== lost || (!gone && apart(PX, dx, dy, dz) > GAZE.leap);
+    const went = fresh || gone ? 0 : apart(PX, dx, dy, dz);
+    const other = kind !== what || gone !== lost || went > GAZE.leap;
+    if (went > GAZE.aside.still[0] * s && mem[ASIDE] < GAZE.aside.still[1]) mem[ASIDE] = GAZE.aside.still[1];
     let slips = false;
     if (!fresh) {
       // where they look now, seen from the head as it has turned since
-      const x = mem[WX], y = mem[WY];
+      const x = lean(mem[WX], GAZE.most[0]), y = lean(mem[WY], GAZE.most[1]);
       ways(turn, SX);
-      mem[GX] += mem[WX] - x;
-      mem[GY] += mem[WY] - y;
+      mem[GX] += lean(mem[WX], GAZE.most[0]) - x;
+      mem[GY] += lean(mem[WY], GAZE.most[1]) - y;
       const c = GAZE.chase, far = apart(SX, dx, dy, dz);
       mem[CAUGHT] += s;
-      const by = other || gone ? 1 : Math.min(1 - Math.exp(-s / c.lag), (c.most * s) / Math.max(far, 1e-9));
-      slips = by < 1 && far * (1 - by) > c.slip && mem[CAUGHT] > c.again && mem[JUMP] >= mem[TAKES];
+      // (in a jump they are on their way to where it is by now)
+      const by = other || gone || mem[JUMP] < mem[TAKES] ? 1 : Math.min(1 - Math.exp(-s / c.lag), (c.most * s) / Math.max(far, 1e-9));
+      slips = by < 1 && far * (1 - by) > c.slip && mem[CAUGHT] > Math.max(c.again[2], c.again[0] - c.again[1] * far);
       const go = slips ? 1 : by;
       mem[SX] += (dx - mem[SX]) * go;
       mem[SY] += (dy - mem[SY]) * go;
       mem[SZ] += (dz - mem[SZ]) * go;
       const n = 1 / (Math.hypot(mem[SX], mem[SY], mem[SZ]) || 1);
       for (let k = SX; k <= SZ; k++) mem[k] *= n;
-      if (other || slips) mem[CAUGHT] = 0;
+      if (other || slips || mem[JUMP] < mem[TAKES]) mem[CAUGHT] = 0;
     } else {
       mem[SX] = dx;
       mem[SY] = dy;
@@ -172,10 +182,10 @@ export function createGaze(seed = 1) {
       const u = Math.min(1, mem[JUMP] / mem[TAKES]), k = GAZE.jump[3], c = GAZE.jump[2];
       left = u >= 1 ? 0 : 1 - (Math.tanh(k * (u - c)) + Math.tanh(k * c)) / (Math.tanh(k * (1 - c)) + Math.tanh(k * c));
     }
-    mem[GX] = wx + mem[OX] + mem[EX] * left;
-    mem[GY] = wy + mem[OY] + mem[EY] * left;
-    out.gaze[0] = (lean(mem[GX], GAZE.most[0]) + GAZE.tremble * Math.sin(mem[T] * 7.1)) * DEG;
-    out.gaze[1] = (lean(mem[GY], GAZE.most[1]) + GAZE.tremble * Math.sin(mem[T] * 5.3 + 1)) * DEG;
+    mem[GX] = lean(wx + mem[OX], GAZE.most[0]) + mem[EX] * left;
+    mem[GY] = lean(wy + mem[OY], GAZE.most[1]) + mem[EY] * left;
+    out.gaze[0] = (mem[GX] + GAZE.tremble * Math.sin(mem[T] * 7.1)) * DEG;
+    out.gaze[1] = (mem[GY] + GAZE.tremble * Math.sin(mem[T] * 5.3 + 1)) * DEG;
     out.near = lost ? 0 : Math.min(Math.atan(0.5 / Math.max(1, Math.hypot(flat, aim[1]))), 8 * DEG);
 
     // the lids: down in one go, up with a long end
