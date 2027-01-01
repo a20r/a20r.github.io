@@ -1,13 +1,14 @@
 // Owner: fiona wire. Fiona in the trail scene: her figure and her coat of strands, the follower that runs her behind the bike and the gait that
 // poses her each frame, her shadow and the shade under her, and what the cameras read of her.
 
-import { BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, SRGBColorSpace, Texture } from 'three';
+import { BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, NoColorSpace, SRGBColorSpace, Texture } from 'three';
 import { createSkeleton, createPose } from './dog/skeleton.js';
 import { figureSteps } from './dog/figure.js';
 import { ATLAS } from './dog/atlas.js';
 import { dressSteps } from './dog/dress.js';
+import { PELT } from './dog/pelt.js';
 import { createFollow } from './dog/follow.js';
-import { createGait, FOLLOW } from './dog/gait.js';
+import { SIZE, createSizedBreeze, createSizedGait, followTune, herSeconds } from './dog/size.js';
 import { createRiderShadow } from './bike-shadow.js';
 import { BUDGETS } from './tiers.js';
 
@@ -16,16 +17,16 @@ const SHARE = 0.6; // of her progress line: the figure and its outline
 const COAT = 0.25; // of her progress line: her strands; the follower's ground takes the rest
 const COAT_TRIES = 3; // loads of the baked coat before she keeps the painted one
 const COAT_WAIT = 5000; // ms after a failed load before the next
-// her trunk as spheres for the cameras to keep out of: bone, centre in the bone's space and radius, all in withers heights
-const BODY = [['pelvis', [-0.03, -0.2, 0], 0.47], ['chest', [0.24, -0.24, 0], 0.5]];
-const HEAD = 0.34; // withers heights, the sphere round the point between her eyes
+// her trunk and neck as spheres for the cameras to keep out of: bone, centre in the bone's space and radius, all in withers heights
+const BODY = [['pelvis', [-0.03, -0.2, 0], 0.47], ['chest', [0.24, -0.24, 0], 0.5], ['neck', [0.11, 0.13, 0], 0.2]];
+const HEAD = 0.29; // withers heights, the sphere round the point between her eyes
 const ROWS = 50; // rows of the follower's ground filled between two looks at the clock
 // the shade under her: half length and half width in body lengths, darkening with a shadow map and without one, m over the ground, m off the ground at which it is gone
 const SHADE = { along: 0.72, across: 0.38, core: 0.55, cast: 0.5, alone: 0.65, lift: 0.02, gone: 0.4, segments: 16 };
 // places in view.at
 const X = 0, Y = 1, Z = 2, HEADING = 3, S = 4, D = 5, SPEED = 6, SIDE = 7;
 
-// What the cameras read of her, filled every frame she is drawn: her trunk and head as spheres (x, y, z, r), a sphere round all of it, the point
+// What the cameras read of her, filled every frame she is drawn: her trunk, neck and head as spheres (x, y, z, r), a sphere round all of it, the point
 // between her eyes, and in `at` her middle on the ground (x, y, z), heading, s, d, speed and the side of the trail she is on (1 right, -1 left).
 export function createDogView() {
   return { shown: false, spheres: new Float64Array((BODY.length + 1) * 4), centre: new Float64Array(3), radius: 0, eye: new Float64Array(3), at: new Float64Array(8) };
@@ -69,10 +70,11 @@ function createShade(length) {
   return { mesh, geometry, material, along: SHADE.along * length, across: SHADE.across * length };
 }
 
-// The follower with the gait's strides. Its lanes past every trunk and stone are made here in one piece, and so is the drawn section of the wheel line,
-// which the ground's data makes for the whole course when her first row asks for it: 20 to 30 ms in the page, so the caller gives the page a frame after it.
-export function dogFollow({ course, scatter = null }) {
-  const follow = createFollow({ course, scatter, tune: FOLLOW });
+// The follower with the gait's strides, for a dog of her size. Its lanes past every trunk and stone are made here in one piece, and so is the drawn section
+// of the wheel line, which the ground's data makes for the whole course when her first row asks for it: 20 to 30 ms in the page, so the caller gives the
+// page a frame after it.
+export function dogFollow({ course, scatter = null, size = SIZE }) {
+  const follow = createFollow({ course, scatter, tune: followTune(size) });
   follow.prepare(1).next();
   return follow;
 }
@@ -93,25 +95,25 @@ async function flipsBitmaps() {
   }
 }
 
-// The baked coat of a tier: the image beside the dog modules (atlas.js names it), baked from reference photographs of the dog. It is fetched
-// and decoded away from the frame and handed to the figure when it is there, as a new value of a uniform both her programs have had from
-// their first compile: no program is made and nothing compiles. Until then, without the file and under node she wears the painted coat.
-// state: 'none' | 'loading' | 'ready' | 'failed'; ready: a promise of whether the baked coat is on her. url: another image, for a lab.
-// A load that fails leaves the state at 'none' and is tried again when she is next shown, a few times and not at once: a dropped
-// connection is not the end of her coat. After the last try the state is 'failed'.
-export function createDogCoat(figure, tier, { url = null } = {}) {
-  const size = ATLAS.size[tier] || ATLAS.size.desktop;
-  const coat = { state: 'none', size, texture: null, ready: null, load, release, dispose };
+// One of the pictures she wears, fetched and decoded away from the frame and handed on when it is there, as a new value of a uniform the programs have
+// had from their first compile: no program is made and nothing compiles. name: of the texture; file, size: the image beside the dog modules and its
+// texels a side; upside: its bottom row goes first to the graphics chip; colour: its colour space, or none for numbers as they stand; take: what wears
+// it, given the texture or null; without: what she looks like while it is not there; anisotropy: how many more taps a slanted view may take.
+// state: 'none' | 'loading' | 'ready' | 'failed'; ready: a promise of whether it is on her. A load that fails leaves the state at 'none' and is tried
+// again when she is next shown, a few times and not at once: a dropped connection is not the end of her coat. After the last try the state is 'failed'.
+// also: another picture that is asked for along with this one and waited for with it.
+function createPicture({ name, file, size, url = null, upside = false, colour = NoColorSpace, take, without, anisotropy = 4 }) {
+  const picture = { state: 'none', size, texture: null, ready: null, also: null, load, release, dispose };
   let image = null;
   let gone = false;
   let tries = 0;
   let after = 0;
 
-  // bottom row first on the GPU, as the layout counts v; straight alpha, since the alpha is the cover and the colour runs on under it
+  // straight alpha, since the alpha is a cover and the colour runs on under it
   function textureOf(source, flip) {
     const texture = new Texture(source);
-    texture.name = 'dogCoat';
-    texture.colorSpace = SRGBColorSpace;
+    texture.name = name;
+    texture.colorSpace = colour;
     texture.flipY = flip;
     texture.premultiplyAlpha = false;
     texture.wrapS = ClampToEdgeWrapping;
@@ -119,18 +121,18 @@ export function createDogCoat(figure, tier, { url = null } = {}) {
     texture.magFilter = LinearFilter;
     texture.minFilter = LinearMipmapLinearFilter;
     texture.generateMipmaps = true;
-    texture.anisotropy = 4;
+    texture.anisotropy = anisotropy;
     texture.needsUpdate = true;
     return texture;
   }
 
   async function fetched() {
-    const response = await fetch(url || new URL(`./dog/${ATLAS.file(size)}`, import.meta.url));
-    if (!response.ok) throw new Error(`${ATLAS.file(size)}: ${response.status}`);
+    const response = await fetch(url || new URL(`./dog/${file}`, import.meta.url));
+    if (!response.ok) throw new Error(`${file}: ${response.status}`);
     const blob = await response.blob();
     if (typeof createImageBitmap === 'function' && (await flipsBitmaps())) {
       // decoded off the main thread and already turned: the upload is one copy
-      image = await createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+      image = await createImageBitmap(blob, { ...(upside ? { imageOrientation: 'flipY' } : {}), premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
       return textureOf(image, false);
     }
     // an image element, decoded before it is used; the renderer turns it at the upload
@@ -143,62 +145,87 @@ export function createDogCoat(figure, tier, { url = null } = {}) {
       URL.revokeObjectURL(address);
     }
     image = element;
-    return textureOf(element, true);
+    return textureOf(element, upside);
   }
 
-  function load() {
-    if (coat.state !== 'none' || gone || typeof document === 'undefined' || typeof fetch !== 'function') return coat.ready;
-    if (tries >= COAT_TRIES || performance.now() < after) return coat.ready;
+  function own() {
+    if (picture.state !== 'none' || gone || typeof document === 'undefined' || typeof fetch !== 'function') return picture.ready;
+    if (tries >= COAT_TRIES || performance.now() < after) return picture.ready;
     tries++;
-    coat.state = 'loading';
-    coat.ready = fetched().then((texture) => {
+    picture.state = 'loading';
+    picture.ready = fetched().then((texture) => {
       const wide = image.width || image.naturalWidth;
       if (gone || wide !== size) {
         texture.dispose();
         if (image.close) image.close();
         image = null;
-        if (!gone) throw new Error(`${ATLAS.file(size)}: ${wide} texels wide, the layout wants ${size}`);
+        if (!gone) throw new Error(`${file}: ${wide} texels wide, the layout wants ${size}`);
         return false;
       }
-      coat.texture = texture;
-      coat.state = 'ready';
-      figure.setAtlas(texture);
+      picture.texture = texture;
+      picture.state = 'ready';
+      take(texture);
       return true;
     }).catch((error) => {
-      coat.state = tries < COAT_TRIES && !gone ? 'none' : 'failed';
+      picture.state = tries < COAT_TRIES && !gone ? 'none' : 'failed';
       after = performance.now() + COAT_WAIT;
-      console.warn('trail dog: the baked coat did not load, she wears the painted one', error);
+      console.warn(`trail dog: ${without}`, error);
       return false;
     });
-    return coat.ready;
+    return picture.ready;
+  }
+
+  function load() {
+    const other = picture.also ? picture.also.load() : null;
+    const mine = own();
+    return other && mine ? Promise.all([mine, other]).then(([done]) => done) : mine;
   }
 
   // Hands the renderer its copy back and keeps the decoded image: the texture is sent again at the next draw, as after a lost context.
   function release() {
-    if (coat.texture) coat.texture.dispose();
+    if (picture.texture) picture.texture.dispose();
   }
 
   function dispose() {
     gone = true;
-    figure.setAtlas(null);
-    if (coat.texture) coat.texture.dispose();
+    take(null);
+    if (picture.texture) picture.texture.dispose();
     if (image && image.close) image.close();
-    coat.texture = null;
+    picture.texture = null;
     image = null;
-    coat.state = 'none';
+    picture.state = 'none';
   }
 
-  return coat;
+  return picture;
+}
+
+// The baked coat of a tier: the image beside the dog modules (atlas.js names it), baked from reference photographs of the dog. Until it is there, without
+// the file and under node she wears the painted coat. url: another image, for a lab.
+export function createDogCoat(figure, tier, { url = null } = {}) {
+  const size = ATLAS.size[tier] || ATLAS.size.desktop;
+  return createPicture({
+    name: 'dogCoat', file: ATLAS.file(size), size, url, upside: true, colour: SRGBColorSpace, take: (texture) => figure.setAtlas(texture),
+    without: 'the baked coat did not load, she wears the painted one',
+  });
+}
+
+// The picture of her coat that lies over the front of her head (pelt.js), for a dog with a fitted head; until it is there each of her strands shows a
+// colour of its own. wear: what puts it on her (dress.js).
+export function createDogPelt(wear, tier, { url = null } = {}) {
+  const size = PELT.size[tier] || PELT.size.desktop;
+  // every fragment of her face asks this one, many deep: no more than trilinear, which shows the same
+  return createPicture({ name: 'dogPelt', file: PELT.file(size), size, url, anisotropy: 1, take: wear, without: 'the picture of her face did not load, her hairs keep their own colours' });
 }
 
 // Builds her in steps for the trail's pacer: yields her progress 0..1, returns the dog.
-// course, scatter: the trail's; tier: 'desktop' | 'phone' | 'low'; head: her fitted head (loadHead of strand-head.js), or null for the modelled one; budget: the triangles a whole frame may have, 0 for no limit: her strands take what the rest leaves; rooms: other numbers of strands than the tier's, [head, body]; view: createDogView(), which the cameras were given; follow: dogFollow(), made here if not given.
-export function* dogSteps({ course, scatter = null, tier = 'desktop', head = null, budget = BUDGETS[tier][1], rooms = null, view = createDogView(), follow = dogFollow({ course, scatter }) }) {
+// course, scatter: the trail's; tier: 'desktop' | 'phone' | 'low'; head: her fitted head (loadHead of strand-head.js), or null for the modelled one; budget: the triangles a whole frame may have, 0 for no limit: her strands take what the rest leaves; rooms: other numbers of strands than the tier's, [head, body]; view: createDogView(), which the cameras were given; follow: dogFollow(), made here if not given; size: m of the scene in one metre of hers (size.js), the same the follower was made with.
+export function* dogSteps({ course, scatter = null, tier = 'desktop', head = null, budget = BUDGETS[tier][1], rooms = null, view = createDogView(), size = SIZE, follow = dogFollow({ course, scatter, size }) }) {
   const skeleton = createSkeleton();
   // the low tier has no shadow map: no outline to cast with
   const casts = tier !== 'low';
   let figure = null;
   let coat = null;
+  let pelt = null;
   let dress = null;
   let made = false;
   try {
@@ -221,7 +248,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
     // the baked coat is asked for when she is first shown, not here: a dog that is built and never seen fetches and decodes nothing
     coat = createDogCoat(figure, tier);
     // her strands, on the figure just made and on its bones
-    const growing = dressSteps({ figure, tier, head, rooms, seed: course.seed });
+    const growing = dressSteps({ figure, tier, head, rooms, seed: course.seed, size });
     for (;;) {
       const step = growing.next();
       if (step.done) {
@@ -231,6 +258,8 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
       yield SHARE + COAT * step.value;
     }
     dress.strands.state.budget = budget;
+    // along with it the picture of her face
+    if (head) coat.also = pelt = createDogPelt(dress.wear, tier);
     yield SHARE + COAT;
     for (const done of follow.prepare(ROWS)) yield SHARE + COAT + (1 - SHARE - COAT) * (+done || 0);
     made = true;
@@ -239,24 +268,28 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
     if (!made) {
       if (dress) dress.dispose();
       if (coat) coat.dispose();
+      if (pelt) pelt.dispose();
       if (figure) figure.dispose();
     }
   }
-  const gait = createGait({ skeleton, surface: follow.surface, course, seed: course.seed });
+  // she moves and her hair swings in her own metres and seconds: what is read of both here is the scene's
+  const gait = createSizedGait({ skeleton, surface: follow.surface, course, seed: course.seed, size });
   const pose = createPose(skeleton);
-  const { strands, breeze } = dress;
+  const { strands } = dress;
+  const breeze = createSizedBreeze(dress.breeze, size);
+  const root = Math.sqrt(size);
   const shadow = figure.outline ? createRiderShadow({ outline: dress.outlined(figure.outline), skeleton: figure.skeleton, name: 'trail-dog-shadow' }) : null;
   const height = skeleton.dims.height;
-  const shade = createShade(skeleton.dims.length);
+  const shade = createShade(skeleton.dims.length * size);
   const state = follow.state;
   const avoid = follow.avoid;
   const group = figure.group;
   const bodyBone = BODY.map(([name]) => skeleton.index[name] * 4);
   const bodyAt = Float64Array.from(BODY.flatMap(([, p]) => p.map((v) => v * height)));
-  const chain = ['loin', 'chest'].map((name) => skeleton.index[name] * 4);
-  const offsets = Float64Array.from(['loin', 'chest'].flatMap((name) => skeleton.rest[name].offset));
-  for (let k = 0; k < BODY.length; k++) view.spheres[k * 4 + 3] = BODY[k][2] * height;
-  view.spheres[BODY.length * 4 + 3] = HEAD * height;
+  const chain = ['loin', 'chest', 'neck'].map((name) => skeleton.index[name] * 4);
+  const offsets = Float64Array.from(['loin', 'chest', 'neck'].flatMap((name) => skeleton.rest[name].offset));
+  for (let k = 0; k < BODY.length; k++) view.spheres[k * 4 + 3] = BODY[k][2] * height * size;
+  view.spheres[BODY.length * 4 + 3] = HEAD * height * size;
   // a point and a turn handed from step to step: numbers passed between functions would be boxed
   const mem = new Float64Array(10);
   const PX = 0, PY = 1, PZ = 2, QX = 3, QY = 4, QZ = 5, QW = 6, VX = 7, VY = 8, VZ = 9;
@@ -295,7 +328,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
     sp[k * 4 + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
   }
 
-  // Where she is in the world this frame, for the cameras: pelvis, loin and chest by hand from the pose, the head from the gait's eye point.
+  // Where she is in the world this frame, for the cameras: pelvis, loin, chest and neck by hand from the pose, the head from the gait's eye point.
   function seen() {
     const q = pose.q;
     const p = bodyBone[0];
@@ -314,9 +347,10 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
       mem[PY] = mem[VY];
       mem[PZ] = mem[VZ];
       turned(chain[k]);
+      if (k === 0) continue; // the loin has no sphere
+      reach(bodyAt, k * 3);
+      sphere(k);
     }
-    reach(bodyAt, 3);
-    sphere(1);
     const sp = view.spheres;
     const eye = gait.eye;
     const h = BODY.length * 4;
@@ -375,17 +409,20 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
     e[13] = state.ground + uy * SHADE.lift;
     e[14] = state.z + uz * SHADE.lift;
     shade.mesh.matrixWorldNeedsUpdate = true;
-    const up = Math.min(Math.max((state.y - state.ground) / SHADE.gone, 0), 1);
+    const up = Math.min(Math.max((state.y - state.ground) / (SHADE.gone * size), 0), 1);
     shade.material.opacity = (alone ? SHADE.alone : SHADE.cast) * (1 - up * up * (3 - 2 * up));
   }
 
-  // Sets her pose on everything that wears it. world: where the figure's space sits in the scene; h: s since the last one.
+  // Sets her pose on everything that wears it. world: where the figure's space sits in the scene, with her size in it as in gait.world; h: s since the
+  // last one.
   const look = new Float64Array(3);
   function place(world, h = 0) {
     figure.setPose(pose, world);
     // (her eyes and her head go by one point, the gait's, in the space of gait.world)
     for (let k = 0; k < 3; k++) look[k] = gait.sight.look[k] + world[12 + k] - gait.world[12 + k];
-    dress.pose(pose, h, look, gait.sight.lookAt);
+    dress.pose(pose, herSeconds(h, root), look, gait.sight.lookAt);
+    // a picture of her face whose load failed is asked for again while she is in view, after its wait
+    if (pelt !== null && pelt.state === 'none' && group.visible) pelt.load();
   }
 
   // One frame. dt: s of the sim; bike: { s, speed, phase, lean, air } of the drawn bike; camera: the place the picture was last taken from (x, y, z);
@@ -442,6 +479,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
     figure.release();
     dress.release();
     coat.release();
+    if (pelt) pelt.release();
     if (shadow) shadow.release();
     shade.geometry.dispose();
     shade.material.dispose();
@@ -453,6 +491,7 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
     // the strands stay on her: the same coat is sent again at the next entry, and so is the baked one
     dress.release();
     coat.release();
+    if (pelt) pelt.release();
     if (shadow) {
       if (shadow.group.parent) shadow.group.parent.remove(shadow.group);
       shadow.release();
@@ -467,11 +506,12 @@ export function* dogSteps({ course, scatter = null, tier = 'desktop', head = nul
     leave();
     dress.dispose();
     coat.dispose();
+    if (pelt) pelt.dispose();
     if (shadow) shadow.dispose();
   }
 
   const dog = {
-    group, shade: shade.mesh, shadow, dress, strands, breeze, coat, place, materials: [...figure.materials, ...dress.materials], view, state, follow, gait, pose, skeleton,
+    group, shade: shade.mesh, shadow, dress, strands, breeze, coat, pelt, place, materials: [...figure.materials, ...dress.materials], view, state, follow, gait, pose, skeleton, size,
     update, restart, frame, show, release, leave, dispose,
     figure, // studio: the studio poses her itself, on the spot (src/app/studio-dog.js)
     // whether the sun casts her outline this frame: without it the shade under her is darker

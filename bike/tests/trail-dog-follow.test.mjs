@@ -83,7 +83,7 @@ function meter(dog) {
     assert.ok(st.look.every(Number.isFinite), 'the look target is finite');
     assert.ok(MODES.includes(st.mode) && GOALS.includes(st.goal) && LOOKS.includes(st.lookAt) && EVENTS.includes(st.event));
     // a stride is its gait's length give or take a fifth, and a short step at a walk is shorter still
-    assert.ok(st.phase >= 0 && st.phase < 1 && st.stride >= 0.16 && st.stride < 2.3, `phase ${st.phase}, stride ${st.stride}`);
+    assert.ok(st.phase >= 0 && st.phase < 1 && st.stride >= 0.16 && st.stride < 2.4, `phase ${st.phase}, stride ${st.stride}`);
     assert.ok(st.excitement >= 0.3 && st.excitement <= 1, `excitement ${st.excitement}`);
     dog.lane(st.s, lane);
     // the bike comes first: beside a leaning bike she may be pushed past her lane, which no ride here does

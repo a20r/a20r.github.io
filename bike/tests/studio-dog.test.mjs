@@ -167,7 +167,7 @@ test('studio dog: her planted paws do not slide against the ground that moves un
 
 // Her legs from the elbow or the stifle by way of the wrist or the hock to the pad, and m from the middle of each piece to its skin.
 const LEGS = [['forearmL', 'frontPawL'], ['forearmR', 'frontPawR'], ['shankL', 'hindPawL'], ['shankR', 'hindPawR']];
-const THICK = [[0.0196, 0.0192], [0.0193, 0.0167]];
+const THICK = [[0.0178, 0.0148], [0.0148, 0.0129]];
 const between = (p1, q1, p2, q2) => {
   const d1 = q1.map((x, i) => x - p1[i]), d2 = q2.map((x, i) => x - p2[i]), r = p1.map((x, i) => x - p2[i]);
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = (x) => Math.min(Math.max(x, 0), 1);
@@ -513,6 +513,7 @@ test('studio dog: her driver allocates nothing per frame, and with the follower 
 // What studio-dog.js hands the switch, without a renderer: every call is noted.
 function fakeDog(calls) {
   return {
+    size: 1,
     point: { x: 0.8, y: 0.36, z: 0.8 },
     show: (on) => calls.push(`show ${on}`),
     update: (dt) => calls.push(`update ${dt}`),

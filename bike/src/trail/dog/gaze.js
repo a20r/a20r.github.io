@@ -6,7 +6,8 @@ import { lcg } from '../rng.js';
 const DEG = Math.PI / 180;
 
 export const GAZE = {
-  most: [21, 18], // degrees an eye turns in her head, across and up; to a point farther out it only leans
+  most: [18, 18], // degrees an eye turns in her head, across and down; to a point farther out it only leans. Farther across than this the ball would stand bare beside the iris
+  up: 22, // and up: her nose lies under the line of her sight, so that is where they work the most
   lost: [38, 50], // degrees off at which she takes a point up again, and from which it is out of her eyes' reach
   leap: 15, // degrees a point moves within one frame for it to be another point
   // a jump of the eyes: s it takes and s more for each degree, the share of it at which it is fastest, how sharply
@@ -24,8 +25,10 @@ export const GAZE = {
   aside: { every: [5, 9], last: [0.35, 0.5], across: [8, 14], up: [-4, 3], still: [3, 2] },
   tremble: 0.08, // degrees: eyes are never quite still
   // s between two blinks, the least and the mean of the rest; the share that shuts the eye and how far the others go; s down, s shut, the fall of the
-  // way up and all of it in s; the jump in degrees from which every other one goes with a blink
-  blink: { every: [0.45, 4.6], full: 0.34, part: [0.4, 0.8], down: 0.07, shut: 0.02, up: [0.055, 0.3], turn: 15 },
+  // way up and all of it in s; the jump in degrees from which each goes with a blink; the share that comes twice, and s from the one to the other
+  blink: { every: [0.45, 5.2], full: 0.34, part: [0.4, 0.8], down: 0.07, shut: 0.02, up: [0.07, 0.36], turn: 15, twice: [0.13, 0.42] },
+  // how much softer her lids lie for a person, and how far that comes and goes by itself: no look of hers is ever quite still
+  warm: [0.1, 0.05, 0.035],
   // of the iris: the pupil in soft light, how far it breathes, and how much wider it stands for a person; s it takes
   pupil: { wide: 0.5, breath: [0.02, 0.012], fond: 0.035, slow: 0.9 },
   // the inner end of her brow goes up, about five times a minute for a person: the mean s between two, for a person and else; s it stays; s up and down
@@ -45,6 +48,8 @@ function lean(v, most) {
   return a <= k ? v : Math.sign(v) * (k + (most - k) * (1 - Math.exp(-(a - k) / (most - k))));
 }
 
+const raise = (v) => lean(v, v > 0 ? GAZE.up : GAZE.most[1]);
+
 export function createGaze(seed = 1) {
   let rnd = lcg(seed);
   const mem = new Float64Array(31);
@@ -52,8 +57,8 @@ export function createGaze(seed = 1) {
   let lost = false; // it lies too far behind her
   let fresh = true;
   // gaze: radians from straight ahead in the frame of her head, to her right and up; near: radians each eye turns in for a point close by; blink: her
-  // right and her left lids, 0 open to 1 shut; pupil: of the iris; brow: 0 to 1
-  const out = { gaze: new Float64Array(2), near: 0, blink: new Float64Array(2), pupil: GAZE.pupil.wide, brow: 0 };
+  // right and her left lids, 0 open to 1 shut; pupil: of the iris; brow: 0 to 1; warm: how much softer than at rest she looks
+  const out = { gaze: new Float64Array(2), near: 0, blink: new Float64Array(2), pupil: GAZE.pupil.wide, brow: 0, warm: 0 };
 
   const some = (range) => range[0] - Math.log(1 - rnd()) * range[1];
   const from = (range) => range[0] + (range[1] - range[0]) * rnd();
@@ -61,18 +66,20 @@ export function createGaze(seed = 1) {
   function blink() {
     mem[SINCE] = 0;
     mem[FAR] = rnd() < GAZE.blink.full ? 1 : from(GAZE.blink.part);
-    mem[NEXT] = some(GAZE.blink.every);
+    // one draw says whether another follows at once and, if none does, when the next one is due
+    const b = GAZE.blink, q = (rnd() - b.twice[0]) / (1 - b.twice[0]);
+    mem[NEXT] = q < 0 ? b.twice[1] : b.every[0] - Math.log(1 - q) * b.every[1];
   }
 
   // the eyes set out from where they stand for the spot they now want
   function jump() {
     // (only as far as they turn: the rest of the way is her head's)
     mem[EX] = mem[GX] - lean(mem[WX] + mem[OX], GAZE.most[0]);
-    mem[EY] = mem[GY] - lean(mem[WY] + mem[OY], GAZE.most[1]);
+    mem[EY] = mem[GY] - raise(mem[WY] + mem[OY]);
     mem[JUMP] = 0;
     mem[TAKES] = GAZE.jump[0] + GAZE.jump[1] * Math.hypot(mem[EX], mem[EY]);
-    // every other long way, her head's part of it counted, goes with a blink
-    if (Math.hypot(mem[WX] + mem[OX] - mem[GX], mem[WY] + mem[OY] - mem[GY]) > GAZE.blink.turn && mem[SINCE] > 0.5 && rnd() < 0.5) blink();
+    // a long way, her head's part of it counted, goes with a blink
+    if (Math.hypot(mem[WX] + mem[OX] - mem[GX], mem[WY] + mem[OY] - mem[GY]) > GAZE.blink.turn && mem[SINCE] > 0.5) blink();
   }
 
   // Degrees across and up, in the frame of her head as `turn` has it, of a way in the world kept at `at`; in WX and WY.
@@ -129,10 +136,10 @@ export function createGaze(seed = 1) {
     let slips = false;
     if (!fresh) {
       // where they look now, seen from the head as it has turned since
-      const x = lean(mem[WX], GAZE.most[0]), y = lean(mem[WY], GAZE.most[1]);
+      const x = lean(mem[WX], GAZE.most[0]), y = raise(mem[WY]);
       ways(turn, SX);
       mem[GX] += lean(mem[WX], GAZE.most[0]) - x;
-      mem[GY] += lean(mem[WY], GAZE.most[1]) - y;
+      mem[GY] += raise(mem[WY]) - y;
       const c = GAZE.chase, far = apart(SX, dx, dy, dz);
       mem[CAUGHT] += s;
       // (in a jump they are on their way to where it is by now)
@@ -183,7 +190,7 @@ export function createGaze(seed = 1) {
       left = u >= 1 ? 0 : 1 - (Math.tanh(k * (u - c)) + Math.tanh(k * c)) / (Math.tanh(k * (1 - c)) + Math.tanh(k * c));
     }
     mem[GX] = lean(wx + mem[OX], GAZE.most[0]) + mem[EX] * left;
-    mem[GY] = lean(wy + mem[OY], GAZE.most[1]) + mem[EY] * left;
+    mem[GY] = raise(wy + mem[OY]) + mem[EY] * left;
     out.gaze[0] = (mem[GX] + GAZE.tremble * Math.sin(mem[T] * 7.1)) * DEG;
     out.gaze[1] = (mem[GY] + GAZE.tremble * Math.sin(mem[T] * 5.3 + 1)) * DEG;
     out.near = lost ? 0 : Math.min(Math.atan(0.5 / Math.max(1, Math.hypot(flat, aim[1]))), 8 * DEG);
@@ -200,6 +207,7 @@ export function createGaze(seed = 1) {
     const p = GAZE.pupil;
     mem[WIDE] += ((person && !lost ? 1 : 0) - mem[WIDE]) * (1 - Math.exp(-s / p.slow));
     out.pupil = p.wide + p.fond * mem[WIDE] + p.breath[0] * Math.sin(mem[T] * 1.9) + p.breath[1] * Math.sin(mem[T] * 3.7);
+    out.warm = GAZE.warm[0] * mem[WIDE] + GAZE.warm[1] * Math.sin(mem[T] * 0.83) + GAZE.warm[2] * Math.sin(mem[T] * 0.47 + 2);
 
     const w = GAZE.brow;
     mem[BROW_NEXT] -= s;

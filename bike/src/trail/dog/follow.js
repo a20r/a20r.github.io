@@ -25,7 +25,7 @@ export const TUNE = {
   ledge: 0.38, // round a step, inside the blocks along its lip
   deck: 0.14, // inside the edge of the bridge deck
   clear: 0.5, // between her and the bike
-  body: [0.3, 0.22, 0.11, 0.46], // from her middle to her nose and to her rump, half her width, the top of her head over the ground
+  body: [0.32, 0.22, 0.11, 0.46], // from her middle to her nose and to her rump, half her width, the top of her head over the ground
   bike: [[-0.95, 0.97, 0.04], [-0.62, -0.56, 0.1], [-0.4, 0.06, 0.18], [0.25, 0.55, 0.4]], // the bike in plan, [from, to, half width] from its middle: tyres, rear axle ends, cranks and pedals, bars
   tall: 0.9, // a leaning bike reaches this far to its low side per unit of sin(lean)
   accel: 6, // m/s^2, speeding up
@@ -50,6 +50,7 @@ export const TUNE = {
   yaw: [0.2, 0.2, 2.2], // she turns into a move across the trail as if she went this fast along it at the least; s of smoothing on that turn; she turns back as her line is less than one part in this of a second away
   gait: [0.25, 0.12, 1.3, 1.05, 3.2, 2.6], // walk from and down to, trot from and down to, gallop from and down to
   dwell: 0.18, // s in a moving gait at the least
+  stands: 0.14, // m ahead of her middle and behind it her paws stand
   sees: [1, 0.16, 0.3, 0.1, 0.5], // m/s^2 past which she slows hard; then she changes to a walk and to a trot this many s before she is down to it, so that each gait still gets its stride; s in which it is known that she slows, and that she no longer does
   falls: [0, 1, 0], // from and up to which share of a stride a gallop goes over into a trot, and m/s slower at which it does at any
   burst: 1.5, // short of the speed she wants by this much, she goes straight into a gallop
@@ -122,7 +123,6 @@ const FACE = 79; // m/s across the trail that she turns for
 const HAD = 80, UP = 81; // the speed the bike had before it slowed, and how far up to its rear wheel her place has come, 0 to 1
 const EBB = 82; // m/s^2 she slows down by, smoothed
 const SLOTS = 83;
-const STANDS = 0.14; // m ahead of her middle and behind it her paws stand
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 const smoothstep = (a, b, x) => {
@@ -1030,15 +1030,15 @@ export function createFollow({ course, scatter = null, seed = course.seed, tune 
     // (Not with the face of a step between the two: her paws take that one by one)
     if (!leaping) {
       let face = false;
-      for (let i = 0; i < faces.length; i++) if (faces[i] > mem[S] - STANDS && faces[i] <= mem[S] + STANDS) face = true;
+      for (let i = 0; i < faces.length; i++) if (faces[i] > mem[S] - T.stands && faces[i] <= mem[S] + T.stands) face = true;
       if (!face) {
         const gy = mem[GY], gd = mem[GD];
-        mem[AT] = mem[S] + STANDS;
+        mem[AT] = mem[S] + T.stands;
         read();
         const ahead = mem[GY];
-        mem[AT] = mem[S] - STANDS;
+        mem[AT] = mem[S] - T.stands;
         read();
-        mem[SLOPE] += (Math.atan((ahead - mem[GY]) / (2 * STANDS)) - mem[SLOPE]) * blend;
+        mem[SLOPE] += (Math.atan((ahead - mem[GY]) / (2 * T.stands)) - mem[SLOPE]) * blend;
         mem[AT] = mem[S];
         mem[GY] = gy;
         mem[GD] = gd;

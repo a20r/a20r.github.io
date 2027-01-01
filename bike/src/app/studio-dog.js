@@ -5,6 +5,7 @@ import { Vector3 } from 'three';
 import { dogSteps, createDogView } from '../trail/dog.js';
 import { loadHead } from '../trail/dog/strand-head.js';
 import { buildShapeSteps } from '../trail/dog/shape.js';
+import { SIZE } from '../trail/dog/size.js';
 import { createRiderShadow } from '../trail/bike-shadow.js';
 import { SEED } from '../trail/course-data.js';
 import { deviceTier } from '../trail/tiers.js';
@@ -20,7 +21,7 @@ const COAT_WAIT = 8000; // ms her baked coat is waited for before she shows in t
 const COMPILE_WAIT = 20000; // ms her shaders get before the first frame of her compiles what is left
 const FOLLOW_S = 0.4; // s, how slowly the point the orbit centres on goes after her face
 // the most strands of her head and body, where the tier's own numbers leave room for a forest: here a phone is held close to her face
-const ROOMS = { phone: [250000, 130000], low: [120000, 36000] };
+const ROOMS = { phone: [250000, 126500], low: [120000, 35300] };
 // so many frames slower than this on average (s) take that share of her strands off, never under so many; where that gains less than the last
 // share of the time, they come back
 const THIN = { frames: 24, slow: 1 / 45, keep: 0.6, least: 60000, gain: 0.08 };
@@ -31,18 +32,18 @@ const SPOT_ON = 0.6; // m from there within which she sits down where she has co
 
 // Settles her follower into the studio. With no bike to go round she keeps to her side and runs straight on: every turn is a swing round on the spot. And
 // she sits and walks near where she runs, not up at the bike's wheel: on the way from the one place to the other she would brake and step aside on the spot.
-// Nobody sees her fall behind here, so she makes up for it at her ease.
-export function settle(follow) {
+// Nobody sees her fall behind here, so she makes up for it at her ease. size: as for the driver.
+export function settle(follow, size = 1) {
   const { tune } = follow;
   follow.setSlot({ wander: false });
   tune.vary.side = [0.05, 8, tune.vary.side[2]];
   tune.vary.woods = 0.03;
-  tune.sit.back = tune.gap - AHEAD;
+  tune.sit.back = tune.gap - AHEAD * size;
   tune.sit.side = tune.side;
-  tune.sit.spot = [SPOT_ON, tune.sit.spot[1]];
-  tune.sit.leave = [0.2, 1.5 * SPOT_ON];
+  tune.sit.spot = [SPOT_ON * size, tune.sit.spot[1]];
+  tune.sit.leave = [0.2, 1.5 * SPOT_ON * size];
   tune.back = [tune.back[0], 0];
-  tune.hold = 1;
+  tune.hold = 1 / Math.sqrt(size);
   tune.accel = 4.5;
 }
 
@@ -120,12 +121,12 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms, false));
 export async function createStudioDog({ stage, tier = null, job = { cancelled: false }, onProgress = () => {} }) {
   const { renderer, scene, camera } = stage;
   const kind = deviceTier(typeof navigator === 'undefined' ? null : navigator, typeof window === 'undefined' ? null : window, tier);
-  const pace = createPace({ seed: SEED, at: SPOT });
-  settle(pace.follow);
+  const pace = createPace({ seed: SEED, at: SPOT, size: SIZE });
+  settle(pace.follow, SIZE);
   const head = await loadHead();
   if (job.cancelled) return null;
   // no forest to draw: here she wears all her strands
-  const dog = await inSlices(dogSteps({ course: pace.course, tier: kind, head, budget: 0, rooms: ROOMS[kind] || null, view: createDogView(), follow: pace.follow }), job, (done) => onProgress(BUILD * done));
+  const dog = await inSlices(dogSteps({ course: pace.course, tier: kind, head, budget: 0, rooms: ROOMS[kind] || null, view: createDogView(), size: SIZE, follow: pace.follow }), job, (done) => onProgress(BUILD * done));
   if (!dog) return null;
   // the studio's sun casts on every tier: where the trail's dog has no outline, hers is made here
   let outline = null;
@@ -139,8 +140,8 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   }
   const shadow = dog.shadow || outline;
   const group = dog.group;
-  const mat = createStudioMat({ at: SPOT });
-  const point = new Vector3(SPOT[0], dog.skeleton.dims.head[1], SPOT[1]);
+  const mat = createStudioMat({ at: SPOT, size: SIZE });
+  const point = new Vector3(SPOT[0], dog.skeleton.dims.head[1] * SIZE, SPOT[1]);
   let pass = null; // the renderer's own shadow pass while hers is in it
   let clock = 0;
   let gone = false;
@@ -244,7 +245,8 @@ export async function createStudioDog({ stage, tier = null, job = { cancelled: f
   onProgress(1);
 
   return {
-    group, tier: kind, point, show, update, release, dispose,
+    // size: m of the studio in one metre of hers
+    group, tier: kind, size: SIZE, point, show, update, release, dispose,
     // after a lost context came back: the renderer has a new shadow pass
     restored: () => watch(true),
     get shown() { return group.visible; },

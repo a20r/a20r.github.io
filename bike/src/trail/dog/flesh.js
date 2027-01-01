@@ -54,8 +54,8 @@ float dogSq( vec3 v ) { return dot( v, v ); }
 // Where the pose has carried a limb's skin over a form of the trunk, seen from her side, it is laid on that form: the inside of the limb
 // next to it, the outside a little over it. Skin that has not moved against the trunk keeps its shape, as does skin near the form's outline.
 vec3 dogRide( vec3 p, vec3 bind, mat4 m, vec3 c, vec3 r ) {
-	// a bone's matrix takes the bind pose to the world: the point goes to the world, then back to where the form was made
-	vec3 q = transpose( mat3( m ) ) * ( ( modelMatrix * vec4( p, 1.0 ) ).xyz - m[ 3 ].xyz );
+	// a bone's matrix takes the bind pose to the world, her size with it: the point goes to the world, then back to where the form was made
+	vec3 q = transpose( mat3( m ) ) * ( ( modelMatrix * vec4( p, 1.0 ) ).xyz - m[ 3 ].xyz ) / dogSq( m[ 0 ].xyz );
 	vec3 u = ( q - c ) / r;
 	float rho = dot( u.xy, u.xy );
 	if ( rho >= 1.0 ) return p;
@@ -98,7 +98,7 @@ export const FLESH_VERTEX = `
 	transformed = dogFlesh( transformed, position, objectNormal );
 	objectNormal = normalize( mix( objectNormal, dogLie, dogLaid ) );
 #ifndef FLAT_SHADED
-	vNormal = normalize( mix( vNormal, normalMatrix * dogLie, dogLaid ) );
+	vNormal = normalize( mix( vNormal, normalize( normalMatrix * dogLie ), dogLaid ) );
 #endif
 `;
 export const fleshUniform = () => ({ value: new Float32Array(12) });

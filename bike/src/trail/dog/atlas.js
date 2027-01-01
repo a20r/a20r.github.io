@@ -76,11 +76,13 @@ export const REGION = {
   sole: [0.012, -0.7], // the underside of a paw: below this height and facing down more than this
   tail: [-0.197, 0.245],
   belly: 0.7, // further round the trunk than this share of half a turn from the top of the back, the trunk belongs to the belly
-  hidden: 0.066, // further than this along the neck's line the body's skin lies inside the head and has no place
+  neck: 0.066, // further than this along the neck's line her neck is painted in code: the baked image was made for a shorter neck
+  hidden: 0.108, // and further than this the body's skin lies inside the head
   chest: 0.165, // in front of this x, and under the line from the neck joint to the head joint, the trunk belongs to the chest
   pole: 0.98, // a triangle that winds further than this share of half a turn holds the centre line and has no place
   hindLine: [[0.19, -0.13], [0.145, -0.118], [0.11, -0.14], [0.06, -0.15], [0, -0.145], [-0.05, -0.145]], // the middle of a hind leg by height
-  tailLine: [[-0.2, 0.288], [-0.26, 0.283], [-0.3, 0.289], [-0.34, 0.31], [-0.38, 0.335]], // the middle of the tail by x
+  tailLine: [[-0.2, 0.288], [-0.2678, 0.2823], [-0.313, 0.2891], [-0.3582, 0.3129], [-0.4034, 0.3411]], // the middle of the tail by x
+  tailAt: [-0.2904, 0.113], // where the tail's chart has its middle and its measure: it was made for a tail shorter by 1.13
 };
 
 // Everything that depends on the skeleton, worked out once.
@@ -163,7 +165,9 @@ export function chartOf(F, surface, x, y, z, nx, ny, nz, bare) {
     }
     // inside the head the body's skin runs on as a second skin of the same shape: it reads the head's charts, so that where it
     // shows through the head's it wears the same texels
-    if ((x - F.neck[0]) * F.neck[2] + (y - F.neck[1]) * F.neck[3] > R.hidden) return chartOf(F, 'head', x, y, z, nx, ny, nz, false);
+    const along = (x - F.neck[0]) * F.neck[2] + (y - F.neck[1]) * F.neck[3];
+    if (along > R.hidden) return chartOf(F, 'head', x, y, z, nx, ny, nz, false);
+    if (along > R.neck) return -1;
     if (x > R.chest && (x - F.neck[0]) * F.neck[3] - (y - F.neck[1]) * F.neck[2] > 0) return C.chest;
     return Math.abs(Math.atan2(z, y - WIND.trunk)) > R.belly * Math.PI ? C.belly : C.back;
   }
@@ -232,7 +236,7 @@ export function preOf(F, chart, x, y, z, turn, q) {
     q[2] = Math.hypot(zm, up) / 0.08 - 1;
   } else if (k === 9) {
     q[0] = windOf(F, chart, x, y, z) + 2 * turn;
-    q[1] = (x + 0.28) / 0.1;
+    q[1] = (x - REGION.tailAt[0]) / REGION.tailAt[1];
     q[2] = Math.hypot(z, y - tailY(x)) / 0.03 - 1;
   } else {
     const leg = k === 7 ? F.legF : F.legH;
@@ -634,7 +638,7 @@ export function atlasGlsl(F) {
     else if (k === 2 || k === 3) pre = `float up = ${k === 2 ? `b - ${g(WIND.head)}` : `${g(WIND.head)} - b`};\n\t\tq = vec3( atan( ${zm}, up ) / PI_, ( a - 0.08 ) / 0.1, length( vec2( ${zm}, up ) ) / 0.05 - 1.0 );`;
     else if (k === 4) pre = `q = vec3( atan( ${zm}, ${g(WIND.neck)} - a ) / PI_, b / 0.1, length( vec2( ${zm}, ${g(WIND.neck)} - a ) ) / 0.05 - 1.0 );`;
     else if (k === 5 || k === 6) pre = `float up = ${k === 5 ? `p.y - ${g(WIND.trunk)}` : `${g(WIND.trunk)} - p.y`};\n\t\tq = vec3( atan( ${zm}, up ) / PI_, p.x / 0.2, length( vec2( ${zm}, up ) ) / 0.08 - 1.0 );`;
-    else if (k === 9) pre = `float cy = p.y - dogLineT( p.x );\n\t\tq = vec3( atan( p.z, cy ) / PI_ + 2.0 * turn, ( p.x + 0.28 ) / 0.1, length( vec2( p.z, cy ) ) / 0.03 - 1.0 );`;
+    else if (k === 9) pre = `float cy = p.y - dogLineT( p.x );\n\t\tq = vec3( atan( p.z, cy ) / PI_ + 2.0 * turn, ( p.x - ${g(REGION.tailAt[0])} ) / ${g(REGION.tailAt[1])}, length( vec2( p.z, cy ) ) / 0.03 - 1.0 );`;
     else {
       const leg = k === 7 ? F.legF : F.legH;
       pre = `float cx = p.x - dogLine${k === 7 ? 'F' : 'H'}( p.y );\n\t\tq = vec3( atan( cx, ${zm} - ${g(leg.z)} ) / PI_ + 2.0 * turn, ( p.y - 0.09 ) / 0.1, length( vec2( cx, ${zm} - ${g(leg.z)} ) ) / 0.03 - 1.0 );`;

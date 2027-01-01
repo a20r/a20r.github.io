@@ -3,7 +3,7 @@
 // allocated per frame, the same inputs give the same run. The course runs along the studio's +X, as the bike stands.
 
 import { createFollow } from '../trail/dog/follow.js';
-import { FOLLOW } from '../trail/dog/gait.js';
+import { followTune } from '../trail/dog/size.js';
 import { lcg } from '../trail/rng.js';
 
 export const PACES = ['rest', 'walk', 'trot', 'gallop'];
@@ -22,7 +22,7 @@ const PASSING = { often: 0.3, round: 1.05, up: 0.6, ahead: [7, 0.25] };
 // At rest something beside the lens takes her eye now and then. calm: s the lens has to have stood still, and m it may move in a frame and still do; every, last: s from one
 // such look to the next and s it lasts, from and to; off: rad beside the lens, far: m from her, high: m up, from and to
 const BESIDE = { calm: [3, 0.002], every: [15, 40], last: [1, 3], off: [0.44, 0.87], far: [1.5, 3], high: [0, 0.6] };
-const EYE = 0.36; // m her eyes are over the floor, about
+const EYE = 0.36; // m of her own her eyes are over the floor, about
 const LONGEST = 0.25; // s, the longest frame taken as one, as the follower and the gait have it
 
 // A straight level course as far as the follower and the gait read one.
@@ -40,10 +40,12 @@ function straight(seed) {
 
 const level = () => 0;
 
-// seed: for her strides and her whims. at: where she stands in the studio, [x, z] on its floor.
-export function createPace({ seed = 1, at = [0, 0] } = {}) {
+// seed: for her strides and her whims. at: where she stands in the studio, [x, z] on its floor. size: m of the studio in one metre of hers (size.js), as
+// her gait has it: the paces below are those of a dog of size 1, and a larger one goes faster by the root.
+export function createPace({ seed = 1, at = [0, 0], size = 1 } = {}) {
   const course = straight(seed);
-  const follow = createFollow({ course, seed, tune: FOLLOW, ground: level });
+  const root = Math.sqrt(size);
+  const follow = createFollow({ course, seed, tune: followTune(size), ground: level });
   const state = follow.state;
   const bike = { s: FROM + START, speed: 0, phase: 'settling', lean: 0, air: false };
   const world = new Float64Array(16); // the figure in the studio this frame, column major
@@ -86,7 +88,7 @@ export function createPace({ seed = 1, at = [0, 0] } = {}) {
 
   // The point she looks at, in the course's own space: at rest the lens, with a look beside it now and then; at a pace what the follower says, which is not at anybody.
   function looks(camera) {
-    const to = state.lookAt, absent = to === 'rider' || to === 'bike', rests = pace === 0 && Math.abs(state.speed) < STILL;
+    const to = state.lookAt, absent = to === 'rider' || to === 'bike', rests = pace === 0 && Math.abs(state.speed) < STILL * root;
     if (to !== meant) {
       meant = to;
       passing = absent && rnd() < PASSING.often;
@@ -112,7 +114,7 @@ export function createPace({ seed = 1, at = [0, 0] } = {}) {
           mem[AZ] = far * Math.sin(at);
         }
         kind = mem[LEFT] > 0 ? 'aside' : 'camera';
-      } else if (passing && Math.abs(Math.atan2(dz, dx)) < PASSING.round && Math.atan2(camera.y - EYE, Math.sqrt(dx * dx + dz * dz)) < PASSING.up) kind = 'camera';
+      } else if (passing && Math.abs(Math.atan2(dz, dx)) < PASSING.round && Math.atan2(camera.y - EYE * size, Math.sqrt(dx * dx + dz * dz)) < PASSING.up) kind = 'camera';
       if (kind === 'camera') {
         x = dx;
         y = camera.y;
@@ -136,7 +138,7 @@ export function createPace({ seed = 1, at = [0, 0] } = {}) {
   function update(dt, gait, pose, camera = null) {
     const h = dt > 0 ? (dt < LONGEST ? dt : LONGEST) : 0;
     if (!placed) restart();
-    const goal = SPEED[pace];
+    const goal = SPEED[pace] * root;
     const v = mem[V];
     const next = v < goal ? Math.min(goal, v + GAIN * h) : Math.max(goal, v - LOSS * h);
     const step = 0.5 * (v + next) * h;
@@ -176,7 +178,7 @@ export function createPace({ seed = 1, at = [0, 0] } = {}) {
     },
     get pace() { return PACES[pace]; },
     // m/s the bike she follows is to reach
-    get speed() { return SPEED[pace]; },
+    get speed() { return SPEED[pace] * root; },
     // where she stands on the studio's floor
     place(x, z) {
       mem[PX] = x;

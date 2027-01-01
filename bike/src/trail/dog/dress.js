@@ -3,7 +3,7 @@
 
 import { createBreeze } from './fur.js';
 import { expressionSteps } from './expression.js';
-import { smileOf } from './face.js';
+import { jawOf, smileOf } from './face.js';
 import { growSteps, neckSteps } from './strand-coat.js';
 import { HEAD, bySize, castOutline, headSkin, mergeSteps, skinSteps } from './strand-head.js';
 import { STRANDS, strandSteps } from './strands.js';
@@ -20,13 +20,13 @@ function* within(a, b, steps) {
 }
 
 // In steps, yielding 0 to 1. figure: figureSteps, not drawn yet; head: what loadHead of strand-head.js resolved with; without it the modelled head
-// stays and grows hair like the rest of her; rooms: other numbers of strands than the tier's, [head, body].
-export function* dressSteps({ figure, tier = 'desktop', head = null, rooms = null, seed = 1 }) {
+// stays and grows hair like the rest of her; rooms: other numbers of strands than the tier's, [head, body]; size: m of the scene in one metre of hers.
+export function* dressSteps({ figure, tier = 'desktop', head = null, rooms = null, seed = 1, size = 1 }) {
   const { skeleton } = figure.source;
-  const breeze = createBreeze(skeleton);
+  const breeze = createBreeze(skeleton, size);
   const [most, grown] = rooms || [STRANDS.head[tier], STRANDS.coat[tier]];
   const room = [head ? Math.min(most, head.file.count) : 0, grown];
-  const strands = yield* within(0, 0.02, strandSteps({ figure, tier, rooms: room, motion: { ...breeze.uniforms, uDogAtlas: figure.atlas.uniform, uDogFlesh: figure.flesh } }));
+  const strands = yield* within(0, 0.02, strandSteps({ figure, tier, size, rooms: room, motion: { ...breeze.uniforms, uDogAtlas: figure.atlas.uniform, uDogFlesh: figure.flesh } }));
   const jaw = skeleton.index.jaw * 4 + 2;
   let skin = null;
   let skull = null; // the mesh of the fitted skin
@@ -35,11 +35,20 @@ export function* dressSteps({ figure, tier = 'desktop', head = null, rooms = nul
 
   // The parts of her face that a pose (skeleton.js createPose) moves; after figure.setPose. h, at, what: as for expression.js.
   function pose(out, h = 0, at = null, what = null) {
-    const open = Math.max(0, -2 * Math.asin(Math.min(1, Math.max(-1, out.q[jaw]))));
+    const asked = Math.max(0, -2 * Math.asin(Math.min(1, Math.max(-1, out.q[jaw]))));
+    // the modelled head, which stands in for the fitted one, opens its jaw as the pose has it
+    const asks = skin ? jawOf(asked) : asked;
+    const open = look ? look.jaw(asks, h) : asks; // it shuts no faster than her tongue gets in
+    if (open !== asked) figure.bones[skeleton.index.jaw].quaternion.set(0, 0, Math.sin(-0.5 * open), Math.cos(0.5 * open));
     const smile = smileOf(open);
     strands.uniforms.uMouth.value = smile;
     if (skull) skull.userData.smile(smile);
     if (look) look.pose(out, open, h, at, what);
+  }
+
+  // The picture of her coat over the front of her head (pelt.js) on all that wears it: its texture, or null to take it off.
+  function wear(texture) {
+    strands.wear(texture);
   }
 
   function release() {
@@ -64,8 +73,8 @@ export function* dressSteps({ figure, tier = 'desktop', head = null, rooms = nul
       yield* within(0.25, 0.4, strands.takeHead(file, meta));
       skull = headSkin(figure, skin);
       figure.group.add(skull);
-      // the jaw's share tells the lips apart
-      yield* within(0.4, 0.41, mergeSteps(skull.geometry, HEAD.merged.skin * HEAD.unit, ['skinWeight', 1, 3]));
+      // the jaw's share tells the lips apart, in steps fine enough that none close
+      yield* within(0.4, 0.41, mergeSteps(skull.geometry, HEAD.merged.skin * HEAD.unit, ['skinWeight', 1, 6], HEAD.at));
       bySize(skull, figure.bones[skeleton.index.head]);
       look = yield* within(0.41, 0.45, expressionSteps({ file, meta, figure, strands, seed }));
     }
@@ -81,7 +90,7 @@ export function* dressSteps({ figure, tier = 'desktop', head = null, rooms = nul
   }
 
   return {
-    strands, breeze, skin, skull, look, eyes: look ? look.eyes : null, pose, release, dispose,
+    strands, breeze, skin, skull, look, eyes: look ? look.eyes : null, pose, wear, release, dispose,
     materials: [strands.material, ...(look ? look.materials : [])],
     // an outline of shape.js, to cast her shadow with the head she wears
     outlined: (shape) => (skin ? castOutline(shape, skin) : shape),

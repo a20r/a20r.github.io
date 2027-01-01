@@ -3,7 +3,7 @@
 
 import { DataTexture, ExtrudeGeometry, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshStandardMaterial, RepeatWrapping, RGBAFormat, Shape, SRGBColorSpace, UnsignedByteType } from 'three';
 
-const SIZE = [1.3, 0.7]; // m along and across: a gallop at full stretch and a turn of her body stay on it
+const SHEET = [1.3, 0.7]; // m along and across for a dog of size 1: a gallop at full stretch and a turn of her body stay on it
 export const THICK = 0.006; // m, how far it lifts her off the floor
 const RIM = 0.018; // m of plain edge round the sheet that moves
 const CORNER = 0.05; // m
@@ -82,8 +82,8 @@ function sheet(length, width, height, corner) {
   return geometry;
 }
 
-// at: its middle on the studio's floor, [x, z].
-export function createStudioMat({ at = [0, 0] } = {}) {
+// at: its middle on the studio's floor, [x, z]; size: m of the studio in one metre of hers (trail/dog/size.js): a larger dog has a larger mat.
+export function createStudioMat({ at = [0, 0], size = 1 } = {}) {
   const map = surface();
   const smear = { value: map.offset.clone().set(0, 0) }; // in texture coordinates
   const rubber = new MeshStandardMaterial({ map, roughness: 0.92, metalness: 0 });
@@ -98,8 +98,9 @@ export function createStudioMat({ at = [0, 0] } = {}) {
   const edge = new MeshStandardMaterial({ color: 0x211d29, roughness: 0.85, metalness: 0 });
   const group = new Group();
   group.name = 'studio-mat';
-  const rim = new Mesh(sheet(SIZE[0], SIZE[1], THICK * 0.8, CORNER), edge);
-  const top = new Mesh(sheet(SIZE[0] - 2 * RIM, SIZE[1] - 2 * RIM, THICK, CORNER - RIM), rubber);
+  const long = SHEET[0] * size, wide = SHEET[1] * size;
+  const rim = new Mesh(sheet(long, wide, THICK * 0.8, CORNER), edge);
+  const top = new Mesh(sheet(long - 2 * RIM, wide - 2 * RIM, THICK, CORNER - RIM), rubber);
   for (const mesh of [rim, top]) {
     mesh.receiveShadow = true;
     mesh.position.set(at[0], 0, at[1]);
