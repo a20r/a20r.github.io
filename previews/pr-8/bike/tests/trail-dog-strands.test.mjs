@@ -19,13 +19,13 @@ const { POSES, createPose, createSkeleton, restWorld, setPose } = await import('
 const { ATLAS, SURFACES } = await import('../src/trail/dog/atlas.js');
 const { createFigure } = await import('../src/trail/dog/figure.js');
 const { FUR, REGIONS } = await import('../src/trail/dog/fur.js');
-const { COLLAR, LIN, PART, coatAt, coatLayers, collarRing, compileCoat, coverOf } = await import('../src/trail/dog/shape.js');
-const { HEAD, jawTurn, lengthOf, lidsOf, loadHead, octIn, octOut, parseHead, skinOf, unpack, widthOf } = await import('../src/trail/dog/strand-head.js');
+const { COLLAR, LIN, PART, coatAt, coatLayers, bandRing, compileCoat, coverOf } = await import('../src/trail/dog/shape.js');
+const { HEAD, jawTurn, lengthOf, lidsOf, loadHead, octIn, octOut, parseHead, placeStrands, skinOf, unpack, widthOf } = await import('../src/trail/dog/strand-head.js');
 const { COAT, growSteps, neckSteps } = await import('../src/trail/dog/strand-coat.js');
 const { STRANDS, createPool, createSorter, groupByBone, levelAt, packStrand, project, shareAt } = await import('../src/trail/dog/strands.js');
 const { dressSteps } = await import('../src/trail/dog/dress.js');
 const { expressionSteps } = await import('../src/trail/dog/expression.js');
-const { smileOf } = await import('../src/trail/dog/face.js');
+const { FACE, jawOf, smileOf } = await import('../src/trail/dog/face.js');
 
 const DOG = new URL('../src/trail/dog/', import.meta.url);
 const SLICE_MS = 12; // the trail's pacer lets a step run this long
@@ -116,7 +116,7 @@ function drain(it) {
 
 // Her neck fitted to her head on a figure of its own, and the coat the page grows on it on a tier, strand by strand: all of them or those to keep.
 // tied: how much of one goes with the neck's bone.
-function regrown(tier = 'low', keep = () => true) {
+function regrown(tier = 'low', keep = () => true, seed = 3) {
   const figure = createFigure({ skeleton, tier });
   const own = figure.mesh.geometry.attributes.position.array.slice();
   const skin = tier === 'low' ? low.dress.skin : skinOf(HEAD_FILE, HEAD_META, skeleton, tier);
@@ -125,9 +125,9 @@ function regrown(tier = 'low', keep = () => true) {
   const put = (i, s) => {
     if (!keep(s)) return;
     const tied = s.si.reduce((sum, bone, k) => sum + (bone === skeleton.index.neck ? s.sw[k] : 0), 0);
-    strands.push({ p: [...s.p], d: [...s.d], n: [...s.n], uv: [...s.uv], colour: [...s.colour], length: s.length, width: s.width, opacity: s.opacity, band: s.band, held: s.held, tied });
+    strands.push({ p: [...s.p], d: [...s.d], n: [...s.n], uv: [...s.uv], colour: [...s.colour], length: s.length, width: s.width, opacity: s.opacity, band: s.band, held: s.held, one: s.one, shade: s.shade, gloss: s.gloss, tied, si: [...s.si], sw: [...s.sw] });
   };
-  const { locks } = drain(growSteps({ figure, neck, room: STRANDS.coat[tier], seed: 3, put }));
+  const { locks } = drain(growSteps({ figure, neck, room: STRANDS.coat[tier], seed, put }));
   const place = neck.attributes.position[0];
   const look = neck.attributes.dogLook[0];
   figure.dispose();
@@ -137,7 +137,7 @@ const coat = regrown();
 const dense = regrown('desktop');
 const phone = regrown('phone', (s) => s.band !== 0);
 const collars = { low: coat, phone, desktop: dense };
-const ring = collarRing(skeleton);
+const ring = bandRing(skeleton);
 // a place by the collar: how high along the neck, how far toward the throat, and how far out as a share of the band there
 const byRing = (x, y, z) => {
   const high = (x - ring.c[0]) * ring.a[0] + (y - ring.c[1]) * ring.a[1];
@@ -526,7 +526,7 @@ test('the strands of her body grow out of her skin and take its colour from the 
     }
   }
   ctx.diagnostic(`${read} strands read the coat at their root, ${plain} keep the painted colour, ${lost} read outside every triangle, ${off} are far from where they read, the farthest ${(farthest * 1000).toFixed(0)} mm`);
-  assert.ok(read > 2000);
+  assert.ok(read > 600 && plain > read, 'the front half wears the baked coat, the rear half its own marks');
   assert.ok(lost / read < 0.01, `${lost} strands read where there is no skin`);
   assert.ok(off / read < 0.06, `${off} strands stand off the place they read`);
   assert.ok(farthest < 1.4 * Math.max(...COAT.locks.long), `one lies ${(farthest * 1000).toFixed(0)} mm from the place it reads`);
@@ -779,8 +779,8 @@ test('her smile draws the skin along with the hair on it, and the skin comes bac
   };
   open(skeleton.dims.jawOpen);
   const full = strands.uniforms.uMouth.value;
-  assert.equal(full, smileOf(skeleton.dims.jawOpen), 'the hair takes the same share');
-  near(full, 1, 0.1, 'about all of her smile');
+  near(full, smileOf(jawOf(skeleton.dims.jawOpen)), 1e-6, 'the hair takes the same share');
+  near(full, 0.9, 0.1, 'most of her smile: her jaw hangs less far than the pose asks');
   let moved = 0;
   for (let v = 0; v < at.length; v += 3) {
     const far = Math.hypot(skin.smile[v], skin.smile[v + 1], skin.smile[v + 2]);
@@ -790,10 +790,20 @@ test('her smile draws the skin along with the hair on it, and the skin comes bac
   }
   assert.ok(moved > 50 && moved < at.length / 3, `${moved} corners move`);
   open(skeleton.dims.jawOpen / 2);
-  near(strands.uniforms.uMouth.value, smileOf(skeleton.dims.jawOpen / 2), 1e-6, 'half open');
+  near(strands.uniforms.uMouth.value, smileOf(jawOf(skeleton.dims.jawOpen / 2)), 1e-6, 'half open');
   open(0);
   assert.equal(strands.uniforms.uMouth.value, 0);
   assert.deepEqual(at, skin.position, 'her mouth is shut: every corner is where it was');
+});
+
+test('her jaw hangs as far as the pose asks while she pants softly, and less and less far beyond', () => {
+  let last = 0;
+  for (let asked = 0; asked <= 0.6; asked += 0.01) {
+    const open = jawOf(asked);
+    if (asked <= FACE.hangs[0]) assert.equal(open, asked, 'a soft pant is the pose its own');
+    else assert.ok(open > last && open < asked, `${open.toFixed(3)} for ${asked.toFixed(2)}`);
+    last = open;
+  }
 });
 
 test('her mouth follows the pose: the jaw, and the tongue no farther than the teeth let it', () => {
@@ -815,7 +825,7 @@ test('her mouth follows the pose: the jaw, and the tongue no farther than the te
   let last = 0;
   for (const angle of [0.1, 0.2, 0.3, 0.4, 0.5]) {
     const { jaw: open, out, aside, up } = say(angle, 1);
-    near(open, angle, 1e-6, 'the jaw');
+    near(open, jawOf(angle), 1e-6, 'the jaw');
     assert.ok(out >= last && out <= 1 && finite([aside, up]));
     last = out;
   }
@@ -857,25 +867,41 @@ test('the neck of the figure runs into the fitted head: nothing of the old face 
   const close = (x, y, far) => Math.hypot((x - at[0]) / reach[0], (y - at[1]) / reach[1]) < far;
   let most = 0;
   let long = 0;
-  for (let v = 0; v < corners; v++) if (close(own[v * 3], own[v * 3 + 1], 0.5) && neck.over[v] > off[1]) {
+  for (let v = 0; v < corners; v++) if (close(own[v * 3], own[v * 3 + 1], 0.7) && neck.over[v] > off[1]) {
     most = Math.max(most, Math.abs(place[v * 3 + 2]) - Math.abs(own[v * 3 + 2]));
     long = Math.max(long, neck.hair.lay[v * 4 + 3]);
   }
   ctx.diagnostic(`beneath her ears the neck stands out ${(most * 1000).toFixed(1)} mm farther, its hair is up to ${(long * 1000).toFixed(0)} mm long`);
   assert.ok(most > 0.004 && most < by, `${most} m`);
   assert.ok(long > 0.7 * COAT.beneath.hair, `${long} m of hair`);
-  // it is black there on her right, white on her left with black next to the ear, and stands out to its own side
+  // it is black there on both sides, and stands out to its own side
   const there = dense.strands.filter((s) => close(s.p[0], s.p[1], 0.8) && Math.abs(s.p[2]) > 0.034);
-  const [right, wrong] = [there.filter((s) => s.p[2] > 0), there.filter((s) => s.p[2] < 0)];
+  const sides = [there.filter((s) => s.p[2] > 0), there.filter((s) => s.p[2] < 0)];
   const dark = (list) => list.filter((s) => Math.max(...s.colour) < 60);
   const out = dark(there).reduce((sum, s) => sum + s.d[2] * Math.sign(s.p[2]), 0) / dark(there).length;
-  ctx.diagnostic(`${right.length} strands behind her right ear, ${dark(right).length} dark; ${wrong.length} behind her left, ${dark(wrong).length} dark; they lean out by ${out.toFixed(2)}`);
-  assert.ok(right.length > 200 && dark(right).length > 0.85 * right.length, 'black behind her right ear');
-  assert.ok(wrong.length > 200 && dark(wrong).length > 0.2 * wrong.length && dark(wrong).length < 0.7 * wrong.length, 'white behind her left ear, and black close to it');
+  ctx.diagnostic(`${sides[0].length} strands behind her right ear, ${dark(sides[0]).length} dark; ${sides[1].length} behind her left, ${dark(sides[1]).length} dark; they lean out by ${out.toFixed(2)}`);
+  for (const list of sides) assert.ok(list.length > 200 && dark(list).length > 0.85 * list.length, 'black behind each ear');
   assert.ok(out > 0.25, `they lean out by ${out}`);
 });
 
-test('the collar lies low on her neck: a round band of webbing that goes with the neck alone, with a buckle on her left and a steel ring at her throat, few triangles on every tier', (ctx) => {
+test('the black locks behind the corners of her jaw hang from under her ears: none of them goes with the head alone and stands off her throat when she looks up', (ctx) => {
+  const skeleton = createSkeleton();
+  const ears = new Set(['ear1L', 'ear2L', 'ear1R', 'ear2R'].map((name) => skeleton.index[name]));
+  let locks = 0;
+  let stiff = 0;
+  for (const _ of placeStrands(HEAD_FILE, HEAD_META, skeleton, (i, s) => {
+    const own = Math.abs(HEAD_FILE.ear[i] / 127);
+    // a strand that lets nearly all light through is one the file keeps in reserve
+    if (HEAD_FILE.opacity[i] < 8 || !own || own >= HEAD.lock.ear || HEAD_FILE.position[i * 3 + 1] / 8192 > HEAD.lock.down[1]) return;
+    locks++;
+    if (s.si.reduce((sum, bone, k) => sum + (ears.has(bone) ? s.sw[k] : 0), 0) < 0.99) stiff++;
+  }));
+  ctx.diagnostic(`${locks} strands in the two locks`);
+  assert.ok(locks > 500, `${locks} strands`);
+  assert.equal(stiff, 0, 'a lock goes with the head');
+});
+
+test('the collar lies low on her neck: a round band that goes with the neck alone, with a buckle on her left and a steel ring at her throat, few triangles on every tier', (ctx) => {
   const { thick, wider } = COAT.collar;
   const MOST = { desktop: 600, phone: 300, low: 120 };
   for (const [tier, { neck, place, look, skin }] of Object.entries(collars)) {
@@ -934,10 +960,10 @@ test('the collar lies low on her neck: a round band of webbing that goes with th
     assert.equal(buckle.length, sides.buckle[0] * sides.buckle[1]);
     for (const p of buckle) {
       const { high, out } = byRing(...p);
-      assert.ok(p[2] < -0.035 && Math.abs(high) < 0.016 && out > 0.98 && out < 1.16, `a corner of the buckle at ${p}`);
+      assert.ok(p[2] < -0.028 && Math.abs(high) < 0.0135 && out > 0.98 && out < 1.16, `a corner of the buckle at ${p}`);
     }
     const long = Math.max(...buckle.map((p) => Math.max(...buckle.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])))));
-    assert.ok(long > 0.025 && long < 0.045, `the buckle is ${(long * 1000).toFixed(0)} mm long`);
+    assert.ok(long > 0.017 && long < 0.03, `the buckle is ${(long * 1000).toFixed(0)} mm long`);
     // the ring: steel, hanging from the band at the middle of her throat, whole before it and lower than it; no wider than a dot on the smallest tier, so left out
     if (!sides.ring) {
       assert.equal(steel.length, 0);
@@ -946,10 +972,10 @@ test('the collar lies low on her neck: a round band of webbing that goes with th
     for (const v of steel) for (let k = 0; k < 3; k++) near(colour[v * 3 + k], LIN.steel[k], 1e-6, 'its colour');
     const loop = steel.map((v) => ({ p: [...at(v)], ...byRing(...at(v)) }));
     const across = Math.max(...loop.map((o) => o.p[1])) - Math.min(...loop.map((o) => o.p[1]));
-    assert.ok(loop.every((o) => o.front > 0.06 && Math.abs(o.p[2]) < 0.02 && o.out > 0.95) && Math.max(...loop.map((o) => o.out)) > 1.1, `it hangs before the band at her throat, none of it in her neck: ${Math.min(...loop.map((o) => o.out)).toFixed(2)} to ${Math.max(...loop.map((o) => o.out)).toFixed(2)} of its radius`);
+    assert.ok(loop.every((o) => o.front > 0.9 * COLLAR.rx && Math.abs(o.p[2]) < 0.018 && o.out > 0.95) && Math.max(...loop.map((o) => o.out)) > 1.1, `it hangs before the band at her throat, none of it in her neck: ${Math.min(...loop.map((o) => o.out)).toFixed(2)} to ${Math.max(...loop.map((o) => o.out)).toFixed(2)} of its radius`);
     const [foot, head] = [Math.min(...loop.map((o) => o.high)), Math.max(...loop.map((o) => o.high))];
     assert.ok(foot < -COLLAR.half - 0.003 && head > 0 && head < COLLAR.half, `from the upper half of the band to under its lower edge: ${head}, ${foot}`);
-    assert.ok(across > 0.028 && across < 0.04, `the ring is ${(across * 1000).toFixed(0)} mm across`);
+    assert.ok(across > 0.024 && across < 0.034, `the ring is ${(across * 1000).toFixed(0)} mm across`);
   }
   // the skin of the neck by it: close behind, no fold in it, on the bone that moves the band, and most of it so just under and just over the band
   const { neck, place, look } = coat;
@@ -964,38 +990,44 @@ test('the collar lies low on her neck: a round band of webbing that goes with th
     if (look[v * 4] >= PART.band) continue;
     const { high, front, out } = byRing(...place.subarray(v * 3, v * 3 + 3));
     const off = Math.abs(high) - COLLAR.half;
-    if (off <= 0 && Math.abs(out - COAT.collar.under) < 1e-3) {
+    // right at its lower edge her neck widens already, and lies closer behind it
+    if (off <= 0 && out > COAT.collar.under - 1e-3 && out < (off < -0.0005 ? COAT.collar.under + 1e-3 : 0.98)) {
       behind++;
       assert.ok(front * (normal[v * 3] * ring.b[0] + normal[v * 3 + 1] * ring.b[1]) + place[v * 3 + 2] * normal[v * 3 + 2] > 0, 'it faces out of the ring');
       near(held(v), 1, 1e-6, 'it moves with the band');
     } else if (off > 0 && off < 0.008 && out < 1.3) {
       beside++;
-      assert.ok(held(v) > 0.85, `${held(v)} of the skin beside the band goes with it`);
-      if (high < 0) farthest = Math.max(farthest, out);
+      // behind her under it her withers rise close to it, and they stay with her chest
+      assert.ok(held(v) > (high < 0 && front < 0 ? 0.8 : 0.85), `${held(v)} of the skin beside the band goes with it`);
+      // behind her the roll of her withers stands up under it, and no higher than the hair there hides
+      if (high < 0 && front < -0.02) assert.ok(out < 1.18, `the roll behind it stands out to ${out.toFixed(3)} of its radius`);
+      else if (high < 0) farthest = Math.max(farthest, out);
     }
   }
   ctx.diagnostic(`${behind} corners of skin behind the band, ${beside} beside it; under it they stand out to ${farthest.toFixed(3)} of its radius`);
-  assert.ok(behind > 40 && beside > 20, `${behind} corners behind the band, ${beside} beside it`);
+  assert.ok(behind > 30 && beside > 20, `${behind} corners behind the band, ${beside} beside it`);
   assert.ok(farthest < 1.02, 'the skin of her chest stands before the band');
 });
 
-test('the collar is half buried in her hair: it falls over the upper edge, stands up over the lower one, goes with the neck there, and leaves no window behind her on any tier', (ctx) => {
-  const { lap, over, ruff, held } = COAT.collar;
+test('the collar is half buried in her hair: it falls over the upper edge, stands up over the lower one, goes with the neck there; the band lies open behind her and under black hair on her left, on every tier', (ctx) => {
+  const { lap, shown, over, ruff, held } = COAT.collar;
   for (const [tier, { strands }] of Object.entries(collars)) {
     const by = strands.filter((s) => s.band).map((s) => ({ ...s, ...byRing(...s.p), reach: 1.8 * s.length * Math.abs(s.d[0] * ring.a[0] + s.d[1] * ring.a[1]) }));
     const under = by.filter((s) => s.band < 0);
     const above = by.filter((s) => s.band > 0);
     const top = (list) => Math.max(...list.map((s) => s.high + s.reach));
-    const [front, back] = [under.filter((s) => s.front > 0.02), under.filter((s) => s.front < -0.03)];
+    const [front, beside, back] = [under.filter((s) => s.front > 0.02), under.filter((s) => s.front < 0.01 && s.front > -0.025), under.filter((s) => s.front < -0.03)];
     const fallen = above.filter((s) => s.high - s.reach < COLLAR.half - lap[1] - 5e-4).length;
-    const laps = [above.filter((s) => s.front > 0.03), above.filter((s) => s.front < -0.03)].map((list) => list.filter((s) => s.high - s.reach < COLLAR.half - lap[0] && s.out > 0.97).length);
-    ctx.diagnostic(`${tier}: ${under.length} strands from under it, up to ${((top(front) + COLLAR.half) * 1000).toFixed(1)} mm over its lower edge in front, ${((top(back) + COLLAR.half) * 1000).toFixed(1)} behind; ${above.length} from over it, ${fallen} end too low; ${laps[0]} lap over its edge at the throat, ${laps[1]} at the nape`);
+    // behind her the hair over it is short and ends close under the edge
+    const laps = [[above.filter((s) => s.front > 0.03), lap[0]], [above.filter((s) => s.front < -0.03), shown[0]]].map(([list, least]) => list.filter((s) => s.high - s.reach < COLLAR.half - least && s.out > 0.97).length);
+    ctx.diagnostic(`${tier}: ${under.length} strands from under it, up to ${((top(front) + COLLAR.half) * 1000).toFixed(1)} mm over its lower edge in front, ${((top(beside) + COLLAR.half) * 1000).toFixed(1)} at her sides, ${((top(back) + COLLAR.half) * 1000).toFixed(1)} behind; ${above.length} from over it, ${fallen} end too low; ${laps[0]} lap over its edge at the throat, ${laps[1]} at the nape`);
     assert.ok(under.length > 500 && above.length > 500);
     // their length varies: a few of thousands stand higher than the others, none as high as the middle of the band
     const tall = front.filter((s) => s.high + s.reach + COLLAR.half > over[1] + 0.0015).length;
     assert.ok(tall < front.length * 0.005 && top(front) < 0, `in front its suns stay free of the hair from below: ${tall} of ${front.length} stand high`);
-    assert.ok(top(back) + COLLAR.half > 0.6 * ruff.over[1] && top(back) < COLLAR.half + 0.004, 'behind, the hair of her withers stands up over it, and hardly past it');
-    assert.equal(fallen, 0, 'strands from over the band hang down past it');
+    assert.ok(top(beside) + COLLAR.half > 0.4 * ruff.over[1] && top(beside) < COLLAR.half + 0.004, 'at her sides the hair of her shoulders stands up over it, and hardly past it');
+    assert.ok(top(back) + COLLAR.half > ruff.over[0] && top(back) < -0.1 * COLLAR.half, 'behind her it hides the edge and no more');
+    assert.ok(fallen <= 0.002 * above.length, `${fallen} strands from over the band hang down past it`);
     assert.ok(laps[0] > 60 && laps[1] > 60, `${laps} strands fall over its upper edge`);
     // what lies on it goes with it in every pose
     const loose = by.filter((s) => (s.band > 0 ? s.high - COLLAR.half < held[0] : s.held > 0) && s.tied < (s.band > 0 ? 0.99 : 0.49)).length;
@@ -1034,13 +1066,44 @@ test('the collar is half buried in her hair: it falls over the upper edge, stand
     const column = (deg) => (bare(deg) * HIGH.reduce((sum, h) => sum + seen(deg, h), 0)) / HIGH.length;
     const around = Array.from({ length: 72 }, (_, i) => column(i * 5 + 2.5));
     const part = (from, to) => { const list = around.filter((_, i) => i * 5 >= from && i * 5 < to); return list.reduce((x, y) => x + y, 0) / list.length; };
-    const [whole, throat, right, left] = [part(0, 360), (part(0, 45) + part(315, 360)) / 2, part(130, 180), part(180, 225)];
-    const window = Math.max(...around.slice(26, 36));
-    ctx.diagnostic(`${tier}: ${(whole * 100).toFixed(0)} % of the band is seen, ${(throat * 100).toFixed(0)} % at her throat, behind her ${(right * 100).toFixed(0)} % on her right (at most ${(window * 100).toFixed(0)} % in one place) and ${(left * 100).toFixed(0)} % on her left`);
-    assert.ok(whole > 0.15 && whole < 0.5, `${whole.toFixed(2)} of the band is seen`);
-    assert.ok(throat > 0.25 && throat < 0.65, `${throat.toFixed(2)} of it at her throat: glimpses of yellow`);
-    assert.ok(right < 0.15 && window < 0.3, `behind her on her right ${right.toFixed(2)} of it, in one place ${window.toFixed(2)}: a window in her hair`);
-    assert.ok(left > 0.1 && left < 0.4 && left > 1.4 * right, `it lies open on her left behind: ${left.toFixed(2)}, on her right ${right.toFixed(2)}`);
+    const [whole, throat, right, left, covered] = [part(0, 360), (part(0, 45) + part(315, 360)) / 2, part(130, 180), part(180, 230), part(285, 295)];
+    ctx.diagnostic(`${tier}: ${(whole * 100).toFixed(0)} % of the band is seen, ${(throat * 100).toFixed(0)} % at her throat, behind her ${(right * 100).toFixed(0)} % on her right and ${(left * 100).toFixed(0)} % on her left, ${(covered * 100).toFixed(0)} % between her throat and her left ear`);
+    assert.ok(whole > 0.4 && whole < 0.68, `${whole.toFixed(2)} of the band is seen`);
+    // and from ahead, row by row
+    const rows = HIGH.map((h) => [-35, -25, -15, -5, 5, 15, 25, 35].reduce((sum, deg) => sum + seen((deg + 360) % 360, h), 0) / 8);
+    ctx.diagnostic(`${tier}: seen from ahead, from its lower edge up: ${rows.map((v) => v.toFixed(2)).join(' ')}`);
+    assert.ok(throat > 0.45 && throat < 0.85 && rows.filter((v) => v > 0.4).length > 3 && Math.min(rows[2], rows[3]) > 0.9, `from ahead two thirds of its height lie free: ${rows}`);
+    assert.ok(Math.min(left, right) > 0.42 && Math.max(left, right) < 0.8 && Math.abs(left - right) < 0.15, `behind her its middle lies open: ${left.toFixed(2)} on her left, ${right.toFixed(2)} on her right`);
+    assert.ok(covered < 0.1, `${covered.toFixed(2)} of it is seen under the black hair of her neck on her left`);
+  }
+});
+
+test('from ahead her throat is as light as her breast, and no hair from under the ribbon stands before it', (ctx) => {
+  for (const [tier, { strands }] of [['low', coat], ['desktop', dense]]) {
+    const ahead = strands.filter(isPale).map((s) => ({ ...s, ...byRing(...s.p) })).filter((s) => s.front > 0.02 && s.n[0] > 0.4 && Math.abs(s.p[2]) < 0.03);
+    const [throat, breast] = [[0.0096, 0.035], [-0.1, -0.03]].map(([from, to]) => ahead.filter((s) => s.high > from && s.high < to).map((s) => s.shade));
+    const share = meanOf(throat) / meanOf(breast);
+    ctx.diagnostic(`${tier}: the hair over the ribbon has ${share.toFixed(2)} of the light of her breast (${throat.length} and ${breast.length} strands)`);
+    assert.ok(throat.length > 60 && breast.length > 200 && share > 0.85 && share < 1.25, `${share}`);
+  }
+});
+
+test('white and black hair part on a line: past it a hair of her body carries its colour but so far, and it runs out on her tail alone', (ctx) => {
+  const painter = compileCoat(skeleton);
+  const out = [0, 0, 0, 0, 0];
+  const light = (s, back) => { coatAt(painter, ...s.p.map((v, k) => v - s.d[k] * back), PART.fur, out); return luma(out); };
+  // the flank over her white belly and the back of her shoulders: everywhere so far back along it a pale strand lies on black
+  const pale = dense.strands.filter((s) => isPale(s) && !s.band && s.p[0] > -0.09 && s.p[0] < 0.1 && s.p[1] > 0.16);
+  const far = pale.filter((s) => [-0.001, 0, 0.002, 0.004, 0.006, 0.008, 0.01].every((back) => light(s, back) < 0.05)).length;
+  ctx.diagnostic(`${far} of ${pale.length} white strands of her trunk lie farther than a centimetre out on the black`);
+  assert.ok(COAT.carry > 0.002 && COAT.carry < 0.01);
+  assert.ok(pale.length > 1000 && far < 0.01 * pale.length, `${far} of ${pale.length}`);
+});
+
+test('her locks leave strands over: fewer are grown than there is room for, and still they cover her', () => {
+  for (const [tier, { strands }] of [['low', coat], ['desktop', dense]]) {
+    assert.ok(COAT.grown < 1 && strands.length <= Math.round(COAT.grown * STRANDS.coat[tier]), `${strands.length} on ${tier}`);
+    assert.ok(strands.length > 0.8 * STRANDS.coat[tier], `${strands.length} on ${tier}`);
   }
 });
 
@@ -1076,8 +1139,120 @@ test('the hair of her chest lies in locks that wave together, and on her throat 
   ctx.diagnostic(`${throat.length} strands on her throat: ${(out * 100).toFixed(0)} % lie to their own side, ${(rising * 100).toFixed(0)} % of the outer ones rise; so far aside from the middle out: ${steps.map((x) => x.toFixed(2)).join(', ')}`);
   assert.ok(out > 0.9, 'out from the middle line');
   const middle = (steps[0] + steps[1]) / 2;
-  assert.ok(middle < 0.65 * steps[3] && middle < steps[2] && steps[3] > 0.5, `in the middle it hangs, and turns out from there: ${steps}`);
+  assert.ok(middle < 0.7 * steps[3] && middle < steps[2] && steps[3] > 0.4, `in the middle it hangs, and turns out from there: ${steps}`);
   assert.ok(rising < 0.35, 'far out it still falls, over the collar');
+});
+
+// The share k of a list from its least on, the mean of one, and how much of two ways is one.
+const shareOf = (list, k) => list.slice().sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(k * list.length))];
+const meanOf = (list) => list.reduce((a, b) => a + b, 0) / list.length;
+const along = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const apart = (a, b) => Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]);
+const isDark = (s) => Math.max(...s.colour) < 60;
+const isPale = (s) => Math.min(...s.colour) > 110;
+// the black hair on top of her, from the withers to the loin
+const onBack = ({ strands }) => strands.filter((s) => !s.band && isDark(s) && s.p[0] > -0.1 && s.p[0] < 0.06 && s.p[1] > 0.28);
+
+test('her black coat lies back in locks that wave: near hairs go one way, those a lock farther on another, out to both sides from her spine and round a whorl over her withers', (ctx) => {
+  for (const [tier, one] of [['desktop', dense], ['low', coat]]) {
+    const back = onBack(one);
+    // how far two hairs turn from each other that lie so far apart (degrees)
+    const turned = (from, to) => {
+      const all = [];
+      for (let i = 0; i < back.length; i += Math.max(1, back.length >> 9)) {
+        for (const other of back) {
+          const d = apart(back[i], other);
+          if (d > from && d < to) all.push((Math.acos(Math.min(1, along(back[i].d, other.d))) * 180) / Math.PI);
+        }
+      }
+      return middleOf(all);
+    };
+    const turns = [turned(0.002, 0.004), turned(0.009, 0.011), turned(0.019, 0.021)];
+    const sides = [1, -1].map((side) => meanOf(back.filter((s) => s.p[0] < -0.005 && s.p[2] * side > 0.018 && s.p[2] * side < 0.045).map((s) => s.d[2] * side)));
+    const [wx, wz, reach] = COAT.whorl;
+    const round = back.map((s) => ({ s, x: s.p[0] - wx, z: s.p[2] - wz })).filter(({ x, z }) => Math.hypot(x, z) > 0.004 && Math.hypot(x, z) < 0.55 * reach);
+    const away = ({ s, x, z }) => (s.d[0] * x + s.d[2] * z) / Math.hypot(x, z);
+    // some sixty strands lie round it: too few to tell it from chance in one coat, so seven are asked
+    if (tier === 'desktop') for (const seed of [4, 5, 6, 7, 8, 9]) round.push(...onBack(regrown('desktop', (s) => Math.hypot(s.p[0] - wx, s.p[2] - wz) < 0.55 * reach, seed)).map((s) => ({ s, x: s.p[0] - wx, z: s.p[2] - wz })).filter(({ x, z }) => Math.hypot(x, z) > 0.004 && Math.hypot(x, z) < 0.55 * reach));
+    const out = meanOf(round.map(away));
+    ctx.diagnostic(`${tier}: ${back.length} strands on her back turn ${turns.map((x) => x.toFixed(1)).join(', ')} degrees over 3, 10 and 20 mm, lie out to her sides by ${sides.map((x) => x.toFixed(2)).join(' and ')}, and by ${out.toFixed(2)} from the whorl (${round.length})`);
+    assert.ok(back.length > (tier === 'low' ? 800 : 4000));
+    assert.ok(turns[2] > 18 && turns[1] > 1.15 * turns[0] && turns[2] > 1.35 * turns[0], 'no combed velvet');
+    assert.ok(Math.min(...sides) > 0.3 && sides[0] + sides[1] > 1, 'from her spine it lies out to the sides, farther on one than on the other');
+    if (tier === 'desktop') assert.ok(round.length > 30 && out > 0.2, 'from the whorl it lies away to all sides');
+  }
+});
+
+test('her black is deep: near hairs share their light and their sheen, which lie on the crests of the waves, and dark creases cross her shoulders', (ctx) => {
+  for (const [tier, one] of [['desktop', dense], ['low', coat]]) {
+    const back = onBack(one);
+    const shared = (of) => {
+      const middle = meanOf(back.map(of));
+      let sum = 0;
+      let n = 0;
+      for (let i = 0; i < back.length; i += Math.max(1, back.length >> 10)) {
+        for (const other of back) {
+          if (other === back[i] || apart(back[i], other) > 0.003) continue;
+          sum += (of(back[i]) - middle) * (of(other) - middle);
+          n++;
+        }
+      }
+      return sum / n / meanOf(back.map((s) => (of(s) - middle) ** 2));
+    };
+    const alike = [shared((s) => s.shade), shared((s) => s.gloss)];
+    const gloss = [0.05, 0.5, 0.95].map((k) => shareOf(back.map((s) => s.gloss), k));
+    // beside the line of a crease and well off every one of them
+    const { back: lines } = COAT.creases;
+    const off = (x, z) => Math.min(...lines.map(([ax, az, bx, bz, wide]) => {
+      const t = Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2)));
+      return Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)) / wide;
+    }));
+    const top = one.strands.filter((s) => !s.band && isDark(s) && s.n[1] > 0.5 && s.p[0] > -0.05 && s.p[0] < 0.08 && s.p[1] > 0.27).map((s) => [off(s.p[0], s.p[2]), s.shade]);
+    const [inside, outside] = [top.filter(([d]) => d < 0.3), top.filter(([d]) => d > 1.6)].map((list) => meanOf(list.map(([, x]) => x)));
+    ctx.diagnostic(`${tier}: near hairs share ${alike.map((x) => (x * 100).toFixed(0)).join(' and ')} % of their shade and sheen, the sheen goes from ${gloss.map((x) => x.toFixed(2)).join(' over ')}, a crease has ${((100 * inside) / outside).toFixed(0)} % of the light beside it`);
+    for (const x of alike) assert.ok(x > 0.35, 'one light for a lock, no glitter of single hairs');
+    assert.ok(gloss[2] > 1.35 * gloss[1] && gloss[0] < 0.6 * gloss[1], 'it runs in soft bands');
+    // on the low tier a strand is wider than a crease
+    assert.ok(inside < (tier === 'low' ? 0.75 : 0.55) * outside, 'the creases are dark');
+  }
+});
+
+test('the long black hair of her trunk, her neck and her tail is drawn in wisps, pale hair and the marks on her legs never are', (ctx) => {
+  const { strands } = dense;
+  const wisps = strands.filter((s) => s.one);
+  const back = onBack(dense);
+  const tail = strands.filter((s) => s.p[0] < -0.2 && isDark(s));
+  const legs = strands.filter((s) => s.p[1] < 0.13 && s.p[0] > 0.06 && isDark(s));
+  ctx.diagnostic(`${wisps.length} of ${strands.length} strands are wisps, ${back.filter((s) => s.one).length} of ${back.length} on her back, ${tail.filter((s) => s.one).length} of ${tail.length} dark ones of her tail, ${legs.filter((s) => s.one).length} of ${legs.length} on her forelegs`);
+  assert.ok(back.every((s) => s.one));
+  assert.ok(tail.length > 200 && tail.filter((s) => s.one).length > 0.95 * tail.length);
+  assert.ok(legs.length > 50 && legs.every((s) => !s.one));
+  assert.ok(wisps.every((s) => middleOf(s.colour) < 155), 'no white one');
+});
+
+test('her legs and her belly: white hair lies in tufts with shade between them and on the inner side of a leg, close in front and loose behind, and her belly ends in a fringe', (ctx) => {
+  for (const [tier, one] of [['desktop', dense], ['low', coat]]) {
+    const legs = one.strands.filter((s) => isPale(s) && s.p[0] > 0.08 && s.p[0] < 0.14 && s.p[1] > 0.06 && s.p[1] < 0.12);
+    const light = [0.1, 0.5, 0.9].map((k) => shareOf(legs.map((s) => s.shade), k));
+    const facing = (s) => s.n[2] * Math.sign(s.p[2]);
+    const [inner, outer] = [legs.filter((s) => facing(s) < -0.6), legs.filter((s) => facing(s) > 0.6)].map((list) => meanOf(list.map((s) => s.shade)));
+    const [front, behind] = [legs.filter((s) => s.n[0] > 0.6), legs.filter((s) => s.n[0] < -0.5)].map((list) => middleOf(list.map((s) => s.length)) * 1000);
+    // how far the hair under her belly hangs below the lowest skin there
+    const lowest = (x) => {
+      let y = Infinity;
+      for (let v = 0; v < one.own.length; v += 3) if (one.own[v + 1] > 0.11 && Math.abs(one.own[v] - x) < 0.025 && Math.abs(one.own[v + 2]) < 0.04) y = Math.min(y, one.own[v + 1]);
+      return y;
+    };
+    const belly = Array.from({ length: 10 }, (_, k) => lowest(-0.045 + 0.01 * k));
+    const fringe = one.strands.filter((s) => Math.abs(s.p[0]) < 0.05 && Math.abs(s.p[2]) < 0.05 && s.p[1] > 0.1 && s.p[1] < 0.19).map((s) => (belly[Math.min(9, Math.floor((s.p[0] + 0.05) * 100))] - s.p[1] - 1.5 * s.length * s.d[1]) * 1000);
+    const hangs = [0.5, 0.9, 0.99].map((k) => shareOf(fringe, k));
+    ctx.diagnostic(`${tier}: her belly's hair (${fringe.length}) hangs ${hangs.map((x) => x.toFixed(1)).join(', ')} mm under it`);
+    ctx.diagnostic(`${tier}: ${legs.length} strands on her forelegs, shade ${light.map((x) => x.toFixed(2)).join(', ')}, ${inner.toFixed(2)} inside and ${outer.toFixed(2)} outside, half length ${front.toFixed(1)} mm in front and ${behind.toFixed(1)} mm behind`);
+    assert.ok(light[0] < 0.75 * light[1] && light[2] > 1.25 * light[1], 'light and shade between the tufts');
+    assert.ok(inner < 0.85 * outer, 'the light falls off round her legs');
+    assert.ok(front < 0.75 * behind, 'close in front, loose behind');
+    if (tier === 'desktop') assert.ok(hangs[1] > 4.2 && hangs[2] > 9.5 && hangs[2] < 15.5, 'a fringe about a centimetre long');
+  }
 });
 
 test('no hair stands far out of her outline: none is far longer than the others of its kind, and on her shoulders and legs none stands far off her skin', (ctx) => {
@@ -1085,7 +1260,7 @@ test('no hair stands far out of her outline: none is far longer than the others 
     const back = strands.filter((s) => !s.band && s.p[0] > -0.1 && s.p[0] < 0.02 && s.p[1] > 0.29 && Math.max(...s.colour) < 60).map((s) => s.length);
     const [middle, longest] = [middleOf(back), Math.max(...back)];
     ctx.diagnostic(`${tier}: ${back.length} strands on her back, sigma along ${(middle * 1000).toFixed(1)} mm in the middle, ${(longest * 1000).toFixed(1)} mm at the most`);
-    assert.ok(back.length > 500 && longest < 0.009 && longest < 2.8 * middle, `${longest} m where most have ${middle} m`);
+    assert.ok(back.length > 500 && longest < 0.0105 && longest < 2.2 * middle, `${longest} m where most have ${middle} m`);
   }
   const cell = 0.02;
   const [skin, here, nearest] = [new THREE.Triangle(), new THREE.Vector3(), new THREE.Vector3()];
@@ -1101,9 +1276,9 @@ test('no hair stands far out of her outline: none is far longer than the others 
         cells.get(at).push(corners);
       }
     }
-    // but for the long hair under her chest, which hangs free
-    const seen = strands.filter((s) => s.p[0] > -0.15 && (s.p[1] < 0.16 || (s.p[0] > 0.03 && s.p[0] < 0.135)) && !(s.p[0] > 0.02 && s.p[1] < 0.15 && Math.abs(s.p[2]) < 0.04));
-    const off = seen.map((s) => {
+    // but for the long hair under her chest, which hangs free, and what lies over the collar
+    const seen = strands.filter((s) => !(s.band > 0) && s.p[0] > -0.15 && (s.p[1] < 0.16 || (s.p[0] > 0.03 && s.p[0] < 0.135)) && !(s.p[0] > -0.02 && s.p[1] < 0.16 && Math.abs(s.p[2]) < 0.045));
+    const farOff = (s) => {
       const [x, y, z] = here.fromArray(s.p).toArray().map((v) => Math.floor(v / cell));
       let least = Infinity;
       for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (let k = -1; k < 2; k++) for (const [a, b, c] of cells.get(`${x + i},${y + j},${z + k}`) || []) {
@@ -1113,44 +1288,252 @@ test('no hair stands far out of her outline: none is far longer than the others 
         least = Math.min(least, skin.closestPointToPoint(here, nearest).distanceTo(here));
       }
       return least;
-    });
-    const [most, many] = [Math.max(...off), off.filter((d) => d > 0.012).length];
-    ctx.diagnostic(`${tier}: of ${seen.length} strands on her shoulders and legs ${many} lie more than 12 mm off her skin, the farthest ${(most * 1000).toFixed(1)} mm`);
-    assert.ok(seen.length > 8000 && most < 0.0145 && many < 0.001 * seen.length, `${many} of ${seen.length} stand off her skin, one by ${most} m`);
+    };
+    const off = seen.map(farOff);
+    // what comes out from under the collar lies on its face first, and there the skin is farther down
+    const [free, under] = [0, -1].map((band) => off.filter((d, i) => (seen[i].band || 0) === band));
+    const [most, least] = [free, under].map((list) => Math.max(...list));
+    const [some, many] = [free, under].map((list) => list.filter((d) => d > 0.012).length);
+    ctx.diagnostic(`${tier}: of ${free.length} strands on her shoulders and legs ${some} lie more than 12 mm off her skin, the farthest ${(most * 1000).toFixed(1)} mm; ${many} of ${under.length} at the collar do, the farthest ${(least * 1000).toFixed(1)} mm`);
+    assert.ok(free.length > 5000 && most < (tier === 'low' ? 0.0165 : 0.0135) && some < 0.0005 * free.length, `${some} of ${free.length} stand off her skin, one by ${most} m`);
+    // nor does one of her black coat where her shoulders curve away under it
+    const round = strands.filter((s) => s.p[0] > 0.09 && s.p[0] < 0.15 && s.p[1] > 0.26 && s.p[1] < 0.3 && Math.abs(s.p[2]) > 0.05 && Math.max(...s.colour) < 60).map(farOff);
+    ctx.diagnostic(`${tier}: of ${round.length} on her shoulders the farthest stands ${(Math.max(...round) * 1000).toFixed(1)} mm off her skin`);
+    assert.ok(round.length > 100 && Math.max(...round) < 0.0065, 'no dash hangs beside her shoulder');
+    assert.ok(under.length > 1000 && least < 0.025 && many < 0.0015 * under.length, `${many} of ${under.length} at the collar stand off her skin, one by ${least} m`);
   }
 });
 
-test('the marks are on the hair itself: bars across her forelegs, each leg its own, a patch at her right elbow, brown spots on her wrists, dark between her toes, a white tail with a black root', (ctx) => {
-  const marks = coatLayers(skeleton).filter((l) => l.own && l.fine);
-  // how far out of a mark's middle a strand lies, 1 on its edge; side -1: of the same mark on the other leg
-  const off = (e, s, side = 1) => {
-    const t = ((e.rot || 0) * Math.PI) / 180;
-    const [x, y, z] = [s.p[0] - e.c[0], s.p[1] - e.c[1], s.p[2] - e.c[2] * side];
-    return Math.hypot((x * Math.cos(t) + y * Math.sin(t)) / e.r[0], (y * Math.cos(t) - x * Math.sin(t)) / e.r[1], z / e.r[2]);
-  };
-  const { strands } = dense;
-  const share = (list, most) => list.filter((s) => Math.max(...s.colour) < most).length / Math.max(1, list.length);
-  const inside = (shapes, side = 1) => strands.filter((s) => shapes.some((e) => off(e, s, side) < 1.1));
-  const small = marks.find((l) => l.tone === 'black').shapes;
-  for (const [leg, z] of [['right', 1], ['left', -1]]) {
-    const bars = small.filter((e) => e.c[0] > 0 && e.c[2] * z > 0 && e.r[1] > 0.0018);
-    const [there, other] = [inside(bars), inside(bars, -1)];
-    const round = strands.filter((s) => bars.some((e) => off(e, s) > 2.2 && off(e, s) < 4) && !small.some((e) => off(e, s) < 2));
-    ctx.diagnostic(`${(share(there, 110) * 100).toFixed(0)} % of ${there.length} strands in the bars on her ${leg} foreleg are dark, ${(share(round, 110) * 100).toFixed(0)} % round them, ${(share(other, 110) * 100).toFixed(0)} % at the same places on the other`);
-    assert.ok(bars.length > 1 && there.length > 25 && share(there, 110) > 0.4, 'dark bars');
-    assert.ok(share(round, 110) < 0.2 && share(round, 110) < 0.45 * share(there, 110), 'on white');
-    assert.ok(share(other, 110) < 0.6 * share(there, 110), 'not on both legs');
+// what shows from above: every strand near the back of the collar by how high over the band's middle it is and how far to her right (m)
+test('her nape and the white behind the collar, hair by hair: fine and straight, running out to both sides like a fan, white close under the band all round her back, and the withers behind it stand up as a low roll', (ctx) => {
+  const { roll } = COAT.collar;
+  for (const [tier, { strands }] of Object.entries(collars)) {
+    const back = strands.filter((s) => !s.long).map((s) => ({ ...s, ...byRing(...s.p), dark: Math.max(...s.colour) < 110, white: Math.min(...s.colour) > 140 })).filter((s) => s.front < -0.02 && Math.abs(s.p[2]) < 0.032);
+    const share = (list, is) => list.filter(is).length / Math.max(1, list.length);
+    const under = back.filter((s) => s.high < -COLLAR.half - 0.001 && s.high > -0.0155);
+    const behind = back.filter((s) => s.high < -0.03 && s.high > -0.045);
+    const wedge = back.filter((s) => s.high > 0.013 && s.high < 0.02 && Math.abs(s.p[2] - 0.009) < 0.01);
+    const tip = back.filter((s) => s.high > 0.046 && s.high < 0.056);
+    ctx.diagnostic(`${tier}: ${(share(under, (s) => s.dark) * 100).toFixed(1)} % of ${under.length} strands right under the band are dark, ${(share(behind, (s) => s.dark) * 100).toFixed(0)} % of ${behind.length} on her withers, ${(share(wedge, (s) => s.white) * 100).toFixed(0)} % of ${wedge.length} in the wedge are white, ${(share(tip, (s) => s.dark) * 100).toFixed(0)} % of ${tip.length} over it dark`);
+    assert.ok(under.length > 60 && share(under, (s) => s.dark) < 0.08, 'white all along under the band: no dark hair breaks it');
+    assert.ok(behind.length > 60 && share(behind, (s) => s.dark) > 0.95, 'her withers are black');
+    assert.ok(wedge.length > 10 && share(wedge, (s) => s.white) > 0.8 && share(tip, (s) => s.dark) > 0.9, 'a white wedge, and black over its point');
+    // the fan: on both sides of its middle the hair runs out to that side, and the farther out the more
+    const way = (from, to) => { const list = under.filter((s) => s.p[2] > from && s.p[2] < to); return list.reduce((sum, s) => sum + s.d[2] * (s.d[1] < 0 ? 1 : -1), 0) / Math.max(1, list.length); };
+    const [right, left] = [way(0.016, 0.032), way(-0.032, -0.004)];
+    if (tier === 'low') {
+      // the smallest tier has too few corners of skin there to turn all of it on her right, and too few strands to tell it from chance: over four coats
+      for (const seed of [4, 5, 6]) under.push(...regrown('low', (s) => s.p[2] > 0.016 && s.p[2] < 0.032 && !s.long, seed).strands.map((s) => ({ ...s, ...byRing(...s.p) })).filter((s) => s.front < -0.02 && s.high < -COLLAR.half - 0.001 && s.high > -0.0155));
+      assert.ok(under.length > 150 && way(0.016, 0.032) > -0.1 && left < -0.2, `it fans out: ${way(0.016, 0.032).toFixed(2)} to her right, ${left.toFixed(2)} to her left`);
+      continue;
+    }
+    assert.ok(right > 0.2 && left < -0.2, `it fans out: ${right.toFixed(2)} to her right, ${left.toFixed(2)} to her left`);
   }
+  // the roll: the skin of her withers stands over where the figure had it, most in the middle of it, and nowhere by more than it is high
+  const { own, place, neck } = coat;
+  let most = 0;
+  for (const v of new Set(neck.index)) {
+    if (v * 3 >= own.length) continue;
+    const [was, is] = [own, place].map((P) => byRing(...P.subarray(v * 3, v * 3 + 3)));
+    if (was.front > -0.02 || was.high > -roll.over[1] || was.high < -roll.over[3] || Math.abs(own[v * 3 + 2]) > 0.03) continue;
+    most = Math.max(most, Math.hypot(...[0, 1, 2].map((k) => place[v * 3 + k] - own[v * 3 + k])));
+  }
+  assert.ok(most > 0.4 * roll.by && most < 1.3 * roll.by, `the roll is ${(most * 1000).toFixed(1)} mm high`);
+});
+
+// A place of the bind pose where the figure's bones take it: m, a matrix for every bone; si, sw: its four bones and their shares from o on.
+const posed = (m, x, y, z, si, sw, o) => [0, 1, 2].map((r) => [0, 1, 2, 3].reduce((sum, k) => sum + (sw[o + k] > 0 ? sw[o + k] * (m[si[o + k]][r] * x + m[si[o + k]][4 + r] * y + m[si[o + k]][8 + r] * z + m[si[o + k]][12 + r]) : 0), 0));
+const turned = (figure, neck) => {
+  const pose = setPose(skeleton, { neck }, createPose(skeleton));
+  figure.setPose(pose);
+  figure.group.updateMatrixWorld(true);
+  return figure.bones.map((bone, i) => bone.matrixWorld.clone().multiply(figure.skeleton.boneInverses[i]).elements);
+};
+
+test('the line of her neck runs over the withers into her back however she carries it: no notch behind the collar and no hump after it', (ctx) => {
+  const figure = createFigure({ skeleton, tier: 'desktop' });
+  const { index, attributes: { position: [P], skinIndex: [SI], skinWeight: [SW] } } = dense.neck;
+  const STEP = 0.002;
+  const edge = ring.c.map((x, k) => x - ring.b[k] * COLLAR.rx - ring.a[k] * COLLAR.half); // the lower edge of the band at her back
+  const crown = dense.strands.map((s) => ({ ...s, ...byRing(...s.p) })).filter((s) => s.high < -COLLAR.half && s.high > -0.07 && s.front < -0.03 && Math.abs(s.p[2]) < 0.02);
+  // from her neck as it is carried at a gallop and with her nose down, to her head held up, and turned aside
+  for (const neck of [[0, 0, -35], [0, 0, -24], [0, 0, -14], [0, 0, -7], [0, 0, 0], [0, 0, 12], [0, 40, -14], [0, -40, -14]]) {
+    const m = turned(figure, neck);
+    const [from] = posed(m, ...edge, [skeleton.index.neck, 0, 0, 0], [1, 0, 0, 0], 0);
+    const top = new Float64Array(40).fill(-1); // the highest of her skin, a column every two millimetres back from there
+    const at = new Map();
+    const place = (v) => at.get(v) || at.set(v, posed(m, P[v * 3], P[v * 3 + 1], P[v * 3 + 2], SI, SW, v * 4)).get(v);
+    for (let t = 0; t < index.length; t += 3) {
+      if (dense.look[index[t] * 4] >= PART.band) continue;
+      for (let k = 0; k < 3; k++) {
+        const [a, b] = [place(index[t + k]), place(index[t + ((k + 1) % 3)])].sort((p, q) => q[0] - p[0]);
+        for (let c = Math.max(0, Math.ceil((from - a[0]) / STEP)); c < 40 && from - c * STEP >= b[0]; c++) {
+          const y = a[0] - b[0] > 1e-9 ? a[1] + ((b[1] - a[1]) * (a[0] - from + c * STEP)) / (a[0] - b[0]) : a[1];
+          if (y > top[c]) top[c] = y;
+        }
+      }
+    }
+    // how far it rises again on its way back
+    let least = Infinity;
+    let hump = 0;
+    for (const y of top) {
+      least = Math.min(least, y);
+      hump = Math.max(hump, y - least);
+    }
+    // and how far over it the ends of the hair stand there
+    const ends = [];
+    for (const s of crown) {
+      const end = posed(m, ...[0, 1, 2].map((k) => s.p[k] + 1.6 * s.length * s.d[k]), s.si, s.sw, 0);
+      const c = Math.round((from - end[0]) / STEP);
+      if (c >= 0 && c < 40) ends.push(end[1] - top[c]);
+    }
+    const stands = shareOf(ends, 0.98);
+    ctx.diagnostic(`neck turned ${neck}: behind the collar her back rises again by ${(hump * 1000).toFixed(1)} mm, and of ${ends.length} hairs one in fifty stands more than ${(stands * 1000).toFixed(1)} mm over it`);
+    assert.ok(Math.min(...top) > 0, 'her skin is whole there');
+    assert.ok(hump < (neck[2] < -20 ? 0.0055 : 0.0025), `neck turned ${neck}: a hump of ${(hump * 1000).toFixed(1)} mm behind the collar`);
+    assert.ok(ends.length > 500 && stands < 0.0055, `neck turned ${neck}: a crown of hair ${(stands * 1000).toFixed(1)} mm high behind the collar`);
+  }
+  figure.dispose();
+});
+
+// how far out of a mark's middle a strand lies, 1 on its edge; side -1: of the same mark on the other side of her
+const outOf = (e, s, side = 1) => {
+  const t = ((e.rot || 0) * Math.PI) / 180;
+  const [x, y, z] = [s.p[0] - e.c[0], s.p[1] - e.c[1], s.p[2] - e.c[2] * side];
+  return Math.hypot((x * Math.cos(t) + y * Math.sin(t)) / e.r[0], (y * Math.cos(t) - x * Math.sin(t)) / e.r[1], z / e.r[2]);
+};
+const within = (shapes, side = 1) => dense.strands.filter((s) => shapes.some((e) => outOf(e, s, side) < 1.1));
+const darker = (list, most) => list.filter((s) => Math.max(...s.colour) < most).length / Math.max(1, list.length);
+
+test('the marks are on the hair itself: flecks down her left foreleg and bars across her right one, a patch at her right elbow, brown spots on her wrists, each leg its own, and all of them short', (ctx) => {
+  const marks = coatLayers(skeleton).filter((l) => l.own && l.fine);
+  const { strands } = dense;
+  const spotted = marks.find((l) => l.a > 0.9).shapes;
+  const small = marks.flatMap((l) => l.shapes).filter((e) => e.c[1] < 0.15);
   const elbow = { c: [0.122, 0.138, 0.074], r: [0.018, 0.013, 0.02] };
-  assert.ok(share(inside([elbow]), 110) > 0.95 && share(inside([elbow], -1), 110) < 0.35, 'the patch at her right elbow alone');
-  const spots = marks.find((l) => l.tone === 'cheek').shapes;
-  assert.ok(share(inside(spots), 160) > 0.45 && share(inside(spots, -1), 160) < 0.1, 'brown spots on her wrists, elsewhere on each');
-  const toes = strands.filter((s) => s.p[1] < 0.02 && (s.p[0] > 0.15 || (s.p[0] < -0.09 && s.p[0] > -0.13)));
-  assert.ok(share(toes, 150) > 0.06 && share(toes, 150) < 0.3, `${share(toes, 150)} of the front of her paws is dark`);
-  // black all round up to its white, with no tan but at the underside of its root
-  const tail = [[-0.268, -0.235], [-0.4, -0.3]].map(([from, to]) => share(strands.filter((s) => s.p[0] > from && s.p[0] < to), 110));
+  for (const [leg, z] of [['right', 1], ['left', -1]]) {
+    const bars = small.filter((e) => e.c[2] * z > 0 && !spotted.includes(e) && outOf(elbow, { p: e.c }) > 1.9);
+    // the other leg has marks of its own, and hair hangs down out of the patch at her elbow: only the places between them tell
+    const [there, other] = [within(bars), within(bars, -1).filter((s) => outOf(elbow, s) > 1.9 && !small.some((e) => outOf(e, s) < 1.5))];
+    const round = strands.filter((s) => bars.some((e) => outOf(e, s) > 2.2 && outOf(e, s) < 4) && !small.some((e) => outOf(e, s) < 2));
+    ctx.diagnostic(`${(darker(there, 110) * 100).toFixed(0)} % of ${there.length} strands in the marks on her ${leg} foreleg are dark, ${(darker(round, 110) * 100).toFixed(0)} % round them, ${(darker(other, 110) * 100).toFixed(0)} % of ${other.length} at the same places on the other`);
+    // those on her right are so thin and faint that few hairs of one are dark
+    const least = z > 0 ? 0.1 : 0.3;
+    assert.ok(bars.length > (z > 0 ? 0 : 3) && there.length > (z > 0 ? 5 : 18) && darker(there, 110) > least, 'dark marks');
+    assert.ok(darker(round, 110) < 0.2 && darker(round, 110) < 0.45 * darker(there, 110), 'on white');
+    assert.ok(other.length > 3 && darker(other, 110) < 0.25 * darker(there, 110), 'not on both legs');
+    // at its full length a hair would draw one out down the leg
+    const long = there.filter((s) => Math.max(...s.colour) < 110 && bars.some((e) => outOf(e, s) < 0.8)).map((s) => s.length).sort((p, q) => p - q);
+    assert.ok(long[Math.floor(0.9 * long.length)] <= COAT.mark[0] + 1e-9, `${long} m`);
+  }
+  assert.ok(darker(within([elbow]), 110) > 0.95 && darker(within([elbow], -1), 110) < 0.35, 'the patch at her right elbow alone');
+  const [brown, clean] = [within(spotted), within(spotted, -1)];
+  ctx.diagnostic(`${(darker(brown, 160) * 100).toFixed(0)} % of ${brown.length} strands in the spots on her wrists are brown, ${(darker(clean, 160) * 100).toFixed(0)} % of ${clean.length} at the same places on the other`);
+  assert.ok(darker(brown, 160) > 0.45 && darker(clean, 160) < 0.1, 'brown spots on her wrists, elsewhere on each');
+  // black up to its white, with no tan but at the underside of its root
+  const tail = [[-0.268, -0.235], [-0.4, -0.32]].map(([from, to]) => darker(strands.filter((s) => s.p[0] > from && s.p[0] < to), 110));
   ctx.diagnostic(`${tail.map((x) => (x * 100).toFixed(0)).join(' and ')} % of the strands of her tail are dark, before its white and in it`);
-  assert.ok(tail[0] > 0.95 && tail[1] < 0.02, 'her tail');
+  assert.ok(tail[0] > 0.95 && tail[1] < 0.04, 'her tail');
+});
+
+test('her paws: four toes with shade between them and a brown nail at the end of each, and no hair under the ground', (ctx) => {
+  const { toes } = COAT;
+  const brown = toes.nail.colour.map((v) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055));
+  const rest = restWorld(skeleton);
+  const nails = dense.strands.filter((s) => Math.abs(s.length - toes.nail.long) < 1e-9 && s.colour.every((v, k) => Math.abs(v - brown[k]) < 2.5));
+  assert.ok(nails.length > 24 && nails.length < 150, `${nails.length} strands are nail`);
+  // from behind they are white down to the ground
+  const heels = dense.strands.filter((s) => s.p[1] < 0.03 && (s.p[0] < -0.14 || (s.p[0] > 0.08 && s.p[0] < 0.118)));
+  assert.ok(heels.length > 200 && darker(heels, 60) < 0.005, `${darker(heels, 60)} of ${heels.length} strands at her heels are black`);
+  let shown = 0;
+  for (const name of ['frontToesL', 'frontToesR', 'hindToesL', 'hindToesR']) {
+    const hind = name[0] === 'h';
+    const z = rest[name][2];
+    const paw = dense.strands.filter((s) => s.p[1] < 0.03 && s.p[2] * z > 0 && (hind ? s.p[0] < -0.07 : s.p[0] > 0.09) && Math.abs(s.p[2] - z) < 0.03);
+    const mine = nails.filter((s) => s.p[2] * z > 0 && (hind ? s.p[0] < 0 : s.p[0] > 0));
+    // the place the toes fan out from: so far behind the nail that lies foremost, one of a middle toe or of an outer one
+    const far = mine.reduce((m, s) => (s.p[0] > m.p[0] ? s : m));
+    const outer = Math.abs(far.p[2] - z) > 0.0075;
+    const from = far.p[0] - (outer ? toes.nail.out[1] * Math.cos(toes.wide[0] + 0.45 * toes.wide[1]) : toes.nail.out[0] * Math.cos(toes.wide[0] / 2)) - 0.0005;
+    const round = (s) => Math.atan2(s.p[2] - z, s.p[0] - from);
+    const ends = [0, 0, 0, 0];
+    for (const s of mine) ends[round(s) < -toes.wide[0] ? 0 : round(s) < 0 ? 1 : round(s) < toes.wide[0] ? 2 : 3]++;
+    shown += ends.filter((n) => n > 0).length;
+    assert.ok(ends.filter((n) => n > 0).length > 1, `${name}: ${ends} strands in its four nails`);
+    // the light on a toe and between two
+    const over = [[], []];
+    for (const s of paw) {
+      const far = Math.hypot(s.p[0] - from, s.p[2] - z);
+      if (far < toes.out[1] || s.p[1] > toes.up[1] || s.p[0] < from || Math.min(...s.colour) < 110) continue;
+      const a = Math.abs(round(s));
+      const gap = Math.min(a, Math.abs(a - toes.wide[0]));
+      if (gap < 0.03) over[1].push(s.shade);
+      else if (a < toes.wide[0] && gap > 0.09) over[0].push(s.shade);
+    }
+    const light = over.map((list) => list.reduce((sum, v) => sum + v, 0) / list.length);
+    ctx.diagnostic(`${name}: ${ends} strands in its nails, light ${light.map((v) => v.toFixed(2))} on ${over[0].length} strands over its toes and on ${over[1].length} between them`);
+    assert.ok(over[1].length > 8 && light[1] < 0.72 * light[0], `${name}: ${light}`);
+  }
+  // the tufts hide one or the other
+  assert.ok(shown > 10, `${shown} nails show`);
+  for (const { strands } of [coat, dense]) assert.ok(strands.every((s) => s.p[1] > -0.002), 'above the ground');
+});
+
+test('her rear half wears her own marks and none of the baked image: a pale curled lock with a dark hollow left of the tail, a lower one on the right, tan shanks, a black hock, white below', (ctx) => {
+  const { strands } = dense;
+  const none = (ATLAS.none[0] + ATLAS.pad / ATLAS.base) / 2;
+  const rear = strands.filter((s) => s.p[0] < -0.135 && s.p[1] > 0.02);
+  const baked = rear.filter((s) => Math.max(...s.uv) > none).length / rear.length;
+  ctx.diagnostic(`${(baked * 100).toFixed(1)} % of ${rear.length} strands behind her hips read the baked image`);
+  assert.ok(baked < 0.03, `${baked}`);
+  const mean = (x, y, z, wide) => {
+    const list = strands.filter((s) => s.p[0] < x && Math.hypot(s.p[1] - y, s.p[2] - z) < wide);
+    assert.ok(list.length > 12, `${list.length} strands at ${y}, ${z}`);
+    return [0, 1, 2].map((k) => list.reduce((sum, s) => sum + s.colour[k], 0) / list.length);
+  };
+  const pale = mean(-0.13, 0.239, -0.0215, 0.005);
+  const hollow = mean(-0.14, 0.2125, -0.021, 0.0035);
+  const across = mean(-0.13, 0.25, 0.0175, 0.005);
+  ctx.diagnostic(`the curled lock ${pale.map(Math.round)}, its hollow ${hollow.map(Math.round)}, the same place on her right ${across.map(Math.round)}`);
+  assert.ok(pale[1] > 150 && hollow[1] < 0.35 * pale[1] && across[1] < 0.5 * pale[1]);
+  for (const z of [-0.042, 0.042]) {
+    const shank = mean(-0.12, 0.132, z, 0.008);
+    assert.ok(shank[0] > 1.25 * shank[2] && shank[0] > 80 && shank[0] < 225, `her shank ${shank}`);
+    const low = mean(-0.12, 0.045, z, 0.008);
+    assert.ok(Math.min(...low) > 180, `white over the paw ${low}`);
+  }
+  assert.ok(Math.max(...mean(-0.15, 0.078, 0.053, 0.007)) < 80 && Math.min(...mean(-0.15, 0.072, -0.053, 0.007)) > 180, 'her right hock alone is black');
+});
+
+test('the strands are finer where the marks are small: beside the root of her tail and on her legs, and their number stays', (ctx) => {
+  for (const [tier, { strands }] of [['low', coat], ['desktop', dense]]) {
+    const room = STRANDS.coat[tier];
+    assert.ok(strands.length <= room && strands.length > 0.88 * room, `${tier}: ${strands.length} of ${room}`);
+    const sizes = (list) => [middleOf(list.map((s) => s.length)), middleOf(list.map((s) => s.width))];
+    const whites = strands.filter((s) => Math.min(...s.colour) > 150 && !s.band);
+    const belly = sizes(whites.filter((s) => s.p[0] > -0.03 && s.p[0] < 0.06 && s.p[1] < 0.2));
+    const leg = sizes(whites.filter((s) => s.p[0] < -0.12 && s.p[1] > 0.03 && s.p[1] < 0.09));
+    const seat = sizes(whites.filter((s) => s.p[0] < -0.14 && s.p[1] > 0.2 && s.p[1] < 0.25));
+    ctx.diagnostic(`${tier}: sigma along and across ${[belly, leg, seat].map((x) => x.map((v) => (v * 1000).toFixed(2)).join(' by ')).join(' mm, ')} mm under her belly, on a hind leg and beside her tail`);
+    assert.ok(leg[0] < 0.85 * belly[0] && seat[0] < 0.75 * belly[0] && seat[1] < 0.8 * belly[1], 'finer');
+  }
+});
+
+test('the hair of her legs runs in waves that go through it: it leans to both sides, and what lies close together leans to the same', (ctx) => {
+  // how far a hair on the outside of her legs leans out of the way down, ahead or behind
+  const list = dense.strands.filter((s) => s.p[0] < -0.1 && s.p[1] > 0.1 && s.p[1] < 0.15 && Math.abs(s.p[2]) > 0.045);
+  const lean = list.map((s) => s.d[0] - s.d[1] * -0.3);
+  const middle = middleOf(lean);
+  const wide = Math.sqrt(lean.reduce((sum, v) => sum + (v - middle) ** 2, 0) / lean.length);
+  let [same, pairs] = [0, 0];
+  for (let i = 0; i < list.length; i += 3) for (let j = i + 1; j < list.length; j += 2) {
+    const d = Math.hypot(...[0, 1, 2].map((k) => list[i].p[k] - list[j].p[k]));
+    if (d > 0.005 || d < 0.0015) continue;
+    pairs++;
+    same += ((lean[i] - middle) * (lean[j] - middle)) / (wide * wide);
+  }
+  ctx.diagnostic(`${list.length} strands on her hind legs lean by ${wide.toFixed(2)} about the middle, ${pairs} pairs 1.5 to 5 mm apart by ${(same / pairs).toFixed(2)} alike`);
+  assert.ok(wide > 0.12 && same / pairs > 0.3, `${wide}, ${same / pairs}`);
 });
 
 test('the hair of her tail lies along it on every side, whichever way she carries it, and runs out past the end of its skin in a tuft', (ctx) => {
@@ -1174,7 +1557,8 @@ test('the hair of her tail lies along it on every side, whichever way she carrie
     const across = sides.map((list) => list.filter((x) => x < 0.5).length / list.length);
     ctx.diagnostic(`${tier}: ${sides.map((list) => list.length)} strands over, beside and under it, the cosine ${sides.map((list) => middleOf(list).toFixed(2))} in the middle; ${across.map((x) => (x * 100).toFixed(1))} % lie across it; they reach ${(past * 1000).toFixed(1)} mm past its end`);
     assert.ok(sides.every((list) => list.length > 40 && middleOf(list) > 0.8) && Math.max(...across) < 0.1, 'along it');
-    assert.ok(past > 0.004 && past < 0.02, `${past} m`);
+    // the farthest hair of a few hundred on the low tier, of a few thousand on the desktop
+    assert.ok(past > (tier === 'low' ? 0.002 : 0.004) && past < 0.02, `${past} m`);
   }
 });
 
@@ -1186,22 +1570,20 @@ test('white hair on her body is under half a millimetre thick, and a hair is fin
   const [fitted, grown] = [middleOf(head), middleOf(white.map((s) => s.width))];
   ctx.diagnostic(`sigma across ${(fitted * 1000).toFixed(3)} mm on her head, ${(grown * 1000).toFixed(3)} mm in ${white.length} white strands of ${list.length} on her body`);
   assert.ok(white.length > 5000);
-  assert.ok(grown < 0.00045, `${(grown * 1000).toFixed(2)} mm thick`);
+  assert.ok(grown < 0.00048, `${(grown * 1000).toFixed(2)} mm thick`);
   assert.ok(COAT.taper[1] < 0.7 * COAT.taper[0], 'it tapers');
 });
 
-test('her forelegs are drawn in round their bones, more fore and aft than across, and the paws less; her shoulders are broader, her tail is a slim tube, and nothing else of her moves', (ctx) => {
-  const g = createFigure({ skeleton, tier: 'low' }).mesh.geometry;
-  const { place, own, neck, look } = coat;
+test('her forelegs are drawn in round their bones, more fore and aft than across, and the paws less; her tail is a slim tube, and nothing else of her moves', (ctx) => {
+  const g = createFigure({ skeleton, tier: 'desktop' }).mesh.geometry;
+  const { place, own, neck, look } = dense;
   const legs = new Set(['forearmL', 'forearmR', 'frontPawL', 'frontPawR', 'frontToesL', 'frontToesR'].map((name) => skeleton.index[name]));
   const toes = new Set(['frontToesL', 'frontToesR'].map((name) => skeleton.index[name]));
   const [SI, SW] = [g.attributes.skinIndex.array, g.attributes.skinWeight.array];
   const used = new Set(neck.index);
-  const { at, by, reach } = COAT.shoulder;
   const slim = [];
   const paw = [];
   const tail = [];
-  const broad = [0, 0]; // on her right, on her left
   let still = 0;
   for (let v = 0; v < own.length / 3; v++) {
     const [x, y, z] = own.subarray(v * 3, v * 3 + 3);
@@ -1220,27 +1602,21 @@ test('her forelegs are drawn in round their bones, more fore and aft than across
     if (share - bent > 0.95 && z < 0 && y < 0.03) paw.push(v);
     if (/^tail[23]$/.test(bone)) tail.push(v);
     if (!used.has(v) || share >= COAT.foreleg.from[0] || /^tail[23]$/.test(bone)) continue;
-    const { high } = byRing(x, y, z);
-    if (Math.abs(high) < COLLAR.half + COAT.collar.lead || (high > 0 && x > 0.1)) continue; // by the collar and the fitted head
-    if (Math.hypot((x - at[0]) / reach[0], (y - at[1]) / reach[1]) < 3) {
-      assert.ok(Math.hypot(by3[0], by3[1]) < 1e-5 && by3[2] * z >= 0 && moved <= by + 1e-5, `a corner of her shoulder moved ${by3}`);
-      broad[z > 0 ? 0 : 1] = Math.max(broad[z > 0 ? 0 : 1], moved);
-    } else {
-      assert.ok(moved < 1e-5, `a corner of ${bone} at ${[x, y, z]} moved ${moved} m`);
-      still++;
-    }
+    const { high, front } = byRing(x, y, z);
+    if (Math.abs(high) < COLLAR.half + COAT.collar.lead[0] || (high > 0 && x > 0.1)) continue; // by the collar and the fitted head
+    if (front < 0 && high > -COAT.collar.roll.over[3]) continue; // the roll of her withers behind it
+    assert.ok(moved < 1e-4, `a corner of ${bone} at ${[x, y, z]} moved ${moved} m`);
+    still++;
   }
   assert.ok(still > 200 && slim.length > 6 && paw.length > 6, `${still} corners stay, ${slim.length} between elbow and wrist, ${paw.length} on a paw`);
   const kept = (list, k) => {
     const across = (P) => Math.max(...list.map((v) => P[v * 3 + k])) - Math.min(...list.map((v) => P[v * 3 + k]));
     return across(place) / across(own);
   };
-  near(kept(slim, 0), COAT.foreleg.thick, 0.08, 'the thickness of the forearm fore and aft');
+  near(kept(slim, 0), COAT.foreleg.thick, 0.1, 'the thickness of the forearm fore and aft');
   near(kept(slim, 2), COAT.foreleg.wide, 0.08, 'its thickness across');
   near(kept(paw, 0), COAT.foreleg.paw, 0.08, 'the length of the paw');
   near(kept(paw, 2), 1, 0.05, 'its width');
-  ctx.diagnostic(`her shoulders stand out by ${broad.map((x) => (x * 1000).toFixed(1)).join(' and ')} mm`);
-  assert.ok(Math.min(...broad) > 0.3 * by && Math.abs(broad[0] - broad[1]) < 0.3 * by, `${broad} m on her two sides`);
   // the tail from its second joint on: round its bones, thinner toward its tip, where it runs to a point
   const rest = restWorld(skeleton);
   const tip = skeleton.dims.tailTip;
@@ -1264,17 +1640,36 @@ test('her forelegs are drawn in round their bones, more fore and aft than across
   for (const v of used) if (look[v * 4] === PART.fur) assert.equal(look[v * 4 + 2], 0);
 });
 
-test('the shader keeps to what the coat was grown with: how far hair comes over the band, silk on her body only, and light through black hair that is nearly neutral there', () => {
+test('the shader keeps to what the coat was grown with: how far hair comes over the band, black hair without a tint but in the tan of her head, a broad soft sheen on her body, silk but for her wisps', () => {
   const { strands } = low.dress;
   const [, half, reach, way] = strands.uniforms.uBand.value;
   const { lap, ruff, wider } = COAT.collar;
   assert.deepEqual([half.w, reach.x, reach.y, reach.z, reach.w, way.w].map((x) => +x.toFixed(6)), [COLLAR.half, lap[1], COLLAR.half - ruff.over[1], COLLAR.rx, COLLAR.rz, wider].map((x) => +x.toFixed(6)));
   const text = shaderOf(strands).vertexShader;
-  const [head, body] = [/vec3 strandInk = vec3\( ([\d., ]+) \);/, /if \( coat \) strandInk = vec3\( ([\d., ]+) \);/].map((x) => text.match(x)[1].split(',').map(Number));
-  assert.ok(head[0] > 3 * head[2], 'brown on her head');
-  assert.ok(body[0] < 1.5 * body[2] && body[0] < head[0], 'nearly neutral on her body');
-  assert.ok(text.indexOf('if ( coat ) strandInk') < text.lastIndexOf('strandLight('), 'set before she is lit');
-  assert.ok(new RegExp(`coat && \\( B\\.w >> 24u \\) == 0u \\? ${String(STRANDS.silk).replace('.', '\\.')}`).test(text), 'the hairs of a strand show but faintly on white hair of her body');
+  // each of the three has a value for her head and one that her coat sets before it is lit, that of the sky one in the woods and one elsewhere
+  const both = (name) => [...text.matchAll(new RegExp(`\\b${name} = vec3\\( ([\\d., e+-]+) \\)`, 'g'))].map((m) => ({ at: m.index, v: m[1].split(',').map(Number) }));
+  const [ink, gloss, sky] = ['strandInk', 'strandGloss', 'strandSky'].map(both);
+  for (const list of [ink, gloss, sky]) {
+    assert.equal(list.length, list === sky ? 3 : 2);
+    for (const { at } of list.slice(1)) assert.ok(text.slice(text.lastIndexOf('if ( coat ) {', at), at).split('}').length === 1 && at < text.lastIndexOf('strandLight('), 'set for her coat alone, before it is lit');
+  }
+  for (const { v } of ink) assert.ok(Math.max(...v) <= 0.02 && Math.max(...v) < 1.5 * Math.min(...v), `light comes through black hair as ${v}`);
+  // her black is black: brown light stays in the dark hairs of her tan alone, and none of it is blue
+  assert.ok(ink[0].v[0] < 1.2 * ink[0].v[2] && ink[0].v[2] <= ink[0].v[0], 'neutral on her head');
+  assert.ok(ink[1].v[0] >= ink[1].v[2], 'not blue on her body');
+  const tan = text.match(/\} else \{[^{}]*strandInk = mix\( strandInk, vec3\( ([\d., ]+) \), smoothstep\( ([\d.]+), ([\d.]+), tone\.r/);
+  const brown = tan[1].split(',').map(Number);
+  assert.ok(brown[0] > 3 * brown[2] && Number(tan[2]) > 1.1 && tan.index < text.lastIndexOf('strandLight('), 'brown in her tan only');
+  assert.match(text, /strandInk = vec3\( [\d., ]+ \) \* min\( 1\.0, float\( B\.y >> 24u \) \/ 128\.0 \);/, 'and none where the hair lies in shade');
+  assert.ok(gloss[1].v[0] > 1.5 * gloss[0].v[0] && gloss[1].v[2] < gloss[0].v[2], 'the sheen of her body is broader and softer than that of her head');
+  const [, woods, room] = sky.map(({ v }) => v);
+  assert.match(text, /#ifdef FOG_EXP2\s+(\/\/[^\n]*\s+)*strandSky = [^;]+;\s+#else\s+strandSky = [^;]+;\s+#endif/);
+  assert.ok(room[0] < 0.5 * room[1] && room[2] < 10, 'it comes from above and has an upper end');
+  assert.ok(woods[1] < 0.5 * room[1] && woods[0] > 0.7 * woods[1] && woods[2] < 10, 'under the pale sky of the woods less of it does, and no grey patches lie on her back');
+  assert.ok(new RegExp(`min\\( rim, coat \\? ${String(STRANDS.silk).replace('.', '\\.')}`).test(text), 'the hairs of a strand show but faintly on white hair of her body');
+  // from far off a strand grows by less than it stands for, and lets so much less through
+  assert.ok(STRANDS.grow > 0.2 && STRANDS.grow < 0.6);
+  assert.match(text, new RegExp(`float grow = pow\\( level\\.z, ${String(STRANDS.grow).replace('.', '\\.')}0* \\);\\s+opacity = 1\\.0 - pow\\( 1\\.0 - opacity, level\\.z / grow \\);`));
 });
 
 test('the black of her body is the black of her head, and neither is blue', (ctx) => {

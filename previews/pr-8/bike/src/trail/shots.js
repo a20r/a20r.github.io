@@ -1,6 +1,7 @@
 // Owner: W8. Camera math for the trail: where each camera stands, where it looks and its lens for a pose on the course, and the director's table of shots by position.
 
 import { CAMERAS, MASKS, WHEELBASE, HILL_FALL } from './course-data.js';
+import { SIZE } from './dog/size.js';
 
 const DEG = Math.PI / 180;
 const STEP_RUN = 3; // m to either side of a step over which the camera rail takes its height
@@ -14,7 +15,7 @@ const BESIDE_GRID = 0.25; // m between the cached heights of the ground beside t
 const FIXED_HOLD = 0.5; // share of the half width of the picture that a locked-off camera lets the bike run ahead of its pan
 const BIKE_REACH = 1.1; // m from the middle of the bike to past the end of either tyre
 const DOG_REACH = 3; // m at the most a rail camera falls back behind its place to keep Fiona in the picture
-const DOG_EYE = 0.3; // m over the ground: her head, where a shot of her looks while no view of her is given
+const DOG_EYE = 0.3 * SIZE; // m over the ground: her head, where a shot of her looks while no view of her is given
 
 // Distances in m, lenses in degrees of vertical field of view, times in s; portrait: what changes when the view is taller than wide; rush: degrees the lens opens at speed
 export const SHOTS = {

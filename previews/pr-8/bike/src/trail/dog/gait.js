@@ -9,24 +9,24 @@ import { CURVES, KNOTS, WAY, RISE, FOLD, BLADE, COLUMNS, limbTable, rollOver, ro
 
 export const LEGS = ['frontL', 'frontR', 'hindL', 'hindR']; // the order of every per-leg list here
 // Values for the follower's tune that suit her short legs: she trots from 1.1 m/s and gallops from 2.75. Her strides are those measured on dogs,
-// scaled to her size: 2.8 a second at an easy trot of 1.8 m/s, 3.5 at a gallop of 7 m/s. Between a trot and a gallop she changes at nearly the same speed
+// scaled to the height of her withers: 2.6 a second at an easy trot of 1.8 m/s, 3.4 at a gallop of 7 m/s. Between a trot and a gallop she changes at nearly the same speed
 // both ways, as dogs do, but out of the gallop only as she gathers.
 // Optional: createFollow({ tune: FOLLOW }).
 // The last of heel keeps her at a trot as she comes up to the rear wheel. yaw and swerve: she goes across the trail more gently and turns sooner to the
 // way she goes, so her paws do not land beside her line and one leg finds the other out of its way.
-export const FOLLOW = { gait: [0.25, 0.12, 1.1, 0.9, 2.75, 2.6], falls: [0.95, 0.2, 1.1], stride: { walk: [0.25, 0.213, 0.5], trot: [0.26, 0.218], gallop: [0.22, 0.25, 4.4], time: 0.06 }, heel: [1.4, 2.2, 0.3, 2.3], yaw: [0.2, 0.2, 2.2], swerve: [1.2, 3, 3.5, 14, 1.4] };
+export const FOLLOW = { gait: [0.25, 0.12, 1.1, 0.9, 2.75, 2.6], falls: [0.95, 0.2, 0.9], stride: { walk: [0.274, 0.223, 0.548], trot: [0.274, 0.2225], gallop: [0.238, 0.26, 4.2], time: 0.06 }, heel: [1.4, 2.2, 0.3, 2.3], yaw: [0.2, 0.2, 2.2], swerve: [1.2, 3, 3.5, 14, 1.4] };
 
 // Metres, seconds, radians. A list of four is one value per gait: standing, walk, trot, gallop. A pair [fore, hind] is one per pair of legs.
 export const GAIT = {
   shoulder: [0.234, 0.230, 0.222, 0.217], // height of the shoulder joints over the ground
   hip: [0.241, 0.239, 0.233, 0.23], // height of the hip joints
-  duty: [[0.7, 0.66, 0.44, 0.3], [0.7, 0.66, 0.4, 0.3]], // [fore, hind] share of a stride a paw is down, before her reach shortens it
-  reach: [[0.26, 0.26, 0.3, 0.355], [0.27, 0.27, 0.285, 0.355]], // the most a planted paw travels under her in one stance
+  duty: [[0.7, 0.66, 0.415, 0.34], [0.7, 0.66, 0.38, 0.34]], // [fore, hind] share of a stride a paw is down, before her reach shortens it
+  reach: [[0.26, 0.26, 0.3, 0.355], [0.27, 0.27, 0.28, 0.355]], // the most a planted paw travels under her in one stance
   centre: [[0, 0.002, -0.02, 0.008], [0, 0.006, 0.004, 0.02]], // the middle of a stance lies this far ahead of the paw's rest place
-  track: [[1, 0.8, 0.4, 0.44], [1, 0.95, 0.7, 1.2]], // share of the rest width between left and right paws: her fore paws run in near her middle line, her hind paws outside them
-  lift: [[0.02, 0.036, 0.0365, 0.0575], [0.02, 0.03, 0.027, 0.0425]], // how high a swinging paw clears the ground
-  higher: [[0, 0, 0.0145, 0.0075], [0, 0, 0.0105, 0.0075]], // and how much higher per m/s
-  neck: [0.12, 0.05, 0, -0.12], // the neck's carriage: up when she stands, stretched forward when she runs
+  track: [[1, 0.8, 0.4, 0.44], [1, 0.95, 0.7, 1.05]], // share of the rest width between left and right paws: her fore paws run in near her middle line, her hind paws outside them
+  lift: [[0.02, 0.036, 0.0365, 0.0575], [0.02, 0.03, 0.0265, 0.0425]], // how high a swinging paw clears the ground
+  higher: [[0, 0, 0.0135, 0.0075], [0, 0, 0.0095, 0.0075]], // and how much higher per m/s
+  neck: [-0.1, -0.12, -0.13, -0.27], // the neck's carriage, rad over its rest pose: 44 degrees up when she is at ease, stretched forward when she runs
   // when each paw lands, as a share of the stride, in LEGS order; walk: four beats, left hind first; trot: diagonal pairs; gallop: rotary, both hinds then both fores
   beat: [[0.165, 0.665, 0, 0.5], [0.165, 0.665, 0, 0.5], [0.5, 0, 0, 0.5], [0.592, 0.422, 0, 0.147]],
   shift: [3, 0.5], // strides per s the beat of a paw on the ground may come forward when the gait changes, and when she changes her lead in the gallop: there half a stance is too short to roll over a paw
@@ -44,7 +44,7 @@ export const GAIT = {
   // flex: rad her back bends each way, twice a stride, most arched just before a pair lands; sway: rad her hips and her shoulders turn with the legs; roll: rad her hips roll to the lifted leg
   // quick: m/s from and to which the curves of a quicker trot take over, and m the middle of a stance then lies further ahead, [fore, hind]: she reaches out with her fore legs and pushes with her hind ones
   // flop: how much more her ears and her tail take of its small quick bounces
-  trot: { duty: [1, 1.8, 0.085, 0.037], quick: [1.4, 1.8, 0.015, -0.006], after: [1, 2.6, 0.049, -0.027], flex: 0.045, arch: 0.475, sway: [0.07, 0.025], roll: 0.05, flop: 1 },
+  trot: { duty: [1, 1.8, 0.14, 0.083], quick: [1.4, 1.8, 0.015, -0.006], after: [1, 2.6, 0.049, -0.027], flex: 0.045, arch: 0.475, sway: [0.07, 0.025], roll: 0.05, flop: 1 },
   walk: { swing: 0.2, sway: [0.08, 0.05], roll: 0.04, shift: 0.006 }, // the same for the walk; swing: s a paw is off the ground however slowly she walks; shift: m her weight moves off a lifted hind paw
   spine: { loin: 0.55 }, // share of the spine's bend the loin takes
   blade: { turn: 0.7, ease: 0.012 }, // the shoulder blade: share of the fore limb's lean it takes as she stands, s it lags; walking and running it turns as measured (stride.js)
@@ -92,7 +92,7 @@ export const GAIT = {
   // lever: m that place must be off the line from joint to paw for the turn; splay: sine of the most it turns
   // most: m a paw is carried out, lean: and how many times as far as it hangs under its joint
   // within: m the way round may be before it goes by on the inside, if that is half as far; touch: m apart under which legs are put apart at once; clear: m/s at which one that was in the other's way before it was let go gets out of it
-  pass: { thick: [[[0.024, 0.02], [0.018, 0.021]], [[0.022, 0.018], [0.017, 0.021]]], room: [0.008, 0.008, 0.002, 0.016], from: 0.4, step: 0.03, look: [1, 1, 1, 1, 0.7, 0.35], quick: 35,
+  pass: { thick: [[[0.021, 0.018], [0.016, 0.017]], [[0.016, 0.0145], [0.0135, 0.0145]]], room: [0.008, 0.008, 0.008, 0.015], from: 0.4, step: 0.03, look: [1, 1, 1, 1, 0.7, 0.35], quick: 35,
     high: [0.4, 0.75], lever: 0.015, splay: 0.6, most: 0.11, lean: 0.7, within: 0.06, touch: 0.003, clear: 1 },
   // the legs' joints: skeleton.js LIMITS, but the stifle and the hock open as far as its extended gallop pose has them
   // the upper arm and the thigh keep within these turns from rest, where the coat still holds its shape
@@ -132,9 +132,11 @@ export const GAIT = {
   // moving: (rad/s)^2 under which what she looks at counts as standing still: at rest, and so much more at a walk and at a run
   // over: rad past straight behind her in which she goes on looking over the same shoulder; calm: share of its wandering her head keeps while she watches somebody
   // tilt: rad she cocks her head at the camera; cock: s from one time to the next, from and to, s one lasts, and the share of tilt it has; air: share of a leap's pitch the head takes
+  // carry: how she carries her nose, a value per gait. low: rad it is under the line of her sight, so that she looks up from under her brow; held: rad over the way the ground goes that it comes up to by itself.
+  // For what is higher her eyes go on alone, as far up as `reach`, and only the rest is her head's. steep: rad up from which her nose sinks less and less, and rad from which only the last share of it is left; pants: the share less with her mouth open at rest
   // nod: the share of her neck's nodding her head takes on at a gallop, and the s it is behind it
   // drift: rad her head wanders about what she looks at: yaw slow and quick, pitch, tilt, and the neck's carriage; shake: rad of roll, turns per s, rad of yaw, s it lasts; grin: rad her head lifts with it
-  head: { yaw: [0.6, 1.35], turn: 7, live: [0.06, 0.04], chest: 0.12, away: { from: [0.36, 0.24], look: [0.9, 1.9], ahead: [5, 18], aside: 0.35 }, moving: [0.005, 0.02, 0.1], pitch: [-0.2, 0.42, 1], rise: [0.3, 0.45, 0.9], rate: [7, 11], ride: [12, 0.6, 7, 0.7, 0.03, 8], neck: 0.3, tilt: 0.2, share: 0.5, eyes: [0.24, 0.19], busy: 0.4, late: [0.12, 0.03], leave: 0.35, rest: [2.4, 1.3], ease: [0.8, 0.25, 0.08], dip: 0.02, over: 0.5, calm: 0.3, cock: [14, 45, 1.4, 5, 0.4, 1.2], air: 0.5, eye: [0.08, 0.06], drift: [0.13, 0.04, 0.07, 0.06, 0.05], shake: [0.45, 4.6, 0.12, 0.7], grin: 0.12, nod: [0.25, 0.05] },
+  head: { yaw: [0.6, 1.35], turn: 7, live: [0.06, 0.04], chest: 0.12, away: { from: [0.36, 0.24], look: [0.9, 1.9], ahead: [5, 18], aside: 0.35 }, moving: [0.005, 0.02, 0.1], pitch: [-0.36, 0.42, 1], rise: [0.3, 0.2, 1.02], carry: { low: [0.21, 0.19, 0.19, 0.2], held: [9, 0.1, 0.02, -0.05], reach: 0.26, steep: [0.52, 1.1, 0.25], pants: 0.65 }, rate: [7, 11], ride: [12, 0.6, 7, 0.7, 0.03, 8], neck: 0.3, tilt: 0.2, share: 0.5, eyes: [0.24, 0.19], busy: 0.4, late: [0.12, 0.03], leave: 0.35, rest: [2.4, 1.3], ease: [0.8, 0.15, 0.08], dip: 0.02, over: 0.5, calm: 0.3, cock: [14, 45, 1.4, 5, 0.4, 1.2], air: 0.5, eye: [0.15, 0.095], drift: [0.13, 0.04, 0.07, 0.06, 0.05], shake: [0.45, 4.6, 0.12, 0.7], grin: 0.12, nod: [0.25, 0.05] },
   // Ears, tail, tongue and jaw are masses on damped springs that the motion of what they hang from throws about; kicks are rad per m/s of its speed.
   // ear: wind [rad back, rad out] at full speed, speed [m/s of half of it]; kick: how a change of speed forward and of the head's rise throws them back, and of the rise throws them out
   // spring: [rad/s, damping, rad/s per m/s of speed, more damping per m/s: the wind steadies them] at the root, [rad/s, damping] at the tip;
@@ -145,7 +147,8 @@ export const GAIT = {
   // drift: rad its carriage wanders up and down and to the side; burst: she wags when her noise is over this at a run and at rest, share its rate and its width vary
   // kick: rad per m/s the rise of her hips throws it down by; spring: rad/s and damping of its root, of the two bones beyond; whip: share of the turning of the bone before that each is left behind by
   // hips: rad it wags her hips; pitch, yaw: shares of her hips' own pitch and turn it takes with it
-  tail: { run: [-0.4, -0.2, -0.15], fast: [-0.1, 0.02, 0.06], stand: [-0.42, -0.22, -0.14], wag: [0.26, 0.38, 0.42, 0.8], rate: [2.6, 3.2, 3.3, 0.6], kick: 6.5, spring: [14, 0.45, 17, 0.45], whip: 0.6, hips: 0.045, pitch: 0.6, yaw: 2.2, drift: [0.14, 0.1], burst: [0.45, 0, 0.2, 0.3] },
+  // swift: m/s from which and by which the wind of her speed lays it back; back: rad each bone goes down for that: it is made with a curve up to its end, and at a gallop its hair streams out nearly level
+  tail: { run: [-0.4, -0.2, -0.15], fast: [-0.1, 0.02, 0.06], swift: [1.6, 5.2], back: [0.01, 0.15, 0.17], stand: [-0.42, -0.22, -0.14], wag: [0.26, 0.38, 0.42, 0.8], rate: [2.6, 3.2, 3.3, 0.6], kick: 6.5, spring: [14, 0.45, 17, 0.45], whip: 0.6, hips: 0.045, pitch: 0.6, yaw: 2.2, drift: [0.14, 0.1], burst: [0.45, 0, 0.2, 0.3] },
   // mouth: it is shut but at a gallop and while she pants. open: how far panting at rest and running, more with joy; cool: shares of that warmth between which it comes open at a gallop; pant: its swing at rest and running, its beats per s at rest (she breathes with her stride at a run), and the share of them it slows down to as she cools; tongue: rad to one side, kick and spring of its bounce
   // heat: how warm a trot makes her against a gallop, s it takes and s she takes to cool down; pants: how warm she is when she begins to pant and when she stops, and how much sooner if she swallows just then; calm: breaths per s with her mouth shut
   // drift: how far its opening wanders; grin: more open in a grin if it is open; side: s between two changes of the side the tongue hangs on; rate: share the panting quickens and slows; kick: how the rise of her head throws her jaw
@@ -229,7 +232,10 @@ const HOP = 183, HOP_V = 184; // m and m/s of the extra spring of a joyful bound
 const GLIDES = 185; // m the roots of her blades go along her ribs for each rad they turn, by the gaits she is in
 const UP_BY = 186; // out of stub(): rad the toes of a paw have to lie up
 const AHEAD_Y = 187; // the height of the ground ahead of a lifted paw, at its toes
-const SLOTS = 188;
+const EYE_X = 188, EYE_Y = 189, EYE_Z = 190; // from the foot of her neck to between her eyes, as the last frame had them: ahead, up and to her right
+const SHAKE_T = 191; // s into the shake of her head
+const SLOTS = 192;
+const CUT = 0.15; // s in which a dash or a shake of her head runs out that is broken off
 
 // the sets of measured curves in stride.js, in the order of their tables
 const PACES = ['walk', 'trot', 'gallop', 'quick'];
@@ -1015,7 +1021,8 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
           if (other > mem[INSIDE] * f) mem[INSIDE] = other / f;
           if (!(lack > 0)) continue;
           if (lack * u > mem[ROUND] * f) mem[ROUND] = (lack * u) / f;
-          if (lack * (1 - u) > mem[TURN_OUT] * lever) mem[TURN_OUT] = (lack * (1 - u)) / lever;
+          // (near the paw there is none of it to ask: the lever is nothing there, of either sign by its last digit, and would take back what the thigh asks)
+          if (u < 1 && lack * (1 - u) > mem[TURN_OUT] * lever) mem[TURN_OUT] = (lack * (1 - u)) / lever;
           const fa = Math.min(Math.max((JY[a] - ay - uy * s) / (JY[a] - PY[a] + 1e-6), 0.3), 1);
           if (lack > mem[YIELD] * fa) mem[YIELD] = lack / fa;
         }
@@ -1868,7 +1875,7 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
         mem[FACE_Y] = yaw - (ey * H.leave) / out;
         mem[FACE_P] = pitch - (ep * H.leave) / out;
       }
-      const ly = Math.min(Math.max(mem[FACE_Y], -most), most) - SX[HEAD_YAW], lp = Math.min(Math.max(mem[FACE_P], H.pitch[0]), high) - SX[HEAD_PITCH];
+      const ly = Math.min(Math.max(mem[FACE_Y], -most), most) - SX[HEAD_YAW], lp = SG[HEAD_PITCH] - SX[HEAD_PITCH]; // (she carries her nose under that way)
       mem[THERE] = still && ly * ly + lp * lp < 0.02 ? mem[THERE] + h : 0;
       if (mem[THERE] > 0.2) mem[TURNING] = mem[LATE] = mem[STRAIN] = 0;
       return;
@@ -1898,9 +1905,15 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     for (let c = 0; c < 3; c++) V[V0 + c] += V[V1 + c];
     const nx = V[V0], ny = V[V0 + 1], nz = V[V0 + 2];
     const dx = st.look[0] - mem[OX], dz = st.look[2] - mem[OZ];
-    const lx = dx * mem[CH] - dz * mem[SH] - (nx + T.head.eye[0]);
-    const ly = st.look[1] - mem[OY] - (ny + T.head.eye[1]);
-    const lz = dx * mem[SH] + dz * mem[CH] - nz;
+    if (fresh) {
+      mem[EYE_X] = T.head.eye[0];
+      mem[EYE_Y] = T.head.eye[1];
+      mem[EYE_Z] = 0;
+    }
+    // (seen from where her eyes were a frame ago: with her neck up they are higher, and close by that is a good part of the way to what she looks at)
+    const lx = dx * mem[CH] - dz * mem[SH] - (nx + mem[EYE_X]);
+    const ly = st.look[1] - mem[OY] - (ny + mem[EYE_Y]);
+    const lz = dx * mem[SH] + dz * mem[CH] - (nz + mem[EYE_Z]);
     const far = Math.sqrt(lx * lx + lz * lz);
     const most = T.head.yaw[0] + (T.head.yaw[1] - T.head.yaw[0]) * (1 - run);
     const high = T.head.pitch[1] + (T.head.pitch[2] - T.head.pitch[1]) * Math.max(sits, wt[STAND] * 0.6);
@@ -1955,14 +1968,23 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     const to = Math.min(Math.max(mem[FACE_Y], -near), near) + calm * (hv[0] * wave[N_HEAD_Y] + hv[1] * (1 - wt[STAND]) * wave[N_HEAD_Y2]);
     mem[YAW_TO] = fresh ? to : mem[YAW_TO] + Math.min(Math.max(to - mem[YAW_TO], -step), step);
     SG[HEAD_YAW] = Math.min(Math.max(mem[YAW_TO], -past), past);
-    SG[HEAD_PITCH] = Math.min(Math.max(mem[FACE_P] + calm * hv[2] * wave[N_HEAD_P] + T.head.grin * mem[GRIN], T.head.pitch[0]), high) - T.head.dip * Math.abs(SV[HEAD_YAW]);
+    // her nose lies under the line of her sight and at a run stays low whatever she looks at: her eyes make up for that, and her head for what they do not reach
+    const C = T.head.carry, steep = Math.min(Math.max((mem[FACE_P] - C.steep[0]) / (C.steep[1] - C.steep[0]), 0), 1);
+    let sunk = 0, held = mem[SLOPE];
+    for (let g = 0; g < 4; g++) {
+      sunk += wt[g] * C.low[g];
+      held += wt[g] * C.held[g];
+    }
+    sunk *= (1 - (1 - C.steep[2]) * steep) * (1 - C.pants * wt[STAND] * Math.min(SX[JAW], 1));
+    const nose = Math.max(Math.min(mem[FACE_P] - sunk, held), pitch - C.reach);
+    SG[HEAD_PITCH] = Math.min(Math.max(nose + calm * hv[2] * wave[N_HEAD_P] + T.head.grin * mem[GRIN], T.head.pitch[0]), high) - T.head.dip * Math.abs(SV[HEAD_YAW]);
     SG[HEAD_TILT] = T.head.tilt * tiltSide * mem[COCK] + calm * hv[3] * wave[N_HEAD_T];
     SK[HEAD_YAW] = SK[HEAD_PITCH] = SK[HEAD_TILT] = camera ? T.head.rate[1] : T.head.rate[0];
     goals();
     swings();
     // a shake rolls her head one way and the other, quicker than any spring of hers
-    const shake = T.head.shake[0] * mem[SHAKE] * Math.sin(TAU * T.head.shake[1] * st.eventTime);
-    const swing = T.head.shake[2] * mem[SHAKE] * Math.cos(TAU * T.head.shake[1] * st.eventTime);
+    const shake = T.head.shake[0] * mem[SHAKE] * Math.sin(TAU * T.head.shake[1] * mem[SHAKE_T]);
+    const swing = T.head.shake[2] * mem[SHAKE] * Math.cos(TAU * T.head.shake[1] * mem[SHAKE_T]);
     // in a leap the head follows the body's dive part of the way
     const dive = mem[AIR_PITCH] * mem[AIR] * T.head.air;
     const hp = SX[HEAD_PITCH] + dive;
@@ -1990,6 +2012,9 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     const hx = nx + V[V0], hy = ny + V[V0 + 1], hz = nz + V[V0 + 2];
     rotate(V, QH, oEye, 0, V, V0);
     const ex = hx + V[V0], ez = hz + V[V0 + 2];
+    mem[EYE_X] = ex - nx;
+    mem[EYE_Y] = hy + V[V0 + 1] - ny;
+    mem[EYE_Z] = ez - nz;
     eye[0] = mem[OX] + ex * mem[CH] + ez * mem[SH];
     eye[1] = mem[OY] + hy + V[V0 + 1];
     eye[2] = mem[OZ] - ex * mem[SH] + ez * mem[CH];
@@ -2099,15 +2124,15 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     const burst = va > 0 ? 1 - va + va * over * over * (3 - 2 * over) : 1;
     const swing = (T.tail.wag[0] * run + (1 - run) * (T.tail.wag[1] * (1 - sits) + T.tail.wag[2] * sits)) * (0.55 + 0.6 * joy) * (0.82 + 0.18 * Math.sin(mem[SLOW])) * burst * (1 + va * T.tail.burst[3] * wave[N_WAG_W]);
     const lag = TAU * T.tail.wag[3] * 0.16;
-    const fast = wt[GALLOP], calmer = run - fast;
-    const base = T.tail.run[0] * calmer + T.tail.fast[0] * fast + T.tail.stand[0] * (1 - run) + va * T.tail.drift[0] * (1 - sits) * wave[N_TAIL_P] - T.leap.tail * mem[AIR];
+    const fast = wt[GALLOP], calmer = run - fast, S = T.tail.swift, blown = Math.min(Math.max((v - S[0]) / (S[1] - S[0]), 0), 1), lies = blown * blown * (3 - 2 * blown);
+    const base = T.tail.run[0] * calmer + T.tail.fast[0] * fast + T.tail.stand[0] * (1 - run) + T.tail.back[0] * lies + va * T.tail.drift[0] * (1 - sits) * wave[N_TAIL_P] - T.leap.tail * mem[AIR];
     E[0] = swing * Math.sin(mem[WAG]) + SX[TAIL_Y];
     E[1] = base + (sit[4] - base) * sits + SX[TAIL_P];
     E[2] = 0;
     turns(E, V, QT);
     mulConj(V, QP, V, QT, Q.q, ix.tail1 * 4);
     for (let j = 1; j < 3; j++) {
-      const carry = T.tail.run[j] * calmer + T.tail.fast[j] * fast + T.tail.stand[j] * (1 - run);
+      const carry = T.tail.run[j] * calmer + T.tail.fast[j] * fast + T.tail.stand[j] * (1 - run) + T.tail.back[j] * lies;
       const at = TAIL_2 + (j - 1) * 2;
       E[0] = 0.9 * swing * Math.sin(mem[WAG] - j * lag) + SX[at + 1];
       E[1] = Math.min(Math.max(carry + (sit[4 + j] - carry) * sits + SX[at], LIMITS.tail[0]), LIMITS.tail[1]);
@@ -2363,8 +2388,11 @@ export function createGait({ skeleton, surface = null, course = null, seed = 1, 
     }
     const bound = mem[BOUND] = Math.max(state.event === 'bound' ? Math.sin(Math.PI * Math.min(Math.max(state.eventTime / 0.5, 0), 1)) : 0, fresh ? 0 : mem[BOUND] - T.bound.out * h);
     // how far into a dash, a shake of the head and a grin she is
-    mem[DASH] = state.event === 'dash' ? Math.sin(Math.PI * Math.min(Math.max(state.eventTime / T.dash.time, 0), 1)) : 0;
-    mem[SHAKE] = state.event === 'shake' ? Math.sin(Math.PI * Math.min(Math.max(state.eventTime / T.head.shake[3], 0), 1)) : 0;
+    // (one that is broken off, as she gets up in the midst of it, runs out quickly and does not stop from one frame to the next)
+    const gone = h / CUT, shakes = state.event === 'shake';
+    mem[DASH] = Math.max(state.event === 'dash' ? Math.sin(Math.PI * Math.min(Math.max(state.eventTime / T.dash.time, 0), 1)) : 0, fresh ? 0 : mem[DASH] - gone);
+    mem[SHAKE_T] = shakes ? state.eventTime : mem[SHAKE_T] + h;
+    mem[SHAKE] = Math.max(shakes ? Math.sin(Math.PI * Math.min(Math.max(state.eventTime / T.head.shake[3], 0), 1)) : 0, fresh ? 0 : mem[SHAKE] - gone);
     mem[GRIN] = fresh ? 0 : mem[GRIN] + ((state.event === 'grin' ? 1 : 0) - mem[GRIN]) * (1 - Math.exp(-h / 0.2));
     if (bound > 0) {
       mem[LIFT] *= 1 + 0.3 * bound;

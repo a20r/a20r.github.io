@@ -17,7 +17,7 @@ const { createFigure, CALM } = await import('../src/trail/dog/figure.js');
 const { createBreeze } = await import('../src/trail/dog/fur.js');
 const { dressSteps } = await import('../src/trail/dog/dress.js');
 const { createDogCoat } = await import('../src/trail/dog.js');
-const { ATLAS, CHARTS, CHART, MAPS, PLACE, atlasFrame, atlasGlsl, atlasUv, chartRect, layoutOf, surfacesOf } = await import('../src/trail/dog/atlas.js');
+const { ATLAS, CHARTS, CHART, MAPS, PLACE, REGION, atlasFrame, atlasGlsl, atlasUv, chartRect, layoutOf, surfacesOf } = await import('../src/trail/dog/atlas.js');
 
 const TIERS = ['desktop', 'phone', 'low'];
 const SURFACES = ['head', 'body', 'earR', 'earL', 'eyeR', 'eyeL', 'tongue', 'teeth', 'collar'];
@@ -34,6 +34,9 @@ for (const tier of TIERS) {
 }
 const B = ATLAS.base;
 
+// how far along the neck's line a point of the rest pose lies, in metres from the neck's joint
+const along = (x, y) => (x - F.neck[0]) * F.neck[2] + (y - F.neck[1]) * F.neck[3];
+
 // every triangle of a layout: its corners in the atlas (texels at the base size), its area on her (m2) and its chart
 function* triangles(tier) {
   const L = layouts[tier];
@@ -49,7 +52,8 @@ function* triangles(tier) {
     const signed = 0.5 * ((uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1]));
     // the body's skin inside the head reads the head's charts and owns no texel
     const second = SURFACES[L.surface[t]] === 'body' && HEAD_CHARTS.includes(L.chart[t]);
-    yield { t, chart: L.chart[t], surface: SURFACES[L.surface[t]], area, uv, signed, second };
+    const up = along((P[o[0]] + P[o[1]] + P[o[2]]) / 3, (P[o[0] + 1] + P[o[1] + 1] + P[o[2] + 1]) / 3);
+    yield { t, chart: L.chart[t], surface: SURFACES[L.surface[t]], area, uv, signed, second, up };
   }
 }
 
@@ -83,7 +87,9 @@ test('every triangle of her surface has a place: a chart, or the empty corner fo
     for (const tri of triangles(tier)) {
       all[tri.surface] = (all[tri.surface] || 0) + tri.area;
       if (tri.chart < 0) {
-        none[tri.surface] = (none[tri.surface] || 0) + tri.area;
+        // her neck is longer than the one the image was baked for: the code paints it, and it is counted for itself
+        const s = tri.surface === 'body' && tri.up > REGION.neck ? 'neck' : tri.surface;
+        none[s] = (none[s] || 0) + tri.area;
         for (const p of tri.uv) assert.ok(Math.abs(p[0] - ATLAS.none[0] * B) < 1e-3 && Math.abs(p[1] - ATLAS.none[1] * B) < 1e-3, 'no chart: the empty corner');
         continue;
       }
@@ -100,7 +106,9 @@ test('every triangle of her surface has a place: a chart, or the empty corner fo
     for (const s of ['eyeR', 'eyeL']) assert.ok((none[s] || 0) / all[s] < 0.2, `${tier} ${s}: ${(100 * (none[s] || 0) / all[s]).toFixed(1)} % has no chart`);
     for (const s of ['earR', 'earL']) assert.ok((none[s] || 0) / all[s] < 0.03, `${tier} ${s}: ${(100 * (none[s] || 0) / all[s]).toFixed(1)} % has no chart`);
     assert.ok(none.head / all.head < 0.2, `${tier}: ${(100 * none.head / all.head).toFixed(1)} % of the head has no chart`);
-    assert.ok(none.body / all.body < 0.06, `${tier}: ${(100 * none.body / all.body).toFixed(1)} % of the body has no chart`);
+    // the triangles of the low tier are large, and one of them is the fourth part of a percent
+    assert.ok(none.body / all.body < (tier === 'low' ? 0.07 : 0.05), `${tier}: ${(100 * none.body / all.body).toFixed(1)} % of the body has no chart`);
+    assert.ok(none.neck / all.body > 0.02 && none.neck / all.body < 0.06, `${tier}: ${(100 * none.neck / all.body).toFixed(1)} % of the body is neck that the code paints`);
     for (const s of ['tongue', 'teeth', 'collar']) assert.equal(none[s], all[s], s);
     ctx.diagnostic(`${tier}: ${L.from.length} vertices after the cut (${shapes[tier].position.length / 3} before), no chart on ${(100 * none.head / all.head).toFixed(1)} % of the head and ${(100 * none.body / all.body).toFixed(1)} % of the body`);
   }
@@ -235,15 +243,16 @@ test('the density of every chart is as stated, and the face is nearly free of st
   assert.ok(face < 0.05, `${(100 * face).toFixed(1)} % of the face is stretched more than 1.5 to 1`);
   for (const name of ['nape', 'earOutR', 'earOutL', 'earInR', 'earInL', 'back', 'chest']) {
     const s = stretched('desktop', CHART[name]);
-    // the chest's map was fitted to a rounder chest and gives a little at its sides
-    assert.ok(s < (name === 'chest' ? 0.1 : 0.05), `${name}: ${(100 * s).toFixed(1)} % stretched more than 1.5 to 1`);
+    // the chest's map was fitted to a rounder chest and the nape's to a slimmer crest: both give a little at their sides
+    assert.ok(s < (name === 'chest' ? 0.1 : name === 'nape' ? 0.07 : 0.05), `${name}: ${(100 * s).toFixed(1)} % stretched more than 1.5 to 1`);
   }
   // the walls of the nostrils turn away from the tile's plane; the tile is half again as fine as the face, so what is stretched there still holds as much
   assert.ok(stretched('desktop', CHART.nose) < 0.18, `nose: ${(100 * stretched('desktop', CHART.nose)).toFixed(1)} % stretched more than 1.5 to 1`);
   // an eye cap is part of a ball: its rim, which lies under the lids, cannot lie flat, and the middle that shows does
   for (const name of ['eyeR', 'eyeL']) assert.ok(stretched('desktop', CHART[name]) < 0.3, `${name}: ${(100 * stretched('desktop', CHART[name])).toFixed(1)} % stretched more than 1.5 to 1`);
   // the belly and the legs are coarse tubes with their seams inside: stretched more, and stated so
-  for (const name of ['jaw', 'belly', 'legFR', 'legFL', 'legHR', 'legHL', 'tail']) assert.ok(stretched('desktop', CHART[name]) < 0.45, `${name}: ${(100 * stretched('desktop', CHART[name])).toFixed(1)} % stretched more than 1.5 to 1`);
+  // the legs are slimmer than those the map was fitted to, and the hind ones wear their own marks, not the image
+  for (const name of ['jaw', 'belly', 'legFR', 'legFL', 'legHR', 'legHL', 'tail']) assert.ok(stretched('desktop', CHART[name]) < (/^legH/.test(name) ? 0.55 : 0.45), `${name}: ${(100 * stretched('desktop', CHART[name])).toFixed(1)} % stretched more than 1.5 to 1`);
 });
 
 test('the figure carries the layout: texture coordinates on a mesh cut along the seams, and a second figure shares the cut', () => {

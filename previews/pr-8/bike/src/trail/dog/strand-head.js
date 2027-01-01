@@ -4,16 +4,17 @@
 import { BufferAttribute, BufferGeometry, SkinnedMesh, Sphere, Vector3, Vector4 } from 'three';
 import { ATLAS, SURFACES, surfacesOf } from './atlas.js';
 import { PART, bindPose } from './shape.js';
-import { restWorld } from './skeleton.js';
+import { DIMS, restWorld } from './skeleton.js';
 
 export const HEAD = {
   // the data beside the dog modules: the strands (raw or gzipped, told apart by their first bytes) and the numbers that go with them
   file: 'head.bin',
   meta: 'head.json',
   // The file's frame: eye spacings, x ahead, y up, z to her right, its origin midway between the pupils. unit: metres an eye spacing; at: that
-  // origin at the rest pose; tilt: the turn (degrees, nose up) that lays the bridge of the muzzle and the tip of the nose along the model's own
-  unit: 0.06444,
-  at: [0.25603, 0.3641, 0],
+  // origin at the rest pose, both as the skeleton has her eyes; tilt: the turn (degrees, nose up) that lays the bridge of the muzzle and the tip
+  // of the nose along the model's own
+  unit: 2 * DIMS.eye[2],
+  at: [DIMS.head[0] + DIMS.eye[0], DIMS.head[1] + DIMS.eye[1], 0],
   tilt: -2.4,
   // the strands were fitted at this many pixels an eye spacing with this much added to their variance (px²): that much is their own size
   fit: [262, 0.22],
@@ -21,9 +22,12 @@ export const HEAD = {
   // the inner end of her right brow, how far the hair there goes when she raises it, and how wide about it (eye spacings)
   // what of her head keeps the light off her throat, as two balls: middle and radius (eye spacings)
   over: [[0.12, -0.52, 0, 0.46], [-0.55, -0.42, 0, 0.62]],
-  brow: { at: [0.074, 0.262, 0.25], up: [-0.015, 0.047, -0.007], wide: 0.12 },
+  brow: { at: [0.074, 0.262, 0.25], up: [-0.024, 0.076, -0.008], wide: 0.13 },
   // between these heights (eye spacings) an ear's strands change over from its first bone to its second
   ear: [-0.2, -0.75],
+  // the black locks behind the corners of her jaw, which the file gives no more than this share in an ear, hang from under it: between these heights
+  // (eye spacings) they go over to the ear, or they stand off her throat as stiff flaps when she looks up
+  lock: { ear: 0.2, down: [-0.6, -0.85] },
   // the skin under the strands is seen through gaps only: its triangles are merged in cells this wide (eye spacings), the first size close to the
   // eyes, whose rims it has to keep to (nearer than orbit), the second elsewhere. A skin of no more triangles than most stays as it is
   cell: { desktop: [0.035, 0.08], phone: [0.035, 0.08], low: [0.05, 0.11] },
@@ -178,7 +182,7 @@ function shares(bones, y, ear, jaw, si, sw) {
 }
 
 // Between the bind pose, where the jaw hangs open, and the rest pose, where it is shut: rest does to a point what the bones do to it at rest,
-// back undoes it. w: the jaw's share; p, d, n: a place and two directions, changed in place.
+// back undoes it. w: the jaw's share; p, d, n: a place and two directions, changed in place. turn: rest in numbers, [cosine, sine, x, y].
 export function jawTurn(skeleton) {
   const bind = bindPose(skeleton);
   const j = skeleton.index.jaw;
@@ -196,6 +200,7 @@ export function jawTurn(skeleton) {
     v[1] = m1 * x + m0 * y;
   };
   return {
+    turn: [c, s, tx, ty],
     rest(w, p, d, n) {
       if (!(w > 0)) return;
       const m0 = 1 - w + w * c;
@@ -230,6 +235,7 @@ export function* placeStrands(file, meta, skeleton, put) {
   const { c, s, at, unit } = headPlace(meta);
   const bones = bonesOf(skeleton);
   const { back } = jawTurn(skeleton);
+  const { down } = HEAD.lock;
   const own = HEAD.fit[1] / (HEAD.fit[0] * HEAD.fit[0]);
   const strand = {
     p: [0, 0, 0], d: [0, 0, 0], n: [0, 0, 0], length: 0, width: 0, opacity: 0, colour: [0, 0, 0], smile: [0, 0, 0], lid: 0, gloss: 0, ear: 0,
@@ -251,6 +257,10 @@ export function* placeStrands(file, meta, skeleton, put) {
     place(n, n[0], n[1], n[2], 1);
     const jaw = file.jaw[i] / 255;
     strand.ear = Math.max(-1, file.ear[i] / 127);
+    if (strand.ear && Math.abs(strand.ear) < HEAD.lock.ear && y < down[0]) {
+      const t = Math.min(1, (down[0] - y) / (down[0] - down[1]));
+      strand.ear += (Math.sign(strand.ear) - strand.ear) * t * t * (3 - 2 * t);
+    }
     shares(bones, y, strand.ear, jaw, si, sw);
     back(sw[1], p, d, n);
     const l = lengthOf(file.length[i]);
@@ -546,7 +556,7 @@ export function skinOf(file, meta, skeleton, tier) {
 
 // The outline that casts her shadow, with this head in place of the modelled one: outline, a shape of shape.js at its 'shadow' level; skin: skinOf,
 // its vertices drawn together in cells of so many metres.
-export function castOutline(outline, skin, cell = 0.02) {
+export function castOutline(outline, skin, cell = 0.31 * HEAD.unit) {
   const surface = surfacesOf(outline);
   const keep = [SURFACES.indexOf('body'), SURFACES.indexOf('collar'), SURFACES.indexOf('head')];
   const jaw = outline.position.length / 3;
@@ -566,7 +576,7 @@ export function castOutline(outline, skin, cell = 0.02) {
   for (let t = 0; t < surface.length; t++) {
     const [a, b, c] = [outline.index[t * 3], outline.index[t * 3 + 1], outline.index[t * 3 + 2]];
     if (!keep.includes(surface[t])) continue;
-    if (surface[t] === keep[2] && Math.max(position[a * 3], position[b * 3], position[c * 3]) > middle - 0.03) continue;
+    if (surface[t] === keep[2] && Math.max(position[a * 3], position[b * 3], position[c * 3]) > middle - 0.47 * HEAD.unit) continue;
     index.push(a, b, c);
   }
   const first = new Map();
@@ -600,9 +610,9 @@ export function castOutline(outline, skin, cell = 0.02) {
 
 // Adds a second set of triangles behind a geometry's own, for when she is small in the picture: of the corners in a cell so wide (in its own units) that
 // face the same way the one nearest their middle stands for all, so every number a corner carries stays true. apart: an attribute, which of its
-// numbers tells parts apart that must not grow together, and how many steps it is counted in (up to 7 in all). In steps; returns how many triangles
-// each set has.
-export function* mergeSteps(geometry, cell, apart = null) {
+// numbers tells parts apart that must not grow together, and how many steps it is counted in (up to 7 in all). at: the place the cells are counted from,
+// so that they lie on her the same way wherever the joint of her head is. In steps; returns how many triangles each set has.
+export function* mergeSteps(geometry, cell, apart = null, at = [0, 0, 0]) {
   const P = geometry.attributes.position.array;
   const N = geometry.attributes.normal.array;
   const own = geometry.index.array;
@@ -612,9 +622,9 @@ export function* mergeSteps(geometry, cell, apart = null) {
   const first = new Map();
   const sums = [];
   for (let i = 0; i < count; i++) {
-    const x = Math.floor(P[i * 3] / cell) + 512;
-    const y = Math.floor(P[i * 3 + 1] / cell) + 512;
-    const z = Math.floor(P[i * 3 + 2] / cell) + 512;
+    const x = Math.floor((P[i * 3] - at[0]) / cell) + 512;
+    const y = Math.floor((P[i * 3 + 1] - at[1]) / cell) + 512;
+    const z = Math.floor((P[i * 3 + 2] - at[2]) / cell) + 512;
     const way = (N[i * 3] < 0 ? 1 : 0) + (N[i * 3 + 1] < 0 ? 2 : 0) + (N[i * 3 + 2] < 0 ? 4 : 0) + (kinds ? 8 * Math.round(kinds.array[i * kinds.itemSize + apart[1]] * apart[2]) : 0);
     const key = ((x * 1024 + y) * 1024 + z) * 64 + way;
     let k = first.get(key);
@@ -674,7 +684,8 @@ export function bySize(mesh, bone, least = 0) {
     const v = camera.matrixWorldInverse.elements;
     const away = Math.max(0.05, -(v[2] * m[12] + v[6] * m[13] + v[10] * m[14] + v[14]));
     const [own, few] = geometry.userData.sets;
-    const pixels = (0.5 * camera.projectionMatrix.elements[5] * port.w * HEAD.unit) / away;
+    // an eye spacing as large as the scene draws her
+    const pixels = (0.5 * camera.projectionMatrix.elements[5] * port.w * HEAD.unit * Math.hypot(m[0], m[1], m[2])) / away;
     // three makes no call for a range that begins behind the last triangle
     if (pixels < least) geometry.setDrawRange((own + few) * 3 + 1, 0);
     else if (pixels < HEAD.small) geometry.setDrawRange(own * 3, few * 3);

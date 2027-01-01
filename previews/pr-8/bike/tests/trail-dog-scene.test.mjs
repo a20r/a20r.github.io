@@ -320,6 +320,14 @@ test('trail dog: on the low tier she has no outline to cast with and half the tr
   assert.equal(app.trail.fionaView.shown, true);
   assert.equal(dog.state.mode, 'gallop');
   assert.ok(dog.state.gap > 0.4 && dog.state.gap < 2.5, `${dog.state.gap.toFixed(2)} m behind the rear axle at the still`);
+  // the spheres the cameras keep out of hold her from the withers over the neck to the head, with no gap between them
+  const view = app.trail.fionaView;
+  figure.updateWorldMatrix(true, true);
+  const [foot, top] = ['neck', 'head'].map((name) => new THREE.Vector3().setFromMatrixPosition(figure.getObjectByName('dogBody').skeleton.bones.find((b) => b.name === name).matrixWorld));
+  for (let k = 0; k <= 4; k++) {
+    const gap = gapTo(view, foot.clone().lerp(top, k / 4));
+    assert.ok(gap < -0.02, `${k} quarters up her neck she is ${(-1000 * gap).toFixed(0)} mm inside her spheres`);
+  }
   const held = figure.matrix.clone();
   for (let i = 0; i < 5; i++) frame(ctx, trail, state);
   assert.ok(figure.matrix.equals(held), 'paused, she stands as the still has her');

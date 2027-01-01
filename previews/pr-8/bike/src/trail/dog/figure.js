@@ -2,11 +2,13 @@
 // per pixel from where each point lay in the bind pose, so the patches keep soft hairy edges at any size and stay put as she moves.
 
 import { Bone, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, DataTexture, Group, LinearFilter, MeshStandardMaterial, NoBlending, RGBAFormat, SRGBColorSpace, Skeleton, SkinnedMesh, UnsignedByteType, Vector2 } from 'three';
-import { buildShapeSteps, collarRing, eyeBall, eyeFrame, COLLAR, DARK_MOST, EYE, FOLD, FRINGE, LIN, PART, STREAK, TONES } from './shape.js';
+import { buildShapeSteps, bandRing, eyeBall, eyeFrame, COLLAR, DARK_MOST, EYE, FAR, FOLD, FRINGE, LIN, PART, STREAK, TONES } from './shape.js';
 import { atlasFrame, layoutSteps, ATLAS } from './atlas.js';
+import { bendCrest } from './skeleton.js';
 import { FLESH_PARS, FLESH_VERTEX, fleshUniform } from './flesh.js';
 import { tinted } from './tint.js';
 
+const BENT = new Float64Array(7); // what bendCrest says of a frame
 const BLADED = ['scapulaL', 'upperArmL', 'scapulaR', 'upperArmR']; // skeleton.js BLADE, in the order of its places
 const HIDDEN = 1e-4; // the tongue's scale when it is drawn in: its triangles fold to a point inside the mouth
 // how far a full squint closes the upper and the lower lid, and how much of one an open mouth brings with it: she narrows her eyes when she pants
@@ -140,43 +142,62 @@ function eyeText(skeleton) {
 `;
 }
 
-// The collar's band round its ring: black webbing, the yellow ribbon on it and its row of suns, and behind her on her right the hair that covers it.
-// shape.js collarAt is its twin.
+// The collar's band round its ring: the yellow ribbon and its row of suns, and on her left the black hair of her neck that falls over it. shape.js
+// collarAt is its twin and says what each line draws.
 function collarText(skeleton) {
-  const ring = collarRing(skeleton);
+  const ring = bandRing(skeleton);
   const k = COLLAR;
   const turn = (2 * Math.PI) / k.count;
+  const fill = (d) => `( 1.0 - smoothstep( - colWide, colWide, ${d} + 0.006 * colWeave ) )`;
+  const yellow = v3(LIN.collar);
+  const gold = v3(LIN.sun);
+  const line = v3(LIN.line);
+  const far = [0, 1, 2].map((i) => LIN.line[i] * FAR[0] + LIN.sun[i] * FAR[1] + LIN.flame[i] * FAR[2] + LIN.collar[i] * FAR[3]);
   return `
 		vec3 colQ = dogP - ${v3(ring.c)};
 		float colH = dot( colQ, ${v3(ring.a)} );
 		float colB = dot( colQ, ${v3(ring.b)} );
 		float colR = length( vec2( colB, dogP.z ) );
 		float colS = atan( dogP.z, colB ) / ${f(turn)};
-		vec2 colU = vec2( ( colS - floor( colS + 0.5 ) ) * ${f(turn)} * colR, colH ) / ${v2(k.emblem)};
+		float colFrom = colS - floor( colS + 0.5 );
+		vec2 colU = vec2( - colFrom * ${f(turn)} * colR, colH ) / ${v2(k.emblem)};
 		float colRho = length( colU );
 		// seen along the band a pixel is long and narrow: the mean of the two
 		float colE = sqrt( length( dFdx( dogP ) ) * length( dFdy( dogP ) ) ) / ${f(k.emblem[1])};
 		float colClose = 1.0 - smoothstep( 0.0002, 0.0005, dogPx );
 		float colWeave = colClose * sin( ${f(2 * Math.PI * 17)} * colS ) * sin( ${f((2 * Math.PI) / 0.0011)} * colH );
-		float colWide = max( colRho, 0.15 ) * ${f((2 * Math.PI) / k.flames)};
-		float colTurn = ( atan( colU.y, colU.x ) + 1.1 * ( colRho - 0.5 ) ) * ${f(k.flames / (2 * Math.PI))};
-		float colAcross = ( colTurn - floor( colTurn + 0.5 ) ) * colWide;
-		float colBeside = ( fract( colTurn ) - 0.5 ) * colWide;
-		float colLine = min( abs( length( vec2( colRho - 0.79, colAcross + 0.04 ) ) - 0.14 ) - 0.056, max( abs( colAcross - 0.12 ) - 0.048, abs( colRho - 0.48 ) - 0.3 ) );
-		colLine = min( colLine, min( abs( length( vec2( colRho - 0.5, colBeside ) ) - 0.085 ) - 0.04, abs( colRho - 0.2 ) - 0.065 ) ) + 0.03 * colWeave;
-		vec3 colC = mix( ${v3(LIN.collar)}, ${v3(LIN.sun.map((c, i) => c * 0.4 + LIN.flame[i] * 0.6))}, 1.0 - smoothstep( 0.86 - colE, 0.95 + colE, colRho + 0.03 * colWeave ) );
-		colC = mix( colC, ${v3(LIN.line)}, 1.0 - smoothstep( - 0.02 - 0.7 * colE, 0.02 + 0.7 * colE, colLine ) );
-		vec3 colFar = mix( ${v3(LIN.collar)}, ${v3(LIN.line.map((c, i) => c * 0.58 + LIN.sun[i] * 0.25 + LIN.flame[i] * 0.17))}, 1.0 - smoothstep( 0.72, 1.08, colRho ) );
-		colC = mix( colFar, colC, 1.0 - smoothstep( 0.05, 0.2, colE ) );
-		// a pixel's width across the band: on the band's own thin edge it is next to none, whatever lies beside it
-		float colSoft = 0.5 * fwidth( colH ) + 1.0e-6;
-		colC *= ( 1.0 + 0.12 * colWeave ) * ( 1.0 - 0.35 * smoothstep( ${f(k.ribbon - 0.0012)}, ${f(k.ribbon - 0.0002)}, abs( colH ) ) );
-		colC = mix( ${v3(LIN.webbing)} * ( 1.0 + 0.6 * colClose * sin( ${f(2 * Math.PI * 14)} * colS ) ), colC, 1.0 - smoothstep( ${f(k.ribbon)} - colSoft, ${f(k.ribbon)} + colSoft, abs( colH ) ) );
-		float colHair = ( 1.0 - smoothstep( ${f(k.cover.behind[1])}, ${f(k.cover.behind[0])}, colB / colR ) ) * smoothstep( ${f(k.cover.side[0])}, ${f(k.cover.side[1])}, dogP.z );
-		float colAt = colH + ${f(k.cover.ragged)} * sin( 23.0 * colS ) * sin( 9.0 * colS );
-		float colOpen = ${f(k.half + 2 * k.cover.ragged)} * ( 1.0 - colHair );
-		colC = mix( ${v3(LIN.black)}, colC, smoothstep( ${f(-k.cover.ragged)}, ${f(k.cover.ragged)}, colAt + colOpen - ${f(k.cover.black)} * colHair ) );
-		colC = mix( colC, ${v3(LIN.white.map((c) => c * k.cover.shade))}, smoothstep( ${f(-k.cover.ragged)}, ${f(k.cover.ragged)}, colAt - colOpen - ${f(k.cover.black - k.cover.ragged)} * colHair ) );
+		float colWide = 0.008 + 0.7 * colE;
+		float colTurn = atan( colU.y, colU.x ) * ${f(k.flames / (2 * Math.PI))};
+		float colOne = floor( colTurn + 0.27 );
+		float colOwn = ( colTurn - colOne ) * ${f((2 * Math.PI) / k.flames)};
+		vec2 colA = colRho * ( 1.0 + 0.05 * sin( ${f((6 * Math.PI) / k.flames)} * colOne ) ) * vec2( cos( colOwn ), sin( colOwn ) ) - vec2( 0.75, 0.15 );
+		float colStem = colA.x < 0.0 && colA.y < 0.06 ? colA.y + 0.15 - 0.95 * colA.x * colA.x : 9.0;
+		float colBack = smoothstep( - 0.1, 0.13, colA.y );
+		float colCurl = colA.x > 0.0 || colA.y > 0.06 ? 0.15 - 0.01 * colBack - length( colA ) : 9.0;
+		float colOff = abs( colStem ) < abs( colCurl ) ? colStem : colCurl;
+		float colBody = max( abs( colOff ) - 0.088 + 0.045 * colBack + ( colA.y > 0.06 ? 0.05 * ( 1.0 - smoothstep( - 0.15, 0.0, colA.x ) ) : 0.0 ), 0.3 - colRho );
+		float colIn = ${fill('colBody')};
+		float colDisc = length( colU - vec2( - 0.06, 0.06 ) ) - 0.36;
+		vec2 colF = colU - vec2( 0.16, - 0.08 );
+		float colBud = length( colF );
+		float colPetal = abs( fract( atan( colF.y, colF.x ) * ${f(7 / (2 * Math.PI))} ) - 0.5 ) * colBud * ${f((2 * Math.PI) / 7)};
+		vec3 colC = mix( ${yellow}, ${gold}, 0.6 * colIn );
+		colC = mix( colC, ${v3(LIN.flame)}, colIn * ${fill('colOff - 0.008')} * smoothstep( - 0.42, - 0.2, colA.x ) );
+		colC = mix( colC, ${line}, 0.9 * max( ${fill('abs( colBody + 0.012 ) - 0.024')}, colIn * ${fill('abs( colOff - 0.008 ) - 0.014')} ) );
+		colC = mix( colC, ${gold}, ${fill('colDisc')} );
+		colC = mix( colC, ${yellow}, 0.6 * ${fill('length( colU - vec2( - 0.12, 0.12 ) ) - 0.18')} );
+		colC = mix( colC, ${line}, 0.85 * max( ${fill('abs( colDisc ) - 0.019')}, ${fill('max( colPetal - 0.02, colBud - 0.28 )')} ) );
+		colC = mix( colC, ${gold}, ${fill('colBud - 0.145')} );
+		colC = mix( colC, ${line}, 0.9 * ${fill('abs( colBud - 0.145 ) - 0.019')} );
+		vec3 colFar = mix( ${yellow}, ${v3(far)}, 1.0 - smoothstep( 0.72, 1.08, colRho ) );
+		colC = mix( colFar, colC, 1.0 - smoothstep( 0.05, 0.2, colE ) ) * ( 1.0 + 0.06 * colWeave );
+		float colWorn = colClose * 0.0005 * ( sin( 61.0 * colS ) * sin( 23.0 * colS ) + 0.5 * sin( 173.0 * colS ) );
+		float colFold = ( abs( colFrom ) - 0.5 ) / 0.035;
+		colC *= ( 1.0 - ( 0.35 + 0.25 * colClose ) * smoothstep( ${f(k.ribbon - 0.0006)}, ${f(k.half)}, abs( colH ) + colWorn ) ) * ( 1.0 - 0.12 * exp( - colFold * colFold ) );
+		colC *= 1.0 - 0.7 * colClose * ( 1.0 - smoothstep( 0.00012, 0.00026, abs( abs( colH ) - ${f(k.half - k.stitch[0])} ) ) ) * smoothstep( - 0.3, 0.3, sin( ${f((2 * Math.PI * k.rx * turn) / k.stitch[1])} * colS ) );
+		float colHair = smoothstep( ${f(k.cover.ahead[0])}, ${f(k.cover.ahead[1])}, colB / colR ) * ( 1.0 - smoothstep( ${f(k.cover.side[1])}, ${f(k.cover.side[0])}, dogP.z ) );
+		float colAt = colH + ${f(k.cover.ragged)} * sin( 23.0 * colS ) * sin( 9.0 * colS ) + ${f(k.half + 2 * k.cover.ragged)} * ( 1.0 - 2.0 * colHair );
+		colC = mix( ${v3(LIN.black)}, colC, smoothstep( ${f(-k.cover.ragged)}, ${f(k.cover.ragged)}, colAt ) );
 		dogC = colC * vDogLook.w;
 		dogRough = ${f(TONES.collar.r)};
 		dogFur = 0.0;
@@ -208,7 +229,9 @@ ${collarText(skeleton)}
 	} else if ( vDogLook.x > ${f(PART.eye + 0.5)} ) {
 		dogC = vColor.rgb;
 		dogRough = vDogLook.z;
-		dogFur = 0.0;
+		// the skin that closes her neck under the fitted head (strand-coat.js) lies among hair: smooth, it would mirror the sky
+		dogFur = vDogLook.y;
+		dogCalm = uDogCalm * dogFur;
 	} else {
 		bool dogEye = vDogLook.x > ${f(PART.ear + 0.5)};
 		if ( vDogLook.x > 0.5 && ! dogEye ) {
@@ -315,8 +338,9 @@ export const SKYLIGHT = `
 `;
 // Between the strands of her black coat lies more of it: the skin there takes the sheen of the lights and of the sky as they do (strands.js), on the
 // same folds, and less of it, since it lies in their shade. Bare it would show as dark specks in the sun. How wide the sheen of a light is, how much
-// there is of it in the studio and on the trail, and how much of the sky's; and how many times that it is where fewer strands lie over it
-const SATIN = { wide: 0.25, sun: [0.36, 0.18], sky: [0.0062, 0.025], bare: { desktop: 1, phone: 1.4, low: 1.4 } };
+// there is of it in the studio and on the trail, and how much of the sky's; how many times that it is where fewer strands lie over it;
+// and how much of its light the skin keeps in the shade of pale hair and of long black hair
+const SATIN = { wide: 0.25, sun: [0.36, 0.18], sky: [0.0062, 0.025], bare: { desktop: 1, phone: 1.4, low: 1.4 }, shade: [0.84, 0.3] };
 const SHEEN = `
 	vec3 dogSatin = vec3( 0.0 );
 #if NUM_DIR_LIGHTS > 0
@@ -361,6 +385,12 @@ const MATTE = `
 	reflectedLight.directDiffuse *= dogHold;
 	reflectedLight.directSpecular *= dogHold;
 	reflectedLight.directSpecular += dogSatin * dogDark;
+	// under the coat of her body it lies in the shade, and deep in it where that is long and black: what shows of it has the tone of the hair
+	float dogShade = mix( mix( 1.0, ${f(SATIN.shade[0])}, dogFur ), ${f(SATIN.shade[1])}, dogDark * dogFur * dogCalm );
+	reflectedLight.directDiffuse *= dogShade;
+	reflectedLight.indirectDiffuse *= dogShade;
+	reflectedLight.directSpecular *= dogShade;
+	reflectedLight.indirectSpecular *= dogShade;
 `;
 // The trail's tone curve pulls what is bright toward white, and in the low sun there the collar's ribbon would turn to cream: it gives back a
 // little less light, and less blue than none, so that it stays a deep yellow.
@@ -374,23 +404,23 @@ const RIBBON = `
 `;
 
 // Skin that carries hair keeps its place in the picture and goes a little deeper: hair that runs along a fold is not cut off on a line there.
-// The collar comes forward by what a strand is let through the skin (strands.js), or the hair it lies on would show through it. m
+// The collar comes forward by what a strand is let through the skin (strands.js), or the hair it lies on would show through it. m of hers
 const DEEPER = { hairy: 0.006, band: -0.0034 };
 const BEHIND = `
 	if ( dogLook.x < ${f(PART.ear + 0.5)} || dogLook.x > ${f(PART.plain + 0.5)} ) {
-		float dogDeep = dogLook.x > ${f(PART.plain + 0.5)} ? ${f(DEEPER.band)} : ${f(DEEPER.hairy)};
+		float dogDeep = ( dogLook.x > ${f(PART.plain + 0.5)} ? ${f(DEEPER.band)} : ${f(DEEPER.hairy)} ) * length( modelMatrix[ 0 ].xyz );
 		vec4 dogBack = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 + dogDeep / max( length( mvPosition.xyz ), 0.05 ) ), 1.0 );
 		gl_Position.z = dogBack.z / dogBack.w * gl_Position.w;
 	}
 `;
 
 // The hair of her back lies close, and where she bends, her skin goes straight from corner to corner and stands out over it: it lies so much lower
-// than the hair grows, and more about the place where her neck rises (m); from the second height up, from the root of her tail on and up to the collar.
-const LOWER = { by: [0.002, 0.0035], at: [0.045, 0.335, 0], near: [0.05, 0.1], up: [0.17, 0.23], tail: [-0.2, -0.16], collar: [0.009, 0.013] };
+// than the hair grows (m), and no more, or the page shows between the hair of both sides where she stands; from the second height up, from the root of
+// her tail on and up to the collar.
+const LOWER = { by: 0.0012, up: [0.17, 0.23], tail: [-0.2, -0.16], collar: [0.009, 0.013] };
 const lowered = ({ a, c }) => `
 	if ( dogLook.x < 0.5 ) {
-		float dogLower = ${f(LOWER.by[0])} + ${f(LOWER.by[1])} * ( 1.0 - smoothstep( ${f(LOWER.near[0])}, ${f(LOWER.near[1])}, distance( position, ${v3(LOWER.at)} ) ) );
-		dogLower *= smoothstep( ${f(LOWER.up[0])}, ${f(LOWER.up[1])}, position.y ) * smoothstep( ${f(LOWER.tail[0])}, ${f(LOWER.tail[1])}, position.x );
+		float dogLower = ${f(LOWER.by)} * smoothstep( ${f(LOWER.up[0])}, ${f(LOWER.up[1])}, position.y ) * smoothstep( ${f(LOWER.tail[0])}, ${f(LOWER.tail[1])}, position.x );
 		transformed -= normal * dogLower * smoothstep( ${f(LOWER.collar[0])}, ${f(LOWER.collar[1])}, dot( ${v3(c)} - position, ${v3(a)} ) );
 	}`;
 
@@ -404,7 +434,7 @@ function lookOf(shader) {
   shader.uniforms.uDogBare = bare;
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nattribute vec4 dogLook;\nattribute vec3 dogFlow;\nvarying vec2 vDogUv;\nvarying vec4 vDogLook;\nvarying vec3 vDogBind;\nvarying vec3 vDogFlow;\nvarying vec3 vDogLie;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvDogUv = uv;\n\tvDogLook = dogLook;\n\tvDogBind = position;\n\tvDogFlow = dogFlow;\n\tvDogLie = normalMatrix * mat3( skinMatrix ) * dogFlow;' + lowered(collarRing(skeleton)))
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvDogUv = uv;\n\tvDogLook = dogLook;\n\tvDogBind = position;\n\tvDogFlow = dogFlow;\n\tvDogLie = normalMatrix * mat3( skinMatrix ) * dogFlow;' + lowered(bandRing(skeleton)))
     .replace('#include <skinning_pars_vertex>', `#include <skinning_pars_vertex>\n${FLESH_PARS}`)
     .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${FLESH_VERTEX}`)
     .replace('#include <project_vertex>', `#include <project_vertex>\n${BEHIND}`);
@@ -547,6 +577,9 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
   // the bones whose roots the pose moves with the shoulder blades: pose.blade holds [x, y] for each, in BLADED order
   const bladed = BLADED.map((name) => bones[skeleton.index[name]].position);
   const bladeRest = BLADED.map((name) => skeleton.rest[name].offset);
+  const { position: crestAt, quaternion: crestTurn } = bones[skeleton.index.crest];
+  const crestRest = skeleton.rest.crest.offset;
+  const neckAt = skeleton.index.neck * 4;
   const tongueScale = bones[skeleton.index.tongue].scale;
   const jawZ = skeleton.index.jaw * 4 + 2;
   const jawOpen = skeleton.dims.jawOpen;
@@ -564,6 +597,11 @@ export function* figureSteps({ skeleton, tier = 'desktop', outline = false }) {
       bladed[i].x = bladeRest[i][0] + (blade ? blade[i * 2] : 0);
       bladed[i].y = bladeRest[i][1] + (blade ? blade[i * 2 + 1] : 0);
     }
+    // the skin between her withers and her collar goes half the way her neck goes; handed on as a list, so no number is boxed on the way
+    bendCrest(q, neckAt, BENT);
+    for (let k = 0; k < 3; k++) BENT[k] += crestRest[k];
+    crestAt.fromArray(BENT);
+    crestTurn.fromArray(BENT, 3);
     // written field by field: a number handed to a method that is not inlined is boxed on the way
     const t = HIDDEN + (1 - HIDDEN) * Math.min(1, Math.max(0, out.tongue ? out.tongue[0] : 1));
     tongueScale.x = t;

@@ -3,7 +3,7 @@
 
 export const FIONA_SHOWN = false; // the one default for both scenes: hidden for now; the switch, the key F and fiona=1 show her
 export const PACES = ['rest', 'walk', 'trot', 'gallop']; // as studio-pace.js has them
-const FRAMED = 0.26; // m round the point between her eyes that the view centred on her opens with
+const FRAMED = 0.26; // m of her own round the point between her eyes that the view centred on her opens with
 
 // stage, rig: the app's. emit(event, data): the app's; 'fiona' is sent whenever anything below changes. asked: true or false from the address,
 // null without the parameter. tier: a tier name from the address, or null. toBike(): the app puts the orbit's centre back on the bike.
@@ -103,7 +103,7 @@ export function createFiona({ stage, rig, emit = () => {}, asked = null, tier = 
         look = next;
         if (look === 'fiona') {
           rig.retarget();
-          rig.frame(FRAMED);
+          rig.frame(FRAMED * dog.size);
         } else toBike();
         tell();
       }

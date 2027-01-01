@@ -14,6 +14,7 @@ const THREE = await import(`${vendor}three.module.js`);
 const { ATLAS } = await import('../src/trail/dog/atlas.js');
 const { createCourse } = await import('../src/trail/course.js');
 const { dogSteps } = await import('../src/trail/dog.js');
+const { PELT } = await import('../src/trail/dog/pelt.js');
 const { HEAD, parseHead, unpack } = await import('../src/trail/dog/strand-head.js');
 const { readFace } = await import('../src/trail/dog/face.js');
 
@@ -71,9 +72,9 @@ test('the baked coat files hold picture data only: colour, cover and the header 
     const text = bytes.toString('latin1');
     for (const mark of ['Exif', 'http', '<x:', 'ICC_PROFILE', 'acsp', 'XML:']) assert.ok(!text.includes(mark), `${file} holds "${mark}"`);
   }
-  // and beside her modules lie the two coats, the two files of her head and nothing else
+  // and beside her modules lie the two coats, the two sizes of the picture of her face, the two files of her head and nothing else
   const others = readdirSync(DOG).filter((name) => !name.endsWith('.js'));
-  assert.deepEqual(others.sort(), [...sizes.map((size) => ATLAS.file(size)), HEAD.file, HEAD.meta].sort());
+  assert.deepEqual(others.sort(), [...sizes.map((size) => ATLAS.file(size)), ...new Set(Object.values(PELT.size).map(PELT.file)), HEAD.file, HEAD.meta].sort());
 });
 
 test('the file of her head holds numbers only: strands, the skin under them, her face, from its first byte to its last', async () => {

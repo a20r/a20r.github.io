@@ -39,11 +39,13 @@ export const BONES = [
   { name: 'frontToesR', parent: 'frontPawR' },
   { name: 'hindToesL', parent: 'hindPawL' },
   { name: 'hindToesR', parent: 'hindPawR' },
+  // the crest: the skin between her withers and her collar, which goes half the way her neck goes (bendCrest); appended as well. No gait sets it
+  { name: 'crest', parent: 'chest' },
 ];
 
 // Her head against her body: the head's forms and the head's own dimensions are written at a design size and made this much
-// smaller about the head joint. 1 gives the design size back; the head joint's height below is set for 0.75.
-export const HEAD_SCALE = 0.9;
+// smaller about the head joint, and the fitted head, its strands and its eyes go with them (strand-head.js). 1 gives the design size back.
+export const HEAD_SCALE = 0.7598;
 // Degrees the blade of the tongue hangs below the tongue's own line as the mesh is made: the gait lifts it by as much to lay it straight.
 export const TONGUE_HANG = 50;
 const hs = (v) => v.map((c) => c * HEAD_SCALE);
@@ -57,7 +59,7 @@ export const DIMS = {
   loin: [-0.085, 0.28], // the loin bends here against the pelvis
   chest: [0, 0.287], // the rib cage bends here against the loin
   neck: [0.125, 0.292], // foot of the neck, between the shoulders
-  head: [0.178, 0.347], // back of the skull
+  head: [0.2002, 0.3816], // back of the skull: a neck 0.117 long at 50 degrees, between how she carries it at ease and when something has her ear
   jaw: hs([0.027, -0.007]), // the jaw's hinge, head space
   tongue: hs([0.052, -0.017]), // the tongue's root on the floor of the mouth, jaw space
   tongue2: hs([0.0565, 0.0024]), // where the tongue bends over the lower front teeth, tongue space
@@ -65,9 +67,10 @@ export const DIMS = {
   earMid: hs([0, -0.06, 0.017]), // ear root to the ear's second bone
   earTip: hs([0, -0.064, 0.012]), // from there to the tip of the leather
   tail: [-0.192, 0.279], // tail root
-  tailStep: [[-0.06, 0.004], [-0.058, 0.018]], // tail1 to tail2, tail2 to tail3
-  tailTip: [-0.058, 0.04], // tail3 to the end of the plume
+  tailStep: [[-0.0678, 0.0045], [-0.0655, 0.0203]], // tail1 to tail2, tail2 to tail3
+  tailTip: [-0.0655, 0.0452], // tail3 to the end of the plume
   scapula: [0.112, 0.298, 0.034], // where the shoulder blade turns on the ribs, a third of the way down it
+  crest: [0.095, 0.338], // middle of the skin between the withers and the collar
   shoulder: [0.162, 0.238, 0.046], // shoulder joint: the upper arm turns here
   elbow: [0.112, 0.162, 0.05],
   wrist: [0.118, 0.052, 0.05], // the carpus: the front paw bone turns here
@@ -83,7 +86,7 @@ export const DIMS = {
   nose: hs([0.1545, 0.002]), // tip of the nose, head space
   mouth: hs([0.1415, -0.028]), // between the lips at the front, head space
   crown: hs([0.05, 0.0715]), // top of the skull's coat, head space
-  collar: [0.0227, 0.0011], // centre of the collar's ring round the neck, neck space
+  collar: [0.0524, 0.0259], // centre of the collar's ring round the neck, neck space
   withers: [0.09, 0.057], // top of the coat over the shoulders, chest space
   sit: [-0.045, -0.085, 0.03], // what rests on the ground when she sits, pelvis space
   jawOpen: 0.5, // rad the jaw drops in the open happy mouth the mesh is made in
@@ -121,6 +124,7 @@ export function createSkeleton(dims = DIMS) {
     jaw: side(d.jaw, 1),
     tongue: side(d.tongue, 1),
     tongue2: side(d.tongue2, 1),
+    crest: sub(d.crest, d.chest),
     tail1: sub(d.tail, d.pelvis),
     tail2: side(d.tailStep[0], 1),
     tail3: side(d.tailStep[1], 1),
@@ -219,16 +223,16 @@ export function createPose(skeleton) {
 // move: the pelvis from its rest place. mouth: 0 shut to 1 open. tongueOut: 0 drawn in to 1 out.
 export const POSES = {
   stand: { mouth: 0, tongueOut: 0 },
-  happy: { mouth: 1, tongueOut: 1, neck: [0, 0, 8], head: [0, 0, 4], tail1: [0, 0, -12], tail2: [0, 0, -8], tail3: [0, 0, -6] },
+  happy: { mouth: 1, tongueOut: 1, neck: [0, 0, 4], head: [0, 0, 8], tail1: [0, 0, -12], tail2: [0, 0, -8], tail3: [0, 0, -6] },
   sit: {
     // compact and upright: the rump tucked under a rounded back, the hips close behind forelegs that stand straight under the chest
-    mouth: 1, tongueOut: 1, move: [0.03, -0.168, 0], pelvis: [0, 0, 57], loin: [0, 0, -8], chest: [0, 0, -17], neck: [0, 0, -6], head: [0, 0, -16],
+    mouth: 1, tongueOut: 1, move: [0.03, -0.168, 0], pelvis: [0, 0, 57], loin: [0, 0, -8], chest: [0, 0, -17], neck: [0, 0, -26], head: [0, 0, 4],
     thighR: [0, -16, 14], shankR: [0, 0, -84], hindPawR: [0, 0, 100],
     upperArmR: [0, 0, -32], forearmR: [0, 0, -2], frontPawR: [0, 0, 2],
     tail1: [0, 0, -50], tail2: [0, 0, -8], tail3: [0, 0, -6],
   },
   gallopExtended: {
-    mouth: 1, tongueOut: 1, move: [0, 0.035, 0], pelvis: [0, 0, 10], loin: [0, 0, -8], chest: [0, 0, -6], neck: [0, 0, 8], head: [0, 0, -4],
+    mouth: 1, tongueOut: 1, move: [0, 0.035, 0], pelvis: [0, 0, 10], loin: [0, 0, -8], chest: [0, 0, -6], neck: [0, 0, 4], head: [0, 0, 0],
     upperArmR: [0, 0, 58], forearmR: [0, 0, -12], frontPawR: [0, 0, -22],
     upperArmL: [0, 0, 46], forearmL: [0, 0, -18], frontPawL: [0, 0, -18],
     thighR: [0, 0, -72], shankR: [0, 0, 34], hindPawR: [0, 0, -42],
@@ -236,19 +240,43 @@ export const POSES = {
     ear1R: [-28, 0, -34], ear2R: [-12, 0, -16], tail1: [0, 0, -18], tail2: [0, 0, -10], tail3: [0, 0, -8],
   },
   gallopGathered: {
-    mouth: 1, tongueOut: 1, move: [0, 0.03, 0], pelvis: [0, 0, -22], loin: [0, 0, 16], chest: [0, 0, 14], neck: [0, 0, -4], head: [0, 0, -2],
+    mouth: 1, tongueOut: 1, move: [0, 0.03, 0], pelvis: [0, 0, -22], loin: [0, 0, 16], chest: [0, 0, 14], neck: [0, 0, -8], head: [0, 0, 2],
     upperArmR: [0, 0, -52], forearmR: [0, 0, 62], frontPawR: [0, 0, -68],
     upperArmL: [0, 0, -40], forearmL: [0, 0, 74], frontPawL: [0, 0, -80],
     thighR: [0, 0, 62], shankR: [0, 0, -46], hindPawR: [0, 0, 24],
     thighL: [0, 0, 50], shankL: [0, 0, -56], hindPawL: [0, 0, 34],
     ear1R: [-16, 0, 14], ear2R: [-8, 0, 8], tail1: [0, 0, -38], tail2: [0, 0, -16], tail3: [0, 0, -12],
   },
-  lookUp: { mouth: 1, tongueOut: 1, neck: [0, 0, 24], head: [0, 0, 22], tail1: [0, 0, -34], tail2: [0, 0, -16], tail3: [0, 0, -10] },
-  mouthClosed: { mouth: 0, tongueOut: 0, neck: [0, 0, 6] },
+  lookUp: { mouth: 1, tongueOut: 1, neck: [0, 0, 20], head: [0, 0, 26], tail1: [0, 0, -34], tail2: [0, 0, -16], tail3: [0, 0, -10] },
+  mouthClosed: { mouth: 0, tongueOut: 0, neck: [0, 0, 2] },
 };
 
 // where in pose.blade the move of a bone's root is kept
 export const BLADE = { scapulaL: 0, upperArmL: 2, scapulaR: 4, upperArmR: 6 };
+
+// Her neck turns deep between her shoulders, and the skin over it would stand up behind it as a hump when it goes down. The crest takes it along
+// instead: by so much of the way the back of her collar goes (nape: that place from the foot of the neck), by so much of its turn, and so far ahead
+// and up (m) besides for the sine of the neck's turn: the first two when it rises, where the skin gathers at the collar, the others when it sinks.
+export const CREST = { nape: [0.0095, 0.0619], share: 0.5, turn: 0.5, rises: [0.018, -0.008], sinks: [0, 0.018] };
+// where the crest lies, out = [x, y, z off its rest place, its turn (a quaternion)], for the neck's turn in q from place o on. Both are Float64Array:
+// with another kind of list now and then a number would be boxed a frame
+export function bendCrest(q, o, out) {
+  const x = q[o], y = q[o + 1], z = q[o + 2], w = q[o + 3];
+  const a = CREST.nape[0], b = CREST.nape[1];
+  const rise = 2 * (x * y + w * z); // the sine of it
+  const by = rise > 0 ? CREST.rises : CREST.sinks;
+  out[0] = CREST.share * (-2 * (y * y + z * z) * a + 2 * (x * y - w * z) * b) + by[0] * rise;
+  out[1] = CREST.share * (rise * a - 2 * (x * x + z * z) * b) + by[1] * rise;
+  out[2] = CREST.share * (2 * (x * z - w * y) * a + 2 * (y * z + w * x) * b);
+  const t = (w < 0 ? -1 : 1) * CREST.turn;
+  const c = 1 - CREST.turn + t * w;
+  const l = 1 / Math.sqrt(t * t * (x * x + y * y + z * z) + c * c);
+  out[3] = t * x * l;
+  out[4] = t * y * l;
+  out[5] = t * z * l;
+  out[6] = c * l;
+  return out;
+}
 
 const RAD = Math.PI / 360;
 // Fills a pose (createPose) from one of POSES or a table of the same form. Set-up only: it allocates.
@@ -306,8 +334,9 @@ export function poseWorld(skeleton, pose) {
     a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
     a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
   ];
+  const crest = bendCrest(pose.q, skeleton.index.neck * 4, new Float64Array(7));
   for (const b of skeleton.bones) {
-    const q = Array.from(pose.q.subarray(b.index * 4, b.index * 4 + 4));
+    const q = b.name === 'crest' ? Array.from(crest.subarray(3)) : Array.from(pose.q.subarray(b.index * 4, b.index * 4 + 4));
     if (b.parentIndex < 0) {
       wp[b.index] = Array.from(pose.p);
       wq[b.index] = q;
@@ -316,6 +345,7 @@ export function poseWorld(skeleton, pose) {
       // the blade's root and the upper arm's root go where the pose has moved them
       const m = pose.blade ? BLADE[b.name] : undefined;
       if (m !== undefined) off = [off[0] + pose.blade[m], off[1] + pose.blade[m + 1], off[2]];
+      if (b.name === 'crest') off = off.map((c, k) => c + crest[k]);
       const o = rot(wq[b.parentIndex], off);
       const p = wp[b.parentIndex];
       wp[b.index] = [p[0] + o[0], p[1] + o[1], p[2] + o[2]];

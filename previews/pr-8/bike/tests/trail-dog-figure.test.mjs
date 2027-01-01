@@ -11,10 +11,11 @@ const vendor = new URL('../vendor/', import.meta.url).href;
 register(`data:text/javascript,${encodeURIComponent(`const V = ${JSON.stringify(vendor)}; export async function resolve(s, c, n) { if (s === 'three') return { url: V + 'three.module.js', shortCircuit: true }; if (s.startsWith('three/addons/')) return { url: V + s.slice(6), shortCircuit: true }; return n(s, c); }`)}`);
 
 const { Group, Matrix4, SkinnedMesh, Vector3 } = await import('three');
-const { BONES, DIMS, HEAD_SCALE, POSES, createSkeleton, createPose, pointsFor, poseWorld, restWorld, setPose } = await import('../src/trail/dog/skeleton.js');
-const { COLLAR, EYE, FRINGE, HAIR, NOSTRIL, PART, TONES, LIN, ZONES, bindPose, buildShape, coatAt, collarAt, collarRing, compileCoat, eyeAt, eyeBall, eyeFrame, fringeAt, hairAt, surfacesOf } = await import('../src/trail/dog/shape.js');
+const { BONES, CREST, DIMS, HEAD_SCALE, POSES, createSkeleton, createPose, pointsFor, poseWorld, restWorld, setPose } = await import('../src/trail/dog/skeleton.js');
+const { COLLAR, EYE, FRINGE, HAIR, NOSTRIL, PART, TONES, LIN, ZONES, bindPose, buildShape, coatAt, collarAt, collarRing, compileCoat, eyeAt, eyeBall, eyeFrame, fringeAt, hairAt, neckLine, surfacesOf } = await import('../src/trail/dog/shape.js');
 const { createFigure, figureSteps } = await import('../src/trail/dog/figure.js');
 const { compile, field } = await import('../src/trail/rider/sdf.js');
+const { GAIT } = await import('../src/trail/dog/gait.js');
 
 // FIONA.md 10, and the bare parts of the open mouth on top of it: a tongue with a blade that hangs and six lower front teeth
 const BUDGET = { desktop: 6400, phone: 6400, low: 3150 };
@@ -25,6 +26,8 @@ const SLICE_MS = 8; // the trail's pacer; a step that starts late may run to 12
 const skeleton = createSkeleton();
 const P = pointsFor(skeleton.dims);
 const rest = restWorld(skeleton);
+const { hock } = skeleton.dims;
+const mix = (a, b, t) => a + (b - a) * t;
 const figures = {};
 for (const tier of ['desktop', 'phone', 'low']) figures[tier] = createFigure({ skeleton, tier, outline: tier === 'desktop' });
 
@@ -54,10 +57,10 @@ const pose = (fig, table) => {
   return out;
 };
 
-test('the skeleton: 33 bones, parents first, sides that mirror, paws on the ground', () => {
+test('the skeleton: 34 bones, parents first, sides that mirror, paws on the ground', () => {
   // the twenty-six of the first figure in their order, and the blade of the tongue appended after them
-  assert.equal(BONES.length, 33);
-  assert.equal(skeleton.count, 33);
+  assert.equal(BONES.length, 34);
+  assert.equal(skeleton.count, 34);
   assert.equal(BONES[26].name, 'tongue2');
   assert.equal(BONES[25].name, 'hindPawR');
   for (const b of skeleton.bones) assert.ok(b.parentIndex < b.index, `${b.name} comes after its parent`);
@@ -73,7 +76,21 @@ test('the skeleton: 33 bones, parents first, sides that mirror, paws on the grou
   const tail = rest.tail1[0];
   assert.ok((nose - tail) / DIMS.height > 1.4 && (nose - tail) / DIMS.height < 1.7, 'nose to tail root over the height');
   assert.ok(Math.abs(DIMS.elbow[1] / DIMS.height - 0.47) < 0.04, 'the elbow near half the height');
-  assert.ok(at('crown')[1] / DIMS.height > 1.15 && at('crown')[1] / DIMS.height < 1.25, 'the crown a fifth of the height over the withers');
+  assert.ok(at('crown')[1] / DIMS.height > 1.23 && at('crown')[1] / DIMS.height < 1.33, 'the crown more than a quarter of the height over the withers');
+});
+
+test('her head and her neck are in the proportion of her body: the eyes, the neck and the tail as shares of her height at the withers', () => {
+  const H = DIMS.height;
+  const share = (v) => +(v / H).toFixed(4);
+  // from the middle of one eye to that of the other, and from the foot of her neck to the joint of her head
+  assert.ok(Math.abs(share(2 * DIMS.eye[2]) - 0.16) < 0.003, `her eyes stand ${share(2 * DIMS.eye[2])} of her height apart`);
+  const [x, y] = [DIMS.head[0] - DIMS.neck[0], DIMS.head[1] - DIMS.neck[1]];
+  assert.ok(Math.abs(share(Math.hypot(x, y)) - 0.344) < 0.018, `her neck is ${share(Math.hypot(x, y))} of her height long`);
+  // at rest it stands between how she carries it at ease, 43 degrees up, and how she does when she looks out, 61 degrees up
+  const up = (Math.atan2(y, x) * 180) / Math.PI;
+  assert.ok(up > 45 && up < 58, `her neck stands ${up.toFixed(0)} degrees up`);
+  const tail = [...DIMS.tailStep, DIMS.tailTip].reduce((sum, step) => sum + Math.hypot(...step), 0);
+  assert.ok(Math.abs(share(tail) - 0.62) < 0.02, `her tail is ${share(tail)} of her height long`);
 });
 
 test('each tier is one skinned mesh in one material inside its budget', () => {
@@ -88,7 +105,7 @@ test('each tier is one skinned mesh in one material inside its budget', () => {
     assert.equal(meshes, 1, 'one draw call');
     assert.equal(fig.materials.length, 1);
     assert.equal(fig.counts.materials, 1);
-    assert.equal(fig.bones.length, 33);
+    assert.equal(fig.bones.length, 34);
     assert.equal(fig.mesh.castShadow, false);
     assert.equal(fig.mesh.frustumCulled, false);
     // the head and the ears keep their share on the low tier
@@ -124,11 +141,11 @@ test('no bad numbers, weights that sum to one, every bone holding skin', () => {
     }
     const si = g.attributes.skinIndex.array;
     const sw = g.attributes.skinWeight.array;
-    const most = new Float64Array(33);
+    const most = new Float64Array(34);
     for (let i = 0; i < sw.length / 4; i++) {
       let sum = 0;
       for (let k = 0; k < 4; k++) {
-        assert.ok(si[i * 4 + k] < 33 && sw[i * 4 + k] >= 0);
+        assert.ok(si[i * 4 + k] < 34 && sw[i * 4 + k] >= 0);
         sum += sw[i * 4 + k];
         most[si[i * 4 + k]] = Math.max(most[si[i * 4 + k]], sw[i * 4 + k]);
       }
@@ -149,7 +166,7 @@ test('the same build every time', () => {
   for (const k of ['position', 'normal', 'color', 'look', 'flow', 'skinIndex', 'skinWeight', 'index']) assert.deepEqual(a[k], b[k], k);
 });
 
-test('her size: paws on the ground, the crown at 0.41 m, nose to tail tip 0.69 m, ribs and ears the widest parts', () => {
+test('her size: paws on the ground, the crown at 0.44 m, nose to tail tip 0.71 m, ribs and ears the widest parts', () => {
   for (const tier of ['desktop', 'low']) {
     const p = figures[tier].mesh.geometry.attributes.position.array;
     const lo = [Infinity, Infinity, Infinity];
@@ -159,9 +176,9 @@ test('her size: paws on the ground, the crown at 0.41 m, nose to tail tip 0.69 m
       hi[k] = Math.max(hi[k], p[i + k]);
     }
     assert.ok(Math.abs(lo[1]) < 0.004, `${tier}: lowest ${lo[1]}`);
-    assert.ok(hi[1] > 0.395 && hi[1] < 0.42, `${tier}: highest ${hi[1]}`);
-    assert.ok(hi[0] > 0.305 && hi[0] < 0.325, `${tier}: nose at ${hi[0]}`);
-    assert.ok(lo[0] < -0.35 && lo[0] > -0.385, `${tier}: tail tip at ${lo[0]}`);
+    assert.ok(hi[1] > 0.425 && hi[1] < 0.45, `${tier}: highest ${hi[1]}`);
+    assert.ok(hi[0] > 0.308 && hi[0] < 0.328, `${tier}: nose at ${hi[0]}`);
+    assert.ok(lo[0] < -0.375 && lo[0] > -0.405, `${tier}: tail tip at ${lo[0]}`);
     assert.ok(hi[2] > 0.07 && hi[2] < 0.09 && Math.abs(hi[2] + lo[2]) < 0.004, `${tier}: half width ${hi[2]}`);
   }
 });
@@ -174,9 +191,13 @@ test('named points lie on the coat', () => {
   // the bind pose has the mouth open: nothing here is on the jaw
   // an eye point lies on the ball, under the lids by their thickness
   for (const n of ['eyeL', 'eyeR']) assert.ok(Math.abs(f(n) + EYE.lid) < 0.0015, `${n} ${f(n)}`);
-  for (const n of ['nose', 'crown', 'withers', 'tailTip', 'frontPadL', 'frontPadR', 'hindPadL', 'hindPadR']) assert.ok(Math.abs(f(n)) < 0.004, `${n} ${f(n)}`);
+  for (const n of ['nose', 'crown', 'tailTip', 'frontPadL', 'frontPadR', 'hindPadL', 'hindPadR']) assert.ok(Math.abs(f(n)) < 0.004, `${n} ${f(n)}`);
+  // the withers are the top of her coat there: her skin lies under it by the hair
+  assert.ok(f('withers') > 0 && f('withers') < 0.011, `withers ${f('withers')}`);
   // joints and the collar's centre are inside her
-  for (const n of ['shoulderL', 'shoulderR', 'hipL', 'hipR', 'collar', 'sitL', 'sitR']) assert.ok(f(n) < -0.008, `${n} ${f(n)}`);
+  for (const n of ['shoulderL', 'shoulderR', 'hipL', 'hipR', 'collar']) assert.ok(f(n) < -0.008, `${n} ${f(n)}`);
+  // what she sits on is the underside of her thighs with its hair
+  for (const n of ['sitL', 'sitR']) assert.ok(f(n) < 0.004, `${n} ${f(n)}`);
   // the eye caps sit on the eye points, the ear tips and the tongue tip in their surfaces
   const fig = figures.desktop;
   const pos = fig.mesh.geometry.attributes.position.array;
@@ -220,7 +241,7 @@ test('named points lie on the coat', () => {
   assert.ok(earHigh - earLow > 0.11 * HEAD_SCALE && earHigh - earLow < 0.16 * HEAD_SCALE, `ear length ${earHigh - earLow}`);
 });
 
-test('the coat: black saddle, skull and ears; white muzzle, bib, legs and tail tip; tan behind the thighs', () => {
+test('the coat: black saddle, skull and ears; white muzzle, bib, legs and tail tip; cream beside the root of the tail', () => {
   const coat = compileCoat(skeleton);
   const out = [0, 0, 0, 0, 0];
   const luma = (x, y, z, part = PART.fur) => {
@@ -233,17 +254,19 @@ test('the coat: black saddle, skull and ears; white muzzle, bib, legs and tail t
   for (const [x, y, z, n] of dark) assert.ok(luma(x, y, z) < 0.03, `${n} is dark: ${luma(x, y, z)}`);
   for (const [x, y, z, n] of light) assert.ok(luma(x, y, z) > 0.45, `${n} is white: ${luma(x, y, z)}`);
   assert.ok(luma(0.2, 0.25, 0.09, PART.ear) < 0.03, 'an ear is black whatever lies under it');
-  // both sides of the saddle and the legs match; the white of the neck runs up under her left ear, and is black under her right one
+  // both sides of the saddle and the legs match; her neck is black down both sides under her ears, and white at the throat between them
   assert.ok(Math.abs(luma(0.05, 0.25, 0.086) - luma(0.05, 0.25, -0.086)) < 1e-9);
-  assert.ok(luma(0.15, 0.345, -0.05) > luma(0.15, 0.345, 0.05) + 0.2, 'white under the left ear');
-  // pale cream to light tan in the white feathering behind the thigh, taken over a patch as it is mixed hair by hair: warmer than the white, far lighter than black
+  const line = neckLine(skeleton);
+  for (const z of [-0.042, 0.042]) assert.ok(luma(...line.at(0.085, 0.005, z)) < 0.03, `black beside her neck at ${z}`);
+  assert.ok(luma(...line.at(0.08, 0.055)) > 0.45, 'her throat is white');
+  // cream in the white hair beside the root of her tail, taken over a patch as it is mixed hair by hair: warmer than the white, far lighter than black
   const patch = [0, 0, 0];
   for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
-    coatAt(coat, -0.185, 0.15 + i * 0.003, 0.045 + j * 0.003, PART.fur, out);
+    coatAt(coat, -0.18, 0.2415 + i * 0.003, -0.0118 + j * 0.003, PART.fur, out);
     for (let k = 0; k < 3; k++) patch[k] += out[k] / 25;
   }
   const white = coatAt(coat, 0.2, 0.2, 0, PART.fur, [0, 0, 0, 0, 0]);
-  assert.ok(patch[0] / patch[2] > 1.25 * (white[0] / white[2]) && patch[0] > 0.45 && patch[0] < 0.8, `pale tan ${patch}`);
+  assert.ok(patch[0] / patch[2] > 1.25 * (white[0] / white[2]) && patch[0] > 0.45 && patch[0] < 0.85, `cream ${patch}`);
   for (const t of Object.keys(TONES)) assert.ok(LIN[t].every((v) => v >= 0 && v <= 1), t);
 });
 
@@ -264,7 +287,7 @@ function restSkin(fig) {
   return out;
 }
 
-test('she is trim: ribs the widest of the trunk, a waist, a belly that tucks up, slim legs, a thin tail, a neck narrower than the skull', () => {
+test('she is trim: broad ribs and broad thighs, hardly a waist between them, a belly that tucks up, slim legs, a thin tail, a neck narrower than the skull', () => {
   for (const tier of ['desktop', 'low']) {
     const skin = restSkin(figures[tier]);
     const H = DIMS.height;
@@ -275,11 +298,12 @@ test('she is trim: ribs the widest of the trunk, a waist, a belly that tucks up,
     const waist = 2 * most((v) => trunk(v) && v.x > -0.075 && v.x < -0.045);
     const hips = 2 * most((v) => /thigh|pelvis/.test(v.bone) && v.x < -0.08 && v.y > 0.15);
     assert.ok(ribs / H > 0.4 && ribs / H < 0.5, `${tier}: ribs ${(ribs / H).toFixed(2)} H`);
-    assert.ok(hips < ribs, `${tier}: hips ${(hips / H).toFixed(2)} H under ribs ${(ribs / H).toFixed(2)} H`);
-    assert.ok(waist < ribs * 0.86, `${tier}: waist ${(waist / H).toFixed(2)} H`);
+    // both are as wide
+    assert.ok(hips / H > 0.43 && hips / H < 0.5 && hips < 1.18 * ribs, `${tier}: hips ${(hips / H).toFixed(2)} H beside ribs ${(ribs / H).toFixed(2)} H`);
+    assert.ok(waist < ribs * 1.02 && waist > ribs * 0.9 && waist < hips, `${tier}: waist ${(waist / H).toFixed(2)} H`);
     // the belly line rises from the brisket to the loin by a tenth of her height
     const mid = (v) => trunk(v) && Math.abs(v.z) < 0.035;
-    const brisket = least((v) => mid(v) && v.x > 0.06 && v.x < 0.12);
+    const brisket = least((v) => mid(v) && v.x > 0.03 && v.x < 0.13);
     const loin = least((v) => mid(v) && v.x > -0.08 && v.x < -0.03);
     assert.ok(loin - brisket > 0.08 * H && loin - brisket < 0.18 * H, `${tier}: tuck ${((loin - brisket) / H).toFixed(2)} H`);
     assert.ok(brisket / H > 0.34 && brisket / H < 0.45, `${tier}: clearance ${(brisket / H).toFixed(2)} H`);
@@ -293,8 +317,14 @@ test('she is trim: ribs the widest of the trunk, a waist, a belly that tucks up,
     const root = skin.filter((v) => /tail/.test(v.bone) && v.x < -0.22 && v.x > -0.25).map((v) => v.y);
     assert.ok(Math.max(...root) - Math.min(...root) < 0.1 * H, `${tier}: tail root ${((Math.max(...root) - Math.min(...root)) / H).toFixed(2)} H thick`);
     const skull = 2 * most((v) => (v.bone === 'head') && v.part === PART.fur && v.y > 0.34);
-    const neck = 2 * most((v) => v.bone === 'neck' && v.part === PART.fur);
-    assert.ok(neck < skull && skull / H < 0.36, `${tier}: neck ${(neck / H).toFixed(2)} H, skull ${(skull / H).toFixed(2)} H`);
+    // her neck is slim behind the ears and widens into the shoulders: how wide it is so far up it from its foot
+    const line = neckLine(skeleton);
+    const [foot, along] = [line.at(0, 0), line.at(1, 0)];
+    const wide = (up) => 2 * most((v) => v.part === PART.fur && Math.abs((v.x - foot[0]) * (along[0] - foot[0]) + (v.y - foot[1]) * (along[1] - foot[1]) - up) < 0.008 && (v.x - foot[0]) * (along[1] - foot[1]) - (v.y - foot[1]) * (along[0] - foot[0]) < 0.06);
+    const neck = wide(0.085);
+    assert.ok(neck < 0.95 * skull && skull / H < 0.3, `${tier}: neck ${(neck / H).toFixed(2)} H, skull ${(skull / H).toFixed(2)} H`);
+    // the smallest tier has too few corners to tell but at its foot
+    assert.ok(tier === 'low' ? wide(0.02) > 1.5 * neck : wide(0.04) > 1.15 * neck && wide(0.03) > 1.5 * neck, `${tier}: and ${(wide(0.04) / H).toFixed(2)} H, ${(wide(0.03) / H).toFixed(2)} H toward her shoulders`);
   }
 });
 
@@ -313,7 +343,7 @@ test('long hair is a fringe on the outline: marked per vertex from 0 at the body
     const y = pos[i * 3 + 1];
     if (part === PART.ear) zones.ear++;
     else if (x < -0.2 && y > 0.24) zones.tail++;
-    else if (x < -0.13 && y > 0.12) zones.breeches++;
+    else if (x < -0.11 && y > 0.12) zones.breeches++;
     else if (x > 0.07 && x < 0.13 && y < 0.17 && Math.abs(pos[i * 3 + 2]) > 0.03) zones.foreleg++;
     else if (x > -0.08 && x < 0.15 && y < 0.2) zones.belly++;
     else assert.fail(`a fringe at ${x.toFixed(3)}, ${y.toFixed(3)}, ${pos[i * 3 + 2].toFixed(3)}`);
@@ -329,7 +359,7 @@ test('long hair is a fringe on the outline: marked per vertex from 0 at the body
   assert.ok(seen.size > 8);
 });
 
-test('the collar: a band flat round the neck, black webbing with a golden ribbon on it, a close row of dark suns', () => {
+test('the collar: a band flat round the neck, a greenish yellow ribbon to both its edges with a line of stitches inside each, and a close row of suns with curling flames', () => {
   const fig = figures.desktop;
   const pos = fig.mesh.geometry.attributes.position.array;
   const look = fig.mesh.geometry.attributes.dogLook.array;
@@ -356,23 +386,49 @@ test('the collar: a band flat round the neck, black webbing with a golden ribbon
     const side = Math.abs(Math.sin(a)) > 0.96;
     assert.ok(f > (side ? 0.001 : -0.0095) && f < 0.012, `the ring is ${f.toFixed(4)} m off the coat at ${deg} degrees`);
   }
-  // the strap is as high as a finger is wide, and the suns stand close on it: a gap between two is less than a quarter of one
-  assert.ok(COLLAR.half * 2 > 0.021 && COLLAR.half * 2 < 0.025 && COLLAR.half - COLLAR.ribbon > 0.002 && COLLAR.half - COLLAR.ribbon < 0.004, 'black shows along both edges of the ribbon');
+  // the ribbon is the whole band, as high as its suns are apart, and the suns stand close on it with clear yellow between two
+  assert.ok(COLLAR.half * 2 > 0.0175 && COLLAR.half * 2 < 0.021 && COLLAR.half - COLLAR.ribbon < 0.0006, 'yellow to both edges');
   const pitch = (Math.PI * (COLLAR.rx + COLLAR.rz)) / COLLAR.count;
-  assert.ok(pitch > 2 * COLLAR.emblem[0] && pitch < 2.5 * COLLAR.emblem[0], `a sun every ${(pitch * 1000).toFixed(1)} mm`);
-  assert.ok(COLLAR.emblem[1] > 0.8 * COLLAR.ribbon && COLLAR.emblem[1] < COLLAR.ribbon, 'a sun nearly fills the height of the ribbon');
-  // the pattern on her left, where no hair is painted over it: where an emblem is centred, between two emblems, and at the edge
+  assert.ok(Math.abs(pitch - 2 * COLLAR.half) < 0.0015, `a sun every ${(pitch * 1000).toFixed(1)} mm on a ribbon ${(COLLAR.half * 2000).toFixed(1)} mm high`);
+  assert.ok(pitch > 2.2 * COLLAR.emblem[0] && pitch < 2.6 * COLLAR.emblem[0], 'a gap between two suns is a good part of one');
+  assert.ok(COLLAR.emblem[1] > 0.75 * COLLAR.ribbon && COLLAR.emblem[1] < COLLAR.half - COLLAR.stitch[0] + 0.0006, 'a sun stands between the two lines of stitches');
+  // the pattern behind her, where no hair is painted over it: where an emblem is centred, between two emblems, and at the edge
   const at2 = (turns, h, px = 0) => {
-    const a = Math.PI + ((turns + 4) * 2 * Math.PI) / COLLAR.count;
+    const a = Math.PI + (turns * 2 * Math.PI) / COLLAR.count;
     const r = COLLAR.rx;
     return collarAt(ring, ring.c[0] + ring.b[0] * r * Math.cos(a) + ring.a[0] * h, ring.c[1] + ring.b[1] * r * Math.cos(a) + ring.a[1] * h, r * Math.sin(a), px, [0, 0, 0]);
   };
   const near = (c, t) => Math.hypot(c[0] - LIN[t][0], c[1] - LIN[t][1], c[2] - LIN[t][2]) < 0.02;
-  assert.ok(Math.hypot(...at2(0, 0).map((v, k) => v - 0.4 * LIN.sun[k] - 0.6 * LIN.flame[k])) < 0.02 && at2(0, 0.2 * COLLAR.emblem[1])[1] < 0.5 * LIN.collar[1], 'a golden disc in a dark ring at the centre of an emblem');
-  assert.ok(near(at2(0.5, 0), 'collar') && near(at2(0.5, 0.006), 'collar') && near(at2(0.5, -0.006), 'collar'), 'the ribbon between two emblems');
-  assert.ok(near(at2(0.5, COLLAR.half - 0.0005), 'webbing') && near(at2(0.5, -COLLAR.half + 0.0005), 'webbing'), 'the webbing at both edges');
-  assert.ok(LIN.collar[0] > 0.5 && LIN.collar[1] > 0.6 * LIN.collar[0] && LIN.collar[1] < 0.75 * LIN.collar[0] && LIN.collar[2] < 0.02, 'the ribbon is a deep golden yellow');
-  // the suns are dark and cover a good part of the ribbon, and the strap keeps its brightness from close by to far off, where one is a dark dot
+  // a place on a sun as it is seen from outside, in its own radii: so far to the right and so far up
+  const sun = (u, v, px = 0) => at2((-u * COLLAR.count * COLLAR.emblem[0]) / (2 * Math.PI * COLLAR.rx), v * COLLAR.emblem[1], px).slice();
+  const luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  const yellow = luma(LIN.collar);
+  assert.ok(near(sun(-0.3, -0.05), 'sun') && luma(sun(-0.06, 0.42)) < 0.4 * yellow && luma(sun(-0.42, 0.06)) < 0.4 * yellow, 'a golden disc in a dark line');
+  // round it ten flames, the same way round each: outside the disc a dark line starts and ends every one of them
+  const ring2 = (rho) => Array.from({ length: 720 }, (_, i) => sun(rho * Math.cos((i * Math.PI) / 360), rho * Math.sin((i * Math.PI) / 360)));
+  const runs = (list, is) => list.filter((c, i) => is(c) && !is(list[(i + 719) % 720])).length;
+  const clear = (c) => luma(c) > 0.85 * yellow;
+  const [out1, far1] = [ring2(0.85), ring2(1.12)];
+  assert.ok(runs(out1, (c) => !clear(c)) >= COLLAR.flames && out1.filter(clear).length > 720 * 0.15, 'flames with clear yellow between them');
+  // over and under a sun run the stitches
+  assert.ok(far1.every((c, i) => Math.abs(Math.sin((i * Math.PI) / 360)) > 0.7 || clear(c)), 'and nothing of them in the yellow between two suns');
+  const red = (c) => c[0] > 3 * c[1] && c[0] > 0.05;
+  assert.ok(runs(out1, red) >= COLLAR.flames && runs(ring2(0.45), red) < COLLAR.flames, 'red brown along the curl and gold by the disc');
+  // turned over left to right a sun is another: its flames all curl one way
+  let same = 0;
+  for (let i = 0; i < 720; i++) if (clear(out1[i]) === clear(out1[(360 - i + 720) % 720])) same++;
+  assert.ok(same < 720 * 0.75, `${same} of 720 places the same when mirrored`);
+  for (const h of [0, 0.006, -0.006]) assert.ok(near(at2(0.42, h), 'collar'), 'the ribbon between two emblems');
+  // the stitches: a dotted line along the ribbon inside both edges; and the edge itself is worn: darker here and there, never black
+  const along = (h) => Array.from({ length: 160 }, (_, i) => luma(at2(0.4 + i / 800, h)) / yellow);
+  for (const s of [1, -1]) {
+    const dots = along(s * (COLLAR.half - COLLAR.stitch[0]));
+    assert.ok(Math.min(...dots) < 0.45 && dots.filter((v) => v > 0.8).length > 40, `stitches ${Math.min(...dots).toFixed(2)}`);
+    const rim = along(s * (COLLAR.half - 0.0002));
+    assert.ok(Math.min(...rim) > 0.25 && Math.max(...rim) - Math.min(...rim) > 0.2, `a worn edge, ${Math.min(...rim).toFixed(2)} to ${Math.max(...rim).toFixed(2)} of its yellow`);
+  }
+  assert.ok(LIN.collar[1] > 0.8 * LIN.collar[0] && LIN.collar[1] < 0.95 * LIN.collar[0] && LIN.collar[2] > 0.1 * LIN.collar[1] && LIN.collar[2] < 0.25 * LIN.collar[1], 'the ribbon is a greenish yellow, a little pale');
+  // the dark of the suns covers a part of the ribbon, and the strap keeps its brightness from close by to far off, where one is a warm dot
   const over = (px) => {
     const sum = [0, 0, 0];
     let dark = 0;
@@ -388,59 +444,103 @@ test('the collar: a band flat round the neck, black webbing with a golden ribbon
     return { sum, dark: dark / all };
   };
   const close = over(0);
-  assert.ok(close.dark > 0.33 && close.dark < 0.6, `dark over ${close.dark.toFixed(2)} of the ribbon`);
+  assert.ok(close.dark > 0.15 && close.dark < 0.35, `dark over ${close.dark.toFixed(2)} of the ribbon`);
   for (const px of [0.0005, 0.002, 0.005, 0.01]) {
     const c = over(px).sum;
     assert.ok(Math.abs(c[0] / close.sum[0] - 1) < 0.12 && Math.abs(c[1] / close.sum[1] - 1) < 0.12, `the strap at ${px * 1000} mm a pixel: ${c.map((v) => v.toFixed(3))}`);
-    assert.ok(c[1] > 0.55 * c[0] && c[2] < 0.05 * c[0], 'and stays yellow');
+    assert.ok(c[1] > 0.55 * c[0] && c[2] < 0.13 * c[0], 'and stays yellow');
   }
   const dot = at2(0, 0, 0.01).slice();
   const gap = at2(0.5, 0, 0.01);
-  assert.ok(dot[1] < 0.3 * gap[1] && dot[0] > 1.5 * dot[1], `a warm dark dot ${dot} on yellow ${gap}`);
+  assert.ok(dot[1] < 0.7 * gap[1] && dot[0] > 1.4 * dot[1] && gap[0] < 1.25 * gap[1], `a warm darker dot ${dot} on yellow ${gap}`);
+  // between her throat and her left ear the black hair of her neck is painted over it, and nowhere else: how much of it, so many degrees round from her throat
+  const hidden = (deg) => {
+    const a = (deg * Math.PI) / 180;
+    let n = 0;
+    for (let j = -10; j <= 10; j++) {
+      const h = (j / 10) * 0.9 * COLLAR.ribbon;
+      const c = collarAt(ring, ring.c[0] + ring.b[0] * COLLAR.rx * Math.cos(a) + ring.a[0] * h, ring.c[1] + ring.b[1] * COLLAR.rx * Math.cos(a) + ring.a[1] * h, COLLAR.rz * Math.sin(a), 0.01, [0, 0, 0]);
+      if (Math.max(...c) < 0.03) n++;
+    }
+    return n / 21;
+  };
+  for (const deg of [-62, -70, -78]) assert.ok(hidden(deg) > 0.9, `black hair over it ${-deg} degrees round to her left`);
+  for (const deg of [-90, -120, -150, -50, -25, 0, 25, 58, 65, 90, 120, 150, 180]) assert.equal(hidden(deg), 0, `none ${deg} degrees round`);
 });
 
-test('the hindquarters: black over the thighs and down their outside, white down the front edge, a narrow light strip under the tail with tan at its top, tan behind the hocks, a black patch at her right hock', () => {
+test('the hindquarters: black thighs, the left one behind a white front edge; left of the tail a horseshoe of pale hair under a golden peak round a dark hollow, with a lock down the thigh; a lower patch on the right; tan down the back of both legs; white below, but for a black patch at her right hock', () => {
   const coat = compileCoat(skeleton);
   const out = [0, 0, 0, 0, 0];
-  const c = (x, y, z) => coatAt(coat, x, y, z, PART.fur, out).slice(0, 3);
-  const luma = (x, y, z) => { const v = c(x, y, z); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  // the mean of the coat in a round patch so wide, as hair of several colours lies there side by side
+  const c = (x, y, z, wide = 0.0015) => {
+    const mean = [0, 0, 0];
+    let n = 0;
+    for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
+      if (i * i + j * j > 9) continue;
+      coatAt(coat, x, y + (i / 3) * wide, z + (j / 3) * wide, PART.fur, out);
+      for (let k = 0; k < 3; k++) mean[k] += out[k];
+      n++;
+    }
+    return mean.map((v) => v / n);
+  };
+  const luma = (...a) => { const v = c(...a); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const warm = (...a) => { const v = c(...a); return v[0] / v[2]; };
   for (const s of [1, -1]) {
     assert.ok(luma(-0.12, 0.2, 0.07 * s) < 0.03 && luma(-0.1, 0.18, 0.07 * s) < 0.03, 'black over the thigh');
-    for (const [x, y] of [[-0.165, 0.23], [-0.165, 0.19], [-0.16, 0.15], [-0.135, 0.12]]) assert.ok(luma(x, y, 0.07 * s) < 0.03, `black down the outside of the leg, ${y} m up`);
-    // seen from behind, the light hair is a strip beside the tail: half of it is as wide as a finger is thick
-    for (const y of [0.21, 0.19]) assert.ok(luma(-0.19, y, 0.01 * s) > 0.45 && luma(-0.19, y, 0.034 * s) < 0.05, `a narrow light strip ${y} m up`);
-    assert.ok(luma(-0.1, 0.16, 0.025 * s) > 0.45 && luma(-0.13, 0.14, 0.025 * s) > 0.45, 'white inside the thigh');
-    assert.ok(luma(-0.075, 0.17, 0.07 * s) > 0.45 && luma(-0.07, 0.15, 0.06 * s) > 0.45, 'white down the front edge of the hind leg');
+    for (const [x, y, z] of [[-0.165, 0.25, 0.05], [-0.165, 0.23, 0.07], [-0.165, 0.215, 0.064], [-0.16, 0.15, 0.07]]) assert.ok(luma(x, y, z * s) < 0.03, `black down the outside of the thigh, ${y} m up`);
+    assert.ok(luma(-0.1, 0.16, 0.025 * s) > 0.45, 'white inside the thigh');
+    assert.ok(luma(-0.07, 0.15, 0.06 * s) > 0.45, 'white before the hind leg');
     assert.ok(luma(-0.14, 0.03, 0.05 * s) > 0.45, 'white on the lower hind leg');
-    // pale, and mixed hair by hair with white: taken over a patch
-    const t = [0, 0, 0];
-    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
-      const v = c(-0.185, 0.15 + i * 0.003, (0.04 + j * 0.003) * s);
-      for (let k = 0; k < 3; k++) t[k] += v[k] / 25;
-    }
-    assert.ok(t[0] > t[2] * 1.4 && t[0] > 0.45, `pale tan behind the thigh ${t}`);
+    // the back of the shank: tan, darker than cream and lighter than brown
+    const shank = [hock[0] + 0.008, hock[1] + 0.052, 0.038 * s, 0.006];
+    assert.ok(warm(...shank) > 1.7 && luma(...shank) > 0.08 && luma(...shank) < 0.5, `tan down the back of the leg ${c(...shank)}`);
   }
-  // tan at the top of the strip, close under the root of the tail
-  const top = [0, 0, 0];
-  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
-    const v = c(-0.19, 0.252 + i * 0.003, j * 0.004);
-    for (let k = 0; k < 3; k++) top[k] += v[k] / 25;
-  }
-  assert.ok(top[0] > 1.3 * top[2] && top[0] > 0.4, `tan under the tail ${top}`);
-  // the tail is black over its first third and white from there to its end
-  for (const x of [-0.235, -0.25, -0.262]) assert.ok(luma(x, 0.285, 0) < 0.03, `the tail is black at ${x}`);
-  for (const [x, y] of [[-0.29, 0.297], [-0.32, 0.31], [-0.36, 0.34]]) assert.ok(luma(x, y, 0) > 0.45, `the tail is white at ${x}`);
-  assert.ok(luma(-0.158, 0.088, 0.062) < 0.03 && luma(-0.158, 0.088, -0.062) > 0.1, 'the black patch is at her right hock only');
+  assert.ok(luma(-0.075, 0.17, -0.07) > 0.45 && luma(-0.075, 0.17, 0.07) < 0.6 * luma(-0.075, 0.17, -0.07), 'the white front edge is broad on her left leg only');
+  // the curled lock left of the tail: golden at its peak and along its outer side, cream all round a dark hollow, and a pale lock from its foot down the
+  // thigh; black above it and outside
+  for (const [y, z] of [[0.25, -0.0165], [0.2455, -0.0315]]) assert.ok(warm(-0.175, y, z) > 2.4 && luma(-0.175, y, z) > 0.25, `golden ${y} m up`);
+  for (const [x, y, z] of [[-0.165, 0.2405, -0.0245], [-0.165, 0.2385, -0.0215], [-0.165, 0.2185, -0.0095], [-0.165, 0.2265, -0.034], [-0.18, 0.2415, -0.0118]]) assert.ok(luma(x, y, z) > 0.33 && warm(x, y, z) > 1.15 && warm(x, y, z) < 2.3, `cream ${y} m up`);
+  assert.ok(luma(-0.176, 0.2125, -0.021, 0.001) < 0.03 && luma(-0.17, 0.219, -0.0205, 0.001) < 0.1, 'the dark hollow');
+  assert.ok(luma(-0.143, 0.188, -0.0365) > 0.35 && luma(-0.15, 0.2, -0.05) < 0.03, 'the lock down her thigh');
+  // her right buttock: nothing so high, a narrower cream lock lower down, grey in its middle and tan on its outer side
+  for (const [y, z] of [[0.2565, 0.0175], [0.2405, 0.0245], [0.25, 0.03]]) assert.ok(luma(-0.165, y, z) < 0.05, `black where the other side is pale, ${y} m up`);
+  const lock = luma(-0.165, 0.2265, 0.0355);
+  assert.ok(lock > 0.5 && luma(-0.165, 0.2, 0.0365, 0.005) < 0.85 * lock && luma(-0.165, 0.2, 0.0365, 0.005) > 0.2, 'the lock on her right');
+  assert.ok(warm(-0.165, 0.2035, 0.05) > 2.4, 'and its tan side');
+  assert.ok(luma(hock[0] - 0.008, hock[1] - 0.001, 0.055) < 0.06 && luma(hock[0] - 0.008, hock[1] - 0.001, -0.055) > 0.45, 'the black patch is at her right hock only');
 });
 
-test('the neck and the shoulders: a white wedge up the nape on both sides of its middle, with a few flecks; black shoulders beside a white breast, on her right down to the elbow', () => {
+// The marks of the tail follow its bones, whatever their length.
+test('the tail: black from its root into its second bone with a golden strip under its root, then white to its end, with a soft grey streak along it', () => {
+  for (const longer of [1, 1.3]) {
+    const kit = createSkeleton({ ...DIMS, tailStep: DIMS.tailStep.map((step) => step.map((v) => v * longer)), tailTip: DIMS.tailTip.map((v) => v * longer) });
+    const coat = compileCoat(kit);
+    const way = restWorld(kit);
+    const joints = [way.tail1, way.tail2, way.tail3];
+    joints.push([0, 1].map((k) => joints[2][k] + kit.dims.tailTip[k]));
+    const out = [0, 0, 0, 0, 0];
+    const luma = (i, share, up = 0, z = 0) => {
+      const p = [0, 1].map((k) => mix(joints[i][k], joints[i + 1][k], share));
+      coatAt(coat, p[0], p[1] + up, z, PART.fur, out);
+      return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
+    };
+    for (const [i, share] of [[0, 0.3], [0, 0.6], [0, 0.95], [1, 0.15], [1, 0.25]]) assert.ok(luma(i, share) < 0.03, `black at ${share} of bone ${i + 1}`);
+    for (const [i, share] of [[1, 0.65], [1, 0.8], [2, 0.3], [2, 0.6], [2, 0.9]]) assert.ok(luma(i, share) > 0.45, `white at ${share} of bone ${i + 1}: ${luma(i, share)}`);
+    luma(0, 0.33, -0.0165);
+    assert.ok(out[0] > 1.8 * out[2] && out[0] > 0.2, `golden under its root ${out.slice(0, 3)}`);
+    const [streak, beside] = [-0.007, 0].map((z) => luma(2, 0.65, 0.006, z));
+    assert.ok(streak < beside - 0.02 && streak > 0.7 * beside, `a soft streak ${streak.toFixed(3)} beside ${beside.toFixed(3)}`);
+  }
+});
+
+test('the neck and the shoulders: a white wedge up the nape that narrows to a point, with a few fine strokes, black down both sides of the neck to the collar, and a narrow white band behind it all the way round; black shoulders beside a white breast, on her right down to the elbow', () => {
   const coat = compileCoat(skeleton);
   const ring = collarRing(skeleton);
   const out = [0, 0, 0, 0, 0];
   const luma = (x, y, z) => { const v = coatAt(coat, x, y, z, PART.fur, out); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
   // a place on the nape, so far over the middle of the collar and to her right
   const nape = (up, z) => {
-    const back = 0.058 * Math.sqrt(Math.max(0, 1 - (z / 0.066) ** 2));
+    const back = (COLLAR.rx + 0.003) * Math.sqrt(Math.max(0, 1 - (z / (COLLAR.rz + 0.006)) ** 2));
     return luma(ring.c[0] + ring.a[0] * up - ring.b[0] * back, ring.c[1] + ring.a[1] * up - ring.b[1] * back, z);
   };
   // how much of the nape between 5 cm to her left and to her right is white at a height
@@ -449,20 +549,38 @@ test('the neck and the shoulders: a white wedge up the nape on both sides of its
     for (let i = -50; i <= 50; i++) if (nape(up, i / 1000) > 0.4) n++;
     return n / 101;
   };
-  for (const z of [-0.03, -0.017, -0.01, 0.01, 0.017, 0.03]) assert.ok(nape(0.018, z) > 0.45, `white over the collar at ${z}`);
-  assert.ok(nape(-0.01, 0) < 0.03 && nape(0, 0) < 0.03, 'black under it');
-  assert.ok(white(0.02) > 0.7 && white(0.052) < 0.9 * white(0.02) && white(0.06) < 0.35, `it narrows to a point: ${white(0.02).toFixed(2)}, ${white(0.052).toFixed(2)}, ${white(0.06).toFixed(2)}`);
-  // small flecks: darker than the white round them, and no wider than a pea
-  const fleck = (up, z) => nape(up, z) < 0.6 && nape(up, z - 0.005) > 0.7 && nape(up, z + 0.005) > 0.7;
-  assert.ok(fleck(0.021, 0.006) && fleck(0.03, -0.014) && fleck(0.036, -0.004), 'flecks on the nape');
+  // its two sides run straight from both ends of the collar to a point between her ears, under the height of their roots
+  const wedge = [0.012, 0.02, 0.028, 0.034, 0.042].map(white);
+  assert.ok(wedge[0] > 0.65 && wedge.every((w, i) => !i || w < wedge[i - 1]), `it narrows all the way: ${wedge.map((w) => w.toFixed(2)).join(', ')}`);
+  assert.ok(wedge[2] > 0.3 * wedge[0] && wedge[2] < 0.7 * wedge[0] && wedge[4] < 0.12 * wedge[0] && white(0.05) < 0.03, 'to a point, and evenly');
+  for (const z of [-0.03, -0.017, -0.01, 0.01, 0.017, 0.03]) for (const up of z > -0.02 ? [0.014, 0, -0.011, -0.014] : [0, -0.011, -0.014]) assert.ok(nape(up, z) > 0.45, `white on both sides of the collar and under it, at ${up}, ${z}`);
+  // the white comes out from under the collar and ends in a fringe; on her right it reaches a little farther, over the root of her shoulder
+  for (let i = -5; i <= 5; i++) for (const up of i < 4 ? [-0.022, -0.03, -0.036] : [-0.027, -0.03, -0.036]) assert.ok(nape(up, i / 100) < 0.03, `her withers are black close behind it, at ${up}, ${i / 100}`);
+  // over the collar the black of her neck comes down both sides to it behind her ears, and her throat is white between the two
+  const round = (up, deg, far = COLLAR.rx - 0.001) => {
+    const a = (deg * Math.PI) / 180;
+    const ahead = far * Math.cos(a);
+    return luma(ring.c[0] + ring.a[0] * up + ring.b[0] * ahead, ring.c[1] + ring.a[1] * up + ring.b[1] * ahead, far * (COLLAR.rz / COLLAR.rx) * Math.sin(a));
+  };
+  for (const deg of [80, 95, 110]) assert.ok(round(0.014, deg) < 0.03 && round(0.014, -deg) < 0.03, `black ${deg} degrees round from her throat`);
+  for (const deg of [-50, -25, 0, 25, 35]) assert.ok(round(0.014, deg) > 0.45, `white ${deg} degrees round`);
+  for (const deg of [60, 80, 95, 110, -130]) assert.ok(round(-0.012, deg) > 0.45, `white under the collar ${deg} degrees round`);
+  // a few fine strokes down its middle: a little darker than the white beside them, and no wider than a grain of rice
+  const stroke = (up, z) => nape(up, z) < nape(up, z - 0.0025) - 0.1 && nape(up, z) < nape(up, z + 0.0025) - 0.1;
+  assert.ok(stroke(0.023, 0.0104) && stroke(0.026, 0.0084) && stroke(0.017, 0.0092), 'strokes on the nape');
   for (const s of [1, -1]) {
-    for (const [x, y, z] of [[0.16, 0.25, 0.08], [0.11, 0.2, 0.08]]) assert.ok(luma(x, y, z * s) < 0.03, 'a black shoulder');
-    for (const [x, y, z] of [[0.19, 0.22, 0.03], [0.195, 0.25, 0.03], [0.2, 0.3, 0.04], [0.2, 0.3, 0]]) assert.ok(luma(x, y, z * s) > 0.45, 'white breast and throat');
-    assert.ok(luma(0.19, 0.25, 0.058 * s) < 0.03, 'the black begins beside the breast');
+    for (const [x, y, z] of [[0.16, 0.25, 0.08], [0.15, 0.25, 0.08], [0.11, 0.235, 0.08]]) assert.ok(luma(x, y, z * s) < 0.03, 'a black shoulder');
+    for (const [x, y, z] of [[0.19, 0.22, 0.03], [0.195, 0.25, 0.03], [0.2, 0.3, 0]]) assert.ok(luma(x, y, z * s) > 0.45, 'white breast and throat');
   }
+  // the black comes in beside the breast from both sides and leaves it narrow; on her left it comes down to the collar, and low down the white reaches
+  // round the point of that shoulder and up over her upper arm
+  assert.ok(luma(0.19, 0.25, 0.058) < 0.03 && luma(0.19, 0.25, -0.058) < 0.03, 'a narrow white breast between two black shoulders');
+  assert.ok(luma(0.2, 0.3, 0.04) > 0.45, 'her right side');
+  assert.ok(luma(0.187, 0.299, -0.039) < 0.03 && luma(0.17, 0.27, -0.075) < 0.03, 'black by the collar on her left');
+  assert.ok(luma(0.165, 0.19, -0.07) > 0.45 && luma(0.128, 0.195, -0.08) > 0.45 && luma(0.158, 0.238, -0.078) < 0.03, 'white round to her left shoulder and over her upper arm, and black between the two');
   assert.ok(luma(0.122, 0.135, 0.075) < 0.03 && luma(0.122, 0.135, -0.075) > 0.45, 'the patch at the elbow is on her right only');
   assert.ok([0.15, 0.165, 0.18, 0.195].every((y) => luma(0.128, y, 0.08) < 0.03), 'and runs into her shoulder: alone it is a black disc');
-  assert.ok(luma(0.165, 0.21, 0.07) < 0.03 && luma(0.165, 0.21, -0.07) > 0.45, 'white sweeps over the point of her left shoulder only');
+  assert.ok(luma(0.128, 0.19, 0.078) < 0.03 && luma(0.128, 0.19, -0.078) > 0.45, 'white climbs over her left upper arm only');
 });
 
 test('the material draws the coat per pixel from the bind pose in one program', () => {
@@ -600,7 +718,7 @@ test('the hand-set poses: unit turns, the tongue drawn in with the mouth shut, t
   }
   for (const name of ['frontPawR', 'frontPawL', 'hindPawR', 'hindPawL']) assert.ok(Math.abs(lowest[name]) < 0.008, `sit: ${name} at ${lowest[name].toFixed(3)}`);
   // she sits on her rump, her thighs folded beside it: the skin at the back of them is held by the pelvis, so it is that skin which is on the ground
-  assert.ok(Math.abs(lowest.pelvis) < 0.01 && lowest.thighR > -0.01 && lowest.thighR < 0.035, `sit: the thigh at ${lowest.thighR.toFixed(3)}, the rump at ${lowest.pelvis.toFixed(3)}`);
+  assert.ok(Math.abs(lowest.pelvis) < 0.01 && lowest.thighR > -0.01 && lowest.thighR < 0.042, `sit: the thigh at ${lowest.thighR.toFixed(3)}, the rump at ${lowest.pelvis.toFixed(3)}`);
   let floor = Infinity;
   for (let i = 0; i < pos.length / 3; i++) floor = Math.min(floor, skinned(fig, i, v).y);
   assert.ok(floor > -0.012, `sit: lowest skin at ${floor.toFixed(3)}`);
@@ -865,16 +983,16 @@ test('the happy face: the mouth open wide and deep, the blade of the tongue over
   const air = (x, y, z) => field(F, ...at(x, y, z), null) > 0;
   // the mesh is made with the jaw dropped by DIMS.jawOpen: at that angle the hollow is wide from cheek to cheek, deep from the lips
   // back toward the throat, and the lips stand far apart in front
-  // measured above the edge of the upper lips, where the flews wall the hollow in
+  // measured above the edge of the upper lips, where the flews wall the hollow in, in millimetres of the design size
   let wide = 0;
   while (wide < 40 && air(100, -33, wide + 1) && air(100, -33, -wide - 1)) wide++;
-  assert.ok(2 * wide * HEAD_SCALE >= 30 && wide < 40, `the open mouth is ${(2 * wide * HEAD_SCALE).toFixed(0)} mm wide inside`);
+  assert.ok(2 * wide >= 33 && wide < 40, `the open mouth is ${(2 * wide * HEAD_SCALE).toFixed(0)} mm wide inside`);
   let deep = 0;
   while (deep < 80 && air(124 - deep - 1, -42, 0)) deep++;
-  assert.ok(deep * HEAD_SCALE >= 34, `the open mouth is ${(deep * HEAD_SCALE).toFixed(0)} mm deep`);
+  assert.ok(deep >= 38, `the open mouth is ${(deep * HEAD_SCALE).toFixed(0)} mm deep`);
   let gap = 0;
   while (gap < 80 && air(113, -36 - gap - 1, 0)) gap++;
-  assert.ok(gap * HEAD_SCALE >= 20, `the lips stand ${(gap * HEAD_SCALE).toFixed(0)} mm apart in front`);
+  assert.ok(gap >= 22, `the lips stand ${(gap * HEAD_SCALE).toFixed(0)} mm apart in front`);
   // a nostril is an opening in the leather, with leather round it
   for (const s of [1, -1]) {
     assert.ok(air(NOSTRIL.c[0] - 2.5, NOSTRIL.c[1], s * NOSTRIL.c[2]), 'a nostril is open 2.5 mm into the leather');
@@ -902,9 +1020,9 @@ test('the happy face: the mouth open wide and deep, the blade of the tongue over
   pose(fig, POSES.stand);
 });
 
-test('her look: the iris shows whole with a corner each side, the inner corner drawn out; no leg wears the marks of another; toes and nails show', () => {
-  assert.ok(EYE.inner > EYE.open[0] + 0.0005, 'the opening is drawn out toward the nose');
-  assert.ok(EYE.iris < EYE.open[0] - 0.001 && EYE.iris < EYE.inner - 0.002 && EYE.iris <= EYE.open[2], 'the iris is smaller than the opening: a corner shows each side of it');
+test('her look: the iris shows whole with a corner each side, the inner corner drawn out; no leg wears the marks of another', () => {
+  assert.ok(EYE.inner > EYE.open[0] + 0.00055 * HEAD_SCALE, 'the opening is drawn out toward the nose');
+  assert.ok(EYE.iris < EYE.open[0] - 0.0011 * HEAD_SCALE && EYE.iris < EYE.inner - 0.0022 * HEAD_SCALE && EYE.iris <= EYE.open[2], 'the iris is smaller than the opening: a corner shows each side of it');
   assert.ok(EYE.pupil < 0.6 * EYE.iris, 'a ring of brown round the pupil');
   const coat = compileCoat(skeleton);
   const out = new Array(8).fill(0);
@@ -912,10 +1030,11 @@ test('her look: the iris shows whole with a corner each side, the inner corner d
     coatAt(coat, x, y, z, PART.fur, out);
     return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
   };
-  // the bars across each foreleg: dark where one is, pale at the same place of the other leg, and pale over and under it on its own
-  for (const [x, y, z] of [[0.125, 0.112, -0.064], [0.126, 0.079, -0.063], [0.12, 0.107, 0.064], [0.116, 0.095, 0.065]]) {
-    assert.ok(lum(x, y, z) < 0.12 && lum(x, y, -z) > 0.3, `a bar ${y} m up is on one leg only`);
-    assert.ok(Math.max(lum(x, y + 0.0075, z), lum(x, y - 0.0075, z)) > 0.3, 'and is lower than a finger');
+  // the soft flecks down her left foreleg and a thin bar across her right one: darker where one is, white at the same place of the other leg, and white
+  // over and under it
+  for (const [x, y, z, most] of [[0.1215, 0.102, -0.065, 0.42], [0.126, 0.087, -0.06, 0.42], [0.1275, 0.1, 0.0625, 0.55]]) {
+    assert.ok(lum(x, y, z) < most && lum(x, y, -z) > 0.6, `a mark ${y} m up is on one leg only`);
+    assert.ok(lum(x, y + 0.006, z) > 0.6 && lum(x, y - 0.006, z) > 0.6, 'and is lower than a finger');
   }
   // a brown spot on each wrist
   for (const [x, y, z] of [[0.134, 0.061, -0.053], [0.133, 0.052, 0.056]]) {
@@ -923,12 +1042,24 @@ test('her look: the iris shows whole with a corner each side, the inner corner d
     lum(x, y, z);
     assert.ok(out[0] > 1.15 * out[2], 'which is brown');
   }
-  // four nails and three partings on every paw
-  const { frontPad, hindPad } = skeleton.dims;
-  for (const pad of [frontPad, hindPad]) for (const s of [1, -1]) {
-    for (const k of [-1.5, -0.5, 0.5, 1.5]) assert.ok(lum(pad[0] + (Math.abs(k) > 1 ? 0.0255 : 0.033), 0.0045, (pad[2] + k * 0.0088) * s) < 0.12, 'a nail');
-    for (const k of [-1, 0, 1]) assert.ok(lum(pad[0] + 0.036, 0.0095, (pad[2] + k * 0.0092) * s) < 0.7 * lum(pad[0] + 0.03, 0.013, (pad[2] + (k + 0.5) * 0.0092) * s), 'a parting between two toes');
+});
+
+test('her legs: as thick as the gait takes them for where one passes another', (ctx) => {
+  const at = figures.desktop.mesh.geometry.attributes.position, d = skeleton.dims, told = [];
+  const parts = [['forearm', d.elbow, d.wrist, GAIT.pass.thick[0][0]], ['fore paw', d.wrist, d.frontPad, GAIT.pass.thick[0][1]], ['shank', d.stifle, d.hock, GAIT.pass.thick[1][0]], ['hind paw', d.hock, d.hindPad, GAIT.pass.thick[1][1]]];
+  for (const [name, a, b, thick] of parts) {
+    // to the side only: fore and aft a leg is thicker, and there its muscles and its hair are
+    const wide = [], way = b.map((x, i) => x - a[i]), long = way.reduce((sum, x) => sum + x * x, 0);
+    for (let i = 0; i < at.count; i++) {
+      const p = [at.getX(i), at.getY(i), at.getZ(i)], t = way.reduce((sum, x, k) => sum + x * (p[k] - a[k]), 0) / long;
+      const off = p.map((x, k) => x - a[k] - way[k] * t), far = Math.hypot(...off);
+      if (p[2] > 0.012 && t > 0.3 && t < 0.97 && far < 0.045 && Math.abs(off[2]) > 0.8 * far) wide.push(far);
+    }
+    const skin = wide.sort((x, y) => x - y)[wide.length >> 1], held = 0.5 * (thick[0] + thick[1]);
+    told.push(`${name} ${(1000 * skin).toFixed(1)} mm, taken for ${(1000 * held).toFixed(1)}`);
+    assert.ok(wide.length > 4 && Math.abs(held - skin) < 0.0025, told[told.length - 1]);
   }
+  ctx.diagnostic(told.join('; '));
 });
 
 test('no hole in her head: from twenty-one directions round her face nothing is seen of the inside of the skin', (ctx) => {
@@ -941,6 +1072,9 @@ test('no hole in her head: from twenty-one directions round her face nothing is 
   const SW = fig.mesh.geometry.attributes.skinWeight.array;
   const face = new Uint8Array(n);
   for (const name of ['head', 'jaw', 'tongue']) for (const i of heldBy(fig, name, 0.5)) face[i] = 1;
+  // aimed at the middle of what her head alone holds, whatever her neck is made of
+  const sure = new Uint8Array(n);
+  for (const i of heldBy(fig, 'head', 0.97)) sure[i] = face[i];
   // the ears are leaves with a root inside the skull: their own edges are not the skin of her head
   const LOOK = fig.mesh.geometry.attributes.dogLook.array;
   for (let i = 0; i < n; i++) if (LOOK[i * 4] === PART.ear) face[i] = 0;
@@ -962,7 +1096,7 @@ test('no hole in her head: from twenty-one directions round her face nothing is 
       P[i * 3] = v.x;
       P[i * 3 + 1] = v.y;
       P[i * 3 + 2] = v.z;
-      if (!face[i]) continue;
+      if (!sure[i]) continue;
       cx += v.x;
       cy += v.y;
       cz += v.z;
@@ -1149,22 +1283,22 @@ test('hair for the fur layer: a zone, a length, a wave and frost at every point 
   assert.ok(back[0] > 0.5 * HAIR.len, 'the coat of the back has length');
 });
 
-// The bones of the blades and the toes came after the figure was made: they are at the end of the list, and the mesh as built is the mesh
+// The bones of the blades, the toes and the crest came after the figure was made: they are at the end of the list, and the mesh as built is the mesh
 // that was there before them, vertex for vertex. Only weights and the number of bones may differ.
-test('the blade and toe bones are appended and the bind mesh is unchanged: positions, uv and index hash as before on every tier', async () => {
+test('the blade, toe and crest bones are appended and the bind mesh is unchanged: positions, uv and index hash as before on every tier', async () => {
   const { createHash } = await import('node:crypto');
   const before = ['pelvis', 'loin', 'chest', 'neck', 'head', 'jaw', 'tongue', 'ear1L', 'ear2L', 'ear1R', 'ear2R', 'tail1', 'tail2', 'tail3', 'upperArmL', 'forearmL', 'frontPawL', 'upperArmR', 'forearmR', 'frontPawR', 'thighL', 'shankL', 'hindPawL', 'thighR', 'shankR', 'hindPawR', 'tongue2'];
   assert.deepEqual(BONES.slice(0, 27).map((b) => b.name), before);
-  assert.deepEqual(BONES.slice(27).map((b) => b.name), ['scapulaL', 'scapulaR', 'frontToesL', 'frontToesR', 'hindToesL', 'hindToesR']);
+  assert.deepEqual(BONES.slice(27).map((b) => b.name), ['scapulaL', 'scapulaR', 'frontToesL', 'frontToesR', 'hindToesL', 'hindToesR', 'crest']);
   for (const b of BONES.slice(27)) assert.ok(before.includes(b.parent), `${b.name} hangs from a bone that was there`);
   for (const b of BONES.slice(0, 27)) assert.ok(!b.parent || before.includes(b.parent), `${b.name} keeps a parent that was there`);
   const md5 = (a) => createHash('md5').update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
-  // renewed three times since, each time the collar was set lower or its band was changed (COLLAR, skeleton.js collar): no corner of her skin farther
-  // than 34 mm from it moved
+  // renewed seven times since: four times when the collar was set lower or its band was changed (COLLAR, skeleton.js collar), once when her head, her neck
+  // and her tail took the measure of her body, once when her trunk, her legs and her paws took theirs, and once when her rump and her shoulders did
   const was = {
-    desktop: { vertices: 3887, position: 'bfe9c6757dad579ee525ec65d2e23cb0', uv: '0b607e999eaa3739ee459f5c92f92460', index: '3e33e73e792c6fd888befa50e394ddee' },
-    phone: { vertices: 3887, position: 'bfe9c6757dad579ee525ec65d2e23cb0', uv: '0b607e999eaa3739ee459f5c92f92460', index: '3e33e73e792c6fd888befa50e394ddee' },
-    low: { vertices: 1945, position: 'f2ede211c4cd61b1ed2147f95b7449bd', uv: 'da8c622f6570d98d5c4bc5e139173c3c', index: '43e385d0d2d4a45f68d7bc99304f8412' },
+    desktop: { vertices: 3951, position: '7e2aca1431e9ab37ba28b8aaf8c8d52e', uv: '43b7dc0a72123844d93f4af8bcd2c524', index: 'ebfaac4576c5506c927c7bf564fe068c' },
+    phone: { vertices: 3951, position: '7e2aca1431e9ab37ba28b8aaf8c8d52e', uv: '43b7dc0a72123844d93f4af8bcd2c524', index: 'ebfaac4576c5506c927c7bf564fe068c' },
+    low: { vertices: 1945, position: '7d3777924babf3e605070f77dc5e2319', uv: 'e5aa25b63a910d76b66facb3cfa8781c', index: '20ee6fce722d8e7f5fac48539f414a99' },
   };
   for (const [tier, w] of Object.entries(was)) {
     const g = figures[tier].mesh.geometry;
@@ -1173,6 +1307,44 @@ test('the blade and toe bones are appended and the bind mesh is unchanged: posit
     assert.equal(md5(g.attributes.uv.array), w.uv, `${tier} uv`);
     assert.equal(md5(g.index.array), w.index, `${tier} index`);
   }
+});
+
+// The crest is the skin between her withers and her collar. No gait sets it: the figure and poseWorld lay it where the neck's turn wants it.
+test('the crest goes half the way of her neck: at rest where her neck is straight, else half turned and after the back of the collar', () => {
+  const fig = figures.low;
+  const ix = skeleton.index;
+  const at = (neck) => {
+    const out = setPose(skeleton, { neck }, createPose(skeleton));
+    fig.setPose(out);
+    fig.group.updateMatrixWorld(true);
+    const bone = fig.bones[ix.crest];
+    const world = poseWorld(skeleton, out);
+    const p = new Vector3().setFromMatrixPosition(bone.matrixWorld);
+    assert.ok(Math.hypot(...world.wp[ix.crest].map((x, k) => x - p.getComponent(k))) < 1e-9, 'the figure and poseWorld lay it alike');
+    const chest = fig.bones[ix.chest];
+    return { place: bone.position.clone(), turn: bone.quaternion.angleTo(chest.quaternion.clone().identity()) * (180 / Math.PI), neck: fig.bones[ix.neck] };
+  };
+  const rest = at([0, 0, 0]);
+  assert.ok(rest.place.distanceTo(new Vector3(...skeleton.rest.crest.offset)) < 1e-9 && rest.turn < 1e-6, 'straight it lies at rest');
+  // the back of her collar, in the neck's space
+  const nape = (n) => new Vector3(...CREST.nape, 0).applyQuaternion(n.quaternion);
+  // less of it as her neck rises: the skin gathers at the collar then
+  for (const neck of [[0, 0, -30], [0, 0, -12], [0, 0, 15], [0, 50, -7], [0, -50, -7]]) {
+    const { place, turn, neck: bone } = at(neck);
+    const whole = (2 * Math.acos(Math.min(1, Math.abs(bone.quaternion.w))) * 180) / Math.PI;
+    assert.ok(Math.abs(turn - whole / 2) < 1, `neck ${neck}: turned ${turn.toFixed(1)} of ${whole.toFixed(1)} degrees`);
+    const went = place.clone().sub(rest.place);
+    const way = nape(bone).sub(new Vector3(...CREST.nape, 0));
+    assert.ok(went.dot(way) > (neck[2] > 0 ? 0.15 : 0.3) * way.lengthSq() && went.length() < 0.9 * way.length(), `neck ${neck}: it goes ${(went.length() * 1000).toFixed(1)} mm where the collar goes ${(way.length() * 1000).toFixed(1)}`);
+  }
+  // one that turns the other way round is the same turn
+  const out = setPose(skeleton, { neck: [0, 20, -20] }, createPose(skeleton));
+  fig.setPose(out);
+  const [place, turn] = [fig.bones[ix.crest].position.clone(), fig.bones[ix.crest].quaternion.clone()];
+  for (let k = 0; k < 4; k++) out.q[ix.neck * 4 + k] *= -1;
+  fig.setPose(out);
+  assert.ok(fig.bones[ix.crest].position.distanceTo(place) < 1e-12 && fig.bones[ix.crest].quaternion.angleTo(turn) < 1e-6);
+  pose(fig, POSES.stand);
 });
 
 // A pose carries the slide of each blade on the ribs and how hard the big muscles work; the figure hands both to the bones and to the shader.

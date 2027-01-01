@@ -27,9 +27,9 @@ export const FUR = {
 // The bone each region's hair hangs from and a point on it (m, the bone's frame), the reach of the hair there (m), the spring's frequency (Hz)
 // and damping ratio, and the lean the air gives per m/s.
 const SPRINGS = {
-  head: { bone: 'head', at: [0.03, 0.03, 0], reach: 0.03, hz: 5, zeta: 0.5, air: 0.05 },
-  earL: { bone: 'ear2L', at: [0, -0.04, 0], reach: 0.08, hz: 2.4, zeta: 0.28, air: 0.11 },
-  earR: { bone: 'ear2R', at: [0, -0.04, 0], reach: 0.08, hz: 2.4, zeta: 0.28, air: 0.11 },
+  head: { bone: 'head', at: [0.025, 0.025, 0], reach: 0.025, hz: 5, zeta: 0.5, air: 0.05 },
+  earL: { bone: 'ear2L', at: [0, -0.034, 0], reach: 0.068, hz: 2.4, zeta: 0.28, air: 0.11 },
+  earR: { bone: 'ear2R', at: [0, -0.034, 0], reach: 0.068, hz: 2.4, zeta: 0.28, air: 0.11 },
   neck: { bone: 'neck', at: [0.03, -0.03, 0], reach: 0.05, hz: 3.4, zeta: 0.35, air: 0.08 },
   chest: { bone: 'chest', at: [0.1, -0.08, 0], reach: 0.06, hz: 3, zeta: 0.32, air: 0.09 },
   body: { bone: 'loin', at: [0.04, 0, 0], reach: 0.025, hz: 5.5, zeta: 0.5, air: 0.04 },
@@ -37,7 +37,7 @@ const SPRINGS = {
   foreR: { bone: 'forearmR', at: [-0.015, -0.05, 0], reach: 0.035, hz: 4.2, zeta: 0.4, air: 0.07 },
   hindL: { bone: 'shankL', at: [-0.02, 0.02, 0], reach: 0.04, hz: 4, zeta: 0.4, air: 0.07 },
   hindR: { bone: 'shankR', at: [-0.02, 0.02, 0], reach: 0.04, hz: 4, zeta: 0.4, air: 0.07 },
-  tail: { bone: 'tail2', at: [-0.03, -0.03, 0], reach: 0.07, hz: 2.2, zeta: 0.26, air: 0.12 },
+  tail: { bone: 'tail2', at: [-0.034, -0.034, 0], reach: 0.079, hz: 2.2, zeta: 0.26, air: 0.12 },
 };
 // which region a bone's hair moves with; a bone not named here moves with its parent's
 const BONE_REGION = {
@@ -60,7 +60,8 @@ export function boneRegions(skeleton) {
 
 // The hair of each region as a mass on a damped spring that hangs from a point of a bone: it trails when she moves off, swings through when she
 // stops, and leans with the air past it. Plain numbers, so it runs the same in a test; nothing is allocated after it is made.
-function createSprings(skeleton) {
+function createSprings(skeleton, size) {
+  const root = Math.sqrt(size);
   const count = REGIONS.length;
   const bones = skeleton.bones;
   for (const name of REGIONS) if (skeleton.index[SPRINGS[name].bone] === undefined) throw new Error(`dog fur: the skeleton has no bone ${SPRINGS[name].bone}`);
@@ -166,8 +167,8 @@ function createSprings(skeleton) {
     const wx = wind ? wind[0] : FUR.breeze[0];
     const wy = wind ? wind[1] : FUR.breeze[1];
     const wz = wind ? wind[2] : FUR.breeze[2];
-    // the gust of the foliage where she stands
-    const phase = 0.11 * m[12] + 0.17 * m[14];
+    // the gust of the foliage where she stands, by the scene's own metres and clock
+    const phase = (0.11 * m[12] + 0.17 * m[14]) * size;
     const gust = 1 + FUR.gust * (0.55 * Math.sin(0.83 * time + phase) + 0.3 * Math.sin(1.71 * time + 2.3 * phase) + 0.15 * Math.sin(3.1 * time + 4.1 * phase));
     for (let r = 0; r < count; r++) {
       const x = B[r * 3];
@@ -275,8 +276,8 @@ function createSprings(skeleton) {
     airOut[0] = (m[0] * rx + m[1] * ry + m[2] * rz) * i0 * k;
     airOut[1] = (m[4] * rx + m[5] * ry + m[6] * rz) * i1 * k;
     airOut[2] = (m[8] * rx + m[9] * ry + m[10] * rz) * i2 * k;
-    // the time goes to the shader in an array: a number field would be boxed anew every frame
-    clock[0] = time;
+    // the time, in her seconds, goes to the shader in an array: a number field would be boxed anew every frame
+    clock[0] = time / root;
     clock[1] = Math.min(FUR.rippleMost, rl * FUR.ripplePer);
   }
 
@@ -290,12 +291,12 @@ function createSprings(skeleton) {
 
 // What moves her hair, on its own: the springs of her regions and the air past her, as uniforms that every strand of her coat reads.
 // uFurLag: four numbers a region, the lean in her axes and how hard the air blows there; uFurAir: the way of the air past her; uFurClock: the time
-// and how strongly it ripples.
-export function createBreeze(skeleton) {
+// and how strongly it ripples. All of it is in her own metres and seconds (size.js); size: m of the scene in one of hers, for the gusts of the scene.
+export function createBreeze(skeleton, size = 1) {
   const lag = new Float32Array(REGIONS.length * 4);
   const air = new Float32Array([1, 0, 0]);
   const clock = new Float32Array(2);
-  const springs = createSprings(skeleton);
+  const springs = createSprings(skeleton, size);
   return {
     uniforms: { uFurLag: { value: lag }, uFurAir: { value: air }, uFurClock: { value: clock } },
     // dt: seconds; pose: what figure.setPose was given; world: where the figure sits in the scene (16 numbers or a Matrix4);

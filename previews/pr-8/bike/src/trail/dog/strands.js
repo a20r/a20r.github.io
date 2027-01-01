@@ -10,30 +10,43 @@ import {
 } from 'three';
 import { ATLAS } from './atlas.js';
 import { FLESH_PARS } from './flesh.js';
-import { COLLAR, DARK_MOST, collarRing } from './shape.js';
+import { COLLAR, DARK_MOST, bandRing } from './shape.js';
 import { FUR, REGIONS } from './fur.js';
 import { COAT as GROWN } from './strand-coat.js';
 import { HEAD, browOf, lidsOf, mingleSteps, octIn, overOf, placeStrands } from './strand-head.js';
+import { PELT, PELT_PARS, peltPlace } from './pelt.js';
 import { TINT_PARS } from './tint.js';
 
 export const STRANDS = {
   // the most strands a tier keeps of her head and of her body
   head: { desktop: 250000, phone: 120000, low: 40000 },
-  coat: { desktop: 160000, phone: 130000, low: 36000 },
+  coat: { desktop: 157000, phone: 126500, low: 35300 },
   // where a frame has a budget of triangles, she takes what it leaves: this much of it is kept for what is drawn after her, and she never has fewer
   // strands than the second
   after: 40000,
   least: { desktop: 10000, phone: 10000, low: 8000 },
   // A coat is drawn whole from this many pixels a metre up, and in proportion less below: its strands widen as they thin out, and here one is as
   // wide as the picture can show. Never less than the share after it
-  full: { head: [2300, 0.05], coat: [2600, 0.05] },
+  full: { head: [148 / HEAD.unit, 0.05], coat: [2600, 0.05] },
   // the last of the strands that a share draws fade out over this part of it, so none ever pops
   fade: 0.2,
+  // One that stands for so many widens by this power of them and lets the less through for the rest: were it to widen for all of them, her legs would
+  // swell and her outline blur the farther off she is
+  grow: 0.45,
   // variance of the pixel filter (px²): a strand is drawn this much softer than it is, and as much fainter as it grows by it
   filter: 0.12,
   // and softer still by this (sigma, m): nothing finer than this was fitted, and without it, seen from very close,
   // each strand would stand out as a stroke of a brush. A whisker is one hair and stays sharp
-  soft: 0.00002,
+  soft: 0.00004,
+  // and by what a small lens set to her eyes loses nearer and farther than they are: a sigma of this share of how far off a hair lies over how far
+  // away the lens is, but for the first of it (m), and never more than the third (m)
+  lens: [0.00105, 0.012, 0.0005],
+  // no two tufts of her head are alike: here hair stands beside hair, there they lie together as one. How long such a place is (m), and how much of
+  // the difference from one hair to the next is left in the quietest and in the most ruffled of them. Her white shows more of it over its picture: by the last
+  tuft: [0.0095, 0.25, 1.45, 0.85],
+  // how far a tuft turns out of the lie of the coat and one hair out of its tuft (radians), and how much less and more of its sheen a lock has
+  stray: [0.15, 0.1],
+  gleam: [0.45, 1.7],
   // a strand is drawn out to this many sigmas, or to where it falls under half a step of the display
   reach: 3,
   // a strand counts as this much nearer than it is (m) when the skin is asked whether it hides it: hair lies in the skin's own unevenness. Not
@@ -46,7 +59,7 @@ export const STRANDS = {
   // and so many more than are drawn are put in order, so that a lens that comes a little nearer needs no new order
   spare: 0.04,
   // her head keeps the light off her throat: so much of it for all that a ball of it hides of the sky about a hair, and never more than the second
-  over: [1.5, 0.52],
+  over: [1.6, 0.3],
   // the sheen of a coat at the gloss of black fur, as a share of what clean black dog fur was measured to give back: of the sun, of the studio's lamps,
   // of the sky over the woods, without which her shaded side has no hair to be seen
   sheen: [0.13, 0.07, 0.36],
@@ -56,26 +69,50 @@ export const STRANDS = {
   hairs: [4, 9],
   // and a white one of her body no more of them than one of this width
   silk: 6.7,
+  // how much darker that is for the shade between its hairs, which is not seen from far off (as displayed)
+  dim: 0.03,
   // each of those so wide (m), but no narrower in the picture than this (px); no fewer and no more of them than these
   hair: [0.00015, 2.4, 3, 12],
   // how far one hair of a strand may differ in tone from the next: in black, tan and white hair. A grey patch of hers is black and pale hairs mixed
-  mixed: [0.34, 0.55, 0.13],
+  mixed: [0.14, 0.5, 0.13],
+  // A black one of her body is a wisp: from which width on its hairs show and from which all of them, how far they differ in tone, how far they bend to
+  // both sides of its line (its widths), how much darker it is between them, and between which places along it they end in points (sigmas). Where they
+  // are too fine to be seen it is as long as they are on the whole: how far back its middle lies then, and how much shorter it is (of its length)
+  wisp: { hairs: [2.5, 6], tone: 0.5, bend: 0.16, gap: 0.45, ends: [-0.3, 2.1], whole: [0.33, 0.31] },
   // along it a strand of the head falls into hairs too, each seen for so long (m) before the next one covers it, from so many pixels up; how far they lie
   // beside its line and how far they turn from it (its own widths), and how far they differ in tone in black, tan and white hair
-  run: [0.0036, 40, 90],
+  run: [0.056 * HEAD.unit, 40, 90],
   ruffle: [0.9, 1.6],
-  tones: [0.62, 0.45, 0.16],
+  tones: [0.24, 0.42, 0.16],
   // where a strand of the head stands for more than so many, it takes their mean colour
   mingle: 1.6,
   // the hair of her cheeks is black at its root and pale at its tip: how much darker it is seen along it from behind than across it, between which
   // angles (cosines to the way back to the lens) that changes; how much darker where the cheek turns away; the tan of it
-  cheek: [0.76, -0.7, 0.35, 0.3],
-  tan: [1.08, 1.0, 0.88],
+  cheek: [0.44, -0.7, 0.35, 0.18],
+  tan: [1.03, 1.0, 0.95],
+  // the light patches over her eyes, seen from high above, are a frown: from and to what sine of the lens's height they darken, and how far
+  high: [0.55, 0.88, 0.48],
+  // With her mouth shut her chin lies in the shade of the lips that hang over it. keeps: what is left of its light in the middle right under them, at
+  // the sides and at its foot; deep: how far down that changes; line: how high the lips' line lies in the middle and how it falls to the sides (straight
+  // and bowed); side: where the sides begin; fore: behind the first place none of it, before the second all (all in the file's frame, eye spacings);
+  // tint: what came to it through pale hair; shut: how much of her smile ends it
+  chin: { keeps: [0.42, 0.58, 0.41], deep: [0.05, 0.30], line: [-0.56, 0.3, 0.85], side: [0.10, 0.34], fore: [-0.28, 0.12], tint: [1.03, 1.0, 0.965], shut: [0.03, 0.24] },
+  // on both sides of the dark between her shut lips the hair of the upper one lies in a broad soft shade: how far out that begins and ends, how high its
+  // middle lies and how it falls to the sides, how wide and how dark it is
+  hush: { out: [0.08, 0.18, 0.30, 0.42], at: [-0.69, 0.45], wide: 0.065, dark: 0.5 },
+  // the hair of her ears is fine and glossy: how much one differs from the next (the log of its tone), from and to how wide it is in pixels
+  glossy: [1.2, 0.1, 0.35],
+  // and how much of its sheen: most hairs, and the few that catch the light
+  catch: [0.3, 5.0],
+  // open, her lower lip is black down to where the hair of her chin hangs out from under it in white tufts with the black between them: how far down
+  // the lip that goes, how far to the sides, from tuft to tuft, what is left of the light between them
+  tufts: { down: [0.05, 0.14], side: [0.22, 0.32], each: 0.040, dark: 0.06 },
   // a hair throws its shade on those it lies on: its light part is so much narrower than what it covers, and beside that it is so much darker (as
   // displayed), in black and in white hair
-  core: [0.45, 0.9, 0.25, 0.22],
+  core: [0.45, 0.62, 0.25, 0.22],
   // hair is black below the first tone and no longer above the second (linear)
   black: [0.015, 0.07],
+  woods: 1.5, // how much more light her head's pale and tan hair takes on the trail
 };
 
 const BATCH = 64; // strands an instance: the graphics chip reads a few corners of many instances slower than many corners of a few
@@ -87,7 +124,7 @@ const WID = [0.00005, 60];
 const COAT = 16; // flag: a strand of her body, which takes its colour from the coat's atlas
 const UNDER = 32; // and two for hair that grows by the collar: under it and over it
 const OVER = 64;
-const ONE = 128; // a whisker or a lash: one hair, however wide it is seen
+const ONE = 128; // a whisker or a lash: one hair, however wide it is seen; of her body a wisp of the long black coat
 
 const f = (x) => (Number.isInteger(x) ? x.toFixed(1) : x.toPrecision(9)); // digits enough for the steps of a coordinate
 const v3 = (a) => `vec3( ${a.map(f).join(', ')} )`;
@@ -106,6 +143,9 @@ function widen(s, area) {
 const oct = [0, 0];
 const byte = (x) => clamp(Math.round(x * 255), 0, 255);
 const signed = (x) => clamp(Math.round(x * 127), -127, 127) & 255;
+const q = (x) => clamp(Math.round((x / SPAN + 0.5) * 65535), 0, 65535);
+const log = (x, range) => byte(Math.log(Math.max(x, range[0]) / range[0]) / Math.log(range[1]));
+const OTHERS = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]; // a strand's bones but the one
 
 // Writes strand s into slot i: eight whole numbers for the shader, its place, its skin's normal and its main bone for the sorting.
 // s: p, d, n (bind space), length and width (sigmas, m), opacity, colour (0 to 255, sRGB), si, sw, region, sway [m its middle goes, how far it
@@ -114,8 +154,6 @@ const signed = (x) => clamp(Math.round(x * 127), -127, 127) & 255;
 export function packStrand(pool, i, s) {
   const { data, position, normal, bone } = pool;
   const o = i * 8;
-  const q = (x) => clamp(Math.round((x / SPAN + 0.5) * 65535), 0, 65535);
-  const log = (x, [least, most]) => byte(Math.log(Math.max(x, least) / least) / Math.log(most));
   data[o] = q(s.p[0]) | (q(s.p[1]) << 16);
   data[o + 1] = q(s.p[2]) | (log(s.length, LEN) << 16) | (log(s.width, WID) << 24);
   octIn(s.d[0], s.d[1], s.d[2], oct);
@@ -128,7 +166,9 @@ export function packStrand(pool, i, s) {
   let m = 0;
   for (let k = 1; k < 4; k++) if (s.sw[k] > s.sw[m]) m = k;
   const a = m;
-  const [b, c, d] = m === 0 ? [1, 2, 3] : m === 1 ? [0, 2, 3] : m === 2 ? [0, 1, 3] : [0, 1, 2];
+  const b = OTHERS[m][0];
+  const c = OTHERS[m][1];
+  const d = OTHERS[m][2];
   data[o + 4] = s.si[a] | (s.si[b] << 8) | (s.si[c] << 16) | (s.si[d] << 24);
   data[o + 5] = byte(s.sw[a]) | (byte(s.sw[b]) << 8) | (byte(s.sw[c]) << 16) | (clamp(Math.round((s.shade === undefined ? 1 : s.shade) * 128), 0, 255) << 24);
   if (s.uv) data[o + 6] = clamp(Math.round(s.uv[0] * 65535), 0, 65535) | (clamp(Math.round(s.uv[1] * 65535), 0, 65535) << 16);
@@ -309,6 +349,7 @@ uniform highp usampler2D uOrder;
 uniform int uCount;
 uniform int uHeadRoom;
 uniform vec4 uLens;
+uniform float uSize;
 uniform vec4 uHeadLevel;
 uniform vec4 uCoatLevel;
 uniform samplerCube uEnv;
@@ -327,16 +368,21 @@ uniform float uSkull;
 uniform vec3 uLidAxis;
 uniform vec4 uBand[ 4 ];
 uniform vec2 uLidTurn;
+uniform float uFocus;
 varying vec2 vStrandAt;
 varying vec4 vStrand;
 varying vec4 vStrandLock;
 varying vec4 vStrandRun;
 varying vec2 vStrandCore;
+varying vec4 vPeltA;
+varying vec4 vPeltB;
+// vPeltA, vPeltB: where the strand lies in the picture of her coat (w), and how what it shows goes with the picture's value there and with its square
 // vStrandRun: along the hair for its glints, its own number, how strong they are, in tone; vStrandCore: how much narrower its light part is, how dark beside it
 // vStrandAt: a corner of the triangle in sigmas, along the hair and across it; vStrand: colour as displayed, opacity; vStrandLock: a number of its own, from
 // the middle to its rim (px), how many hairs it falls into, how far they differ in tone. The last two are the same at all three corners, and not flat: some drivers rewrite the indices of a draw for a flat one.
 // uEyeAt: the middle of her right eyeball in the bind space and its radius; uBrow: browOf, and how far it is up, 0 to 1; uBand: bandOf; uOver: overOf
-// uLens: focal lengths (px), two over the picture's width and height (px); uHeadLevel, uCoatLevel: levelAt of strands.js; uEnvLook: the level of
+// uFocus: how far ahead of the lens her eyes are (m)
+// uLens: focal lengths (px) for her own metres, two over the picture's width and height (px); uSize: m of the scene in one of hers; uHeadLevel, uCoatLevel: levelAt of strands.js; uEnvLook: the level of
 // the environment's irradiance and its strength; uLids: how far each lid is turned (eyes.js shut): her right eye's upper and lower, then her left's
 vec4 strandBones;
 vec4 strandShares;
@@ -350,6 +396,14 @@ vec3 strandOct( uint bits ) {
 vec3 strandLinear( vec3 c ) { return mix( pow( c * 0.9478672986 + 0.0521327014, vec3( 2.4 ) ), c * 0.0773993808, vec3( lessThanEqual( c, vec3( 0.04045 ) ) ) ); }
 vec3 strandDisplay( vec3 c ) { return mix( pow( max( c, vec3( 0.0 ) ), vec3( 0.41666 ) ) * 1.055 - 0.055, c * 12.92, vec3( lessThanEqual( c, vec3( 0.0031308 ) ) ) ); }
 float strandHash( float n ) { return fract( sin( n * 12.9898 ) * 43758.5453 ); }
+// two fields that run over her from tuft to tuft, 0 to 1
+vec2 strandTuft( vec3 p ) {
+	p *= ${f(2 * Math.PI / STRANDS.tuft[0])};
+	p += 1.1 * sin( p.yzx * 0.43 + vec3( 1.3, 4.1, 2.2 ) );
+	vec3 s = sin( p * 0.83 );
+	vec3 t = sin( p.zxy * 1.31 + 1.4 * s.yzx );
+	return clamp( 0.5 + 0.27 * vec2( s.x + t.y + s.z * t.x, s.y + t.z - t.x * s.x ), 0.0, 1.0 );
+}
 `;
 
 const SHADOW_PARS = `
@@ -366,7 +420,7 @@ const SHADOW_PARS = `
 	uniform highp sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
 	// one look at the shadow map a strand: which of the soft edge's places it takes is its own, so an edge falls apart into hairs
 	float strandShadow( highp sampler2DShadow map, mat4 to, vec4 is, float bias, vec3 world, vec3 n, vec2 own ) {
-		vec4 at = to * vec4( world + n * max( bias, 0.012 ), 1.0 );
+		vec4 at = to * vec4( world + n * max( bias, 0.012 * uSize ), 1.0 );
 		at.xyz /= at.w;
 		at.z += is.y;
 		if ( at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0 || at.z > 1.0 ) return 1.0;
@@ -380,8 +434,11 @@ const SHADOW_PARS = `
 // linear; n: the coat's normal; t: the strand's direction, root to tip, both seen from the lens (y up, z back); eye: to the lens; world: where it is;
 // wet: its gloss, 0.25 for black fur; thick: its width in the picture (px); own: two numbers of its own.
 const LIGHT = `
-// the light that comes through black hair: brown on her head, nearly without a tint in the closer coat of her body
-vec3 strandInk = vec3( 0.035, 0.019, 0.008 );
+// what strandLight found: the light a white strand here would send back, and the sheen, which does not ask what colour it is
+vec3 strandWash;
+vec3 strandShine;
+// how strongly the strand takes the light from all round and the sun
+float strandTakes = 1.0;
 vec3 strandLight( vec3 albedo, vec3 n, vec3 t, vec3 eye, vec3 world, float wet, float thick, vec2 own ) {
 	vec3 worldN = transformNormalByInverseViewMatrix( n, viewMatrix );
 	vec3 sky = ambientLightColor + PI * textureLod( uEnv, uEnvTurn * worldN, uEnvLook.x ).rgb * uEnvLook.y;
@@ -401,7 +458,7 @@ vec3 strandLight( vec3 albedo, vec3 n, vec3 t, vec3 eye, vec3 world, float wet, 
 	vec3 kind = vec3( black, 1.0 - black - pale, pale );
 	kind.y = max( kind.y, 0.0 );
 	float wrap = dot( kind, vec3( 0.1, 0.3, 0.5 ) );
-	float wide = mix( dot( kind, vec3( 0.15, 0.24, 0.42 ) ), 0.08, smoothstep( 0.35, 0.9, wet ) );
+	float wide = mix( dot( kind, vec3( strandGloss.x, 0.24, 0.42 ) ), 0.08, smoothstep( 0.35, 0.9, wet ) );
 	// a strand thinner than the pixels shines like its neighbours together, or the coat would sparkle as she moves
 	float few = 1.0 - 0.8 * ( 1.0 - smoothstep( 0.7, 2.5, thick ) );
 	float stray = dot( kind, vec3( 0.09, 0.11, 0.2 ) );
@@ -437,7 +494,7 @@ vec3 strandLight( vec3 albedo, vec3 n, vec3 t, vec3 eye, vec3 world, float wet, 
 	vec3 sun = albedo * RECIPROCAL_PI * lit;
 	// what the sun adds to black hair is held under a dark grey, as on the rest of her; its sheen is not
 	float dark = 1.0 - smoothstep( 0.01, 0.1, lum );
-	sun *= mix( 1.0, min( 1.0, ${f(DARK_MOST)} / max( dot( sun, vec3( 0.3333 ) ), 1.0e-5 ) ), dark );
+	float held = mix( 1.0, min( 1.0, ${f(DARK_MOST)} / max( dot( sun, vec3( 0.3333 ) ), 1.0e-5 ) ), dark );
 #ifdef FOG_EXP2
 	// the grade of the woods lifts what is dark: with all of that sheen black turns grey in the sun
 	shine *= mix( 1.0, 0.5, dark );
@@ -445,21 +502,43 @@ vec3 strandLight( vec3 albedo, vec3 n, vec3 t, vec3 eye, vec3 world, float wet, 
 	// the sky in the hair: a hair's mirror follows the hair, not the skin
 	if ( wet > 0.0 ) {
 		vec3 back = eye - 2.0 * sR * t;
-		float rough = mix( dot( kind, vec3( 0.45, 0.7, 0.9 ) ), 0.25, smoothstep( 0.35, 0.9, wet ) );
+		float rough = mix( dot( kind, vec3( strandGloss.y, 0.7, 0.9 ) ), 0.25, smoothstep( 0.35, 0.9, wet ) );
 		vec3 seen = textureLod( uEnv, uEnvTurn * transformNormalByInverseViewMatrix( back, viewMatrix ), uEnvLook.x * rough * ( 2.0 - rough ) ).rgb * uEnvLook.y;
 		wet *= exp( min( 0.0, 6.0 * dot( n, back ) ) );
+		seen *= mix( strandSky.x, strandSky.y, smoothstep( - 0.2, 0.9, transformNormalByInverseViewMatrix( back, viewMatrix ).y ) ) / ( 1.0 + dot( seen, vec3( 0.3333 ) ) / strandSky.z );
 #ifdef FOG_EXP2
 		shine += seen * ( ${f(4 * 0.07 * STRANDS.sheen[2])} * wet );
 #else
 		shine += seen * ( ${f(4 * 0.07 * STRANDS.sheen[1])} * wet );
 #endif
 	}
-	return albedo * RECIPROCAL_PI * sky + sun + shine;
+	strandWash = ( RECIPROCAL_PI * strandTakes ) * ( sky + lit * held );
+	strandShine = shine;
+	return albedo * strandWash + shine;
+}
+// a light as it is displayed: through the tone curve, the tint of what is black and the fog
+vec3 strandSeen( vec3 light, float dark, vec3 view ) {
+	vec3 raw = dogOpen( light );
+	vec4 strandPaint = vec4( strandDisplay( dogTint( raw, strandTone( raw ), dark ) ), 1.0 );
+#ifdef USE_FOG
+	vFogDepth = - view.z;
+	#ifdef FOG_EXP2
+	vTrailFog = view;
+	#endif
+	STRAND_FOG
+#endif
+	return strandPaint.rgb;
 }
 `;
 
 // One light: what it lights of the lock (lit, as a share of a wall that faces it) and what it adds as sheen and from behind (shine).
 const LIT = `
+// the light that comes through black hair: neutral on her head, a little warm in the closer coat of her body
+vec3 strandInk = vec3( 0.0145, 0.014, 0.0137 );
+// the sheen on black hair: how wide that of a light is, how rough the mirror of the sky, how much of the first there is
+vec3 strandGloss = vec3( 0.15, 0.45, 1.0 );
+// how much of the lamps about her stands in it from the side and from above, and where the brightest of them is held
+vec3 strandSky = vec3( 1.0, 1.0, 1.0e4 );
 void strandLit( vec3 light, vec3 way, vec3 n, vec3 t, vec3 eye, float wrap, float wide, float thin, float sR, float cR, float wet, vec3 through, inout vec3 lit, inout vec3 shine ) {
 	float facing = dot( n, way );
 	// the coat between the strand and a light that comes from behind it
@@ -477,7 +556,7 @@ void strandLit( vec3 light, vec3 way, vec3 n, vec3 t, vec3 eye, float wrap, floa
 	float mirror = ( 0.055 + 0.945 * edge2 * edge2 * edge ) * 0.25 * sqrt( 0.5 + 0.5 * round ) * exp( - 0.5 * x * x ) / ( wide * 2.5066 );
 	x = ( sI + sR - 0.028 ) / thin;
 	float behind = exp( - 0.5 * x * x - 3.65 * round - 3.98 ) / ( thin * 2.5066 );
-	shine += light * ( cI * free ) * ( vec3( mirror * wet * ${f(4 * STRANDS.sheen[0])} ) + through * behind );
+	shine += light * ( cI * free ) * ( vec3( mirror * wet * strandGloss.z * ${f(4 * STRANDS.sheen[0])} ) + through * behind );
 }
 `;
 
@@ -509,6 +588,7 @@ void main() {
 	vStrandLock = vec4( 0.0 );
 	vStrandRun = vec4( 0.0 );
 	vStrandCore = vec2( 0.0 );
+	vPeltA = vPeltB = vec4( 0.0 );
 	if ( slot >= uCount ) return;
 	int id = int( texelFetch( uOrder, ivec2( ( slot >> 2 ) & ${ACROSS - 1}, slot >> ${2 + Math.log2(ACROSS)} ), 0 )[ slot & 3 ] );
 	ivec2 at = ivec2( ( id & ${ACROSS - 1} ) << 1, id >> ${Math.log2(ACROSS)} );
@@ -518,6 +598,8 @@ void main() {
 	bool head = id < uHeadRoom;
 	float opacity = float( A.w >> 24u ) / 255.0;
 	vec4 level = head ? uHeadLevel : uCoatLevel;
+	float grow = pow( level.z, ${f(STRANDS.grow)} );
+	opacity = 1.0 - pow( 1.0 - opacity, level.z / grow );
 	opacity *= clamp( ( level.x - float( head ? id : id - uHeadRoom ) ) * level.y, 0.0, 1.0 );
 	if ( opacity < 0.004 ) return;
 	vec3 bind = vec3( float( A.x & 65535u ), float( A.x >> 16u ), float( A.y & 65535u ) ) * ${f(SPAN / 65535)} - ${f(SPAN / 2)};
@@ -528,8 +610,10 @@ void main() {
 	vec3 tone = strandLinear( vec3( float( A.w & 255u ), float( ( A.w >> 8u ) & 255u ), float( ( A.w >> 16u ) & 255u ) ) / 255.0 );
 	vec2 own = vec2( strandHash( float( id & 4095 ) + 0.5 ), strandHash( float( id >> 3 ) + 7.25 ) );
 	vec3 p = bind;
+	vec3 lies;
 	float whole = 1.0; // shows as hairs when it is wide
-	float nearer = ${f(STRANDS.nearer)};
+	vec2 tuft = vec2( 0.5 );
+	float nearer = ${f(STRANDS.nearer)} * uSize;
 	if ( ! coat ) {
 		vec4 more = vec4( float( int( B.z << 24u ) >> 24 ), float( int( B.z << 16u ) >> 24 ), float( int( B.z << 8u ) >> 24 ), float( int( B.z ) >> 24 ) ) / 127.0;
 		vec3 flip = vec3( 1.0, 1.0, p.z < 0.0 ? - 1.0 : 1.0 );
@@ -540,6 +624,12 @@ void main() {
 		float lid = more.w * ( more.w > 0.0 ? shut.x : shut.y );
 		// the rim of a lid was fitted as one edge
 		whole = 1.0 - smoothstep( 0.35, 0.8, abs( more.w ) );
+		if ( ( B.w & ${ONE}u ) == 0u ) {
+			tuft = strandTuft( bind );
+			float turn = ( ${f(2 * STRANDS.stray[0])} * ( tuft.y - 0.5 ) + ${f(2 * STRANDS.stray[1])} * ( own.x - 0.5 ) ) * ( 1.0 - smoothstep( 0.0, 0.3, abs( more.w ) ) ) * smoothstep( 1.2, 1.9, length( q ) / uEyeAt.w );
+			d = normalize( d + cross( n, d ) * turn );
+		}
+		lies = d;
 		if ( lid != 0.0 ) {
 			float cs = cos( lid );
 			float sn = - sin( lid );
@@ -620,10 +710,17 @@ void main() {
 	if ( ahead < 0.02 ) return;
 	vec3 along = normalize( ( modelViewMatrix * vec4( d, 0.0 ) ).xyz );
 	vec3 normalAt = normalize( ( modelViewMatrix * vec4( n, 0.0 ) ).xyz );
+	bool wisp = coat && ( B.w & ${ONE}u ) != 0u;
+	if ( wisp ) {
+		float fine = 1.0 - smoothstep( ${f(STRANDS.wisp.hairs[0])}, ${f(STRANDS.wisp.hairs[1])}, 2.83 * wid * grow * uLens.y / ahead );
+		view -= along * ( len * ${f(STRANDS.wisp.whole[0])} * fine );
+		ahead = - view.z;
+		len *= 1.0 - ${f(STRANDS.wisp.whole[1])} * fine;
+	}
 	// fewer strands stand for all of them: each grows, first across until it is round
-	float across = min( level.z, len / wid );
+	float across = min( grow, len / wid );
 	wid *= across;
-	across = sqrt( level.z / across );
+	across = sqrt( grow / across );
 	wid *= across;
 	len *= across;
 	// the ellipse the Gaussian makes in the picture (px²), then the pixel's own filter
@@ -638,7 +735,8 @@ void main() {
 	float ownArea = a * c - b * b;
 	a += ${f(STRANDS.filter)};
 	c += ${f(STRANDS.filter)};
-	vec2 soft = coat || ( B.w & ${ONE}u ) == 0u ? j * ${f(STRANDS.soft)} : vec2( 0.0 );
+	float blur = min( max( abs( ahead - uFocus ) - ${f(STRANDS.lens[1])}, 0.0 ) / ahead * ${f(STRANDS.lens[0])}, ${f(STRANDS.lens[2])} );
+	vec2 soft = coat || ( B.w & ${ONE}u ) == 0u ? j * sqrt( ${f(STRANDS.soft ** 2)} + blur * blur ) : vec2( 0.0 );
 	a += soft.x * soft.x;
 	c += soft.y * soft.y;
 	float filtered = ${f(STRANDS.filter)} + 0.5 * dot( soft, soft );
@@ -662,7 +760,7 @@ void main() {
 	vStrandAt = q;
 	vec3 colour = coat ? strandCoat( tone, vec2( float( B.z & 65535u ), float( B.z >> 16u ) ) / 65535.0 ) : tone;
 	colour *= float( B.y >> 24u ) / 128.0;
-	if ( coat && uOver[ 0 ].w > 0.0 && ( B.w & 15u ) == ${REGIONS.indexOf('neck')}u ) {
+	if ( coat && ! wisp && uOver[ 0 ].w > 0.0 && ( B.w & 15u ) == ${REGIONS.indexOf('neck')}u ) {
 		mat4 skull = bindMatrixInverse * getBoneMatrix( uSkull ) * bindMatrix;
 		float hides = 0.0;
 		for ( int i = 0; i < 2; i ++ ) {
@@ -672,44 +770,148 @@ void main() {
 			// light comes from above more than from the ground
 			hides += share * share * max( 0.0, dot( normalize( n + vec3( 0.0, 0.7, 0.0 ) ), to ) / far );
 		}
-		hides = min( ${f(STRANDS.over[1])}, ${f(STRANDS.over[0])} * hides );
+		// her throat lies under it, her nape behind it in the open
+		hides = min( ${f(STRANDS.over[1])}, ${f(STRANDS.over[0])} * hides ) * ( 1.0 - smoothstep( 0.0, 0.45, n.y ) );
 		// what light is left has been through pale hair
 		colour *= ( 1.0 - hides ) * mix( vec3( 1.0 ), vec3( 1.05, 0.985, 0.95 ), hides );
 	}
+	float apart = coat ? 1.0 : mix( ${f(STRANDS.tuft[1])}, ${f(STRANDS.tuft[2])}, smoothstep( 0.2, 0.9, tuft.x ) );
+	float worn = 0.0; // how far she wears the picture of her coat here
+	float vary = 1.0;
+	float catches = 1.0; // how much of its sheen this hair gives back
+	vec3 pelt;
+	vec3 lipShade = vec3( 1.0 ); // what the lips over it leave of the light on her chin
+	if ( head && ( B.w & ${ONE}u ) == 0u ) {
+		float jaw = dot( strandShares, vec4( equal( strandBones, vec4( uPeltJaw ) ) ) );
+		// an ear hangs over the cheek and has the same place in the picture: only what goes with skull and jaw wears it
+		float mine = jaw + dot( strandShares, vec4( equal( strandBones, vec4( uSkull ) ) ) );
+		if ( mine < 0.5 ) {
+			float fine = smoothstep( ${f(STRANDS.glossy[1])}, ${f(STRANDS.glossy[2])}, wid * j.y );
+			float one = strandHash( float( id & 4095 ) + 2.31 );
+			colour *= exp( ${f(STRANDS.glossy[0])} * fine * ( one - 0.5 ) );
+			one *= one;
+			catches = mix( 1.0, mix( ${f(STRANDS.catch[0])}, ${f(STRANDS.catch[1])}, one * one ), fine );
+		}
+		vec3 from = peltFrom( bind, jaw );
+		float shut = 1.0 - smoothstep( ${f(STRANDS.chin.shut[0])}, ${f(STRANDS.chin.shut[1])}, uMouth );
+		if ( shut > 0.0 || jaw > 0.5 ) {
+			vec3 place = vec3( peltBack( from.xy ), from.z ) * ${f(1 / HEAD.unit)};
+			float out1 = abs( place.z );
+			float below = ${f(STRANDS.chin.line[0])} - ( ${f(STRANDS.chin.line[1])} + ${f(STRANDS.chin.line[2])} * out1 ) * out1 - place.y;
+			// the same wave parts that hair in the file as she opens her mouth
+			float hang = jaw * ( 1.0 - shut ) * ( 1.0 - smoothstep( ${f(STRANDS.tufts.down[0])}, ${f(STRANDS.tufts.down[1])}, below ) ) * ( 1.0 - smoothstep( ${f(STRANDS.tufts.side[0])}, ${f(STRANDS.tufts.side[1])}, out1 ) ) * smoothstep( 0.2, 0.4, place.x );
+			float gap = 0.5 + 0.5 * sin( ${f(2 * Math.PI / STRANDS.tufts.each)} * place.z + 2.1 * sin( 23.0 * place.z ) );
+			shut *= smoothstep( ${f(STRANDS.chin.fore[0])}, ${f(STRANDS.chin.fore[1])}, place.x );
+			float keeps = mix( ${f(STRANDS.chin.keeps[0])}, ${f(STRANDS.chin.keeps[1])}, smoothstep( ${f(STRANDS.chin.side[0])}, ${f(STRANDS.chin.side[1])}, out1 ) );
+			float foot = smoothstep( ${f(STRANDS.chin.deep[0])}, ${f(STRANDS.chin.deep[1])}, below );
+			lipShade = mix( vec3( 1.0 ), mix( keeps, ${f(STRANDS.chin.keeps[2])}, foot ) * mix( vec3( 1.0 ), ${v3(STRANDS.chin.tint)}, 0.4 + 0.6 * foot ), jaw * shut );
+			float side = smoothstep( ${f(STRANDS.hush.out[0])}, ${f(STRANDS.hush.out[1])}, out1 ) * ( 1.0 - smoothstep( ${f(STRANDS.hush.out[2])}, ${f(STRANDS.hush.out[3])}, out1 ) );
+			float off = ( place.y - ${f(STRANDS.hush.at[0])} + ${f(STRANDS.hush.at[1])} * max( 0.0, out1 - 0.20 ) ) / ${f(STRANDS.hush.wide)};
+			lipShade *= 1.0 - ${f(STRANDS.hush.dark)} * exp( - off * off ) * side * shut;
+			lipShade *= mix( 1.0, mix( ${f(STRANDS.tufts.dark)}, 1.0, smoothstep( 0.35, 0.75, 1.0 - gap + 0.7 * smoothstep( 0.02, ${f(STRANDS.tufts.down[1])}, below ) ) ), hang );
+		}
+		vec2 mid2 = peltLie( from );
+		vec4 mean = textureLod( uPelt, mid2, max( 0.0, log2( float( textureSize( uPelt, 0 ).x ) ) - 7.5 ) );
+		worn = mean.a * smoothstep( 0.9, 1.0, mine );
+		if ( worn > 0.0 ) {
+			pelt = mean.rgb;
+			vary = exp( ${f(PELT.vary)} * apart * ( strandHash( float( id & 4095 ) + 0.71 ) - 0.5 ) );
+			colour = mix( colour, peltSends( pelt ) * vary, worn );
+			// The strand is a window: every point of it shows what the picture has where the line of sight meets the outermost hair. The strand's own
+			// axes, as they stood at rest and as they are seen, bring the sight back into the rest pose
+			vec3 to = lies;
+			vec3 face = strandOct( A.z >> 16u );
+			vec3 side = normalize( cross( to, face ) + vec3( 1.0e-5, 0.0, 0.0 ) );
+			vec3 seenSide = normalize( cross( along, normalAt ) + vec3( 1.0e-5, 0.0, 0.0 ) );
+			mat3 rest = mat3( to, side, cross( side, to ) ) * transpose( mat3( along, seenSide, cross( seenSide, along ) ) );
+			vec3 eye = peltTurn( rest * normalize( - view ), jaw );
+			face = peltTurn( face, jaw );
+			eye /= max( dot( eye, face ), ${f(PELT.deep.flat)} );
+			from -= eye * peltHigh( from, mid2, face );
+			mid2 = peltLie( from );
+			// a sigma along the strand and across it, as they lie on that hair
+			vec3 run = peltTurn( rest * vec3( way / j, 0.0 ), jaw ) * sqrt( most );
+			run -= eye * dot( run, face );
+			vec3 over = peltTurn( rest * vec3( - way.y / j.x, way.x / j.y, 0.0 ), jaw ) * thick;
+			over -= eye * dot( over, face );
+			mid2 += ( peltLie( from + 1.5 * run ) - peltLie( from - 1.5 * run ) ) * ( q.x / 3.0 ) + ( peltLie( from + 1.5 * over ) - peltLie( from - 1.5 * over ) ) * ( q.y / 3.0 );
+			vPeltA.w = mid2.x;
+			vPeltB.w = mid2.y;
+		}
+	}
 	float rim = 2.83 * thick * whole;
 	float lum = dot( colour, vec3( 0.3333 ) );
+	vec3 dim = vec3( 1.0 );
 	if ( ! coat ) {
 		// the hair of her cheeks is black at its base and tan further out: seen from ahead, along it or where the cheek turns away, the black shows
 		vec3 back = normalize( - view );
 		vec3 c = ( bind * vec3( 1.0, 1.0, bind.z < 0.0 ? - 1.0 : 1.0 ) - uEyeAt.xyz ) * ${f(1 / HEAD.unit)};
 		float cheek = smoothstep( - 0.07, 0.03, c.z ) * ( 1.0 - smoothstep( 0.48, 0.62, c.z ) ) * ( 1.0 - smoothstep( 0.22, 0.36, c.x ) ) * smoothstep( - 0.65, - 0.35, c.x ) * ( 1.0 - smoothstep( - 0.14, - 0.02, c.y ) );
-		colour *= mix( vec3( 1.0 ), ${v3(STRANDS.tan)}, cheek * smoothstep( 0.02, 0.08, lum ) );
-		colour *= 1.0 - cheek * smoothstep( 0.015, 0.05, lum ) * max( ${f(STRANDS.cheek[0])} * ( 1.0 - smoothstep( ${f(STRANDS.cheek[1])}, ${f(STRANDS.cheek[2])}, dot( along, back ) ) ), ${f(STRANDS.cheek[3])} * ( 1.0 - smoothstep( 0.2, 0.5, dot( normalAt, back ) ) ) );
+		dim = mix( vec3( 1.0 ), ${v3(STRANDS.tan)}, cheek * smoothstep( 0.02, 0.08, lum ) );
+		// her left cheek is cream: what is pale to the root has no black to show
+		dim *= 1.0 - cheek * smoothstep( 0.015, 0.05, lum ) * ( 1.0 - 0.85 * smoothstep( 0.15, 0.32, lum ) ) * max( mix( ${f(STRANDS.cheek[0])}, ${f(PELT.cheek)}, worn ) * ( 1.0 - smoothstep( ${f(STRANDS.cheek[1])}, ${f(STRANDS.cheek[2])}, dot( along, back ) ) ), ${f(STRANDS.cheek[3])} * ( 1.0 - smoothstep( 0.2, 0.5, dot( normalAt, back ) ) ) );
+		float brows = smoothstep( 0.08, 0.16, c.y ) * ( 1.0 - smoothstep( 0.46, 0.60, c.y ) ) * smoothstep( - 0.44, - 0.36, c.z ) * ( 1.0 - smoothstep( 0.26, 0.38, c.z ) ) * ( 1.0 - smoothstep( 0.20, 0.34, c.x ) );
+		dim *= 1.0 - ${f(STRANDS.high[2])} * brows * smoothstep( ${f(STRANDS.high[0])}, ${f(STRANDS.high[1])}, dot( viewMatrix[ 1 ].xyz, back ) );
+		dim *= lipShade;
+		colour *= dim;
 	}
+	// what her coat's picture shows need not be made up: where she wears it one hair differs less from the next
+	float plain = ( 1.0 - ${f(1 - PELT.hairs)} * worn * ( 1.0 - ${f(STRANDS.tuft[3])} * smoothstep( 0.2, 0.55, lum ) ) ) * apart;
 	// in hairs: how many a sigma of its length holds, where they begin, how much of them there is to see
 	float runs = coat || ( B.w & ${ONE}u ) != 0u ? 0.0 : whole * smoothstep( ${f(STRANDS.run[1])}, ${f(STRANDS.run[2])}, sqrt( most ) * ${f(STRANDS.run[0])} / len );
-	vStrandRun = vec4( len * ${f(1 / STRANDS.run[0])}, 31.0 * own.y, runs, runs * mix( mix( ${f(STRANDS.tones[0])}, ${f(STRANDS.tones[1])}, smoothstep( 0.02, 0.1, lum ) ), ${f(STRANDS.tones[2])}, smoothstep( 0.1, 0.42, lum ) ) );
+	vStrandRun = vec4( len * ${f(1 / STRANDS.run[0])}, 31.0 * own.y, runs, plain * runs * mix( mix( ${f(STRANDS.tones[0])}, ${f(STRANDS.tones[1])}, smoothstep( 0.02, 0.1, lum ) ), ${f(STRANDS.tones[2])}, smoothstep( 0.1, 0.42, lum ) ) );
 	// white hair of her body is silk: its hairs show but faintly
-	vStrandLock = vec4( own.x, min( rim, coat && ( B.w >> 24u ) == 0u ? ${f(STRANDS.silk)} : 1.0e4 ), clamp( min( wid * ${f(5.66 / STRANDS.hair[0])}, rim * ${f(2 / STRANDS.hair[1])} ), ${f(STRANDS.hair[2])}, ${f(STRANDS.hair[3])} ),
-		mix( mix( ${f(STRANDS.mixed[0])}, ${f(STRANDS.mixed[1])}, smoothstep( 0.02, 0.1, lum ) ), ${f(STRANDS.mixed[2])}, smoothstep( 0.1, 0.42, lum ) ) );
+	if ( wisp ) vStrandRun.z = - 1.0;
+	vStrandLock = vec4( own.x, wisp ? ${f(STRANDS.hairs[0])} + ( rim - ${f(STRANDS.wisp.hairs[0])} ) * ${f((STRANDS.hairs[1] - STRANDS.hairs[0]) / (STRANDS.wisp.hairs[1] - STRANDS.wisp.hairs[0]))} : min( rim, coat ? ${f(STRANDS.silk)} : 1.0e4 ), clamp( min( wid * ${f(5.66 / STRANDS.hair[0])}, rim * ${f(2 / STRANDS.hair[1])} ), ${f(STRANDS.hair[2])}, ${f(STRANDS.hair[3])} ),
+		plain * mix( mix( wisp ? ${f(STRANDS.wisp.tone)} : ${f(STRANDS.mixed[0])}, ${f(STRANDS.mixed[1])}, smoothstep( 0.02, 0.1, lum ) ), ${f(STRANDS.mixed[2])}, smoothstep( 0.1, 0.42, lum ) ) );
 	vec3 world = ( modelMatrix * vec4( p, 1.0 ) ).xyz;
-	if ( coat ) strandInk = vec3( 0.02, 0.018, 0.015 );
-	vec3 raw = dogOpen( strandLight( colour, normalAt, along, normalize( - view ), world, float( B.w >> 24u ) / 255.0, 2.0 * thick, own ) );
-	colour = dogTint( raw, strandTone( raw ), 1.0 - smoothstep( ${f(STRANDS.black[0])}, ${f(STRANDS.black[1])}, lum ) );
-	vec4 strandPaint = vec4( strandDisplay( colour ), opacity );
-#ifdef USE_FOG
-	vFogDepth = ahead;
-	#ifdef FOG_EXP2
-	vTrailFog = view;
-	#endif
-	STRAND_FOG
+	if ( coat ) {
+		strandInk = vec3( 0.02, 0.018, 0.015 ) * min( 1.0, float( B.y >> 24u ) / 128.0 );
+		strandGloss = vec3( 0.3, 0.36, 0.4 );
+#ifdef FOG_EXP2
+		// the sky of the woods is pale all over: more of it from above would lie on her back in grey patches
+		strandSky = vec3( 0.8, 0.9, 4.0 );
+#else
+		strandSky = vec3( 0.25, 2.3, 3.5 );
 #endif
-	vStrand = strandPaint;
+	} else {
+		// in her tan the dark hairs are brown
+		strandInk = mix( strandInk, vec3( 0.03, 0.018, 0.009 ), smoothstep( 1.12, 1.5, tone.r / max( tone.b, 1.0e-4 ) ) );
+	}
+	float ink = 1.0 - smoothstep( ${f(STRANDS.black[0])}, ${f(STRANDS.black[1])}, lum );
+	// the sheen of black hair lies over its lock: which way each hair leans off the skin does not show in it
+	vec3 lie = coat ? along : normalize( along - normalAt * ( dot( along, normalAt ) * ( 1.0 - smoothstep( 0.03, 0.2, lum ) ) ) );
+#ifdef FOG_EXP2
+	// her head was fitted to the light of a room: under the trees its pale and tan hair would be darker than the coat beside it
+	if ( ! coat ) strandTakes = mix( 1.0, ${f(STRANDS.woods)}, smoothstep( 0.01, 0.04, dot( colour, vec3( 0.3333 ) ) ) );
+#endif
+	vStrand = vec4( strandSeen( strandLight( colour, normalAt, lie, normalize( - view ), world, float( B.w >> 24u ) / 255.0 * ( coat ? 1.0 : mix( ${f(STRANDS.gleam[0])}, ${f(STRANDS.gleam[1])}, tuft.y * tuft.y ) * catches ), 2.0 * thick, own ), ink, view ), opacity );
+	// the hairs of pale hair lie in each other's shade: a little of it stays where they are too fine to be seen
+	if ( coat && ! wisp ) vStrand.rgb *= 1.0 - ${f(STRANDS.dim)} * ( 1.0 - smoothstep( ${f(STRANDS.hairs[0])}, ${f(STRANDS.silk)}, vStrandLock.y ) );
+	if ( worn > 0.0 ) {
+		// every fragment asks the picture for itself: here is what its values come to in this light
+		mat3 shown;
+		for ( int i = 0; i < 3; i ++ ) {
+			vec3 sends = PELT_SENDS[ i ] * vary * dim;
+#ifdef FOG_EXP2
+			// its pale hairs take the light of the woods as the strands' own do, whatever the colour of the strand that shows them
+			sends *= mix( 1.0, ${f(STRANDS.woods)}, smoothstep( 0.01, 0.04, dot( sends, vec3( 0.3333 ) ) ) ) / strandTakes;
+#endif
+			shown[ i ] = strandSeen( strandWash * sends + strandShine, ink, view );
+		}
+		shown = peltShown( shown );
+		vStrand.rgb = mix( vStrand.rgb, shown[ 0 ], worn );
+		vPeltA.rgb = shown[ 1 ] * worn;
+		vPeltB.rgb = shown[ 2 ] * worn;
+	}
 	// the light part of a hair goes through the pixel's filter by itself, so that from far off its mean tone stays
 	float bare = max( ownArea, 0.0 ) / max( most - filtered, 1.0e-6 ), core = bare * ${f(STRANDS.core[0] ** 2)} + filtered;
-	float shade = coat || ( B.w & ${ONE}u ) != 0u ? 0.0 : mix( ${f(STRANDS.core[1])}, ${f(STRANDS.core[2])}, smoothstep( 0.25, 0.75, dot( vStrand.rgb, vec3( 0.3333 ) ) ) ) * whole * ( 0.4 + 0.6 * strandHash( float( id & 4095 ) + 0.37 ) ) * ( ( B.w & 15u ) > 0u ? ${f(STRANDS.core[3])} : 1.0 );
+	float shade = min( 0.8, coat || ( B.w & ${ONE}u ) != 0u ? 0.0 : mix( ${f(STRANDS.core[1])}, ${f(STRANDS.core[2])}, smoothstep( 0.25, 0.75, dot( vStrand.rgb + pelt * ( vPeltA.rgb + pelt * vPeltB.rgb ), vec3( 0.3333 ) ) ) ) * plain * whole * ( 0.4 + 0.6 * strandHash( float( id & 4095 ) + 0.37 ) ) * ( ( B.w & 15u ) > 0u ? ${f(STRANDS.core[3])} : 1.0 ) );
 	vStrandCore = vec2( thick * thick / core - 1.0, shade );
-	vStrand.rgb /= 1.0 - shade * ${f(1 - STRANDS.core[0])};
+	float lift = 1.0 / ( 1.0 - shade * ${f(1 - STRANDS.core[0])} );
+	vStrand.rgb *= lift;
+	vPeltA.rgb *= lift;
+	vPeltB.rgb *= lift;
 }
 `;
 
@@ -721,7 +923,13 @@ varying vec4 vStrand;
 varying vec4 vStrandLock;
 varying vec4 vStrandRun;
 varying vec2 vStrandCore;
+varying vec4 vPeltA;
+varying vec4 vPeltB;
+uniform sampler2D uPelt;
 void main() {
+	// what the picture of her coat has here; a strand that does not wear it takes nothing of it
+	vec3 pelt = texture2D( uPelt, vec2( vPeltA.w, vPeltB.w ) ).rgb;
+	vec3 base = vStrand.rgb + pelt * ( vPeltA.rgb + pelt * vPeltB.rgb );
 	vec2 on = vStrandAt;
 	float q = dot( on, on );
 	float each = 1.0;
@@ -739,17 +947,19 @@ void main() {
 	}
 	float cover = thin * exp( - 0.5 * dot( on, on ) );
 	float light = ${f(STRANDS.core[0])} * sqrt( 1.0 + vStrandCore.x ) * exp( - 0.5 * on.y * on.y * vStrandCore.x );
-	vec3 colour = min( vStrand.rgb * each * mix( 1.0, light, vStrandCore.y ), vec3( 1.0 ) );
+	vec3 colour = min( base * each * mix( 1.0, light, vStrandCore.y ), vec3( 1.0 ) );
 	if ( vStrandLock.y > ${f(STRANDS.hairs[0])} ) {
 		float show = smoothstep( ${f(STRANDS.hairs[0])}, ${f(STRANDS.hairs[1])}, vStrandLock.y );
 		vec2 at = on * 0.3535;
-		float x = ( at.y + 0.1 * sin( 2.5 * at.x + 40.0 * vStrandLock.x ) ) / ( 1.0 - 0.3 * at.x ) * 0.5 * vStrandLock.z + 17.0 * vStrandLock.x + 8.0;
+		bool wisp = vStrandRun.z < 0.0;
+		float x = ( at.y + ( wisp ? ${f(STRANDS.wisp.bend)} : 0.1 ) * sin( 2.5 * at.x + 40.0 * vStrandLock.x ) ) / ( 1.0 - 0.3 * at.x ) * 0.5 * vStrandLock.z + 17.0 * vStrandLock.x + 8.0;
 		float hair = floor( x );
 		float size = fract( sin( hair * 12.9898 + vStrandLock.x * 78.233 ) * 437.5453 );
 		float tone = fract( sin( hair * 39.3468 + vStrandLock.x * 11.135 ) * 437.5453 );
 		float side = clamp( ( fract( x ) - 0.5 - 0.24 * ( tone - 0.5 ) ) * 2.3, - 1.0, 1.0 );
-		cover *= mix( 1.0, 1.725 * ( 1.0 - side * side ) * ( 0.55 + 0.9 * size ), 0.85 * show );
-		colour = min( colour * mix( 1.0, ( 1.1 - 0.5 * side * side ) * ( 1.0 + vStrandLock.w * ( 3.0 * tone * tone - 1.0 ) ), show ), vec3( 1.0 ) );
+		float left = wisp ? clamp( min( 1.2 * ( ${f(STRANDS.wisp.ends[0])} + ${f(STRANDS.wisp.ends[1] - STRANDS.wisp.ends[0])} * fract( 7.31 * size + tone ) - on.x ), 1.5 * on.x + 3.0 ), 0.0, 1.0 ) : 1.0;
+		cover *= mix( 1.0, 1.725 * max( 0.0, left - side * side ) * ( 0.55 + 0.9 * size ), ( wisp ? 0.95 : 0.85 ) * show );
+		colour = min( colour * mix( 1.0, ( wisp ? ${f(1.1 + 0.33 * STRANDS.wisp.gap)} - ${f(0.5 + STRANDS.wisp.gap)} * side * side : 1.1 - 0.5 * side * side ) * ( 1.0 + vStrandLock.w * ( 3.0 * tone * tone - 1.0 ) ), show ), vec3( 1.0 ) );
 	}
 	float a = q > ${f(STRANDS.reach * STRANDS.reach)} ? 0.0 : min( vStrand.a * cover, 0.995 );
 	gl_FragColor = vec4( colour * a, a );
@@ -773,7 +983,7 @@ function look(shader, renderer) {
     '#include <common>', PARS, '#include <skinning_pars_vertex>', flesh, '#include <lights_pars_begin>', SHADOW_PARS,
     sun ? `${sun.glsl}\nuniform float uTrailFloor;` : '',
     ShaderChunk.tonemapping_pars_fragment, `vec3 strandTone( vec3 c ) { return ${tone ? `${tone}( c )` : 'clamp( c, 0.0, 1.0 )'}; }`,
-    own(ShaderChunk.fog_pars_fragment), TINT_PARS, COLOUR, LIT, LIGHT, MAIN.replace('STRAND_FOG', () => own(ShaderChunk.fog_fragment)),
+    own(ShaderChunk.fog_pars_fragment), TINT_PARS, PELT_PARS, COLOUR, LIT, LIGHT.replace('STRAND_FOG', () => own(ShaderChunk.fog_fragment)), MAIN,
   ].join('\n');
 }
 
@@ -781,9 +991,17 @@ function look(shader, renderer) {
 // upper edge hair may end that falls over it, how far under its middle hair must end that stands over its lower edge, and its two radii; the way to
 // the throat and how much it widens downward.
 function bandOf(skeleton) {
-  const { a, b, c } = collarRing(skeleton);
+  const { a, b, c } = bandRing(skeleton);
   const { lap, ruff, wider } = GROWN.collar;
   return [new Vector4(...c, skeleton.index.neck), new Vector4(...a, COLLAR.half), new Vector4(lap[1], COLLAR.half - ruff.over[1], COLLAR.rx, COLLAR.rz), new Vector4(...b, wider)];
+}
+
+// What stands for the picture of her coat until it is there: one texel that is worn nowhere.
+function noPelt() {
+  const texture = new DataTexture(new Uint8Array(4), 1, 1);
+  texture.name = 'dogNoPelt';
+  texture.needsUpdate = true;
+  return texture;
 }
 
 const EMPTY_FLESH = { value: new Float32Array(12) };
@@ -791,8 +1009,8 @@ const EMPTY_FLESH = { value: new Float32Array(12) };
 // ------------------------------------------------------------------ the coat of strands
 
 // The strands in steps, for the pacer. figure: figureSteps of figure.js; motion: the uniforms that move the hair (fur.js createBreeze) and its flesh;
-// rooms: the most strands of the head and of the body, else the tier's.
-export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = null }) {
+// rooms: the most strands of the head and of the body, else the tier's; size: m of the scene in one metre of hers, for how large she is in a picture.
+export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = null, size = 1 }) {
   const t0 = performance.now();
   const pool = createPool(rooms ? rooms[0] : STRANDS.head[tier], rooms ? rooms[1] : STRANDS.coat[tier]);
   yield 0;
@@ -818,12 +1036,14 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
   geometry.setAttribute('position', new BufferAttribute(corners, 3));
   geometry.instanceCount = 0;
 
+  const bare = noPelt();
   const u = {
     uStrands: { value: pool.texture }, uOrder: { value: orders[0] }, uCount: { value: 0 }, uHeadRoom: { value: pool.head.room },
-    uLens: { value: new Vector4() }, uHeadLevel: { value: new Vector4() }, uCoatLevel: { value: new Vector4() },
+    uLens: { value: new Vector4() }, uSize: { value: size }, uHeadLevel: { value: new Vector4() }, uCoatLevel: { value: new Vector4() },
     uEnv: { value: null }, uEnvTurn: { value: new Matrix3() }, uEnvLook: { value: new Vector2() },
-    uLids: { value: new Vector4() }, uMouth: { value: 0 }, uEyeAt: { value: new Vector4() }, uLidAxis: { value: new Vector3(0, 0, 1) }, uLidTurn: { value: new Vector2() }, uBrow: { value: [new Vector4(), new Vector4()] }, uOver: { value: [new Vector4(), new Vector4()] }, uSkull: { value: figure.source.skeleton.index.head },
+    uLids: { value: new Vector4() }, uMouth: { value: 0 }, uEyeAt: { value: new Vector4() }, uLidAxis: { value: new Vector3(0, 0, 1) }, uLidTurn: { value: new Vector2() }, uFocus: { value: 1 }, uBrow: { value: [new Vector4(), new Vector4()] }, uOver: { value: [new Vector4(), new Vector4()] }, uSkull: { value: figure.source.skeleton.index.head },
     uBand: { value: bandOf(figure.source.skeleton) },
+    uPelt: { value: bare }, uPeltAt: { value: new Vector4() }, uPeltShut: { value: new Vector4(1, 0, 0, 0) }, uPeltJaw: { value: -1 },
   };
   const still = { uFurLag: { value: new Float32Array(REGIONS.length * 4) }, uFurAir: { value: new Float32Array([1, 0, 0]) }, uFurClock: { value: new Float32Array(2) }, uDogAtlas: { value: null }, uDogFlesh: EMPTY_FLESH };
   const shared = motion || { ...still, uDogAtlas: figure.atlas ? figure.atlas.uniform : still.uDogAtlas, uDogFlesh: figure.flesh || EMPTY_FLESH };
@@ -935,7 +1155,7 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
     last.count = -1;
   }
 
-  // Pixels a metre at a bone, for a lens and a picture of so many pixels.
+  // Pixels a metre of hers at a bone, for a lens and a picture of so many pixels.
   function pixelsAt(bone, camera, focal) {
     const m = bone.matrixWorld.elements;
     const v = camera.matrixWorldInverse.elements;
@@ -952,9 +1172,12 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
   // Chooses how many strands this lens needs, and puts them in order if they have moved against each other. w, h: the picture in pixels.
   function aim(camera, w, h) {
     const P = camera.projectionMatrix.elements;
-    const fx = 0.5 * P[0] * w;
-    const fy = 0.5 * P[5] * h;
+    // pixels for one metre of hers, one metre ahead
+    const fx = 0.5 * P[0] * w * size;
+    const fy = 0.5 * P[5] * h * size;
     u.uLens.value.set(fx, fy, 2 / w, 2 / h);
+    middle.set(u.uEyeAt.value.x, u.uEyeAt.value.y, 0).applyMatrix4(boneAt.multiplyMatrices(headBone.matrixWorld, inverses[u.uSkull.value])).applyMatrix4(camera.matrixWorldInverse);
+    u.uFocus.value = -middle.z;
     const pxHead = pixelsAt(headBone, camera, fy);
     const pxCoat = pixelsAt(coatBone, camera, fy);
     let head = state.headOn ? shareAt('head', pxHead) : 0;
@@ -992,7 +1215,7 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
       }
       boneAt.multiplyMatrices(bones[b].matrixWorld, inverses[b]);
       ball.center.set(balls.all[o], balls.all[o + 1], balls.all[o + 2]).applyMatrix4(boneAt);
-      ball.radius = r;
+      ball.radius = r * size;
       view.seen[b] = frustum.intersectsSphere(ball) ? 1 : 0;
       if (view.seen[b] !== last.seen[b]) stirred = true;
       if (!view.seen[b]) continue;
@@ -1112,7 +1335,7 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
       const e = Math.abs(s.ear);
       s.region = e > 0.2 ? ear[s.ear < 0 ? 0 : 1] : 0;
       // the hair of an ear hangs free and long, that of the skull lies close
-      s.sway = [0.0002 + 0.0078 * e, 0.03 + 0.59 * e];
+      s.sway = [(0.003 + 0.121 * e) * HEAD.unit, 0.03 + 0.59 * e];
       s.long = e > 0.5;
       s.one = i < own;
       packStrand(pool, span.start + i, s);
@@ -1131,6 +1354,10 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
     u.uBrow.value[0].set(...brow.at, brow.fade);
     u.uBrow.value[1].set(...brow.up, 0);
     overOf(meta).forEach((ball, i) => u.uOver.value[i].fromArray(ball));
+    const lie = peltPlace(meta, figure.source.skeleton);
+    u.uPeltAt.value.fromArray(lie.at);
+    u.uPeltShut.value.fromArray(lie.shut);
+    u.uPeltJaw.value = lie.jaw;
     pool.texture.needsUpdate = true;
     yield* measure('head');
   }
@@ -1154,11 +1381,17 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
     yield* measure('coat');
   }
 
+  // The picture of her coat for the strands of her head (pelt.js), or null for none.
+  function wear(texture) {
+    u.uPelt.value = texture || bare;
+  }
+
   // Hands the renderer its buffers, textures and program back and keeps the strands: they are sent again at the next draw.
   function release() {
     geometry.dispose();
     material.dispose();
     pool.texture.dispose();
+    bare.dispose();
     for (const order of orders) order.dispose();
     u.uEnv.value = null;
     pool.texture.needsUpdate = true;
@@ -1170,7 +1403,7 @@ export function* strandSteps({ figure, motion = null, tier = 'desktop', rooms = 
     release();
   }
 
-  return { mesh, material, materials: [material], geometry, pool, state, orders, groups, uniforms: u, eye, sun, aim, fit, takeHead, takeCoat, warm, release, dispose, buildMs: performance.now() - t0 };
+  return { mesh, material, materials: [material], geometry, pool, state, orders, groups, uniforms: u, eye, sun, aim, fit, takeHead, takeCoat, wear, warm, release, dispose, buildMs: performance.now() - t0 };
 }
 
 // The same in one go.

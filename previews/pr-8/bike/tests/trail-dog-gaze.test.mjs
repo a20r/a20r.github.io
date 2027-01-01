@@ -72,7 +72,7 @@ test('no eye turns farther than it can, and a point behind her is given up for t
   const gaze = createGaze(7);
   for (let i = 0; i < 60 * 40; i++) {
     const [x, y] = deg(gaze.step(H, seen(48 * Math.sin(i * 0.013), 40 * Math.sin(i * 0.007)), 'trail'));
-    assert.ok(Math.abs(x) <= GAZE.most[0] + 0.2 && Math.abs(y) <= GAZE.most[1] + 0.2, `${x}, ${y} degrees`);
+    assert.ok(Math.abs(x) <= GAZE.most[0] + 0.2 && y >= -GAZE.most[1] - 0.2 && y <= GAZE.up + 0.2, `${x}, ${y} degrees`);
   }
   let sum = 0;
   for (let i = 0; i < 60 * 40; i++) sum += deg(gaze.step(H, seen(150, 10), 'trail'))[0];
@@ -92,7 +92,8 @@ test('what is out of their reach they go to the end of it for, on its side, and 
   let off = 0;
   for (let i = 0; i < 60; i++) {
     const turn = 60 * Math.min(i / 30, 1), head = headed(turn, 0), [x] = deg(gaze.step(H, head.from(seen(70, 0)), 'camera', head.turn));
-    if (i > 24) off = Math.max(off, Math.abs(x + turn - 70));
+    // (from where it lies as far out as they turn)
+    if (70 - turn <= GAZE.most[0]) off = Math.max(off, Math.abs(x + turn - 70));
   }
   assert.ok(off < 4, `as her head comes round they are ${off.toFixed(1)} degrees off it`);
 });
@@ -146,6 +147,42 @@ test('she blinks about as often as a dog, mostly not all the way, and her lids a
   ctx.diagnostic(`${(blinks / minutes).toFixed(1)} blinks a minute, ${(100 * whole / blinks).toFixed(0)} % of them whole`);
   assert.ok(blinks / minutes > 7 && blinks / minutes < 18, `${blinks / minutes} blinks a minute`);
   assert.ok(whole / blinks > 0.2 && whole / blinks < 0.55, `${whole} of ${blinks} shut her eyes`);
+});
+
+test('with every big turn of her eyes goes a blink, and now and then one comes twice', (ctx) => {
+  const gaze = createGaze(21);
+  const from = [];
+  let was = 0;
+  let t = 0;
+  const go = (s, right, kind) => {
+    const first = from.length;
+    for (let i = 0; i < s * 60; i++, t += H) {
+      const [lid] = gaze.step(H, seen(right, 2), kind).blink;
+      if (lid > 0.1 && was <= 0.1) from.push(t);
+      was = lid;
+    }
+    return from.length - first;
+  };
+  go(2, -12, 'trail');
+  let big = 0;
+  for (let k = 0; k < 60; k++) {
+    // one that is on its way already does for the turn, and a spot on the near side of the point makes it a small one
+    const due = t - (from.at(-1) ?? -9) < 0.6;
+    const [stood] = deg(gaze.out);
+    const blinks = go(0.2, k % 2 ? -12 : 12, 'trail');
+    const turned = Math.abs(deg(gaze.out)[0] - stood);
+    if (turned > GAZE.blink.turn + 1 && !due) {
+      big++;
+      assert.ok(blinks >= 1, `a turn of ${turned.toFixed(0)} degrees without a blink`);
+    }
+    go(1.5, k % 2 ? -12 : 12, 'trail');
+  }
+  assert.ok(big > 15, `${big} big turns`);
+  from.length = 0;
+  go(1800, 3, 'camera');
+  const twice = from.slice(1).filter((x, i) => x - from[i] < 0.55).length / from.length;
+  ctx.diagnostic(`${(100 * twice).toFixed(0)} % of ${from.length} blinks come right after another`);
+  assert.ok(twice > 0.06 && twice < 0.3, `${twice}`);
 });
 
 test('she raises her brow for a person more often than for the trail', (ctx) => {
