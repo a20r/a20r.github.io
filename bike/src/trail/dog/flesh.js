@@ -29,6 +29,7 @@ export const FLESH = {
     thigh: [-0.112, 0.188, 0.06, 0.04],
     loin: [-0.045, 0.322, 0.026, 0.05],
     belly: [-0.02, 0.195, 0.0, 0.055],
+    ribs: [0.03, 0.235, 0.055, 0.07],
   },
 };
 
@@ -80,10 +81,10 @@ vec3 dogFlesh( vec3 p, vec3 bind, vec3 n ) {
 	if ( hind > 0.01 ) p = mix( p, dogRide( p, bind, getBoneMatrix( ${f(at(FLESH.loin.bone))} ), ${v3(FLESH.loin.at)}, ${v3(FLESH.loin.half)} ), smoothstep( 0.0, 0.5, hind ) );
 	dogLimb = smoothstep( 0.0, 0.5, fore + hind );
 	dogLaid *= dogLimb;
-	// the muscle bodies of her own side, then the loin's and the belly's, which draws in
+	// the muscle bodies of her own side, then the loin's and the belly's, which draws in and her ribs with it: under 0 they go out, with her breath
 	vec4 w = bind.z < 0.0 ? uDogFlesh[ 0 ] : uDogFlesh[ 1 ];
 	vec3 b = vec3( bind.xy, abs( bind.z ) );
-	float rise = 0.0 ${body('shoulder', 'w.x')} ${body('arm', 'w.y')} ${body('haunch', 'w.z')} ${body('thigh', 'w.w')} ${body('loin', 'uDogFlesh[ 2 ].x')} ${body('belly', '0.6 * uDogFlesh[ 2 ].y', -1)};
+	float rise = 0.0 ${body('shoulder', 'w.x')} ${body('arm', 'w.y')} ${body('haunch', 'w.z')} ${body('thigh', 'w.w')} ${body('loin', 'uDogFlesh[ 2 ].x')} ${body('belly', '0.6 * uDogFlesh[ 2 ].y', -1)} ${body('ribs', '0.5 * uDogFlesh[ 2 ].y', -1)};
 	// her back rounds and hollows as one curve: ribs, loin and belly go with it, and what of a leg is near the ground does not
 	float along = ( bind.x - ${f(FLESH.back.at)} ) * ${f(1 / FLESH.back.reach)};
 	p.y += ${f(FLESH.back.most)} * ( uDogFlesh[ 2 ].z - uDogFlesh[ 2 ].w ) * exp( - along * along ) * smoothstep( ${f(FLESH.back.low[0])}, ${f(FLESH.back.low[1])}, bind.y );

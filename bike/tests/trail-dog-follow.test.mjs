@@ -452,7 +452,7 @@ test('trail dog follow: gaits change at their speeds with hysteresis, hold for a
   }
 
   // a bike that swings across both thresholds every 5 s: one change up and one down a swing, never two in a moment
-  const swing = scripted((t) => ({ s: 560 + 3 * t - (0.9 / 1.2566) * (Math.cos(1.2566 * t) - 1), speed: 3 + 0.9 * Math.sin(1.2566 * t) }), { tune: STEADY });
+  const swing = scripted((t) => ({ s: 560 + 3 * t - (0.9 / 1.2566) * (Math.cos(1.2566 * t) - 1), speed: 3 + 0.9 * Math.sin(1.2566 * t) }), { tune: PLAIN });
   // on one side, as above: she may cross behind the bike at any speed now
   swing.dog.setSlot({ wander: false });
   swing.run(25);
@@ -644,6 +644,114 @@ test('trail dog follow: she crosses to the camera at a stop only when she comes 
   t.diagnostic(told.join('; '));
 });
 
+test('trail dog follow: behind a bike that brakes to a stand she slows with it and comes up to its wheel in one go: she does not brake first and run up then, and out of a sprint she stops beside it and not past it', (t) => {
+  const told = [];
+  // the most her speed goes up again on the way to a stand, and how near she comes to the middle of the bike
+  const stop = (w, at, brake) => {
+    let low = w.st.speed;
+    let up = 0;
+    let near = Infinity;
+    let stood = 0;
+    w.run(6, () => {
+      at.speed = Math.max(at.speed - brake * DT, 0);
+      at.s += at.speed * DT;
+      if (stood) return;
+      low = Math.min(low, w.st.speed);
+      up = Math.max(up, w.st.speed - low);
+      near = Math.min(near, w.bike.s - w.st.s);
+      if (!at.speed && Math.abs(w.st.speed) < 0.05) stood = w.time;
+    });
+    return [up, near, stood];
+  };
+  for (const speed of [4, 5.5, 7]) {
+    for (const brake of [3, 4, 5]) {
+      const at = { s: 100, speed };
+      const w = scripted(() => at, { tune: { ...FOLLOW, joy: PLAIN.joy } });
+      w.run(4, () => (at.s += at.speed * DT));
+      const [up, , stood] = stop(w, at, brake);
+      assert.ok(stood, `from ${speed} m/s by ${brake} m/s^2: she comes to a stand`);
+      assert.ok(up < 0.3, `from ${speed} m/s by ${brake} m/s^2: her speed goes up again by ${up.toFixed(2)} m/s`);
+      told.push(up);
+    }
+  }
+  // the bike brakes just as she sprints up to it
+  let sprints = 0;
+  let least = Infinity;
+  for (let seed = 1; seed <= 12; seed++) {
+    const at = { s: 100, speed: 5 };
+    const w = scripted(() => at, { tune: { ...FOLLOW, joy: { ...TUNE.joy, every: [1, 2] } }, seed });
+    let on = 0;
+    for (let i = 0; i < 20 / DT && !(on > 0.3); i++) {
+      at.s += at.speed * DT;
+      w.frame();
+      on = w.st.event === 'sprint' ? w.st.eventTime : 0;
+    }
+    if (!on) continue;
+    sprints++;
+    const [, near, stood] = stop(w, at, 4.5);
+    assert.ok(stood, `seed ${seed}: she comes to a stand`);
+    least = Math.min(least, near);
+    assert.ok(near > 0.95, `seed ${seed}: she sprints on to ${near.toFixed(2)} m from the middle of the bike`);
+  }
+  assert.ok(sprints > 2, `${sprints} sprints`);
+  t.diagnostic(`her speed goes up again by ${Math.max(...told).toFixed(2)} m/s at the most; braked in ${sprints} of her sprints she stays ${least.toFixed(2)} m or more from the middle of the bike`);
+});
+
+test('trail dog follow: braked hard she goes down through her gaits one by one and no gait is over before it has had a stride', (t) => {
+  let short = 0;
+  let least = Infinity;
+  for (const speed of [4, 5, 6, 7]) {
+    for (const brake of [3.5, 4, 4.5, 5]) {
+      for (let seed = 1; seed <= 3; seed++) {
+        const at = { s: 100, speed };
+        const w = scripted(() => at, { tune: { ...FOLLOW, joy: PLAIN.joy }, seed });
+        w.run(4, () => (at.s += at.speed * DT));
+        let mode = w.st.mode;
+        let since = 0;
+        w.run(4, () => {
+          at.speed = Math.max(at.speed - brake * DT, 0);
+          at.s += at.speed * DT;
+          since += DT;
+          if (w.st.mode === mode) return;
+          if ((mode === 'walk' || mode === 'trot') && w.st.mode !== 'sit') {
+            least = Math.min(least, since);
+            if (since < 0.29) short++;
+          }
+          mode = w.st.mode;
+          since = 0;
+        });
+      }
+    }
+  }
+  t.diagnostic(`48 stops: ${short} gaits shorter than 0.3 s, the shortest ${least.toFixed(2)} s`);
+  assert.ok(short < 3, `48 stops: ${short} gaits shorter than 0.3 s, the shortest ${least.toFixed(2)} s`);
+});
+
+test('trail dog follow: as the bike sets off at a walking pace she gets up and walks off with it: she takes no step back and does not wait for it to draw ahead, to run after it then', (t) => {
+  const told = [];
+  for (const speed of [0.7, 1]) {
+    const from = { s: 100, t: 4 };
+    const w = scripted((now) => {
+      const v = Math.min(Math.max(now - from.t, 0) * 1.5, speed);
+      return { s: from.s + (v < speed ? (v * v) / 3 : (speed * speed) / 3 + speed * (now - from.t - speed / 1.5)), speed: v };
+    }, { tune: { ...FOLLOW, ...PLAIN } });
+    let back = 0;
+    let most = 0;
+    let off = 0;
+    w.run(14, () => {
+      back = Math.min(back, w.st.speed);
+      most = Math.max(most, w.st.speed);
+      if (!off && w.st.speed > 0.05) off = w.time - from.t;
+    });
+    assert.ok(Math.abs(w.st.speed - speed) < 0.05, `beside a bike at ${speed} m/s she walks at ${w.st.speed.toFixed(2)}`);
+    assert.ok(back > -0.05, `to ${speed} m/s: she steps back at ${(-back).toFixed(2)} m/s`);
+    assert.ok(off > 0 && off < 0.7, `to ${speed} m/s: she is off ${off.toFixed(2)} s after it`);
+    assert.ok(most < speed + 1.15, `to ${speed} m/s: she runs after it at ${most.toFixed(2)} m/s`);
+    told.push(`to ${speed} m/s: off after ${off.toFixed(2)} s, ${most.toFixed(2)} m/s at the most`);
+  }
+  t.diagnostic(told.join('; '));
+});
+
 test('trail dog follow: turned across the trail she walks forward, and her stride does not run back where that takes her a little back along it', (t) => {
   const p = [0, 0, 0];
   let across = 0;
@@ -827,6 +935,45 @@ test('trail dog follow: wandering she keeps to the tread, clear of the bike, the
   assert.ok(seen.size >= 4, `she looks at ${[...seen].join(', ')}`);
   assert.ok(done.size >= 2, `her happy moments: ${[...done].join(', ')}`);
   t.diagnostic(`crossings ${crossings}; looks ${[...seen].join(' ')}; events ${[...done].join(' ')}`);
+});
+
+// ------------------------------------------------------------------ her looks and the slope under her
+
+test('trail dog follow: at a stop she looks at a camera in front of her often, and at one behind her no more than at the woods', (t) => {
+  const share = (ahead) => {
+    let on = 0, n = 0;
+    for (const seed of [1, 2, 3]) {
+      const w = scripted(() => ({ s: 100, speed: 0, phase: 'settling' }), { seed });
+      const put = () => w.dog.setAvoid(0, w.st.x + ahead * Math.cos(w.st.heading) + 1.5 * Math.sin(w.st.heading), w.st.y + 1, w.st.z - ahead * Math.sin(w.st.heading) + 1.5 * Math.cos(w.st.heading), 0.5);
+      w.run(5, put);
+      w.run(90, () => {
+        put();
+        if (w.st.lookAt === 'camera') on++;
+        n++;
+      });
+      assert.equal(w.st.mode, 'sit');
+    }
+    return on / n;
+  };
+  const front = share(3), back = share(-3);
+  assert.ok(front > 0.2 && back < 0.15 && back < 0.6 * front, `waiting she looks at a camera in front of her ${(100 * front).toFixed(0)} % of the time, at one behind her ${(100 * back).toFixed(0)} %`);
+  t.diagnostic(`waiting: a camera in front of her ${(100 * front).toFixed(0)} % of the time, one behind her ${(100 * back).toFixed(0)} %`);
+});
+
+test('trail dog follow: the slope she runs on is that between her fore and her hind paws: no plank, ridge or root on the trail pitches her about in a frame', (t) => {
+  const all = []; // rad it is off the middle of its neighbouring frames, twice over
+  for (const v of [5, 7]) {
+    const w = scripted(steady(20, v), { tune: PLAIN });
+    let a = w.st.slope, b = a;
+    w.run(690 / v, () => {
+      if (!w.st.leap.on) all.push(Math.abs(w.st.slope - 2 * b + a));
+      a = b;
+      b = w.st.slope;
+    });
+  }
+  const most = Math.max(...all);
+  t.diagnostic(`the slope under her goes ${most.toFixed(3)} rad off its way in a frame at the most`);
+  assert.ok(most < 0.04, `the slope under her jumps by ${most.toFixed(3)} rad in a frame`);
 });
 
 // ------------------------------------------------------------------ cost
